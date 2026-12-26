@@ -371,6 +371,7 @@ pub struct AudioPanelView {
     hidden_lines: HashSet<LineId>,
     hidden_lines_stale: bool,
     shown_in: Option<AnyWindowHandle>,
+    last_window: Option<AnyWindowHandle>,
 }
 
 /// Snapshot of the workspace's active document read by the audio display between session events.
@@ -457,8 +458,11 @@ impl BasePanel for AudioPanelView {
         }
     }
 
-    fn on_removed(&mut self, _: &mut Window, _: &mut Context<Self>) {
+    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_level_stores(cx);
+        self.drop_gpu_caches(window, cx);
         self.shown_in = None;
+        self.last_window = None;
     }
 }
 
@@ -558,6 +562,23 @@ impl AudioPanelView {
                     for (id, value) in pending {
                         let _ = settings.set(id, SettingValue::Int(i64::from(value)), cx);
                     }
+                });
+            }
+            let images: Vec<_> = this
+                .waveform_image_cache
+                .take_images()
+                .into_iter()
+                .chain(this.spectrum_tiles.take_all())
+                .collect();
+            if !images.is_empty()
+                && let Some(window_handle) = this.shown_in.take().or(this.last_window.take())
+            {
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, _| {
+                        for img in images {
+                            let _ = window.drop_image(img);
+                        }
+                    });
                 });
             }
             clear_active_audio_panel(entity_id, cx);
@@ -677,6 +698,7 @@ impl AudioPanelView {
             hidden_lines: HashSet::new(),
             hidden_lines_stale: true,
             shown_in: None,
+            last_window: None,
         };
         panel._session_sub = shared_session(shell, cx)
             .or_else(|| cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()))
@@ -740,12 +762,29 @@ impl AudioPanelView {
         self.apply_live_settings(next, false, cx);
     }
 
+    fn drop_gpu_caches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.waveform_image_cache.clear(window);
+        self.spectrum_tiles.drop_all(window);
+        self.backdrop_view
+            .update(cx, |view, _| view.clear_spectrum_tiles());
+    }
+
     fn apply_live_settings(
         &mut self,
-        next: AudioLiveSettings,
+        mut next: AudioLiveSettings,
         initial: bool,
         cx: &mut Context<Self>,
     ) {
+        if !initial {
+            for &(id, value) in &self.pending_level_stores {
+                match id {
+                    ids::AUDIO_HORIZONTAL_ZOOM => next.horizontal_zoom = value,
+                    ids::AUDIO_VERTICAL_ZOOM => next.vertical_zoom = value,
+                    ids::AUDIO_VOLUME => next.volume = value,
+                    _ => {}
+                }
+            }
+        }
         let prev = std::mem::replace(&mut self.audio_settings, next);
         self.audio_settings
             .apply_to_display_options(&mut self.display_options);
@@ -2161,7 +2200,9 @@ impl Focusable for AudioPanelView {
 impl Render for AudioPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         offer_panel_commands(window, cx);
-        self.shown_in = Some(window.window_handle());
+        let handle = window.window_handle();
+        self.shown_in = Some(handle);
+        self.last_window = Some(handle);
         let theme = active_theme(cx);
         apply_theme_audio_colours(&theme, &mut self.display_options);
         let options = self.display_options.clone();
@@ -3618,5 +3659,163 @@ mod tests {
             after_unsynced_video.wave_hits, before_unsynced_video.wave_hits,
             "playing_ms updates with sync_video disabled must not re-render AudioPanelView"
         );
+    }
+
+    #[test]
+    fn straight_bgra_preserves_rgb_and_second_gridlines_match_timescale() {
+        use canvas_cache::{rasterize_waveform_image, second_boundary_xs, straight_bgra};
+        use hikari_audio_core::WaveformColumns;
+
+        assert_eq!(straight_bgra(0x80C8_6432), [0x32, 0x64, 0xC8, 0x80]);
+        assert_eq!(straight_bgra(0x00FF_8040), [0, 0, 0, 0]);
+        assert_eq!(straight_bgra(0xFF10_2030), [0x30, 0x20, 0x10, 0xFF]);
+
+        let cols = WaveformColumns {
+            min: vec![0; 4],
+            peak: vec![1; 4],
+        };
+        assert!(
+            rasterize_waveform_image(&cols, i32::MAX, i32::MAX, 0xFF_FF_FF_FF, false).is_none()
+        );
+
+        for (rate, samples, w) in [
+            (48_000i64, 100i32, 640i32),
+            (48_000, 137, 500),
+            (44_100, 512, 800),
+            (48_000, 1000, 320),
+        ] {
+            let s64 = i64::from(samples);
+            for start in [
+                0i64,
+                1,
+                s64 - 1,
+                s64,
+                s64 + 1,
+                rate - 1,
+                rate,
+                rate + 1,
+                rate + s64 - 1,
+                rate + s64,
+                rate * 7 + 333,
+            ] {
+                let expected: Vec<i32> = (0..w)
+                    .filter(|&x| (i64::from(x) * s64 + start) % rate < s64)
+                    .collect();
+                assert_eq!(
+                    second_boundary_xs(start, w, samples, rate),
+                    expected,
+                    "mismatch for rate={rate} samples={samples} start={start}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn debounced_wheel_zoom_survives_concurrent_settings_and_panel_removal_drops_gpu_caches(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::px;
+        use hikari_audio_core::{DisplayAudio, ram_audio_store};
+        use hikari_settings::Defaults;
+
+        let settings = cx.update(|cx| {
+            install_shell_globals(cx);
+            let s = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(s.clone()));
+            s
+        });
+
+        let rate = 48_000i32;
+        let total = i64::from(rate) * 10;
+        let audio = Arc::new(DisplayAudio::new(rate, total, Some(ram_audio_store(1))));
+        let buf = vec![8_000i16; 4096];
+        let mut written = 0i64;
+        while written < total {
+            let n = (total - written).min(buf.len() as i64) as usize;
+            audio.append_frames(&buf[..n], n as i64, 1);
+            written += n as i64;
+        }
+        audio.finish();
+
+        let shared = AudioPanelShared {
+            audio: Arc::new(Mutex::new(Some(audio))),
+            ..AudioPanelShared::default()
+        };
+        let (panel, vcx) = cx.add_window_view(|_, cx| AudioPanelView::new(shared, cx));
+        vcx.simulate_resize(gpui::size(px(640.0), px(200.0)));
+        for _ in 0..3 {
+            panel.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+        assert!(
+            panel.read_with(vcx, |p, _| p.waveform_image_cache.has_images()),
+            "waveform image cache must be promoted after steady frames"
+        );
+
+        panel.update(vcx, |p, cx| {
+            p.scroll_to_sample(96_000, cx);
+            p.set_horizontal_zoom_live(35, 0.25, cx);
+        });
+        vcx.run_until_parked();
+        let (zoom_samples, zoom_pos) =
+            panel.read_with(vcx, |p, _| (p.view.samples(), p.view.position_sample()));
+
+        settings.update(vcx, |s, cx| {
+            let _ = s.set(
+                ids::AUDIO_LOCK_SCROLL_ON_CURSOR,
+                SettingValue::Bool(true),
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+
+        panel.read_with(vcx, |p, _| {
+            assert_eq!(p.audio_settings.horizontal_zoom, 35);
+            assert_eq!(
+                p.view.samples(),
+                zoom_samples,
+                "concurrent SettingsChanged must not revert debounced horizontal zoom"
+            );
+            assert_eq!(
+                p.view.position_sample(),
+                zoom_pos,
+                "concurrent SettingsChanged must not clobber wheel-zoom anchor position"
+            );
+        });
+
+        panel.update(vcx, |p, cx| {
+            p.store_setting(ids::AUDIO_SPECTRUM_ON, SettingValue::Bool(true), cx);
+        });
+        vcx.run_until_parked();
+
+        let stored_hzoom = settings.read_with(vcx, |s, _| {
+            s.hub().integer(ids::AUDIO_HORIZONTAL_ZOOM, WindowId(0))
+        });
+        assert_eq!(
+            stored_hzoom, 35,
+            "store_setting must flush pending debounced wheel-zoom writes"
+        );
+        panel.read_with(vcx, |p, _| {
+            assert_eq!(p.view.samples(), zoom_samples);
+            assert_eq!(p.view.position_sample(), zoom_pos);
+        });
+
+        panel.update(vcx, |p, cx| p.set_spectrum_mode(false, cx));
+        for _ in 0..3 {
+            panel.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+        assert!(panel.read_with(vcx, |p, _| p.waveform_image_cache.has_images()));
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| BasePanel::on_removed(p, window, cx));
+        });
+        panel.read_with(vcx, |p, _| {
+            assert!(
+                !p.waveform_image_cache.has_images(),
+                "Panel::on_removed must drop promoted waveform GPU images"
+            );
+            assert!(p.spectrum_tiles.is_empty());
+        });
     }
 }

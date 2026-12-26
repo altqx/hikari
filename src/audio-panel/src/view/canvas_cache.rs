@@ -98,6 +98,10 @@ impl AudioBackdropView {
         true
     }
 
+    pub(super) fn clear_spectrum_tiles(&mut self) {
+        self.snapshot.spectrum_tiles.clear();
+    }
+
     #[cfg(test)]
     pub(super) fn render_count(&self) -> u64 {
         self.render_count
@@ -420,6 +424,35 @@ impl Render for AudioGridlinesView {
     }
 }
 
+pub(super) fn second_boundary_xs(start: i64, width: i32, samples: i32, rate: i64) -> Vec<i32> {
+    if width < 1 || samples <= 0 || rate <= 0 || (rate / i64::from(samples)) < 8 {
+        return Vec::new();
+    }
+    let samples64 = i64::from(samples);
+    let mut xs = Vec::new();
+    let mut sec = if start <= 0 { 0 } else { start / rate };
+    let end_sample = start.saturating_add(i64::from(width).saturating_mul(samples64));
+    loop {
+        let sample_pos = sec.saturating_mul(rate);
+        if sample_pos >= end_sample {
+            break;
+        }
+        let diff = sample_pos - start;
+        if diff > -samples64 {
+            let x = if diff <= 0 {
+                0
+            } else {
+                ((diff + samples64 - 1) / samples64) as i32
+            };
+            if x < width {
+                xs.push(x);
+            }
+        }
+        sec += 1;
+    }
+    xs
+}
+
 fn paint_gridlines(window: &mut Window, bounds: Bounds<Pixels>, snap: &GridlinesSnapshot) {
     let w = snap.width;
     let h = snap.height;
@@ -441,36 +474,20 @@ fn paint_gridlines(window: &mut Window, bounds: Bounds<Pixels>, snap: &Gridlines
         if has_seconds {
             let sec_colour = Colour(snap.second_boundaries).to_gpui_rgba();
             let start = snap.position * i64::from(samples);
-            let samples64 = i64::from(samples);
             let dashes = legacy_dashes(0.0, h as f32, 3);
-            let first_sec = if start <= 0 {
-                0
-            } else {
-                (start + rate - 1) / rate
-            };
-            let end_sample = start + i64::from(w) * samples64;
-            let mut sec = first_sec;
-            loop {
-                let sample_pos = sec.saturating_mul(rate);
-                if sample_pos >= end_sample {
-                    break;
+            for x in second_boundary_xs(start, w, samples, rate) {
+                let xf = x as f32 - 0.5;
+                for &(from, to) in &dashes {
+                    let top = from.min(to);
+                    let dh = (to - from).abs().max(1.0);
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(origin.x + px(xf), origin.y + px(top)),
+                            size(px(1.0), px(dh)),
+                        ),
+                        sec_colour,
+                    ));
                 }
-                let x = ((sample_pos - start) / samples64) as i32;
-                if x >= 0 && x < w {
-                    let xf = x as f32 - 0.5;
-                    for &(from, to) in &dashes {
-                        let top = from.min(to);
-                        let dh = (to - from).abs().max(1.0);
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(origin.x + px(xf), origin.y + px(top)),
-                                size(px(1.0), px(dh)),
-                            ),
-                            sec_colour,
-                        ));
-                    }
-                }
-                sec += 1;
             }
         }
 
@@ -540,24 +557,20 @@ pub(super) struct WaveformImageCache {
     image_hits: u64,
 }
 
-fn premul_bgra(argb: u32) -> [u8; 4] {
-    let a = ((argb >> 24) & 0xff) as u16;
-    let r = ((argb >> 16) & 0xff) as u16;
-    let g = ((argb >> 8) & 0xff) as u16;
-    let b = (argb & 0xff) as u16;
-    if a == 255 {
-        [b as u8, g as u8, r as u8, 255]
-    } else {
-        [
-            ((b * a + 127) / 255) as u8,
-            ((g * a + 127) / 255) as u8,
-            ((r * a + 127) / 255) as u8,
-            a as u8,
-        ]
+pub(super) fn straight_bgra(argb: u32) -> [u8; 4] {
+    let a = ((argb >> 24) & 0xff) as u8;
+    if a == 0 {
+        return [0, 0, 0, 0];
     }
+    let r = ((argb >> 16) & 0xff) as u8;
+    let g = ((argb >> 8) & 0xff) as u8;
+    let b = (argb & 0xff) as u8;
+    [b, g, r, a]
 }
 
-fn rasterize_waveform_image(
+const MAX_WAVEFORM_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(super) fn rasterize_waveform_image(
     columns: &WaveformColumns,
     width: i32,
     height: i32,
@@ -569,9 +582,13 @@ fn rasterize_waveform_image(
     }
     let w = width as usize;
     let h = height as usize;
+    let byte_len = w.checked_mul(h)?.checked_mul(4)?;
+    if byte_len > MAX_WAVEFORM_IMAGE_BYTES {
+        return None;
+    }
     let drawn = w.min(columns.min.len()).min(columns.peak.len());
-    let mut bgra = vec![0u8; w * h * 4];
-    let px_col = premul_bgra(colour);
+    let mut bgra = vec![0u8; byte_len];
+    let px_col = straight_bgra(colour);
     for x in 0..drawn {
         let (y_top, y_bot) = if inactive_offset {
             let a = columns.peak[x];
@@ -677,6 +694,27 @@ impl WaveformImageCache {
         self.drop_images(window);
         self.key = None;
         self.streak = 0;
+    }
+
+    pub(super) fn take_images(&mut self) -> Vec<Arc<RenderImage>> {
+        self.key = None;
+        self.streak = 0;
+        let mut out = Vec::with_capacity(3);
+        if let Some(img) = self.normal.take() {
+            out.push(img);
+        }
+        if let Some(img) = self.selected.take() {
+            out.push(img);
+        }
+        if let Some(img) = self.inactive.take() {
+            out.push(img);
+        }
+        out
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_images(&self) -> bool {
+        self.normal.is_some() || self.selected.is_some() || self.inactive.is_some()
     }
 
     fn drop_images(&mut self, window: &mut Window) {

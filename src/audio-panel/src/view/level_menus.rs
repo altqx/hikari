@@ -558,16 +558,27 @@ impl AudioPanelView {
         true
     }
 
-    fn store_setting(&self, id: &'static str, value: SettingValue, cx: &mut Context<Self>) {
+    pub(super) fn store_setting(
+        &mut self,
+        id: &'static str,
+        value: SettingValue,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_level_stores.retain(|(k, _)| *k != id);
+        self.level_store_task = None;
+        let pending = std::mem::take(&mut self.pending_level_stores);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             settings.update(cx, |settings, cx| {
+                for (pending_id, pending_value) in pending {
+                    let _ =
+                        settings.set(pending_id, SettingValue::Int(i64::from(pending_value)), cx);
+                }
                 let _ = settings.set(id, value, cx);
             });
         }
     }
 
     fn store_level(&mut self, id: &'static str, value: i32, cx: &mut Context<Self>) {
-        self.pending_level_stores.retain(|(k, _)| *k != id);
         self.store_setting(id, SettingValue::Int(i64::from(value)), cx);
     }
 
@@ -589,6 +600,7 @@ impl AudioPanelView {
     }
 
     pub(super) fn flush_pending_level_stores(&mut self, cx: &mut Context<Self>) {
+        self.level_store_task = None;
         if self.pending_level_stores.is_empty() {
             return;
         }
@@ -611,7 +623,12 @@ impl AudioPanelView {
         cx.notify();
     }
 
-    fn set_horizontal_zoom_live(&mut self, value: i32, anchor: f32, cx: &mut Context<Self>) {
+    pub(super) fn set_horizontal_zoom_live(
+        &mut self,
+        value: i32,
+        anchor: f32,
+        cx: &mut Context<Self>,
+    ) {
         self.audio_settings.horizontal_zoom = value;
         self.view
             .set_samples_percent(value, true, anchor, SCROLLBAR_THICKNESS);

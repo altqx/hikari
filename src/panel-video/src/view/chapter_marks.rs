@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Weak;
 
 use gpui::Global;
 
@@ -50,7 +51,18 @@ pub(super) struct ChapterMarksCache {
     chapters_gen: u64,
     frame_count: i64,
     locale_gen: u64,
+    timeline_gen: u64,
+    fps_bits: u64,
+    end_ms: i64,
+    source: Option<Weak<dyn VideoFrameSource>>,
     marks: Vec<(f32, SharedString)>,
+}
+
+impl ChapterMarksCache {
+    #[cfg(test)]
+    pub(super) fn ratios(&self) -> Vec<f32> {
+        self.marks.iter().map(|(ratio, _)| *ratio).collect()
+    }
 }
 
 impl VideoPanelView {
@@ -68,15 +80,30 @@ impl VideoPanelView {
         }
         let chapters_gen = *chapters_gen;
         let locale_gen = self.i18n.read(cx).generation();
+        let timeline_gen = media_session_in(self.shell, cx)
+            .map_or(0, |media| media.read(cx).timeline().generation());
+        let fps_bits = self.active_meta(cx).map_or(0, |meta| meta.fps.to_bits());
+        let end_ms = self.frame_pts_ms(last, cx)?;
+        let source = self.active_source(cx);
+        let same_source = match (&self.chapter_marks_cache.source, &source) {
+            (Some(prev), Some(curr)) => {
+                prev.strong_count() > 0 && Weak::ptr_eq(prev, &Arc::downgrade(curr))
+            }
+            (None, None) => true,
+            _ => false,
+        };
         if self.chapter_marks_cache.chapters_gen != chapters_gen
             || self.chapter_marks_cache.frame_count != frame_count
             || self.chapter_marks_cache.locale_gen != locale_gen
+            || self.chapter_marks_cache.timeline_gen != timeline_gen
+            || self.chapter_marks_cache.fps_bits != fps_bits
+            || self.chapter_marks_cache.end_ms != end_ms
+            || !same_source
         {
             let chapters = Rc::clone(chapters);
-            let end = self.frame_pts_ms(last, cx)?;
             let marks = chapters
                 .iter()
-                .filter(|chapter| chapter.start_ms <= end)
+                .filter(|chapter| chapter.start_ms <= end_ms)
                 .map(|chapter| {
                     let frame = self.first_frame_at_ms(chapter.start_ms, cx);
                     let number = || {
@@ -96,6 +123,10 @@ impl VideoPanelView {
                 chapters_gen,
                 frame_count,
                 locale_gen,
+                timeline_gen,
+                fps_bits,
+                end_ms,
+                source: source.as_ref().map(Arc::downgrade),
                 marks,
             };
         }

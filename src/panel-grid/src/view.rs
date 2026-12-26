@@ -1434,6 +1434,7 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         if self.model.set_tags_mode(mode, swap) {
+            self.clear_shaped_lines();
             cx.notify();
         }
     }
@@ -3642,19 +3643,14 @@ impl Element for SubtitleGridElement {
                         let marks = view.model.spell_marks_at(src);
                         let current_mark = view.model.current_spell_mark_at(src);
                         if !marks.is_empty() || current_mark.is_some() {
-                            let cell_left = view.layout.column_x(vis_col) + CELL_PAD_X + indent;
-                            let visible_left = block_strip.max(cell_left);
-                            let visible_right = viewport_width.min(cell_left + room.max(0.0));
                             let text = view.model.display_text(src, col);
                             for (u16_start, u16_end_incl) in marks {
                                 let b_start = utf16_to_utf8_offset(&text, u16_start);
                                 let b_end = utf16_to_utf8_offset(&text, u16_end_incl + 1);
-                                let x0 = cell_left + f32::from(shaped.x_for_index(b_start));
-                                let x1 = cell_left + f32::from(shaped.x_for_index(b_end));
-                                let clipped_x0 = x0.max(visible_left);
-                                let clipped_x1 = x1.min(visible_right);
-                                if clipped_x1 > clipped_x0 {
-                                    spell_spans.push((clipped_x0, clipped_x1));
+                                let x0 = f32::from(shaped.x_for_index(b_start));
+                                let x1 = f32::from(shaped.x_for_index(b_end));
+                                if x1 > x0 {
+                                    spell_spans.push((x0, x1));
                                 }
                             }
                             if let Some((u16_start, u16_end_incl)) = current_mark {
@@ -3668,12 +3664,10 @@ impl Element for SubtitleGridElement {
                                 let trimmed_u16_end = u16_start + word.encode_utf16().count();
                                 let s_start = utf16_to_utf8_offset(&shaped.text, u16_start);
                                 let s_end = utf16_to_utf8_offset(&shaped.text, trimmed_u16_end);
-                                let x0 = cell_left + f32::from(shaped.x_for_index(s_start));
-                                let x1 = cell_left + f32::from(shaped.x_for_index(s_end));
-                                let clipped_x0 = x0.max(visible_left);
-                                let clipped_x1 = x1.min(visible_right);
-                                if clipped_x1 > clipped_x0 {
-                                    current_spell_span = Some((clipped_x0, clipped_x1));
+                                let x0 = f32::from(shaped.x_for_index(s_start));
+                                let x1 = f32::from(shaped.x_for_index(s_end));
+                                if x1 > x0 {
+                                    current_spell_span = Some((x0, x1));
                                 }
                             }
                         }
@@ -4111,6 +4105,8 @@ impl Element for SubtitleGridElement {
                         }
 
                         if col == GridColumn::Text && !row.spell_spans.is_empty() {
+                            let visible_left = (ox + strip).max(text_x);
+                            let visible_right = (ox + vw).min(text_x + text_room.max(0.0));
                             let wave_color = colour_to_hsla(palette.spell_wave);
                             let (ascent, descent) = row
                                 .cells
@@ -4119,9 +4115,12 @@ impl Element for SubtitleGridElement {
                             let baseline = row_y + (rh - ascent - descent) / 2.0 + ascent;
                             let wave_y =
                                 (baseline + prepaint.underline_offset + 2.0).min(row_y + rh - 1.0);
-                            for &(x0, x1) in &row.spell_spans {
-                                let end_x = ox + x1;
-                                let mut x = ox + x0;
+                            for &(rel_x0, rel_x1) in &row.spell_spans {
+                                let mut x = (text_x + rel_x0).max(visible_left);
+                                let end_x = (text_x + rel_x1).min(visible_right);
+                                if end_x <= x {
+                                    continue;
+                                }
                                 let mut wave = PathBuilder::stroke(px(1.0));
                                 wave.move_to(point(px(x), px(wave_y)));
                                 let mut up = true;
@@ -4138,41 +4137,50 @@ impl Element for SubtitleGridElement {
                         }
 
                         if col == GridColumn::Text
-                            && let Some((x0, x1)) = row.current_spell_span
+                            && let Some((rel_x0, rel_x1)) = row.current_spell_span
                             && text_room > 0.0
                         {
-                            let text_bounds = Bounds::new(
-                                point(px(text_x), px(row_y)),
-                                size(px(text_room), px(rh)),
-                            );
-                            let font_height = row
-                                .cells
-                                .get(vis_col)
-                                .map_or(rh, |s| f32::from(s.ascent + s.descent));
-                            let ring = Bounds::new(
-                                point(px(ox + x0 - 1.0), px(row_y + (rh - font_height) / 2.0)),
-                                size(px(x1 - x0 + 2.0), px(font_height)),
-                            );
-                            let (mark_bounds, border_width) = if palette.is_high_contrast {
-                                (ring, px(1.0))
-                            } else {
-                                (ring.inset(px(0.5)), px(0.0))
-                            };
-                            window.with_content_mask(
-                                Some(ContentMask {
-                                    bounds: text_bounds,
-                                }),
-                                |window| {
-                                    window.paint_quad(gpui::quad(
-                                        mark_bounds,
-                                        px(2.0),
-                                        colour_to_hsla(palette.current_spell_fill),
-                                        border_width,
-                                        colour_to_hsla(palette.danger),
-                                        gpui::BorderStyle::Solid,
-                                    ));
-                                },
-                            );
+                            let visible_left = (ox + strip).max(text_x);
+                            let visible_right = (ox + vw).min(text_x + text_room);
+                            let clipped_x0 = (text_x + rel_x0).max(visible_left);
+                            let clipped_x1 = (text_x + rel_x1).min(visible_right);
+                            if clipped_x1 > clipped_x0 {
+                                let text_bounds = Bounds::new(
+                                    point(px(text_x), px(row_y)),
+                                    size(px(text_room), px(rh)),
+                                );
+                                let font_height = row
+                                    .cells
+                                    .get(vis_col)
+                                    .map_or(rh, |s| f32::from(s.ascent + s.descent));
+                                let ring = Bounds::new(
+                                    point(
+                                        px(clipped_x0 - 1.0),
+                                        px(row_y + (rh - font_height) / 2.0),
+                                    ),
+                                    size(px(clipped_x1 - clipped_x0 + 2.0), px(font_height)),
+                                );
+                                let (mark_bounds, border_width) = if palette.is_high_contrast {
+                                    (ring, px(1.0))
+                                } else {
+                                    (ring.inset(px(0.5)), px(0.0))
+                                };
+                                window.with_content_mask(
+                                    Some(ContentMask {
+                                        bounds: text_bounds,
+                                    }),
+                                    |window| {
+                                        window.paint_quad(gpui::quad(
+                                            mark_bounds,
+                                            px(2.0),
+                                            colour_to_hsla(palette.current_spell_fill),
+                                            border_width,
+                                            colour_to_hsla(palette.danger),
+                                            gpui::BorderStyle::Solid,
+                                        ));
+                                    },
+                                );
+                            }
                         }
 
                         if col == GridColumn::Text
@@ -6901,6 +6909,128 @@ mod prefix_shaping_tests {
         assert!(
             built_after_ai > built_after_frame,
             "set_ai_active_lines must invalidate prepared rows"
+        );
+    }
+
+    #[gpui::test]
+    fn horizontal_scroll_keeps_spell_spans_text_relative_and_tags_swap_invalidates(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+        });
+
+        let script =
+            "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}badwrd ok\n";
+        let doc = Document::new(load_ass(script.as_bytes()).document);
+        let line0 = doc.lines().next().expect("line 0").id;
+
+        let grid = cx.new(GridView::new);
+        let grid_in_root = grid.clone();
+        let (_, vcx) = cx.add_window_view(move |window, _| {
+            window.resize(size(px(500.0), px(200.0)));
+            TestRoot { grid: grid_in_root }
+        });
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_size(500.0, 200.0);
+                g.set_document(doc.clone(), None, gcx);
+                g.set_tags_mode(GridTagsMode::ReplaceWithSymbol, "★", gcx);
+                g.model.set_spelling(Box::new(|text: &str, _, _| {
+                    let Some(idx) = text.find("badwrd") else {
+                        return Vec::new();
+                    };
+                    let start = text[..idx].encode_utf16().count();
+                    vec![(start, start + "badwrd".len() - 1)]
+                }));
+                let raw = "{\\i1}badwrd ok";
+                let idx = raw.find("badwrd").expect("badwrd in raw text");
+                let start = raw[..idx].encode_utf16().count();
+                g.set_current_misspell(
+                    Some(CurrentMisspell {
+                        line: line0,
+                        start,
+                        end: start + "badwrd".len() - 1,
+                    }),
+                    gcx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+
+        let (text_col_x0, spans0, cur0, shaped0, built0, reused0) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            let text_col = g.layout.index_of(GridColumn::Text).expect("text col");
+            let row = &g.prepared_rows[0].1;
+            (
+                g.layout.column_x(text_col),
+                row.spell_spans.clone(),
+                row.current_spell_span,
+                row.cells[text_col].text.to_string(),
+                g.prepared_rows_built,
+                g.prepared_rows_reused,
+            )
+        });
+        assert!(
+            text_col_x0 > 100.0,
+            "text column starts after metadata columns"
+        );
+        assert_eq!(spans0.len(), 1);
+        assert!(
+            spans0[0].1 < text_col_x0,
+            "spell_spans must be text-relative offsets, not viewport-absolute: {:?} vs col_x={text_col_x0}",
+            spans0[0]
+        );
+        assert_eq!(cur0, Some(spans0[0]));
+        assert!(shaped0.contains('★'), "expected swap char ★ in {shaped0:?}");
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_content_x(120.0);
+                gcx.notify();
+            });
+        });
+        vcx.run_until_parked();
+
+        let (spans1, cur1, reused1) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            let row = &g.prepared_rows[0].1;
+            (
+                row.spell_spans.clone(),
+                row.current_spell_span,
+                g.prepared_rows_reused,
+            )
+        });
+        assert!(
+            reused1 > reused0,
+            "horizontal scroll must reuse PreparedRow"
+        );
+        assert_eq!(spans1, spans0);
+        assert_eq!(cur1, cur0);
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_tags_mode(GridTagsMode::ReplaceWithSymbol, "◆", gcx);
+            });
+        });
+        vcx.run_until_parked();
+
+        let (shaped2, built2) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            let text_col = g.layout.index_of(GridColumn::Text).expect("text col");
+            (
+                g.prepared_rows[0].1.cells[text_col].text.to_string(),
+                g.prepared_rows_built,
+            )
+        });
+        assert!(
+            built2 > built0,
+            "changing tags swap char under the same GridTagsMode must invalidate prepared rows"
+        );
+        assert!(
+            shaped2.contains('◆'),
+            "expected updated swap char ◆ in {shaped2:?}"
         );
     }
 }

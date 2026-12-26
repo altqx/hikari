@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gpui::{
     App, BorderStyle, BorrowAppContext as _, Bounds, ContentMask, CursorStyle, Element, ElementId,
@@ -38,6 +38,33 @@ const ZOOM_FRAME_DIM: Rgba = Rgba {
 };
 const ZOOM_EDGE_REACH: f32 = 5.0;
 
+#[derive(Default)]
+struct NotifiedSource(Option<Weak<dyn VideoFrameSource>>);
+
+impl std::fmt::Debug for NotifiedSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("NotifiedSource")
+            .field(&self.0.is_some())
+            .finish()
+    }
+}
+
+impl NotifiedSource {
+    fn matches(&self, source: &Arc<dyn VideoFrameSource>) -> bool {
+        self.0.as_ref().is_some_and(|prev| {
+            prev.strong_count() > 0 && Weak::ptr_eq(prev, &Arc::downgrade(source))
+        })
+    }
+
+    fn record(&mut self, source: &Arc<dyn VideoFrameSource>) {
+        self.0 = Some(Arc::downgrade(source));
+    }
+
+    fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// Mutable stage state shared between [`crate::VideoPanelView`] and [`VideoStageElement`].
 #[derive(Debug, Default)]
 pub(crate) struct StageShared {
@@ -54,6 +81,7 @@ pub(crate) struct StageShared {
     pub zoom_cursor: Option<CursorStyle>,
     geometry: Option<SourceGeometry>,
     level_stale: bool,
+    notified_source: NotifiedSource,
 }
 
 impl StageShared {
@@ -527,10 +555,22 @@ impl Element for VideoStageElement {
             ));
         }
 
-        if prepaint.geometry_changed
-            && let Some(source) = &self.input.source
-        {
-            source.on_viewport_changed(&viewport);
+        if let Some(source) = &self.input.source {
+            let should_notify = {
+                let mut shared = self.input.shared.borrow_mut();
+                let source_changed = !shared.notified_source.matches(source);
+                if prepaint.geometry_changed || source_changed {
+                    shared.notified_source.record(source);
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_notify {
+                source.on_viewport_changed(&viewport);
+            }
+        } else {
+            self.input.shared.borrow_mut().notified_source.clear();
         }
     }
 }

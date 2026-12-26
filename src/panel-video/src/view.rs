@@ -4716,15 +4716,20 @@ mod tests {
         use hikari_seams::VideoViewport;
 
         use crate::source::DummyVideoFrameSource;
+        use crate::{ChapterMark, mark_chapters};
 
         struct CountingViewportSource {
             inner: DummyVideoFrameSource,
+            fps: f64,
             viewport_callbacks: AtomicUsize,
         }
 
         impl VideoFrameSource for CountingViewportSource {
             fn metadata(&self) -> Option<VideoSourceMeta> {
-                self.inner.metadata()
+                self.inner.metadata().map(|mut meta| {
+                    meta.fps = self.fps;
+                    meta
+                })
             }
             fn current_video_frame(&self) -> Option<Arc<gpui::VideoFrameData>> {
                 self.inner.current_video_frame()
@@ -4741,9 +4746,19 @@ mod tests {
         cx.update(|cx| {
             gpui_component::init(cx);
             hikari_shell::install_shell_globals(cx);
+            mark_chapters(
+                WindowId(0),
+                vec![ChapterMark {
+                    start_ms: 10_000,
+                    number: 1,
+                    name: Some("Ch 1".into()),
+                }],
+                cx,
+            );
         });
         let source = Arc::new(CountingViewportSource {
             inner: DummyVideoFrameSource::with_solid_frame(1920, 1080),
+            fps: 24_000.0 / 1_001.0,
             viewport_callbacks: AtomicUsize::new(0),
         });
         let i18n = cx.new(|_| I18nEntity::bundled());
@@ -4811,6 +4826,49 @@ mod tests {
         assert!(
             after_resize_vp > after_frames_vp,
             "actual viewport resize must still notify source.on_viewport_changed"
+        );
+
+        let ratios_24fps = view.read_with(vcx, |v, _| v.chapter_marks_cache.ratios());
+        assert_eq!(ratios_24fps.len(), 1);
+        assert!(
+            (ratios_24fps[0] - 240.0 / 999.0).abs() < 0.01,
+            "unexpected 23.976fps chapter ratio: {ratios_24fps:?}"
+        );
+
+        let source2 = Arc::new(CountingViewportSource {
+            inner: DummyVideoFrameSource::with_solid_frame(1920, 1080),
+            fps: 60.0,
+            viewport_callbacks: AtomicUsize::new(0),
+        });
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source2) as Arc<dyn VideoFrameSource>), cx);
+        });
+        vcx.run_until_parked();
+
+        assert!(
+            source2.viewport_callbacks.load(Ordering::SeqCst) >= 1,
+            "swapping to a new same-resolution VideoFrameSource must deliver initial on_viewport_changed"
+        );
+        let ratios_60fps = view.read_with(vcx, |v, _| v.chapter_marks_cache.ratios());
+        assert_eq!(ratios_60fps.len(), 1);
+        assert!(
+            (ratios_60fps[0] - 600.0 / 999.0).abs() < 0.01,
+            "ChapterMarksCache must invalidate when FPS/timebase changes with same frame_count: {ratios_60fps:?}"
+        );
+
+        let vp2_before_frames = source2.viewport_callbacks.load(Ordering::SeqCst);
+        for frame in 1..4 {
+            view.update(vcx, |v, cx| {
+                v.current_frame = frame;
+                v.pts_ms = frame * 16;
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            source2.viewport_callbacks.load(Ordering::SeqCst),
+            vp2_before_frames,
+            "mid-stream playback on swapped source must still skip redundant on_viewport_changed"
         );
     }
 }
