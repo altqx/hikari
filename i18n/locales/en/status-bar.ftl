@@ -14,7 +14,7 @@ status-bar-video-duration = Video duration
 
 status-bar-frames-per-second = Frames per second
 
-status-bar-frames-per-second-average-of = Frames per second, average of the timecodes file { $arg1 }
+status-bar-frames-per-second-average-of = Frames per second (average from { $arg1 })
 
 status-bar-subtitles-resolution = Subtitles resolution
 

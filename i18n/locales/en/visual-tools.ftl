@@ -73,16 +73,16 @@ visual-tools-this-line = This line
 # Apply to: the lines picked for the visual tools; %1 how many
 visual-tools-picked-lines-5480c1d5 = Picked lines ({ $arg1 })
 
-visual-tools-picks-the-selected-lines-the = Picks the selected lines: the tools edit them, not the active line
+visual-tools-picks-the-selected-lines-the = Picks the selected lines so visual tools edit them instead of the active line
 
 visual-tools-more-options = More options
 
-visual-tools-pick-selected-lines-1-line = Pick selected lines (1 line picked: the tools edit it, not the active line)
+visual-tools-pick-selected-lines-1-line = Pick selected lines (1 line picked)
 
 visual-tools-pick-selected-lines-lines-picked =
     { $count ->
-        [one] Pick selected lines ({ $count } line picked: the tools edit it, not the active line)
-       *[other] Pick selected lines ({ $count } lines picked: the tools edit them, not the active line)
+        [one] Pick selected lines ({ $count } line picked)
+       *[other] Pick selected lines ({ $count } lines picked)
     }
 
 visual-tools-1-line-picked = 1 line picked
@@ -139,7 +139,7 @@ visual-tools-the-project-already-has-a-987af792 = The project already has a tag 
 
 visual-tools-you-already-have-a-tag = You already have a tag named “{ $arg1 }”.
 
-visual-tools-type-the-tag-without-the = Type the tag, without the backslash.
+visual-tools-type-the-tag-without-the = Enter the tag name without the backslash.
 
 visual-tools-another-tag-is-named-press = Another tag is named “{ $arg1 }”. Press Enter to replace it.
 
@@ -149,19 +149,19 @@ visual-tools-a-tag-can-t-contain = A tag can’t contain “,”.
 
 visual-tools-a-name-can-t-contain-7a7ed758 = A name can’t contain “,”.
 
-visual-tools-type-a-number = Type a number.
+visual-tools-type-a-number = Enter a number.
 
-visual-tools-type-a-whole-number-from = Type a whole number from 0 to 6.
+visual-tools-type-a-whole-number-from = Enter a whole number from 0 to 6.
 
-visual-tools-type-a-number-from-10000 = Type a number from -10000 to 10000.
+visual-tools-type-a-number-from-10000 = Enter a number from -10000 to 10000.
 
-visual-tools-the-maximum-must-be-greater = The maximum must be greater than the minimum ({ $arg1 }).
+visual-tools-the-maximum-must-be-greater = Maximum must be greater than minimum ({ $arg1 }).
 
-visual-tools-the-minimum-must-be-less = The minimum must be less than the maximum ({ $arg1 }).
+visual-tools-the-minimum-must-be-less = Minimum must be less than maximum ({ $arg1 }).
 
-visual-tools-the-step-must-be-greater = The step must be greater than zero.
+visual-tools-the-step-must-be-greater = Step must be greater than zero.
 
-visual-tools-the-step-must-be-at = The step must be at most half the range ({ $arg1 }).
+visual-tools-the-step-must-be-at = Step can’t exceed half the range ({ $arg1 }).
 
 visual-tools-replace-the-tag = Replace the tag “{ $arg1 }”?
 
@@ -169,13 +169,13 @@ visual-tools-restore-the-default-tags = Restore the default tags?
 
 visual-tools-your-tag-s-are-removed =
     { $count ->
-        [one] Your { $count } tag is removed and the 22 default tags come back, with their ranges and steps.
-       *[other] Your { $count } tags are removed and the 22 default tags come back, with their ranges and steps.
+        [one] Removes your { $count } tag and restores the 22 default tags with their ranges and steps.
+       *[other] Removes your { $count } tags and restores the 22 default tags with their ranges and steps.
     }
 
-visual-tools-the-22-default-tags-come = The 22 default tags come back with their ranges and steps.
+visual-tools-the-22-default-tags-come = Restores the 22 default tags with their ranges and steps.
 
-visual-tools-the-list-keeps-at-least-b760863c = The list keeps at least one tag.
+visual-tools-the-list-keeps-at-least-b760863c = At least one tag must remain.
 
 visual-tools-default = Default
 
@@ -207,7 +207,7 @@ visual-tools-what-the-gradient-runs-across = What the gradient runs across
 
 visual-tools-in-the-inspector-bar = In the inspector bar
 
-visual-tools-set-writes-on-the-active = Set writes, on the active line
+visual-tools-set-writes-on-the-active = Set writes on the active line
 
 visual-tools-restore-default-tags-8c46aaa2 = Restore default tags…
 
@@ -241,7 +241,7 @@ visual-tools-you-already-have-a-shape = You already have a shape named “{ $arg
 
 visual-tools-copy = Copy
 
-visual-tools-type-a-name = Type a name.
+visual-tools-type-a-name = Enter a name.
 
 visual-tools-a-name-can-t-contain-5cb8a0e7 = A name can’t contain “;”.
 
@@ -249,7 +249,7 @@ visual-tools-another-shape-is-named-press = Another shape is named “{ $arg1 }�
 
 visual-tools-replace-the-shape = Replace the shape “{ $arg1 }”?
 
-visual-tools-takes-its-name-and-its = “{ $arg1 }” takes its name and its place in the list; the other is removed. Undo brings it back while this window is open.
+visual-tools-takes-its-name-and-its = Replaces the existing shape with “{ $arg1 }”. You can undo this while this window is open.
 
 visual-tools-keep-editing = Keep editing
 
@@ -257,13 +257,13 @@ visual-tools-restore-the-default-shapes = Restore the default shapes?
 
 visual-tools-your-shape-s-are-removed =
     { $count ->
-        [one] Your { $count } shape is removed and the five default shapes come back.
-       *[other] Your { $count } shapes are removed and the five default shapes come back.
+        [one] Removes your { $count } shape and restores the 5 default shapes.
+       *[other] Removes your { $count } shapes and restores the 5 default shapes.
     }
 
-visual-tools-the-five-default-shapes-come = The five default shapes come back as they were.
+visual-tools-the-five-default-shapes-come = Restores the 5 default shapes.
 
-visual-tools-undo-brings-yours-back-while = Undo brings yours back while this window is open.
+visual-tools-undo-brings-yours-back-while = You can undo this while this window is open.
 
 visual-tools-restore-defaults = Restore defaults
 
@@ -283,7 +283,7 @@ visual-tools-duplicate = Duplicate
 
 visual-tools-delete = Delete
 
-visual-tools-the-list-keeps-at-least-193c045a = The list keeps at least one shape.
+visual-tools-the-list-keeps-at-least-193c045a = At least one shape must remain.
 
 visual-tools-hidden-by-the-project-s-f9cf3edb = Hidden by the project’s copy. Copy it to the project to use it there.
 
@@ -306,13 +306,13 @@ visual-tools-a-shape-needs-a-drawing = A shape needs a drawing.
 
 visual-tools-take-from-the-active-line = Take from the active line
 
-visual-tools-put-the-active-line-s = Put the active line’s drawing in this shape
+visual-tools-put-the-active-line-s = Copy drawing from the active line
 
 visual-tools-the-active-line-has-no = The active line has no drawing.
 
 visual-tools-preview = Preview
 
-visual-tools-the-shape-keeps-its-last = The shape keeps its last drawing until this one can be used.
+visual-tools-the-shape-keeps-its-last = Keeps the previous drawing until this one is valid.
 
 visual-tools-text-171f7429 = { $arg1 } × { $arg2 }
 
@@ -384,7 +384,7 @@ visual-tools-not-available-yet = { $arg1 } (not available yet)
 
 visual-tools-pick-selected-lines = Pick selected lines
 
-visual-tools-pick-selected-lines-the-tools = Pick selected lines (the tools edit them, not the active line)
+visual-tools-pick-selected-lines-the-tools = Pick selected lines (edit picked lines instead of active line)
 
 visual-tools-clear-picked-lines = Clear picked lines
 
@@ -411,7 +411,7 @@ visual-tools-last-change = Last change
 
 visual-tools-close = Close
 
-visual-tools-change-a-value-to-redo = Change a value to redo it in place of that step
+visual-tools-change-a-value-to-redo = Edit a value to re-apply in place of that step
 
 visual-tools-position-pointer = Position pointer
 
@@ -472,9 +472,9 @@ visual-tools-drag-a-box-to-place = Drag a box to place the line by its alignment
 
 visual-tools-click-a-point-the-line = Click a point the line follows, step the video on, then click the same point again. Drag either point to adjust.
 
-visual-tools-drag-a-box-the-text-80de2e86 = Drag a box the text should fit; right-drag one round the text as it is. Drag the edges to resize, inside to move.
+visual-tools-drag-a-box-the-text-80de2e86 = Drag a box for the target size; right-drag a box around the current text. Drag edges to resize, inside to move.
 
-visual-tools-drag-a-box-the-text-8a917056 = Drag a box the text should fit. Drag its edges to resize, inside to move.
+visual-tools-drag-a-box-the-text-8a917056 = Drag a box for the text to fit. Drag edges to resize, inside to move.
 
 visual-tools-click-two-points-along-an = Click two points along an edge in the picture; the text turns to match. Drag either point to adjust.
 
@@ -488,13 +488,13 @@ visual-tools-drag-the-start-or-end = Drag the start or end point; right-drag set
 
 visual-tools-drag-to-stretch-across-right = Drag to stretch across, right-drag to stretch up. Shift-drag scales both.
 
-visual-tools-drag-round-the-origin-to = Drag round the origin to turn the text. Drag the origin to move it.
+visual-tools-drag-round-the-origin-to = Drag around the origin to rotate the text. Drag the origin to move it.
 
-visual-tools-drag-sideways-to-turn-round = Drag sideways to turn round Y, right-drag up or down to turn round X. Drag the origin to move it.
+visual-tools-drag-sideways-to-turn-round = Drag horizontally to rotate around Y, right-drag vertically for X. Drag the origin to move it.
 
-visual-tools-drag-a-box-only-what = Drag a box. Only what is inside shows. Drag its edges to resize, inside to move.
+visual-tools-drag-a-box-only-what = Drag a box to clip the line. Drag edges to resize, inside to move.
 
-visual-tools-click-to-add-points-drag-931533f2 = Click to add points, drag them to reshape. Only what is inside shows.
+visual-tools-click-to-add-points-drag-931533f2 = Click to add clip points, drag to reshape.
 
 visual-tools-click-to-add-points-drag-62de5f4a = Click to add points, drag them to reshape. Or pick a shape and drag a box.
 
@@ -530,7 +530,7 @@ visual-tools-a-cross-follows-the-pointer = A cross follows the pointer and shows
 
 visual-tools-ctrl-click-or-middle-click = Ctrl-click or middle-click puts the line there.
 
-visual-tools-drag-anywhere-on-the-picture = Drag anywhere on the picture to move the line; you need not grab it.
+visual-tools-drag-anywhere-on-the-picture = Drag anywhere on the video to move the line.
 
 visual-tools-shift-locks-the-drag-to = Shift locks the drag to one axis.
 
@@ -550,15 +550,15 @@ visual-tools-shift-drag-or-middle-drag = Shift-drag or middle-drag scales both.
 
 visual-tools-set-scale-by-rectangle-scales = Set scale by rectangle scales the line to fit a rectangle you draw.
 
-visual-tools-drag-round-the-origin-cross = Drag round the origin cross to turn the line.
+visual-tools-drag-round-the-origin-cross = Drag around the origin cross to rotate the line.
 
 visual-tools-drag-the-cross-itself-to = Drag the cross itself to move the origin.
 
 visual-tools-set-angle-from-2-points-a4d29775 = Set angle from 2 points takes the angle from two points you click along something in the picture.
 
-visual-tools-left-drag-turns-the-text = Left-drag turns the text round the vertical axis.
+visual-tools-left-drag-turns-the-text = Left-drag rotates around the vertical axis.
 
-visual-tools-right-drag-turns-it-round = Right-drag turns it round the horizontal axis; middle-drag does both.
+visual-tools-right-drag-turns-it-round = Right-drag rotates around the horizontal axis; middle-drag rotates both.
 
 visual-tools-drag-the-origin-cross-to = Drag the origin cross to move the origin.
 
@@ -578,9 +578,9 @@ visual-tools-in-freehand-hold-the-button = In Freehand, hold the button and draw
 
 visual-tools-or-pick-a-shape-and = Or pick a shape and drag a box to draw it. Edit shapes… adds your own.
 
-visual-tools-drag-to-move-everything-the = Drag to move everything the Move toggles choose, by the same amount in every picked line.
+visual-tools-drag-to-move-everything-the = Drag to shift all enabled components across every picked line.
 
-visual-tools-or-type-an-amount-in = Or type an amount in X and Y: each Enter shifts the lines by that much.
+visual-tools-or-type-an-amount-in = Or enter X and Y offsets and press Enter to shift.
 
 visual-tools-choose-a-tag-in-the = Choose a tag in the inspector.
 
@@ -592,7 +592,7 @@ visual-tools-drag-a-square-corner-to = Drag a square corner to lay the text on a
 
 visual-tools-drag-inside-the-text-to = Drag inside the text to move it.
 
-visual-tools-while-dragging-a-corner-shift = While dragging a corner, Shift keeps it on an edge, Ctrl snaps it and Alt sizes about the centre.
+visual-tools-while-dragging-a-corner-shift = While dragging a corner: Shift locks to an edge, Ctrl snaps and Alt scales from the centre.
 
 visual-tools-a-double-click-brings-the = A double-click brings the nearest corner to the pointer.
 
@@ -606,7 +606,7 @@ visual-tools-give-the-line-a-vector = Give the line a vector clip, or click on t
 
 visual-tools-drag-the-points-to-shape = Drag the points to shape the path; the text follows it.
 
-visual-tools-enter-applies-each-letter-becomes = Enter applies: each letter becomes its own line, and the original is kept as a comment.
+visual-tools-enter-applies-each-letter-becomes = Press Enter to apply: splits each letter onto its own line and comments out the original.
 
 # The visual tool guide's keys: what the tool's own key does
 visual-tools-chooses-this-tool = Chooses this tool
@@ -789,14 +789,10 @@ visual-tools-list-of-ass-drawings-with =
 visual-tools-list-of-tags-the-visual = List of tags the visual tool can edit
 
 visual-tools-tag-change-options-set-inserts =
-    Tag change options:
-    Set - inserts the tag at the cursor position for one line,
-    or at the start for multiple lines.
-    Add - changes all tags by adding the slider value.
-    Multiply - multiplies the slider value by the selected line number;
-    the first line is not changed.
-    Gradient - inserts a tag at each character or in each selected line,
-    increasing or decreasing the value.
+    Set: inserts the tag at the cursor for one line, or at the start for multiple lines.
+    Add: adds the slider value to all matching tags.
+    Multiply: multiplies the slider value by the line’s selection index (first line unchanged).
+    Gradient: interpolates the tag across characters or selected lines.
 
 visual-tools-text-alignment-works-the-same = Text alignment works the same as in styles
 
@@ -925,7 +921,7 @@ visual-tools-text-can-t-be-measured = Text can’t be measured here
 
 visual-tools-no-text-to-place = No text to place
 
-visual-tools-the-text-is-longer-than = The text is longer than the path. The last graphemes continue along its end.
+visual-tools-the-text-is-longer-than = Text exceeds the path length; remaining characters continue past the end.
 
 visual-tools-edit = Edit
 
@@ -937,9 +933,7 @@ visual-tools-left-above = Left-above
 
 visual-tools-left-below = Left-below
 
-visual-tools-line-is-not-visible-on =
-    Line is not visible on video
-    or has zero duration
+visual-tools-line-is-not-visible-on = Line is not visible on video or has zero duration
 
 visual-tools-lock-outer-quad-off-the =
     Lock outer quad
@@ -953,11 +947,7 @@ visual-tools-move-org-points = Move \org points
 
 visual-tools-move-clips = Move clips
 
-visual-tools-move-drawings-use-only-when =
-    Move drawings;
-    use only when you want
-    to move drawing points.
-    Do not combine with the first three options
+visual-tools-move-drawings-use-only-when = Move vector drawings. Use separately from the first three options.
 
 visual-tools-move-points = Move points
 
@@ -971,13 +961,9 @@ visual-tools-positioning-in-x-axis = Positioning in X axis
 
 visual-tools-positioning-in-y-axis = Positioning in Y axis
 
-visual-tools-preserve-proportions-so-that-vector-6da040d4 =
-    Preserve proportions so that vector drawings and text
-    keep their original positions after rotation.
+visual-tools-preserve-proportions-so-that-vector-6da040d4 = Keep vector drawings and text aligned after rotation.
 
-visual-tools-preserve-proportions-so-that-vector-618508ad =
-    Preserve proportions so that vector drawings and text
-    keep their original positions after scaling.
+visual-tools-preserve-proportions-so-that-vector-618508ad = Keep vector drawings and text aligned after scaling.
 
 visual-tools-right-above = Right-above
 
@@ -987,34 +973,15 @@ visual-tools-scale-height = Scale height
 
 visual-tools-scale-width = Scale width
 
-visual-tools-set-a-custom-rectangle-for =
-    Set a custom rectangle for the current scale.
-    If automatic size calculation does not work correctly,
-    you can set a rectangle for the original scale.
+visual-tools-set-a-custom-rectangle-for = Set a custom reference rectangle if automatic size calculation is inaccurate.
 
-visual-tools-set-angle-from-2-points-d03b7719 =
-    Set angle from 2 points.
-    After setting 2 points below text on video
-    it calculates angle from it.
+visual-tools-set-angle-from-2-points-d03b7719 = Set angle from 2 points: click two points along an edge in the video to compute the angle.
 
-visual-tools-set-movement-using-2-points-0998a2d4 =
-    Set movement using 2 points and the video position.
-    After placing the first point before the moving text,
-    advance the video by enough frames
-    so that the same video element
-    for which the start point was set remains visible.
-    Movement is generated by placing the second point.
+visual-tools-set-movement-using-2-points-0998a2d4 = Set movement from 2 points: click a feature on one frame, advance the video, then click the same feature again.
 
-visual-tools-set-position-by-rectangle-after =
-    Set position by rectangle.
-    After drawing a rectangle, the line will be
-    positioned on one or both axes
-    for the selected alignment.
+visual-tools-set-position-by-rectangle-after = Set position by rectangle: drag a rectangle to align the line on one or both axes.
 
-visual-tools-set-scale-by-rectangle-after =
-    Set scale by rectangle.
-    After drawing rectangle text is scaled
-    in two or one axis.
+visual-tools-set-scale-by-rectangle-after = Set scale by rectangle: drag a rectangle to scale text on one or both axes.
 
 visual-tools-shear = Shear
 

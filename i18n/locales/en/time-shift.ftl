@@ -162,7 +162,7 @@ time-shift-ms = { $arg1 } ms
 
 time-shift-back = Back
 
-time-shift-the-rules-need-a-video = The rules need a video.
+time-shift-the-rules-need-a-video = These rules require a video.
 
 time-shift-lead-in-9ffdea16 = Lead-in
 
@@ -174,9 +174,9 @@ time-shift-end-later-by = End later by
 
 time-shift-close-small-gaps = Close small gaps
 
-time-shift-start-back-to-the-previous = Start back to the previous end if within
+time-shift-start-back-to-the-previous = Pull start back to previous end if within
 
-time-shift-end-on-to-the-next = End on to the next start if within
+time-shift-end-on-to-the-next = Extend end to next start if within
 
 time-shift-both-gap-limits-are-0 = Both gap limits are 0 ms. Raise one to close gaps.
 
@@ -226,7 +226,7 @@ time-shift-needs-a-video = Needs a video.
 
 time-shift-video-was-not-loaded-using = Video was not loaded using FFMS2
 
-time-shift-the-times-could-not-be = The times could not be shifted.
+time-shift-the-times-could-not-be = Could not shift times.
 
 time-shift-timing-default = { $arg1 } (Timing default)
 
@@ -284,7 +284,7 @@ time-shift-save-as-preset-07add15d = Save as preset
 
 time-shift-preset-name = Preset name
 
-time-shift-a-preset-named-exists-saving = A preset named “{ $arg1 }” exists. Saving replaces it.
+time-shift-a-preset-named-exists-saving = Preset “{ $arg1 }” already exists. Saving replaces it.
 
 time-shift-replace = Replace
 
@@ -294,7 +294,7 @@ time-shift-save = Save
 
 time-shift-centre-times-within-frames = Centre times within frames
 
-time-shift-times-were-not-centred-within = Times were not centred within frames: no video is open
+time-shift-times-were-not-centred-within = Could not centre times within frames: no video is open
 
 time-shift-already-on-a-keyframe = Already on a keyframe.
 
@@ -318,9 +318,9 @@ time-shift-lead-out-of-ms = Lead-out of { $arg1 } ms.
 
 time-shift-no-rule-applies = No rule applies.
 
-time-shift-linked-it-ended-ms-before = Linked: it ended { $arg1 } ms before this start.
+time-shift-linked-it-ended-ms-before = Linked: previous line ended { $arg1 } ms earlier.
 
-time-shift-linked-it-overlapped-this-line = Linked: it overlapped this line by { $arg1 } ms.
+time-shift-linked-it-overlapped-this-line = Linked: previous line overlapped by { $arg1 } ms.
 
 time-shift-no-more-lines-accepted-skipped = No more lines. Accepted { $arg1 }, skipped { $arg2 }.
 

@@ -1,50 +1,50 @@
-plugins-the-file-is-not-a = The file is not a plugin package (a zip holding hikari-plugin.json).
+plugins-the-file-is-not-a = Not a valid plugin package (expected a zip containing hikari-plugin.json).
 
-plugins-the-package-holds-a-link = The package holds a link, which HikariSub won’t install: { $arg1 }
+plugins-the-package-holds-a-link = Package contains a symlink, which HikariSub won’t install: { $arg1 }
 
-plugins-the-package-is-too-large = The package is too large: more than { $arg1 } files or { $arg2 } MB unpacked.
+plugins-the-package-is-too-large = Package exceeds the limit of { $arg1 } files or { $arg2 } MB unpacked.
 
 plugins-hikari-plugin-json-is-not = hikari-plugin.json is not valid JSON: { $arg1 }
 
-plugins-hikari-plugin-json-repeats-the = hikari-plugin.json repeats the id “{ $arg1 }” at { $arg2 }.
+plugins-hikari-plugin-json-repeats-the = hikari-plugin.json has duplicate id “{ $arg1 }” at { $arg2 }.
 
-plugins-this-plugin-needs-hikari-api = This plugin needs Hikari API { $arg1 }, and this HikariSub has API { $arg2 }. Update HikariSub to install it.
+plugins-this-plugin-needs-hikari-api = Requires Hikari API { $arg1 }, but this version provides { $arg2 }. Update HikariSub to install it.
 
 plugins-hikari-plugin-json-fails-the = hikari-plugin.json fails the plugin schema at { $arg1 }: { $arg2 }
 
-plugins-the-package-holds-a-file = The package holds a file name HikariSub won’t install: { $arg1 }
+plugins-the-package-holds-a-file = Package contains a disallowed filename: { $arg1 }
 
-plugins-the-package-has-no-hikari = The package has no hikari-plugin.json at its top level.
+plugins-the-package-has-no-hikari = Package is missing a top-level hikari-plugin.json.
 
-plugins-the-package-lacks-its-main = The package lacks its main file, { $arg1 }.
+plugins-the-package-lacks-its-main = Package is missing its main file: { $arg1 }.
 
-plugins-the-package-breaks-the-media = The package breaks the media rules: { $arg1 } { $arg2 }.
+plugins-the-package-breaks-the-media = Package violates media rules: { $arg1 } { $arg2 }.
 
-plugins-the-package-lacks-its-panel = The package lacks its panel file, { $arg1 }.
+plugins-the-package-lacks-its-panel = Package is missing its panel file: { $arg1 }.
 
-plugins-imports-which-plugin-panels-can = { $arg1 } imports { $arg2 }, which plugin panels can’t use.
+plugins-imports-which-plugin-panels-can = { $arg1 } imports disallowed module { $arg2 }.
 
-plugins-the-package-lacks-its-content = The package lacks its content file, { $arg1 }.
+plugins-the-package-lacks-its-content = Package is missing its content file: { $arg1 }.
 
-plugins-the-package-s-content-file = The package’s content file { $arg1 } can’t be read: it { $arg2 }.
+plugins-the-package-s-content-file = Can’t read content file { $arg1 }: it { $arg2 }.
 
-plugins-names-the-text-at-and = { $arg1 } names the text { $arg2 } at { $arg3 }, and i18n/en.json doesn’t hold it.
+plugins-names-the-text-at-and = { $arg1 } references { $arg2 } at { $arg3 }, which is missing from i18n/en.json.
 
-plugins-the-package-has-a-signature = The package has a signature, but its manifest names no publicKey to check it with.
+plugins-the-package-has-a-signature = Package is signed, but its manifest has no publicKey to verify it.
 
-plugins-plugins-json-in-the-user = plugins.json in the user folder can’t be read: { $arg1 }
+plugins-plugins-json-in-the-user = Can’t read plugins.json in the user folder: { $arg1 }
 
-plugins-the-download-isn-t-the = The download isn’t the plugin the marketplace lists: { $arg1 }.
+plugins-the-download-isn-t-the = Downloaded file doesn’t match the marketplace listing: { $arg1 }.
 
-plugins-the-package-is-signed-by = The package is signed by a key its manifest doesn’t name.
+plugins-the-package-is-signed-by = Package is signed by a key not listed in its manifest.
 
-plugins-the-signature-doesn-t-match = The signature doesn’t match the package, so it may have been changed after signing.
+plugins-the-signature-doesn-t-match = Signature doesn’t match the package; it may have been tampered with.
 
-plugins-the-signature-s-trusted-comment = The signature’s trusted comment was changed after signing.
+plugins-the-signature-s-trusted-comment = Signature’s trusted comment was modified after signing.
 
-plugins-the-minisig-file-beside-the = The .minisig file beside the package is not a minisign signature.
+plugins-the-minisig-file-beside-the = Adjacent .minisig file is not a valid minisign signature.
 
-plugins-full-trust-it-may-show = Full trust: it may show its own web panels inside HikariSub.
+plugins-full-trust-it-may-show = Full trust: can show its own web panels inside HikariSub.
 
 plugins-shows-its-own-panels-inside = Shows its own panels inside HikariSub
 
@@ -52,13 +52,13 @@ plugins-read-and-edit-every-open = Read and edit every open subtitle file: { $ar
 
 plugins-connect-to = Connect to { $arg1 }: { $arg2 }
 
-plugins-read-git-repositories = Read the git repositories you have open: their files’ changes, branches, tags and history: { $arg1 }
+plugins-read-git-repositories = Read open Git repositories (changes, branches, tags and history): { $arg1 }
 
-plugins-change-git-repositories = Change the git repositories you have open: stage, commit, switch branches, stash, pull and push. HikariSub asks you before anything is lost or sent: { $arg1 }
+plugins-change-git-repositories = Modify open Git repositories (stage, commit, switch branches, stash, pull and push). HikariSub asks before discarding or pushing: { $arg1 }
 
-plugins-use-git-sites = Read pull requests with your account at the Git site, and comment, review, create and merge once you agree each time. It never gets your token: { $arg1 }
+plugins-use-git-sites = Use your Git host account to read pull requests and, with your approval each time, comment, review, create and merge. Never sees your token: { $arg1 }
 
-plugins-git-question = { $plugin } asks to do this in Git. What is below “Message”, “Title”, “Text”, “Stash” and “Thread” was written by the plugin or by other people.
+plugins-git-question = { $plugin } wants to run this Git action. Content under “Message”, “Title”, “Text”, “Stash” and “Thread” comes from the plugin or other people.
 
 plugins-git-allow = Allow once
 
@@ -78,15 +78,15 @@ plugins-panel = Panel: { $arg1 }
 
 plugins-hikarisub-couldn-t-finish = HikariSub couldn’t finish: { $arg1 }
 
-plugins-plugins-need-a-user-folder = Plugins need a user folder, and this copy has none.
+plugins-plugins-need-a-user-folder = Plugins require a user folder, which this copy doesn’t have.
 
-plugins-the-package-is-larger-than = The package is larger than 1 MiB, so an agent can’t install it.
+plugins-the-package-is-larger-than = Package exceeds 1 MiB; agents can’t install it.
 
 plugins-hikarisub-can-t-read = HikariSub can’t read { $arg1 }.
 
 plugins-there-is-no-user-folder = There is no user folder to write the plugin to.
 
-plugins-that-is-not-a-plugin = That is not a plugin id.
+plugins-that-is-not-a-plugin = Not a valid plugin id.
 
 plugins-hikari-plugin-json-isn-t = hikari-plugin.json isn’t valid: { $arg1 }
 
@@ -94,7 +94,7 @@ plugins-hikarisub-can-t-write = HikariSub can’t write { $arg1 }.
 
 plugins-plugins-are-not-available = Plugins are not available.
 
-plugins-the-package-changed-after-the = The package changed after the user approved it, so it wasn’t installed.
+plugins-the-package-changed-after-the = Package changed after approval; installation cancelled.
 
 plugins-the-plugin-changed-while-its = The plugin changed while its update downloaded.
 
@@ -114,13 +114,13 @@ plugins-from-the-marketplace = From the marketplace
 
 plugins-ok = OK
 
-plugins-the-signing-key-changed-the = The signing key changed. The installed copy was signed by key { $arg1 }, and this one by key { $arg2 }. Install it only if you trust that the author changed keys.
+plugins-the-signing-key-changed-the = Signing key changed from { $arg1 } to { $arg2 }. Install only if you know the author rotated keys.
 
-plugins-this-package-isn-t-signed = This package isn’t signed, but the installed copy was signed by key { $arg1 }. Install it only if you trust where it came from.
+plugins-this-package-isn-t-signed = This package is unsigned, while the installed copy was signed by key { $arg1 }. Install only if you trust the source.
 
 plugins-unverified-source-signed-by-key = Unverified source, signed by key { $arg1 }. Updates must be signed by the same key.
 
-plugins-unverified-the-package-isn-t = Unverified: the package isn’t signed, so HikariSub can’t tell who made it.
+plugins-unverified-the-package-isn-t = Unverified: unsigned package; author cannot be verified.
 
 plugins-plugin-not-installed = Plugin not installed
 
@@ -128,7 +128,7 @@ plugins-install-plugin = Install plugin
 
 plugins-can-t-be-installed-while = “{ $arg1 }” can’t be installed while plugin updates are off.
 
-plugins-the-link-came-from-the = The link came from the marketplace website. HikariSub looks the plugin up in its own signed list, so it needs to check the marketplace first.
+plugins-the-link-came-from-the = HikariSub verifies marketplace links against its signed index, so plugin updates must be enabled first.
 
 plugins-turn-on-plugin-updates = Turn on plugin updates
 
@@ -146,11 +146,11 @@ plugins-reinstall = Reinstall “{ $arg1 }” { $arg2 }?
 
 plugins-replace-with-the-older = Replace “{ $arg1 }” { $arg2 } with the older { $arg3 }?
 
-plugins-it-asks-for-these-permissions = It asks for these permissions
+plugins-it-asks-for-these-permissions = Requested permissions
 
-plugins-it-asks-for-no-permissions = It asks for no permissions beyond the active subtitle file.
+plugins-it-asks-for-no-permissions = No extra permissions beyond the active subtitle file.
 
-plugins-install-it-only-if-trusted = Install it only if you trust { $arg1 }. It may show its own web panels inside HikariSub.
+plugins-install-it-only-if-trusted = Install only if you trust { $arg1 }. It can show its own web panels inside HikariSub.
 
 plugins-signed-by-and-checked-against = Signed by { $arg1 } and checked against the marketplace.
 
@@ -162,13 +162,13 @@ plugins-cancelling = Cancelling…
 
 plugins-progress = Progress
 
-plugins-the-plugin-hasn-t-stopped = The plugin hasn’t stopped. Stop ends it now; work it hasn’t applied is lost.
+plugins-the-plugin-hasn-t-stopped = The plugin is still running. Stopping it now discards unapplied work.
 
 plugins-stop = Stop
 
 plugins-cancel = Cancel
 
-plugins-every-plugin-can-read-and = Every plugin can read and edit the document you’re working on, as one undo step.
+plugins-every-plugin-can-read-and = All plugins can read and edit the active document in a single undo step.
 
 plugins-uninstall-keep-its-data = Uninstall, keep its data
 
@@ -180,7 +180,7 @@ plugins-uninstall-plugin = Uninstall plugin
 
 plugins-uninstall-75389a99 = Uninstall “{ $arg1 }”?
 
-plugins-it-has-saved-data-in = It has saved data in the user folder. Keep it to use it again if you reinstall.
+plugins-it-has-saved-data-in = Saved data is in the user folder. Keep it if you plan to reinstall later.
 
 plugins-plugin-not-uninstalled = Plugin not uninstalled
 
@@ -208,7 +208,7 @@ plugins-every-plugin-is-up-to = Every plugin is up to date.
 
 plugins-checking-for-updates = Checking for updates…
 
-plugins-no-check-for-updates-yet = HikariSub hasn’t checked for updates yet.
+plugins-no-check-for-updates-yet = Not checked for updates yet.
 
 plugins-installed-plugins = Installed plugins
 
@@ -228,13 +228,13 @@ plugins-new = New
 
 plugins-allowed-now = allowed now
 
-plugins-it-asks-for-more-than-8839cfad = It asks for more than { $arg1 } does
+plugins-it-asks-for-more-than-8839cfad = Requests more permissions than { $arg1 }
 
 plugins-changes-in = Changes in { $arg1 }
 
 plugins-keep = Keep { $arg1 }
 
-plugins-this-project-turns-plugins-on = This project turns plugins on or off, or changes their settings.
+plugins-this-project-turns-plugins-on = This project overrides plugin states or settings.
 
 plugins-trust-this-folder-to-use = Trust this folder to use them
 
@@ -268,7 +268,7 @@ plugins-install-ee473786 = Install
 
 plugins-it-needs-hikarisub-or-later = It needs HikariSub { $arg1 } or later. Update HikariSub to install it.
 
-plugins-nothing-beyond-the-basics-no = Nothing beyond the basics: no network, no folders, no other documents.
+plugins-nothing-beyond-the-basics-no = Active document only; no network, folder or other-document access.
 
 plugins-what-s-new-in = What’s new in { $arg1 }
 
@@ -282,7 +282,7 @@ plugins-updated = Updated
 
 plugins-source = Source
 
-plugins-is-in-the-marketplace-signed = “{ $arg1 }” is in the marketplace, signed with the same key. Move it there to get updates.
+plugins-is-in-the-marketplace-signed = “{ $arg1 }” is in the marketplace with the same signing key. Switch to marketplace to get automatic updates.
 
 plugins-not-now = Not now
 
@@ -292,7 +292,7 @@ plugins-the-marketplace-revoked-version-so = The marketplace revoked version { $
 
 plugins-install-cdc12bbe = Install { $arg1 }
 
-plugins-asks-for-more-than-does = { $arg1 } asks for more than { $arg2 } does, so it waits for you.
+plugins-asks-for-more-than-does = { $arg1 } requests more permissions than { $arg2 } and needs your approval.
 
 plugins-review = Review…
 
@@ -310,15 +310,15 @@ plugins-install-updates-automatically = Install updates automatically
 
 plugins-trust-tool-marks-from = Trust tool marks from { $arg1 }
 
-plugins-its-tools-that-only-read = Its tools that only read then run without asking. Until then, every tool it adds asks first, as a change does.
+plugins-its-tools-that-only-read = Read-only tools will run without asking. Until then, every tool asks for approval first.
 
 plugins-it-didn-t-start = It didn’t start.
 
-plugins-sandbox-not-applied = It wasn’t started, because HikariSub can’t sandbox it on this computer: { $arg1 }
+plugins-sandbox-not-applied = Not started: HikariSub can’t sandbox it on this computer ({ $arg1 }).
 
 plugins-a-program-didn-t-start = A program of { $arg1 } didn’t start.
 
-plugins-its-program-wasn-t-started = Its program wasn’t started, because HikariSub can’t sandbox it on this computer: { $arg1 }
+plugins-its-program-wasn-t-started = Program not started: HikariSub can’t sandbox it on this computer ({ $arg1 }).
 
 plugins-plugins-run-without-a-complete = Plugins run without a complete sandbox on this system: { $arg1 }
 
@@ -330,7 +330,7 @@ plugins-copy-0be4419c = Copy
 
 plugins-permissions = Permissions
 
-plugins-hikarisub-keeps-it-to-these = HikariSub keeps it to these permissions, but it isn’t sandboxed on this system.
+plugins-hikarisub-keeps-it-to-these = Enforces these permissions, though OS sandboxing isn’t available on this system.
 
 plugins-remembered-folders = Remembered folders
 
@@ -373,9 +373,9 @@ plugins-marks-line-s-in =
 
 plugins-check-for-plugin-updates = Check for plugin updates
 
-plugins-at-start-and-once-a = At start and once a day. HikariSub downloads the whole list and never sends which plugins you have.
+plugins-at-start-and-once-a = On startup and once a day. Downloads the full index without sending your installed plugins.
 
-plugins-only-for-marketplace-plugins-once = Only for marketplace plugins, once they finish what they’re doing. An update that asks for more waits for you.
+plugins-only-for-marketplace-plugins-once = Marketplace plugins only, once idle. Updates requesting new permissions wait for approval.
 
 plugins-close = Close
 
@@ -407,7 +407,7 @@ plugins-failed = “{ $arg1 }” failed.
 
 plugins-its-handler-failed = Its { $arg1 } handler failed: { $arg2 }
 
-plugins-the-plugin-stopped-unexpectedly-its = The plugin stopped unexpectedly. Its next command starts it again.
+plugins-the-plugin-stopped-unexpectedly-its = Plugin stopped unexpectedly. It will restart on its next command.
 
 plugins-force-stopped = Force stopped.
 
@@ -419,7 +419,7 @@ plugins-about = About { $arg1 }
 
 plugins-rolled-back-to = { $arg1 } rolled back to { $arg2 }
 
-plugins-automatic-updates-skip-the-version = Automatic updates skip the version you left.
+plugins-automatic-updates-skip-the-version = Automatic updates will skip the version you rolled back from.
 
 plugins-undo = Undo
 
@@ -459,11 +459,11 @@ plugins-turn-on = Turn on
 
 plugins-details = Details
 
-plugins-the-marketplace-s-list-isn = The marketplace’s list isn’t signed by the marketplace key, so HikariSub ignored it.
+plugins-the-marketplace-s-list-isn = Ignored marketplace index: not signed by the marketplace key.
 
-plugins-the-marketplace-s-signature-belongs = The marketplace’s signature belongs to another file, so HikariSub ignored the list.
+plugins-the-marketplace-s-signature-belongs = Ignored marketplace index: signature belongs to a different file.
 
-plugins-the-marketplace-sent-an-older = The marketplace sent an older list than one HikariSub has already seen, so HikariSub ignored it.
+plugins-the-marketplace-sent-an-older = Ignored marketplace index: older than the version already cached.
 
 plugins-couldn-t-read-the-marketplace = Couldn’t read the marketplace’s list: { $arg1 }
 
@@ -471,7 +471,7 @@ plugins-hikarisub-couldn-t-reach-the = HikariSub couldn’t reach the marketplac
 
 plugins-isn-t-in-the-marketplace = “{ $arg1 }” isn’t in the marketplace for this HikariSub.
 
-plugins-the-marketplace-lists-a-download = The marketplace lists a download outside its own site, so HikariSub won’t fetch it.
+plugins-the-marketplace-lists-a-download = Refused download: URL is outside the marketplace domain.
 
 plugins-couldn-t-download-the-plugin = Couldn’t download the plugin: { $arg1 }
 
@@ -504,9 +504,9 @@ plugins-suggestions = Suggestions
 
 plugins-starting = Starting
 
-plugins-the-plugin-is-stopped-start = The plugin is stopped. Start it again in its details.
+plugins-the-plugin-is-stopped-start = Plugin is stopped. Restart it from its details panel.
 
-plugins-has-too-much-to-do = The plugin has too much to do right now. Try again in a moment.
+plugins-has-too-much-to-do = Plugin is busy. Try again shortly.
 
 plugins-runs-programs-that-come-with-253dd197 = Runs programs that come with it: { $arg1 }
 
@@ -516,7 +516,7 @@ plugins-connects-to-the-internet = Connects to the internet
 
 plugins-can-read-your-files = Can read your files
 
-plugins-hikari-plugin-json-names-the = hikari-plugin.json names the command “{ $arg1 }” at { $arg2 }, which it doesn’t declare.
+plugins-hikari-plugin-json-names-the = hikari-plugin.json references undeclared command “{ $arg1 }” at { $arg2 }.
 
 plugins-hikari-plugin-json-binds-twice = hikari-plugin.json binds { $arg1 } twice, at { $arg2 }.
 
@@ -598,7 +598,7 @@ plugins-icon-theme = Icon theme: { $arg1 }
 
 plugins-a-theme-can-t-be = A theme can’t be used: { $arg1 }
 
-plugins-it-asks-for-more-than-f7459256 = It asks for more than you said yes to, so the change waits for you to review it.
+plugins-it-asks-for-more-than-f7459256 = Requests new permissions; waiting for your review.
 
 # The badge on a plugin run from a folder while its author works on it
 plugins-dev = Dev
@@ -613,9 +613,9 @@ plugins-load-from-its-folder = Load “{ $arg1 }” { $arg2 } from its folder?
 
 plugins-reload-from-its-folder = Reload “{ $arg1 }” { $arg2 } from its folder?
 
-plugins-it-asks-for-more-than-29bb32b3 = It asks for more than you said yes to
+plugins-it-asks-for-more-than-29bb32b3 = Requests new permissions
 
-plugins-a-dev-plugin-runs-from = A dev plugin runs from { $arg1 } as it is, unsigned, and reloads when its files change. It keeps its own data, settings and folders, apart from an installed copy.
+plugins-a-dev-plugin-runs-from = Runs unsigned from { $arg1 } and reloads on file changes. Uses separate data, settings and folders from any installed copy.
 
 plugins-unload-and-remove-its-data = Unload and remove its data
 
@@ -633,23 +633,23 @@ plugins-plugin-not-unloaded = Plugin not unloaded
 
 plugins-install-dev-plugin = Install dev plugin…
 
-plugins-its-files-changed-but-hikarisub = Its files changed, but HikariSub kept running the last good ones: { $arg1 }
+plugins-its-files-changed-but-hikarisub = Files changed with errors; kept running the last working version: { $arg1 }
 
-plugins-its-files-changed-and-ask = Its files changed and ask for more than you said yes to, so the change waits for you.
+plugins-its-files-changed-and-ask = Files changed and request new permissions; waiting for approval.
 
-plugins-the-installed-is-overridden-by = The installed { $arg1 } is overridden by a dev plugin until you unload it.
+plugins-the-installed-is-overridden-by = A dev plugin overrides the installed { $arg1 } until unloaded.
 
 plugins-choose-a-plugin-folder = Choose a plugin folder
 
 plugins-unload-85f14665 = Unload…
 
-plugins-its-manifest-now-says-the = Its manifest now says the id is “{ $arg1 }”. Unload it and load the folder again.
+plugins-its-manifest-now-says-the = Manifest id changed to “{ $arg1 }”. Unload and reload the folder.
 
 plugins-stopped-020af7ed = { $arg1 } stopped: { $arg2 }
 
-plugins-theme-gone = “{ $theme }” from { $plugin } is no longer available, so HikariSub uses { $instead } in its place.
+plugins-theme-gone = “{ $theme }” from { $plugin } is no longer available; switched to { $instead }.
 
-plugins-icon-theme-gone = The icons “{ $theme }” from { $plugin } are no longer available, so HikariSub uses its own.
+plugins-icon-theme-gone = Icons “{ $theme }” from { $plugin } are no longer available; using HikariSub’s default icons.
 
 plugins-save-a-copy-as-a = Save a copy as a theme plugin…
 
@@ -678,13 +678,13 @@ plugins-built-in-since = Built in since { $version }
 
 plugins-node-plugin-turned-off = Plugin { $name } ({ $id }) is turned off
 
-plugins-made-for-an-older-hikarisub = This version of the plugin was made for an older HikariSub, and it can’t run in this one. Install a newer version.
+plugins-made-for-an-older-hikarisub = Built for an older HikariSub and incompatible with this version. Install a newer version.
 
 plugins-sync-pending-heading = Waiting for approval (synced) ({ $count })
 
-plugins-sync-pending-subtitle = Synced plugins require signature verification and permission approval on this computer before installing.
+plugins-sync-pending-subtitle = Verify signatures and approve permissions on this computer before installing synced plugins.
 
-plugins-sync-approve-install = Review & install…
+plugins-sync-approve-install = Review and install…
 
 plugins-sync-approving = Verifying…
 
@@ -698,17 +698,17 @@ plugins-sync-permissions-label = Requested permissions: { $permissions }
 
 plugins-sync-permissions-none = No extra permissions requested
 
-plugins-sync-permissions-unverified = Marketplace index not loaded yet — permissions will be checked before installing
+plugins-sync-permissions-unverified = Marketplace index not loaded yet; permissions will be checked before installing
 
-plugins-sync-revoked-in-marketplace = Revoked in the marketplace — cannot install
+plugins-sync-revoked-in-marketplace = Revoked in the marketplace; cannot install
 
 plugins-sync-not-in-marketplace = Not available in the signed marketplace index
 
 plugins-sync-remote-file-heading = From another machine (installed from file)
 
-plugins-sync-remote-file-subtitle = Installed from a local file — listed only, not synced automatically. Sideload manually to install here.
+plugins-sync-remote-file-subtitle = Installed from a local file; listed only, not synced automatically. Install from file to add it here.
 
-plugins-sync-local-file-note = Installed from a local file — listed only, not synced across computers.
+plugins-sync-local-file-note = Installed from a local file; listed only, not synced across computers.
 
 plugins-sync-marketplace-unavailable = Marketplace is not available to verify this synced plugin.
 

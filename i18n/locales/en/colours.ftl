@@ -34,7 +34,7 @@ colours-recent-colours = Recent colours
 
 colours-hex = Hex
 
-colours-0-is-opaque-255-fully = 0 is opaque, 255 fully transparent
+colours-0-is-opaque-255-fully = 0 is opaque, 255 is transparent
 
 colours-no-colour = No colour
 
@@ -64,9 +64,9 @@ colours-ass = ASS
 
 colours-html = HTML
 
-colours-click-opens-the-picker-right = Click opens the picker, right-click the colour window
+colours-click-opens-the-picker-right = Click opens the picker; right-click opens the colour window
 
-colours-off-click-opens-the-colour = Off: click opens the colour window, right-click the picker.
+colours-off-click-opens-the-colour = Off: click opens the colour window; right-click opens the picker.
 
 colours-red = Red
 
@@ -96,8 +96,8 @@ colours-pick-a-colour-from-the = Pick a colour from the screen
 
 colours-screen-pixels-around-the-pointer = Screen pixels around the pointer
 
-colours-picking-a-colour-from-the = Picking a colour from the screen is not available: this Wayland session offers no screenshot portal (xdg-desktop-portal with PickColor).
+colours-picking-a-colour-from-the = Screen colour picking isn’t available: this Wayland session lacks a screenshot portal (xdg-desktop-portal with PickColor).
 
-colours-the-desktop-s-screenshot-portal = The desktop’s screenshot portal is not in use here.
+colours-the-desktop-s-screenshot-portal = The desktop screenshot portal isn’t active.
 
-colours-the-desktop-could-not-pick = The desktop could not pick a colour from the screen.
+colours-the-desktop-could-not-pick = Could not pick a colour from the screen.

@@ -28,7 +28,7 @@ reference-next-match = Next match
 
 reference-reference-lines-protected-read-only = Reference lines (protected, read-only)
 
-reference-read-only-independent-it-moves = Read-only. Independent: it moves on its own; Linked follows the editing line by time.
+reference-read-only-independent-it-moves = Read-only. Independent scrolls on its own. Linked follows the editing line by time.
 
 reference-copy = Copy
 
@@ -36,6 +36,6 @@ reference-also-in = Also in
 
 reference-no-other-occurrences = No other occurrences
 
-reference-the-reference-is-protected-read = The reference is protected (read-only).
+reference-the-reference-is-protected-read = The reference is protected and read-only.
 
 reference-line = { $arg1 }, line { $arg2 }

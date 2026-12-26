@@ -70,7 +70,7 @@ select-lines-close = Close
 
 select-lines-invalid-regular-expression = Invalid regular expression “{ $arg1 }”: { $arg2 }
 
-select-lines-failed-to-find-match-for = Failed to find match for regular expression: { $arg1 }
+select-lines-failed-to-find-match-for = Could not match regular expression: { $arg1 }
 
 select-lines-lines-selected = { $arg1 } lines selected.
 

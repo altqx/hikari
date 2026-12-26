@@ -16,19 +16,19 @@ getting-started-template-editor = Template editor
 
 getting-started-welcome-to-hikarisub = Welcome to HikariSub
 
-getting-started-let-s-get-started-by = Let’s get started by choosing your language. Nothing is saved until Finish, and every choice can be changed later.
+getting-started-let-s-get-started-by = Choose your language to begin. Nothing is saved until Finish, and you can change any setting later.
 
 getting-started-later-settings-general-language = Later: Settings › General › Language
 
 getting-started-interface-language = Interface language
 
-getting-started-this-window-switches-to-the = This window switches to the language you pick.
+getting-started-this-window-switches-to-the = Updates immediately when you pick a language.
 
 getting-started-choose-what-to-bring-over = Choose what to bring over
 
 getting-started-bring-over-your-old-settings = Bring over your old settings?
 
-getting-started-the-next-pages-start-from = The next pages start from these values; a change there wins over the imported one.
+getting-started-the-next-pages-start-from = The next pages prefill from these settings; anything you change there takes precedence.
 
 getting-started-later-settings-general-import-settings = Later: Settings › General › Import settings…
 
@@ -36,11 +36,11 @@ getting-started-import-my-old-settings = Import my old settings
 
 getting-started-recommended = Recommended
 
-getting-started-shortcuts-fonts-audio-and-video = Shortcuts, fonts, audio and video options and your dictionary words.
+getting-started-shortcuts-fonts-audio-and-video = Shortcuts, fonts, audio and video options, and dictionary words.
 
 getting-started-set-up-from-scratch = Set up from scratch
 
-getting-started-start-from-hikarisub-s-defaults = Start from HikariSub’s defaults. Settings › General › Import settings… can still bring them over later.
+getting-started-start-from-hikarisub-s-defaults = Start with HikariSub’s defaults. Settings › General › Import settings… is available any time.
 
 getting-started-read-again = Read again
 
@@ -52,7 +52,7 @@ getting-started-follow-system-theme = Follow system theme
 
 getting-started-accent-colour = Accent colour
 
-getting-started-further-high-contrast-settings-are = Further high contrast settings are in Settings › Appearance.
+getting-started-further-high-contrast-settings-are = More high-contrast options are in Settings › Appearance.
 
 getting-started-title-bar = Title bar
 
@@ -60,9 +60,9 @@ getting-started-hikarisub-s = HikariSub’s
 
 getting-started-system = System
 
-getting-started-the-system-s-suits-this = The system’s suits this desktop.
+getting-started-the-system-s-suits-this = System title bar matches this desktop.
 
-getting-started-hikarisub-s-suits-this-desktop = HikariSub’s suits this desktop.
+getting-started-hikarisub-s-suits-this-desktop = HikariSub’s title bar matches this desktop.
 
 getting-started-later-view-layout-or-the = Later: View › Layout, or the layout switcher in the title bar
 
@@ -74,19 +74,19 @@ getting-started-typeset = Typeset
 
 getting-started-karaoke = Karaoke
 
-getting-started-the-original-text-above-your = The original text above your translation, with Translation mode on.
+getting-started-the-original-text-above-your = Original text above your translation, with Translation mode on.
 
 getting-started-audio-across-the-top-for = Audio across the top for timing lines by ear.
 
-getting-started-backups-while-you-work-and = Backups while you work, and the checks on the line editor’s text.
+getting-started-backups-while-you-work-and = Autosaves while you work, and spelling and grammar checks in the line editor.
 
-getting-started-a-large-video-with-the = A large video with the visual tools and the Styles panel.
+getting-started-a-large-video-with-the = Large video view with visual tools and the Styles panel.
 
-getting-started-the-template-editor-beside-the = The Template editor beside the video, the audio in Karaoke mode.
+getting-started-the-template-editor-beside-the = Template editor beside the video, with audio in Karaoke mode.
 
 getting-started-video-and-audio = Video and audio
 
-getting-started-how-subtitles-are-drawn-on = How subtitles are drawn on the video, and where the sound goes.
+getting-started-how-subtitles-are-drawn-on = Subtitle renderer and audio output device.
 
 getting-started-later-settings-video-and-settings = Later: Settings › Video and Settings › Audio
 
@@ -117,11 +117,11 @@ getting-started-ready = Ready
 
 getting-started-full-screen = Full screen
 
-getting-started-s-settings-were-found-on = { $arg1 }’s settings were found on this computer. Nothing in them is changed.
+getting-started-s-settings-were-found-on = Found { $arg1 } settings on this computer. The originals won’t be modified.
 
-getting-started-settings-from-and-were-found-395aacaf = Settings from { $arg1 } and { $arg2 } were found on this computer. Nothing in them is changed.
+getting-started-settings-from-and-were-found-395aacaf = Found settings from { $arg1 } and { $arg2 } on this computer. The originals won’t be modified.
 
-getting-started-settings-from-and-were-found-7b5c553d = Settings from { $arg1 }, { $arg2 } and { $arg3 } were found on this computer. Nothing in them is changed.
+getting-started-settings-from-and-were-found-7b5c553d = Found settings from { $arg1 }, { $arg2 } and { $arg3 } on this computer. The originals won’t be modified.
 
 getting-started-hikarisub-built-in = HikariSub (built in)
 
@@ -133,9 +133,9 @@ getting-started-current = current
 
 getting-started-done = done
 
-getting-started-skip-setup-keeps-hikarisub-s = Skip setup keeps HikariSub’s defaults.
+getting-started-skip-setup-keeps-hikarisub-s = Skipping setup keeps HikariSub’s defaults.
 
-getting-started-this-window-changes-as-you = This window changes as you choose.
+getting-started-this-window-changes-as-you = Preview updates as you choose.
 
 getting-started-high-contrast = High contrast
 
@@ -147,11 +147,11 @@ getting-started-icons-3972097e = Icons
 
 getting-started-how-do-you-mostly-work = How do you mostly work?
 
-getting-started-this-sets-the-layout-your = This sets the layout your first tab opens with. Leave it on Editing for a bit of everything.
+getting-started-this-sets-the-layout-your = Sets the default layout for new tabs. Choose Editing for general use.
 
-getting-started-video-audio-the-line-editor = Video, audio, the line editor and the grid.
+getting-started-video-audio-the-line-editor = Video, audio, line editor and Grid.
 
-getting-started-just-the-picture-and-a = Just the picture and a line box. View › Full screen typesetting any time.
+getting-started-just-the-picture-and-a = Video and a single line box. Toggle any time from View › Full screen typesetting.
 
 getting-started-later-settings-general-saving-and = Later: Settings › General › Saving and Settings › Spelling and grammar
 
@@ -183,19 +183,19 @@ getting-started-at-most-once-a-day-10246040 = At most once a day, when HikariSub
 
 getting-started-updates-and-privacy = Updates and privacy
 
-getting-started-hikarisub-can-help-with-translation = HikariSub can help with translation, review and an agent that edits with you. It stays off unless you turn it on.
+getting-started-hikarisub-can-help-with-translation = Optional AI assistance for translation, review and editing. Off until you turn it on.
 
 getting-started-later-settings-ai = Later: Settings › AI
 
 getting-started-keep-ai-off = Keep AI off
 
-getting-started-no-ai-menus-panels-or = No AI menus, panels or downloads. Nothing about your subtitles leaves this computer.
+getting-started-no-ai-menus-panels-or = Hides AI menus and panels, downloads nothing, and sends nothing off this computer.
 
 getting-started-turn-ai-on = Turn AI on
 
-getting-started-hikarisub-downloads-the-ai-component = HikariSub downloads the AI component once, after Finish. You add a provider or sign in to an agent in Settings › AI.
+getting-started-hikarisub-downloads-the-ai-component = Downloads the AI component once after Finish. Configure a provider or sign in under Settings › AI.
 
-getting-started-which-versions-hikarisub-offers-you = Which versions HikariSub offers you, whether it looks for them by itself, and whether it sends anonymous usage data.
+getting-started-which-versions-hikarisub-offers-you = Choose release channel, automatic update checks and anonymous usage data.
 
 getting-started-later-settings-updates-and-privacy = Later: Settings › Updates and privacy
 
@@ -205,21 +205,21 @@ getting-started-tested-releases = Tested releases.
 
 getting-started-pre-releases-too = Pre-releases too
 
-getting-started-beta-versions-as-well-to = Beta versions as well, to try what’s coming. They can have bugs.
+getting-started-beta-versions-as-well-to = Include beta builds to try upcoming features. May contain bugs.
 
 getting-started-check-for-updates-automatically = Check for updates automatically
 
 getting-started-send-anonymous-usage-data = Send anonymous usage data
 
-getting-started-which-features-are-used-errors = Which features are used, errors and crashes, and how fast things open. Never your files, their names or what is in them.
+getting-started-which-features-are-used-errors = Feature usage, crashes and startup speed. Never your files, filenames or subtitle text.
 
 getting-started-what-is-sent = What is sent
 
-getting-started-your-discord-status-shows-the = Your Discord status shows the mode you’re in. Never folders, your subtitles or the video.
+getting-started-your-discord-status-shows-the = Shows your current editing mode in Discord. Never shares folders, subtitles or video names.
 
 getting-started-you-re-set = You’re set
 
-getting-started-finish-saves-these-choices-everything = Finish saves these choices. Everything is in Settings.
+getting-started-finish-saves-these-choices-everything = Finish saves these choices. You can change them any time in Settings.
 
 getting-started-language = Language
 
@@ -249,7 +249,7 @@ getting-started-pre-releases-not-automatically = Pre-releases, not automatically
 
 getting-started-your-files = Your files
 
-getting-started-everything-of-yours-is-in = Everything of yours is in one folder. Copy it to move your setup to another computer.
+getting-started-everything-of-yours-is-in = All your settings and data live in one folder. Copy it to move your setup to another computer.
 
 getting-started-open-folder = Open folder
 
@@ -275,4 +275,4 @@ getting-started-i-said-i-d-be = I said I’d be there by nine.
 
 getting-started-default-settings-in-use = Default settings in use
 
-getting-started-help-getting-started-opens-the = Help › Getting started opens the setup again.
+getting-started-help-getting-started-opens-the = Reopen this setup any time from Help › Getting started.

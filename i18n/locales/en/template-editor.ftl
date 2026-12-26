@@ -8,7 +8,7 @@ template-editor-s = { $arg1 } s
 
 template-editor-preview-on-the-video = Preview on the video
 
-template-editor-the-karaoke-templater-runs-on = The karaoke templater runs on an open subtitle file once the built-in Karaoke Templater has loaded.
+template-editor-the-karaoke-templater-runs-on = Runs on an open subtitle file once the built-in karaoke templater loads.
 
 template-editor-new = New
 
@@ -40,9 +40,9 @@ template-editor-new-template = New template
 
 template-editor-from-a-preset-5e9ce4ba = From a preset…
 
-template-editor-templates-turn-karaoke-lines-into = Templates turn karaoke lines into effect lines when you apply them.
+template-editor-templates-turn-karaoke-lines-into = Templates generate effect lines from karaoke lines when applied.
 
-template-editor-templates-make-effect-lines-live = Templates turn karaoke lines into effect lines. The effect lines follow every change.
+template-editor-templates-make-effect-lines-live = Templates generate effect lines from karaoke lines and update automatically.
 
 template-editor-problem = Problem
 
@@ -66,11 +66,11 @@ template-editor-starts-a-lua-expression-both = starts a Lua expression. Both ope
 
 template-editor-preview = Preview
 
-template-editor-kept-from-the-last-run = Kept from the last run that worked
+template-editor-kept-from-the-last-run = From last working run
 
 template-editor-no-templates-yet-add-one = No templates yet. Add one with New to preview it here.
 
-template-editor-these-templates-made-the-active = These templates made the active line without a karaoke line. Apply them to the whole file to preview it.
+template-editor-these-templates-made-the-active = This line was generated without a source karaoke line. Apply templates to the whole file to preview it.
 
 # The preview's column: the Line's layer
 template-editor-l = L
@@ -81,13 +81,13 @@ template-editor-end = End
 
 template-editor-text-4c8f9839 = Text
 
-template-editor-apply-is-off-while-a = Apply is off while a template has a problem.
+template-editor-apply-is-off-while-a = Fix template errors before applying.
 
 # After an Apply with problems: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines")
 template-editor-applied-with-problems-lines-from =
     { $count ->
-        [one] Applied with problems: { $count } line from { $arg1 }; the log lists the problems. Undo removes it in one step.
-       *[other] Applied with problems: { $count } lines from { $arg1 }; the log lists the problems. Undo removes them in one step.
+        [one] Applied with problems: { $count } line from { $arg1 } (see Log). Undo removes it in one step.
+       *[other] Applied with problems: { $count } lines from { $arg1 } (see Log). Undo removes them in one step.
     }
 
 # After Apply: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines"), %2 the run's time
@@ -158,14 +158,14 @@ template-editor-select-a-karaoke-line-to = Select a karaoke line to preview the 
 
 template-editor-running-the-templates-on-line = Running the templates on line { $arg1 }…
 
-template-editor-no-preview-of-line-the = No preview of line { $arg1 }: the templates stopped with a problem.
+template-editor-no-preview-of-line-the = Can’t preview line { $arg1 }: a template failed.
 
-template-editor-line-changed-since-the-last = Line { $arg1 } changed since the last Apply; the generated lines are older.
+template-editor-line-changed-since-the-last = Line { $arg1 } changed since the last Apply; generated lines are out of date.
 
 template-editor-template-lines-changed-since-the =
     { $count ->
-        [one] { $count } template line changed since the last Apply; the generated lines are older.
-       *[other] { $count } template lines changed since the last Apply; the generated lines are older.
+        [one] { $count } template line changed since the last Apply; generated lines are out of date.
+       *[other] { $count } template lines changed since the last Apply; generated lines are out of date.
     }
 
 template-editor-apply-to-every-karaoke-line = Apply to every karaoke line
@@ -180,11 +180,11 @@ template-editor-code-for-each-line = Code for each line
 
 template-editor-uses-karaok-template-syntax-switch = Uses karaOK template syntax. Switch Template language to karaOK to use it.
 
-template-editor-nothing-runs-until-you-trust = Nothing runs until you trust the file’s Lua: choose Preview in the bar above.
+template-editor-nothing-runs-until-you-trust = Lua code won’t run until you trust this file. Choose Preview in the bar above.
 
-template-editor-the-new-line-goes-above = The new line goes above the first karaoke line, with that line’s style.
+template-editor-the-new-line-goes-above = Inserted above the first karaoke line using its style.
 
-template-editor-the-new-template-goes-last = The new template goes after the others, with the style of the first karaoke line.
+template-editor-the-new-template-goes-last = Added after existing templates using the first karaoke line’s style.
 
 template-editor-once = Once
 
@@ -206,7 +206,7 @@ template-editor-repeat = Repeat
 
 template-editor-keep-the-line-s-override = Keep the line’s override tags
 
-template-editor-the-effect-text-keeps-the = The Effect text keeps the standard template syntax; this picker only writes it for you.
+template-editor-the-effect-text-keeps-the = Writes standard template syntax into the effect field.
 
 # The variables list's title: their values on the current Line's first syllable
 template-editor-syllable-variables-values-for-line = Syllable variables · values for line { $arg1 }, syllable 1
@@ -236,7 +236,7 @@ template-editor-close = close
 # Over the video: the Template editor's preview of Line %1, %2 "not applied" or "last run that worked"
 template-editor-preview-line = Preview · line { $arg1 } · { $arg2 }
 
-template-editor-last-run-that-worked = last run that worked
+template-editor-last-run-that-worked = last working run
 
 template-editor-not-applied = not applied
 
@@ -244,19 +244,19 @@ template-editor-classic-fill = Classic fill
 
 template-editor-staggered-fade = Staggered fade
 
-template-editor-syllables-fade-in-one-after = Syllables fade in one after another, light up as they are sung and fade out together.
+template-editor-syllables-fade-in-one-after = Syllables fade in sequentially, highlight as sung and fade out together.
 
 template-editor-colour-sweep = Colour sweep
 
-template-editor-a-second-colour-wipes-across = A second colour wipes across each syllable from left to right while it is sung.
+template-editor-a-second-colour-wipes-across = A second colour wipes left to right across each syllable as it is sung.
 
 template-editor-scale-pop = Scale pop
 
-template-editor-each-syllable-swells-as-it = Each syllable swells as it is sung and settles back to its style’s size in the sung colour.
+template-editor-each-syllable-swells-as-it = Each syllable scales up as it is sung, then returns to normal size in the sung colour.
 
 template-editor-bounce = Bounce
 
-template-editor-each-syllable-hops-up-and = Each syllable hops up and lands again while it is sung.
+template-editor-each-syllable-hops-up-and = Each syllable bounces up and down as it is sung.
 
 template-editor-glow = Glow
 
@@ -268,7 +268,7 @@ template-editor-small-sparks-scatter-from-each = Small sparks scatter from each 
 
 template-editor-echo = Echo
 
-template-editor-a-copy-of-each-syllable = A copy of each syllable grows and fades away as it is sung.
+template-editor-a-copy-of-each-syllable = A duplicate of each syllable expands and fades out as it is sung.
 
 template-editor-falling-letters = Falling letters
 
@@ -295,7 +295,7 @@ template-editor-the-line-s-actor = the line’s actor
 
 template-editor-number-of-syllables-in-the = number of syllables in the line
 
-template-editor-index-of-the-line-in = index of the line in the file, the Script Info and Style entries before it counted
+template-editor-index-of-the-line-in = line index in the file, including preceding Script Info and Style entries
 
 template-editor-x-of-the-line-s-f443a2eb = x of the line’s left edge (px)
 
@@ -327,9 +327,9 @@ template-editor-the-line-being-generated = the line being generated
 
 template-editor-the-karaoke-line = the karaoke line
 
-template-editor-lines-take-turns-through-a = Lines take turns through a short palette of fill colours, by their place in the file.
+template-editor-lines-take-turns-through-a = Lines cycle through a palette of fill colours in order.
 
-template-editor-the-karaoke-fills-from-left = The karaoke fills from left to right, fading in with the line and out after it.
+template-editor-the-karaoke-fills-from-left = Fills left to right, fading in with the line and out after it.
 
 template-editor-word-pop = Word pop
 
@@ -337,7 +337,7 @@ template-editor-each-word-swells-as-it = Each word swells as it starts and settl
 
 template-editor-word-wipe = Word wipe
 
-template-editor-the-line-shows-whole-and = The line shows whole, and a second colour wipes across each word while it is sung.
+template-editor-the-line-shows-whole-and = Shows the full line while a second colour wipes across each word as it is sung.
 
 template-editor-letter-cascade = Letter cascade
 
@@ -443,7 +443,7 @@ template-editor-runs-the-template-this-many = runs the template this many times
 
 template-editor-sets-the-loop-s-counter = sets the loop’s counter and count
 
-template-editor-keeps-a-value-for-recall = keeps a value for recall, and gives it
+template-editor-keeps-a-value-for-recall = stores a value for recall and returns it
 
 template-editor-keeps-a-value-when-the = keeps a value when the condition holds
 
@@ -463,7 +463,7 @@ template-editor-lua-s-math-library = Lua’s math library
 
 template-editor-lua-s-string-library = Lua’s string library
 
-template-editor-every-global-karaskel-s-included = every global, karaskel’s included
+template-editor-every-global-karaskel-s-included = all globals, including karaskel
 
 template-editor-line-45925605 = { $arg1 }, line { $arg2 }: { $arg3 }
 
@@ -480,22 +480,22 @@ template-editor-templates-applied-with-problems = Templates applied with problem
 
 template-editor-templates-not-applied = Templates not applied: { $arg1 }.
 
-template-editor-the-templater-stopped-before-it-352a06ff = the templater stopped before it finished
+template-editor-the-templater-stopped-before-it-352a06ff = the templater stopped early
 
 # A plugin's karaoke preset in the Template editor: the preset's title, then the plugin's name.
 template-editor-text-ff6a670c = { $arg1 } ({ $arg2 })
 
-template-editor-the-templater-stopped-before-it-c41eae36 = The templater stopped before it finished.
+template-editor-the-templater-stopped-before-it-c41eae36 = The templater stopped early.
 
 template-editor-template-language = Template language
 
 template-editor-binds-ln-kara-to-the = binds ln.kara to the template environment and adds its shorthands
 
-template-editor-the-unit-s-start-plus = the unit’s start plus this share of its duration (ms)
+template-editor-the-unit-s-start-plus = unit start plus a fraction of its duration (ms)
 
-template-editor-this-share-of-the-unit = this share of the unit’s duration, all of it with no argument (ms)
+template-editor-this-share-of-the-unit = fraction of unit duration, or full duration if omitted (ms)
 
-template-editor-sets-a-template-variable-to = sets a template variable to a random whole number, once
+template-editor-sets-a-template-variable-to = sets a template variable to a random integer once
 
 template-editor-tags-and-sizes-of-the-939b118b = tags and sizes of the karaoke line
 
@@ -563,35 +563,35 @@ template-editor-a-wave-sine-square-triangle = a wave: sine, square, triangle, sa
 
 template-editor-t-steps-that-follow-a = \t steps that follow a wave
 
-template-editor-a-colour-from-red-green = a colour from red, green and blue (0–255)
+template-editor-a-colour-from-red-green = colour from RGB (0–255)
 
-template-editor-a-colour-from-hue-saturation-4d6a7e23 = a colour from hue, saturation and lightness (0–255)
+template-editor-a-colour-from-hue-saturation-4d6a7e23 = colour from HSL (0–255)
 
-template-editor-a-colour-from-hue-saturation-35e601dd = a colour from hue, saturation and luma (0–255)
+template-editor-a-colour-from-hue-saturation-35e601dd = colour from hue, saturation and luma (0–255)
 
-template-editor-reads-or-adds-to-a-b573b3bd = reads or adds to a colour’s red, green and blue
+template-editor-reads-or-adds-to-a-b573b3bd = reads or offsets a colour’s RGB channels
 
-template-editor-reads-or-adds-to-a-9d4bc40f = reads or adds to a colour’s hue, saturation and lightness
+template-editor-reads-or-adds-to-a-9d4bc40f = reads or offsets a colour’s HSL channels
 
-template-editor-n-kept-between-min-and = n kept between min and max
+template-editor-n-kept-between-min-and = clamps n between min and max
 
-template-editor-n-wrapped-into-a-range = n wrapped into a range
+template-editor-n-wrapped-into-a-range = wraps n into a range
 
-template-editor-n-bounced-back-and-forth = n bounced back and forth in a range
+template-editor-n-bounced-back-and-forth = bounces n back and forth within a range
 
-template-editor-the-logarithm-of-n-to = the logarithm of n to a base
+template-editor-the-logarithm-of-n-to = logarithm of n to a given base
 
-template-editor-1-for-a-negative-n = -1 for a negative n, else 1
+template-editor-1-for-a-negative-n = -1 if n is negative, otherwise 1
 
-template-editor-n-rounded-to-this-many = n rounded to this many decimals
+template-editor-n-rounded-to-this-many = rounds n to given decimal places
 
-template-editor-n-rounded-to-a-whole = n rounded to a whole number
+template-editor-n-rounded-to-a-whole = rounds n to the nearest integer
 
-template-editor-a-random-number-to-4 = a random number, to 4 decimals
+template-editor-a-random-number-to-4 = random number to 4 decimal places
 
-template-editor-between-two-numbers-colours-or = between two numbers, colours or alphas
+template-editor-between-two-numbers-colours-or = interpolates between two numbers, colours or alphas
 
-template-editor-between-two-values-with-acceleration = between two values, with acceleration
+template-editor-between-two-values-with-acceleration = interpolates between two values with acceleration
 
 template-editor-a-drawing-moved-by-x = a drawing moved by x and y
 
@@ -613,6 +613,6 @@ template-editor-sets-the-progress-bar-0 = sets the progress bar (0–1)
 
 template-editor-sets-a-template-variable = sets a template variable
 
-template-editor-n-rounded-down = n rounded down
+template-editor-n-rounded-down = rounds n down
 
 template-editor-karaok-s-ln-kara-library = karaOK’s ln.kara library

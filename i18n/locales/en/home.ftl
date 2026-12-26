@@ -50,7 +50,7 @@ home-restore-session = Restore session
 
 home-autosaves = Autosaves…
 
-home-restore-it-at-every-start = Restore it at every start
+home-restore-it-at-every-start = Restore automatically on start
 
 home-dismiss = Dismiss
 
@@ -60,7 +60,7 @@ home-recent-projects = Recent projects
 
 home-filter-recent-projects = Filter recent projects
 
-home-files-and-projects-you-open = Files and projects you open show here.
+home-files-and-projects-you-open = Opened files and projects appear here.
 
 home-nothing-matches = Nothing matches “{ $arg1 }”.
 
@@ -114,8 +114,8 @@ home-on =
 
 home-update-s-ask-s-for =
     { $count ->
-        [one] { $count } update asks for more permissions.
-       *[other] { $count } updates ask for more permissions.
+        [one] { $count } update requests new permissions.
+       *[other] { $count } updates request new permissions.
     }
 
 home-update-checks-are-off = Update checks are off.
@@ -136,6 +136,6 @@ home-turn-on = Turn on…
 
 home-new-in = New in { $arg1 }
 
-home-close-until-the-next-version = Close until the next version
+home-close-until-the-next-version = Hide until next version
 
-home-all-that-s-new = All that’s new
+home-all-that-s-new = See what’s new

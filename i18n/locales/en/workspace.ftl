@@ -34,7 +34,7 @@ workspace-dock-floating-panels-to-lock = Dock floating panels to lock the layout
 
 workspace-lock-layout = Lock layout
 
-workspace-unlock-it-to-move-panels = Unlock it to move panels. Resizing still works.
+workspace-unlock-it-to-move-panels = Unlock to move panels. Resizing still works.
 
 workspace-unlock = Unlock
 
@@ -92,7 +92,7 @@ workspace-it-is-not-a-layout = it is not a layout file
 
 workspace-it-was-written-by-a = it was written by a newer version
 
-workspace-its-format-is-not-known = its format is not known
+workspace-its-format-is-not-known = its format isn’t recognised
 
 workspace-it-names-panels-from-a = it names panels from a newer version
 
@@ -112,15 +112,15 @@ workspace-it-puts-a-panel-in = it puts a panel in a window that does not exist
 
 workspace-the-docking-engine-could-not = the docking engine could not restore it
 
-workspace-the-saved-panel-layout-at = The saved panel layout at { $arg1 } could not be read or copied: it is not restored and not changed. The Editing layout is shown.
+workspace-the-saved-panel-layout-at = Could not read or copy the saved panel layout at { $arg1 }. Using the Editing layout; the file is unchanged.
 
-workspace-the-saved-panel-layout-was = The saved panel layout was not restored because { $arg1 }. The Editing layout is shown; the saved file is kept at { $arg2 }.
+workspace-the-saved-panel-layout-was = Could not restore the saved panel layout because { $arg1 }. Using the Editing layout; the saved file is kept at { $arg2 }.
 
-workspace-the-panel-layout-could-not = The panel layout could not be written to { $arg1 }.
+workspace-the-panel-layout-could-not = Could not write the panel layout to { $arg1 }.
 
-workspace-the-panel-layout-of-this = The panel layout of this tab was not restored because { $arg1 }. The tab shows the Editing layout.
+workspace-the-panel-layout-of-this = Could not restore this tab’s panel layout because { $arg1 }. Using the Editing layout.
 
-workspace-the-panel-layout-of-was = The panel layout of { $arg1 } was not restored because { $arg2 }. The tab shows the Editing layout.
+workspace-the-panel-layout-of-was = Could not restore the panel layout for { $arg1 } because { $arg2 }. Using the Editing layout.
 
 workspace-the-layout-is-kept-at = The layout is kept at { $arg1 }.
 
@@ -129,25 +129,25 @@ workspace-text = { $arg1 } ({ $arg2 })
 
 workspace-the-file-can-t-be = the file can’t be read
 
-workspace-the-panel-layout-saved-in = The panel layout saved in { $arg1 } was not used because { $arg2 }.
+workspace-the-panel-layout-saved-in = Ignored the panel layout in { $arg1 } because { $arg2 }.
 
 workspace-it-is-not-a-layouts = it is not a layouts file
 
-workspace-the-saved-layouts-were-not-2d9ef722 = The saved layouts were not read because { $arg1 }. The file is kept at { $arg2 }.
+workspace-the-saved-layouts-were-not-2d9ef722 = Could not read saved layouts because { $arg1 }. The file is kept at { $arg2 }.
 
-workspace-some-saved-layouts-were-not = Some saved layouts were not read: their names cannot name a layout, or were listed before. The file as it was is kept at { $arg1 }.
+workspace-some-saved-layouts-were-not = Skipped some saved layouts with invalid or duplicate names. The original file is kept at { $arg1 }.
 
-workspace-the-saved-layouts-at-could = The saved layouts at { $arg1 } could not be read or copied: they are not used and not changed.
+workspace-the-saved-layouts-at-could = Could not read or copy saved layouts at { $arg1 }. The file is unchanged.
 
-workspace-the-saved-layouts-were-not-7b0a3cf2 = The saved layouts were not changed: together they would be larger than { $arg1 } bytes. Delete layouts you no longer use first.
+workspace-the-saved-layouts-were-not-7b0a3cf2 = Could not save layouts: total size would exceed { $arg1 } bytes. Delete unused layouts first.
 
-workspace-the-saved-layouts-could-not = The saved layouts could not be written to { $arg1 }.
+workspace-the-saved-layouts-could-not = Could not write saved layouts to { $arg1 }.
 
 workspace-enter-a-name-for-the = Enter a name for the layout.
 
-workspace-the-name-is-longer-than = The name is longer than { $arg1 } characters.
+workspace-the-name-is-longer-than = Name must be at most { $arg1 } characters.
 
-workspace-the-name-cannot-hold-line = The name cannot hold line breaks or tabs.
+workspace-the-name-cannot-hold-line = Name cannot contain line breaks or tabs.
 
 workspace-is-a-built-in-layout = { $arg1 } is a built-in layout.
 
@@ -179,7 +179,7 @@ workspace-yours = Yours
 
 workspace-where-to-save = Where to save
 
-workspace-saving-replaces-the-layout = Saving replaces the layout { $arg1 }.
+workspace-saving-replaces-the-layout = Saving replaces “{ $arg1 }”.
 
 workspace-replace = Replace
 
@@ -191,7 +191,7 @@ workspace-delete-layout = Delete layout
 
 workspace-delete-the-layout = Delete the layout “{ $arg1 }”?
 
-workspace-tabs-that-use-it-keep = Tabs that use it keep their arrangement, under the preset it started from.
+workspace-tabs-that-use-it-keep = Tabs using it keep their current panel arrangement.
 
 workspace-move-layout = Move layout
 
@@ -219,7 +219,7 @@ workspace-cannot-be-used-a9ca0735 = { $arg1 }, cannot be used
 
 workspace-cannot-be-used-a802490b = Cannot be used: { $arg1 }
 
-workspace-comes-with-a-plugin-so = Comes with a plugin, so it can’t be changed here. Save layout as… keeps your own copy.
+workspace-comes-with-a-plugin-so = Provided by a plugin and read-only. Use Save layout as… to make your own copy.
 
 workspace-rename = Rename
 
@@ -233,10 +233,10 @@ workspace-drag-a-panel-here = Drag a panel here
 
 workspace-layout-is-locked = Layout is locked
 
-workspace-shows-or-hides-the-side-21aec39a = Shows or hides the side bar on the window’s left
+workspace-shows-or-hides-the-side-21aec39a = Shows or hides the left side bar
 
-workspace-shows-or-hides-the-side-f11bd2d5 = Shows or hides the side bar on the window’s right
+workspace-shows-or-hides-the-side-f11bd2d5 = Shows or hides the right side bar
 
-workspace-swaps-the-panels-of-the = Swaps the panels of the left and right side bars
+workspace-swaps-the-panels-of-the = Swaps the left and right side bar panels
 
-workspace-puts-the-side-bars-back = Puts the side bars back as they started
+workspace-puts-the-side-bars-back = Resets both side bars to their defaults

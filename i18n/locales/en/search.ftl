@@ -6,27 +6,25 @@ search-text-5fce334e = ,{" "}
 
 search-has-no-style-named = { $arg1 } has no style named { $arg2 }.
 
-search-the-other-chosen-styles-are = The other chosen styles are there. Searching with the missing ones finds fewer lines.
+search-the-other-chosen-styles-are = The other chosen styles exist. Keeping the missing ones narrows the search.
 
 search-has-none-of-the-chosen = { $arg1 } has none of the chosen styles.
 
-search-searching-only-these-styles-would = Searching only these styles would find nothing.
+search-searching-only-these-styles-would = Searching only these styles will find nothing.
 
 search-replace-in-files-0680b145 = Replace in files
 
 search-replace-in-every-matching-file = Replace in every matching file in “{ $arg1 }”?
 
-search-the-files-are-changed-on = The files are changed on disk; Undo cannot bring them back. A copy of each file goes to the ReplaceBackup folder first.
+search-the-files-are-changed-on = Files are modified on disk and can’t be undone. Backups are saved to ReplaceBackup first.
 
 search-find = Find
 
 search-could-not-find = Could not find “{ $arg1 }”.
 
-search-the-search-folder-does-not = The search folder “{ $arg1 }” does not exist.
+search-the-search-folder-does-not = Folder “{ $arg1 }” does not exist.
 
-search-line-cannot-be-replaced-because =
-    Line { $arg1 } cannot be replaced,
-    because it was edited.
+search-line-cannot-be-replaced-because = Line { $arg1 } was edited and can’t be replaced.
 
 search-match-case = Match case
 
@@ -113,7 +111,7 @@ search-find-all = Find all
 
 search-options = Options
 
-search-options-that-differ-from-the = Options that differ from the defaults
+search-options-that-differ-from-the = Non-default options
 
 search-replace-with = Replace with
 
@@ -131,7 +129,7 @@ search-choose-folder-0b50a2ac = Choose folder…
 
 search-files = Files
 
-search-file-patterns-separated-by-semicolons = File patterns separated by semicolons, such as *.ass; *.srt
+search-file-patterns-separated-by-semicolons = Semicolon-separated patterns, e.g. *.ass; *.srt
 
 search-field = Field
 
@@ -190,18 +188,18 @@ search-replaced-times = Replaced { $arg1 } times.
 
 search-invalid-regular-expression = Invalid regular expression “{ $arg1 }”: { $arg2 }
 
-search-failed-to-find-match-for = Failed to find match for regular expression: { $arg1 }
+search-failed-to-find-match-for = Could not match regular expression: { $arg1 }
 
 search-cannot-back-up = Cannot back up { $arg1 }.
 
 search-cannot-open-file = Cannot open file { $arg1 }.
 
-search-cannot-write-file-it-was = Cannot write file { $arg1 }; it was left as it was.
+search-cannot-write-file-it-was = Cannot write { $arg1 }; file left unchanged.
 
-search-file-has-bytes-it-would-lose = Cannot replace in file { $arg1 }: some of its bytes can’t be read as text and written back unchanged. It was left as it was.
+search-file-has-bytes-it-would-lose = Cannot replace in { $arg1 }: some bytes can’t be decoded and written back safely. File left unchanged.
 
-search-file-saved-as-utf-8 = File { $arg1 } was saved as UTF-8, because its encoding can’t hold the new text.
+search-file-saved-as-utf-8 = Saved { $arg1 } as UTF-8 because its original encoding can’t hold the new text.
 
-search-lines-locked = A karaoke block in { $arg1 } holds these lines, so they stay as they are: { $arg2 }
+search-lines-locked = Skipped lines owned by a karaoke block in { $arg1 }: { $arg2 }
 
-search-could-not-be-restored-its = { $arg1 } could not be restored; its backup is in { $arg2 }.
+search-could-not-be-restored-its = Could not restore { $arg1 }; its backup is in { $arg2 }.

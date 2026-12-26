@@ -2,7 +2,7 @@ script-properties-script-properties = Script properties
 
 script-properties-credits = Credits
 
-script-properties-same-as-the-subtitles = Same as the subtitles
+script-properties-same-as-the-subtitles = Same as subtitles
 
 script-properties-rendering = Rendering
 
@@ -92,9 +92,9 @@ script-properties-source-language = Source language
 
 script-properties-included-files = Included files
 
-script-properties-no-included-files = No other file is included.
+script-properties-no-included-files = No included files.
 
-script-properties-save-before-including = Save this file first. Then it can include other files.
+script-properties-save-before-including = Save this file before including others.
 
 script-properties-start-later-by = Start later by
 
@@ -114,7 +114,7 @@ script-properties-included-in-project-folder = Included files must be in the pro
 
 script-properties-copy-it-here = Copy it here
 
-script-properties-not-copied = { $file } couldn’t be copied: { $reason }
+script-properties-not-copied = Couldn’t copy { $file }: { $reason }
 
 script-properties-lines-in-file =
     { $count ->
@@ -130,8 +130,8 @@ script-properties-styles-in-file =
 
 script-properties-generated-lines = Generated lines
 
-script-properties-rules-version = Made with the rules of HikariSub { $version }. A newer version keeps using them, so nothing changes by itself.
+script-properties-rules-version = Uses HikariSub { $version } rules. Newer versions keep these rules until you update them.
 
-script-properties-rules-level = Made with rules level { $level }. A newer version keeps using them, so nothing changes by itself.
+script-properties-rules-level = Uses rules level { $level }. Newer versions keep these rules until you update them.
 
 script-properties-update-rules = Update rules…

@@ -347,14 +347,14 @@ mod tests {
         let spec = asked(&next, &old, Some((1, 1)));
         assert_eq!(spec.text, "Update “Hello” from 1.0.0 to 1.1.0?");
         let detail = spec.detail.unwrap();
-        assert!(detail.contains("It asks for more than 1.0.0 does\n"));
+        assert!(detail.contains("Requests more permissions than 1.0.0\n"));
         assert!(detail.contains("• Connect to example.com: To look words up (New)"));
         assert!(detail.contains("To compare (allowed now)"));
         assert!(spec.choices[0].is_default);
 
         let spec = asked(&next, &next, Some((2, 1)));
         let detail = spec.detail.unwrap();
-        assert!(detail.contains("The signing key changed."));
+        assert!(detail.contains("Signing key changed from "));
         assert!(detail.contains("0101010101010101") && detail.contains("0202020202020202"));
         assert!(!detail.contains("(New)"));
         assert_eq!(spec.severity, NoticeSeverity::Warning);

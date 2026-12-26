@@ -4,19 +4,19 @@ karaoke-syllables = Syllables { $arg1 }
 
 karaoke-unclosed-syllable = Unclosed syllable
 
-karaoke-a-karaoke-tag-has-no = A karaoke tag has no duration, or its override block is never closed
+karaoke-a-karaoke-tag-has-no = A karaoke tag is missing a duration or has an unclosed override block
 
 karaoke-not-read-by-the-audio = Not read by the audio editor
 
-karaoke-no-karaoke-tag-s-duration = No karaoke tag’s duration starts with a digit, as in \k50, so the audio editor splits the line anew
+karaoke-no-karaoke-tag-s-duration = No karaoke tag starts with a numeric duration (such as \k50), so the audio editor splits the line again
 
 karaoke-other-syllables-in-the-audio = Other syllables in the audio editor
 
-karaoke-the-audio-editor-splits-at = The audio editor splits at every \k tag and reads its number its own way, so a tag such as \keep, \kfo50 or \k(50) gives it syllables unlike playback’s
+karaoke-the-audio-editor-splits-at = The audio editor splits at every \k tag and parses its duration differently, so tags like \keep, \kfo50 or \k(50) won’t match playback
 
 karaoke-syllables-don-t-match-the = Syllables don’t match the line
 
-karaoke-the-syllables-last-s-the = The syllables last { $arg1 } s; the line lasts { $arg2 } s
+karaoke-the-syllables-last-s-the = Syllables total { $arg1 } s; the line is { $arg2 } s
 
 karaoke-zero-length-syllable = Zero-length syllable
 
@@ -48,7 +48,7 @@ karaoke-close = Close
 
 karaoke-kanji-timer = Kanji timer
 
-karaoke-the-kanji-timing-could-not = The kanji timing could not be applied.
+karaoke-the-kanji-timing-could-not = Could not apply kanji timing.
 
 karaoke-the-subtitles-are-read-only = The subtitles are read-only.
 
@@ -58,7 +58,7 @@ karaoke-apply-the-kanji-timing-of =
        *[other] Apply the kanji timing of { $count } lines?
     }
 
-karaoke-they-are-done-but-not = They are done but not in the subtitles yet.
+karaoke-they-are-done-but-not = These lines are timed but haven’t been written to the subtitles yet.
 
 karaoke-apply = Apply
 
@@ -92,13 +92,13 @@ karaoke-suggest-groupings = Suggest groupings
 
 karaoke-multi-highlight = Multi-highlight (#)
 
-karaoke-write-each-further-syllable-of = Write each further syllable of a group as a # syllable, for the templater’s multi effects
+karaoke-write-each-further-syllable-of = Write additional syllables in a group as # syllables for multi-highlight templates
 
 karaoke-furigana = Furigana
 
-karaoke-write-each-kanji-s-reading = Write each kanji’s reading after it (漢|かん), as the romaji sings it
+karaoke-write-each-kanji-s-reading = Add each kanji’s reading from the romaji (漢|かん)
 
-karaoke-no-reading-dictionary-readings-come = No reading dictionary: readings come from the romaji only.
+karaoke-no-reading-dictionary-readings-come = No reading dictionary loaded; readings come from the romaji only.
 
 karaoke-dictionary = Dictionary: { $arg1 }
 
@@ -112,7 +112,7 @@ karaoke-use-the-suggestion = Use the suggestion
 
 karaoke-choose-two-different-styles = Choose two different styles.
 
-karaoke-pairs-of-romaji-and-kanji = Pairs of romaji and kanji lines show here.
+karaoke-pairs-of-romaji-and-kanji = Paired romaji and kanji lines appear here.
 
 karaoke-no-karaoke-lines-in = No karaoke lines in “{ $arg1 }”
 
@@ -132,7 +132,7 @@ karaoke-no-romaji-line-000a377e = no romaji line
 
 karaoke-of-groups = { $arg1 } of { $arg2 } groups
 
-karaoke-a-pair-s-syllables-and = A pair’s syllables and their kanji show here.
+karaoke-a-pair-s-syllables-and = Syllables and kanji for the selected pair appear here.
 
 karaoke-choose-the-romaji-and-kanji = Choose the romaji and kanji styles
 
@@ -144,9 +144,9 @@ karaoke-groups = Groups
 
 karaoke-up-and-down-syllables-right = Up and Down: syllables. Right and Left: kanji. Enter links, Backspace unlinks.
 
-karaoke-has-no-kanji-left-enter = “{ $arg1 }” has no kanji left. Enter links it on its own (a blank group); Backspace reopens the group before, where ↑ takes it in.
+karaoke-has-no-kanji-left-enter = No kanji left for “{ $arg1 }”. Press Enter to link it as a blank group, or Backspace to reopen the previous group and add it with ↑.
 
-karaoke-click-a-kanji-the-current = Click a kanji: the current group ends there. Click a syllable: its romaji does.
+karaoke-click-a-kanji-the-current = Click a kanji to end the current group there; click a syllable to end its romaji there.
 
 karaoke-blank-cs = blank ← { $arg1 } · { $arg2 } cs
 

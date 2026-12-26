@@ -1,6 +1,6 @@
 agent-turn-on-ai-2d9447b4 = Turn on AI…
 
-agent-shows-the-agent-panel-where = Shows the Agent panel, where you can turn AI on
+agent-shows-the-agent-panel-where = Shows the Agent panel so you can turn AI on
 
 agent-agent = Agent
 
@@ -8,7 +8,7 @@ agent-export-as-markdown-cc0fbfd2 = Export as Markdown
 
 agent-markdown-md = Markdown (*.md)
 
-agent-the-thread-couldn-t-be = The thread couldn’t be saved there.
+agent-the-thread-couldn-t-be = Couldn’t save the thread there.
 
 agent-agent-panel = Agent panel
 
@@ -22,9 +22,9 @@ agent-auto = Auto
 
 agent-turn-on-full-access-43e813e4 = Turn on Full access?
 
-agent-the-agent-changes-subtitles-styles = The agent changes subtitles, styles and settings without asking. Every change still lands in the review and can be undone.
+agent-the-agent-changes-subtitles-styles = The agent edits subtitles, styles and settings without asking. Changes still appear in Review and can be undone.
 
-agent-these-still-ask-in-every = These still ask, in every mode: deleting or overwriting files outside the subtitles’ folders, running external programs and installing plugins, sending local files to the network, and changing AI permissions, keys or budgets.
+agent-these-still-ask-in-every = Always asks first: deleting or overwriting files outside subtitle folders, running external programs, installing plugins, uploading local files, or changing AI permissions, keys and budgets.
 
 agent-don-t-warn-me-again = Don’t warn me again
 
@@ -38,7 +38,7 @@ agent-new-thread = New thread
 
 agent-add-a-provider-to-use = Add a provider to use the agent
 
-agent-hikarisub-has-no-ai-server = HikariSub has no AI server. The agent runs on a provider you add: an API key, a ChatGPT or OpenRouter sign-in, or a model on this computer.
+agent-hikarisub-has-no-ai-server = HikariSub has no built-in AI server. Connect an API key, a ChatGPT or OpenRouter account, or a local model.
 
 agent-open-settings-ai = Open Settings › AI
 
@@ -50,13 +50,13 @@ agent-yesterday = Yesterday
 
 agent-this-agent-can-t-start = This agent can’t start here
 
-agent-not-offered-its-command-is = Not offered: its command is inside an open project, which it could read.
+agent-not-offered-its-command-is = Unavailable: command lies inside an open project folder.
 
-agent-not-offered-this-system-can = Not offered: this system can’t keep it to its own folders.
+agent-not-offered-this-system-can = Unavailable: this system can’t sandbox it to its own folders.
 
 agent-this-project = This project
 
-agent-this-project-s-agents-md = This project’s AGENTS.md instructions are on
+agent-this-project-s-agents-md = Project AGENTS.md instructions active
 
 agent-cost-not-reported = cost not reported
 
@@ -104,7 +104,7 @@ agent-line-s =
 
 agent-back-to-the-parent-thread = Back to the parent thread
 
-agent-sub-agent-of-read-only = Sub-agent of “{ $arg1 }”. Read-only; talk to it through the parent.
+agent-sub-agent-of-read-only = Sub-agent of “{ $arg1 }” (read-only). Message it through the parent thread.
 
 agent-nothing-is-sent-until-you = Nothing is sent until you add one.
 
@@ -142,11 +142,11 @@ agent-try-again = Try again
 
 agent-settings-ai = Settings › AI…
 
-agent-you-approve-each-subtitle-edit = You approve each subtitle edit before it’s made, and every other change. Reading never asks.
+agent-you-approve-each-subtitle-edit = Ask before every edit or change. Read-only actions run automatically.
 
-agent-the-judge-model-approves-each = The judge model approves each action, or asks you. It sees the action and your messages, never your files.
+agent-the-judge-model-approves-each = A judge model reviews each action and asks you when unsure. It sees the action and chat, not your files.
 
-agent-nothing-asks-except-the-always = Nothing asks except the always-ask list. Edits apply at once and stay undoable.
+agent-nothing-asks-except-the-always = Runs without asking except for protected actions. Edits apply immediately and stay undoable.
 
 agent-rename-thread-08e33439 = Rename thread
 
@@ -216,13 +216,13 @@ agent-withdrawn-you-signed-out-of = Withdrawn: you signed out of Codex.
 
 agent-withdrawn-the-cost-cap-stopped = Withdrawn: the cost cap stopped the turn.
 
-agent-the-signing-key-changed-the = The signing key changed. The installed copy was signed by key { $arg1 }, and this one by key { $arg2 }. Install it only if you trust that the author changed keys.
+agent-the-signing-key-changed-the = Signing key changed from { $arg1 } to { $arg2 }. Install only if you know the author rotated keys.
 
-agent-this-package-isn-t-signed = This package isn’t signed, but the installed copy was signed by key { $arg1 }. Install it only if you trust where it came from.
+agent-this-package-isn-t-signed = This package is unsigned, while the installed copy was signed by key { $arg1 }. Install only if you trust the source.
 
 agent-unverified-source-signed-by-key = Unverified source, signed by key { $arg1 }. Updates must be signed by the same key.
 
-agent-unverified-the-package-isn-t = Unverified: the package isn’t signed, so HikariSub can’t tell who made it.
+agent-unverified-the-package-isn-t = Unverified: unsigned package; author cannot be verified.
 
 agent-install-with-full-trust-title = Install with full trust?
 
@@ -230,13 +230,13 @@ agent-install-this-plugin = Install this plugin?
 
 agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
 
-agent-full-trust-it-may-show = Full trust: it may show its own web panels inside HikariSub.
+agent-full-trust-it-may-show = Full trust: can show its own web panels inside HikariSub.
 
-agent-restricted-it-runs-in-the = Restricted: it runs in the sandbox.
+agent-restricted-it-runs-in-the = Restricted: runs in the sandbox.
 
-agent-it-asks-for-no-permissions = It asks for no permissions beyond the active subtitle file.
+agent-it-asks-for-no-permissions = No extra permissions beyond the active subtitle file.
 
-agent-it-asks-for-these-permissions = It asks for these permissions
+agent-it-asks-for-these-permissions = Requested permissions
 
 agent-adds-the-command = Adds the command { $arg1 }.
 
@@ -248,7 +248,7 @@ agent-show-all-files =
        *[other] Show all { $count } files
     }
 
-agent-installs-as-install-from-file = Installs as Install from file… would: it turns on, and Plugins can turn it off or uninstall it.
+agent-installs-as-install-from-file = Installs and enables the plugin. You can disable or uninstall it in Plugins.
 
 agent-install = Install
 
@@ -282,9 +282,9 @@ agent-the-ai-component-is-ready = The AI component is ready. Send your message a
 
 agent-the-ai-component-didn-t = The AI component didn’t download. Check your connection and try again.
 
-agent-agents-need-the-ai-component = Agents need the AI component, which HikariSub downloads once.
+agent-agents-need-the-ai-component = Agents require the AI component (downloaded once).
 
-agent-not-offered-hikarisub-can-t = Not offered: HikariSub can’t open a private tools channel for it on this system.
+agent-not-offered-hikarisub-can-t = Unavailable: couldn’t open a private tools channel on this system.
 
 agent-get-the-ai-component = Get the AI component
 
@@ -322,7 +322,7 @@ agent-about-tokens-this-agent-doesn = About { $arg1 } tokens. This agent doesn�
 
 agent-started = Started
 
-agent-cancelled-no-more-sub-agents = Cancelled. No more sub-agents start this turn.
+agent-cancelled-no-more-sub-agents = Cancelled. No further sub-agents will start this turn.
 
 agent-what-should-it-do-instead = What should it do instead?
 
@@ -340,9 +340,9 @@ agent-macro = { $arg1 } · macro “{ $arg2 }”
 
 agent-on = on { $arg1 }
 
-agent-isn-t-installed-so-the = { $arg1 } isn’t installed, so the script will stop when it loads.
+agent-isn-t-installed-so-the = { $arg1 } isn’t installed, so this script will fail to load.
 
-agent-runs-as-an-automation-macro = Runs as an Automation macro: one undo step, and Force stop while it runs. Saved in the AI scripts folder, never added to Autoload.
+agent-runs-as-an-automation-macro = Runs as an Automation macro in one undo step (supports Force stop). Saved in the AI scripts folder, not Autoload.
 
 agent-run = Run
 
@@ -394,7 +394,7 @@ agent-delete-thread-039099ac = Delete thread…
 
 agent-delete-46175a0d = Delete “{ $arg1 }”?
 
-agent-its-messages-are-deleted-changes = Its messages are deleted. Changes it made stay in your subtitles and in the review.
+agent-its-messages-are-deleted-changes = Deletes this thread’s messages. Subtitle edits stay in your document and Review.
 
 agent-default-for-new-threads = Default for new threads
 
@@ -501,7 +501,7 @@ agent-the-answer-reached-the-model = The answer reached the model’s length lim
 
 agent-the-model-declined-to-answer = The model declined to answer.
 
-agent-the-turn-stopped-after-its-ebdb8995 = The turn stopped after its most model requests.
+agent-the-turn-stopped-after-its-ebdb8995 = Turn stopped after reaching the request limit.
 
 agent-choose-a-chat-model-in = Choose a chat model in Settings › AI
 
@@ -511,17 +511,17 @@ agent-refused-hikarisub-s-key = { $arg1 } refused HikariSub’s key
 
 agent-ai-component-isn-t-ready = AI component isn’t ready
 
-agent-the-turn-stopped-after-its-822f6dde = The turn stopped after its last change. Raise the cap for this thread to go on.
+agent-the-turn-stopped-after-its-822f6dde = Turn stopped after reaching the cost cap. Raise the cap for this thread to continue.
 
-agent-the-parent-s-cost-cap = The parent’s cost cap stopped this sub-agent. Its changes stay in the review.
+agent-the-parent-s-cost-cap = Stopped by the parent thread’s cost cap. Its changes stay in Review.
 
-agent-the-sub-agent-was-interrupted = The sub-agent was interrupted and won’t rerun. The parent got its partial result. Changes it made stay in the review.
+agent-the-sub-agent-was-interrupted = Sub-agent interrupted; partial results returned to the parent. Its changes stay in Review.
 
-agent-every-thread-stops-until-tomorrow = Every thread stops until tomorrow, or until you raise the cap in Settings › AI.
+agent-every-thread-stops-until-tomorrow = All threads paused until tomorrow, or until you raise the cap in Settings › AI.
 
-agent-the-turn-was-interrupted-and = The turn was interrupted and won’t rerun by itself. Changes it made stay in the review.
+agent-the-turn-was-interrupted-and = Turn interrupted and won’t retry automatically. Its changes stay in Review.
 
-agent-the-search-service-answered-the = The search service answered { $arg1 }. The answer goes on without searching the web.
+agent-the-search-service-answered-the = Web search returned { $arg1 }; continuing without web search.
 
 agent-raise-to-and-continue = Raise to { $arg1 } and continue
 
@@ -535,7 +535,7 @@ agent-claude-code = Claude Code
 
 agent-codex = Codex
 
-agent-it-took-longer-than-30 = It took longer than 30 seconds.
+agent-it-took-longer-than-30 = Timed out after 30 seconds.
 
 agent-the-agent-sent-no-list = The agent sent no list.
 
@@ -555,9 +555,9 @@ agent-inserted = Inserted
 
 agent-changes = Changes { $arg1 }
 
-agent-the-subtitles-changed-after-the = The subtitles changed after the agent read them.
+agent-the-subtitles-changed-after-the = Subtitles changed since the agent read them.
 
-agent-click-a-row-to-select = Click a row to select its line. Applying adds one undoable step to the review.
+agent-click-a-row-to-select = Click a row to select its line. Applying adds one undoable step to Review.
 
 agent-apply = Apply
 
@@ -603,7 +603,7 @@ agent-couldn-t-compact-the-conversation = Couldn’t compact the conversation
 
 agent-there-s-nothing-to-compact = There’s nothing to compact yet.
 
-agent-the-summary-request-failed-twice = The summary request failed twice ({ $arg1 }). Nothing was removed.
+agent-the-summary-request-failed-twice = Summary failed twice ({ $arg1 }). Nothing was removed.
 
 agent-retry = Retry
 
@@ -613,7 +613,7 @@ agent-context-compacted-tokens = Context compacted { $arg1 } → { $arg2 } token
 
 agent-ai-is-off = AI is off
 
-agent-turn-it-on-to-use = Turn it on to use agents and AI actions. HikariSub then downloads the AI component once.
+agent-turn-it-on-to-use = Turn on AI to use agents and AI actions. Downloads the AI component once.
 
 agent-turn-on-ai-9c04d45d = Turn on AI
 
@@ -691,7 +691,7 @@ agent-inspector-attached-files = Attached files
 
 agent-inspector-thread-details = Thread details
 
-agent-inspector-empty = Open or start a thread to inspect its context.
+agent-inspector-empty = Start or open a thread to inspect its context.
 
 agent-inspector-branch-of = Branched from turn { $arg1 }
 
@@ -757,19 +757,19 @@ agent-workflow-mode = Workflow mode
 
 agent-workflow-ask = Ask
 
-agent-workflow-ask-detail = Read-only questions and inspection; makes no edits
+agent-workflow-ask-detail = Read-only questions and inspection; no edits
 
 agent-workflow-edit = Edit
 
-agent-workflow-edit-detail = Direct subtitle, style, timing, and typesetting edits
+agent-workflow-edit-detail = Direct edits to subtitles, styles, timing and typesetting
 
 agent-workflow-plan = Plan
 
-agent-workflow-plan-detail = Research first and outline a plan before changing files
+agent-workflow-plan-detail = Research and outline a plan before editing
 
 agent-workflow-honya = Honya
 
-agent-workflow-honya-detail = Glossary-guided translation, TLC, and character bible review
+agent-workflow-honya-detail = Glossary-guided translation, TLC and character bible review
 
 agent-workflow-swarm = Swarm
 
@@ -801,7 +801,7 @@ agent-mentions-empty = No matching context
 
 agent-mention-lines = Lines
 
-agent-mention-lines-detail = Attach a line range (e.g. 120-180)
+agent-mention-lines-detail = Attach a line range (e.g. 120–180)
 
 agent-mention-selection = Selection
 
@@ -847,11 +847,11 @@ agent-mention-image = Image
 
 agent-mention-token-est = ~{ $tokens } tok
 
-agent-mention-video-fallback = Keyframe fallback (model lacks native video)
+agent-mention-video-fallback = Keyframes only (model doesn’t support video)
 
 agent-budget-summary = { $used } / { $window } ({ $percent }%)
 
-agent-budget-tooltip = System & tools: { $system } · Conversation: { $conversation } · Context: { $attached } · Remaining: { $remaining }
+agent-budget-tooltip = System and tools: { $system } · Conversation: { $conversation } · Context: { $attached } · Remaining: { $remaining }
 
 agent-budget-compact = Compact
 
@@ -885,9 +885,9 @@ agent-following-ai = Following AI
 
 agent-following-worker = Following { $arg1 }
 
-agent-follow-paused-resume = Paused — resume following AI
+agent-follow-paused-resume = Paused · resume following AI
 
-agent-follow-paused-resume-worker = Paused — resume following { $arg1 }
+agent-follow-paused-resume-worker = Paused · resume following { $arg1 }
 
 agent-stop-following-ai = Stop following AI
 
@@ -987,23 +987,23 @@ agent-rewind-next = Next turn
 
 agent-rewind-scope-subtitles-and-chat = Subtitles and chat
 
-agent-rewind-scope-subtitles-and-chat-detail = Restore the subtitle checkpoint and rewind this conversation to before the selected turn.
+agent-rewind-scope-subtitles-and-chat-detail = Restore subtitles and rewind chat to before this turn.
 
 agent-rewind-scope-subtitles-only = Subtitles only
 
-agent-rewind-scope-subtitles-only-detail = Restore the subtitle checkpoint while keeping this conversation intact.
+agent-rewind-scope-subtitles-only-detail = Restore subtitles and keep the chat history.
 
 agent-rewind-scope-fork = Fork thread here
 
-agent-rewind-scope-fork-detail = Branch a new thread at the selected turn without changing the original thread or subtitles.
+agent-rewind-scope-fork-detail = Start a new thread from this turn without changing the original thread or subtitles.
 
 agent-rewind-confirm = Rewind
 
 agent-rewind-err-running = Stop the current reply before rewinding.
 
-agent-rewind-err-no-checkpoint = No subtitle checkpoint is available for this turn.
+agent-rewind-err-no-checkpoint = No subtitle checkpoint for this turn.
 
-agent-rewind-err-missing-turn = That turn is no longer available to rewind.
+agent-rewind-err-missing-turn = That turn can no longer be rewound.
 
 agent-swarm-tab-thread = Thread
 
@@ -1093,7 +1093,7 @@ agent-swarm-worker-kill = Kill
 
 agent-swarm-worker-needs-approval = Needs approval
 
-agent-swarm-no-workers = No workers spawned yet.
+agent-swarm-no-workers = No workers yet.
 
 agent-swarm-bible-title = Honya bible
 
@@ -1107,7 +1107,7 @@ agent-swarm-bible-filter-glossary = Glossary
 
 agent-swarm-bible-filter-characters = Characters
 
-agent-swarm-bible-empty = No glossary or character bible loaded yet.
+agent-swarm-bible-empty = No glossary or character bible loaded.
 
 agent-swarm-bible-lock = Lock
 
@@ -1123,13 +1123,13 @@ agent-swarm-bible-policy-dnt = Keep as is
 
 agent-swarm-bible-proposed-by = Proposed by { $worker }
 
-agent-swarm-bible-characters-empty = No character voice entries loaded yet.
+agent-swarm-bible-characters-empty = No character entries loaded.
 
 agent-swarm-bible-glossary-empty = No glossary terms match this filter.
 
 agent-swarm-qa-title = Visual QA timeline
 
-agent-swarm-qa-empty = No rendered frames or clips posted yet.
+agent-swarm-qa-empty = No frames or clips posted yet.
 
 agent-swarm-qa-kind-screenshot = Screenshot
 
@@ -1191,27 +1191,27 @@ agent-quick-actions-playhead = Playhead { $timecode }
 
 agent-quick-actions-translate = Translate selection
 
-agent-quick-actions-translate-detail = Translate selected lines while keeping ASS tags and timing
+agent-quick-actions-translate-detail = Translate selected lines, preserving ASS tags and timing
 
 agent-quick-actions-honya = Polish with Honya
 
-agent-quick-actions-honya-detail = Polish dialogue using the project glossary and voice rules
+agent-quick-actions-honya-detail = Polish lines using the project glossary and voice rules
 
 agent-quick-actions-timing-cps = Fix timing and CPS
 
-agent-quick-actions-timing-cps-detail = Fix overlaps, keyframe snaps, and high reading speed
+agent-quick-actions-timing-cps-detail = Fix overlaps, keyframe snapping and high CPS
 
 agent-quick-actions-typeset-sign = Typeset sign at playhead
 
-agent-quick-actions-typeset-sign-detail = Inspect the frame at the playhead and typeset the visible sign
+agent-quick-actions-typeset-sign-detail = Inspect the current frame and typeset the visible sign
 
 agent-quick-actions-inspect-tags = Inspect and explain tags
 
-agent-quick-actions-inspect-tags-detail = Explain override tags and style effects without editing lines
+agent-quick-actions-inspect-tags-detail = Explain ASS override tags and styles without editing
 
 agent-quick-actions-custom = Custom instruction…
 
-agent-quick-actions-custom-detail = Send your own instruction with this selection attached
+agent-quick-actions-custom-detail = Run a custom prompt on this selection
 
 agent-quick-actions-custom-placeholder = Describe what AI should do with this selection…
 
@@ -1225,7 +1225,7 @@ agent-quick-actions-hint = Up/Down to choose · Enter to run · Shift+Enter for 
 
 agent-workflows-title = Studio workflows
 
-agent-workflows-subtitle = Launch a repeatable studio workflow in one click or manage saved templates.
+agent-workflows-subtitle = Run a saved studio workflow or edit templates.
 
 agent-workflows-manage = Manage workflows
 
@@ -1299,15 +1299,15 @@ agent-workflows-duplicated-toast = Workflow template duplicated
 
 agent-workflow-tpl-full-episode-swarm = Full episode Honya and typeset swarm
 
-agent-workflow-tpl-full-episode-swarm-detail = Coordinate Honya translation, TLC, sign typesetting, and final QC across scenes
+agent-workflow-tpl-full-episode-swarm-detail = Coordinate Honya translation, TLC, sign typesetting and QC across scenes
 
 agent-workflow-tpl-qc-cps = QC and fix CPS and overlaps
 
-agent-workflow-tpl-qc-cps-detail = Audit high CPS, overlaps, and short flashes, then tighten flagged lines
+agent-workflow-tpl-qc-cps-detail = Find high CPS, overlaps and short flashes, then tighten flagged lines
 
 agent-workflow-tpl-typeset-signs = Typeset signs in active scene
 
-agent-workflow-tpl-typeset-signs-detail = Inspect frames around the playhead and typeset visible on-screen signs
+agent-workflow-tpl-typeset-signs-detail = Inspect frames near the playhead and typeset visible signs
 
 agent-workflow-tpl-audit-fonts = Audit and fix missing fonts
 
@@ -1315,4 +1315,4 @@ agent-workflow-tpl-audit-fonts-detail = Check style and override fonts against i
 
 agent-workflow-tpl-preview-clip = Cut and burn 15 s preview clip
 
-agent-workflow-tpl-preview-clip-detail = Render a 15-second hardsubbed preview clip around the active playhead
+agent-workflow-tpl-preview-clip-detail = Render a 15 s hardsubbed preview clip around the playhead

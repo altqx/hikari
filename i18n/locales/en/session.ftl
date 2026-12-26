@@ -46,11 +46,11 @@ session-version-of = Version of { $arg1 }
 
 session-opens-it-as-a-new = Opens it as a new unsaved copy
 
-session-read-only = Read only
+session-read-only = Read-only
 
 session-delete = Delete
 
-session-each-opens-as-a-new-4d25337b = Each opens as a new unsaved copy; the original file is not changed. Earlier saves are the file as it was before a save replaced it. Autosaves of the previous version are read only.
+session-each-opens-as-a-new-4d25337b = Each opens as an unsaved copy without changing the original file. Earlier saves are backups from before a save; previous-version autosaves are read-only.
 
 session-delete-older-than = Delete older than…
 
@@ -84,7 +84,7 @@ session-all-files = All files (*)
 
 session-is-read-only = “{ $arg1 }” is read-only.
 
-session-save-the-session-under-another = Save the session under another name, or make the file writable and save again.
+session-save-the-session-under-another = Save under another name, or make the file writable and try again.
 
 session-save-as = Save as…
 
@@ -96,13 +96,13 @@ session-sessions-hksession = Sessions (*.hksession)
 
 session-already-exists = “{ $arg1 }” already exists.
 
-session-sessions-are-saved-as-hksession = Sessions are saved as .hksession files. Replace the one there?
+session-sessions-are-saved-as-hksession = Sessions are saved as .hksession files. Replace the existing file?
 
 session-replace = Replace
 
-session-this-session-opens-files-on = This session opens files on another computer.
+session-this-session-opens-files-on = This session references files on another computer.
 
-session-names-files-on-opening-it = “{ $arg1 }” names files on { $arg2 }. Opening it connects to them.
+session-names-files-on-opening-it = “{ $arg1 }” references files on { $arg2 }. Opening it will connect to them.
 
 session-subtitles = subtitles
 
@@ -114,15 +114,15 @@ session-keyframes = keyframes
 
 session-timecodes = timecodes
 
-session-this-tab-s-subtitles-was = { $arg1 }, this tab’s subtitles, was not found.
+session-this-tab-s-subtitles-was = Subtitles file not found for this tab: { $arg1 }.
 
-session-this-tab-s-video-was = { $arg1 }, this tab’s video, was not found.
+session-this-tab-s-video-was = Video file not found for this tab: { $arg1 }.
 
-session-this-tab-s-audio-was = { $arg1 }, this tab’s audio, was not found.
+session-this-tab-s-audio-was = Audio file not found for this tab: { $arg1 }.
 
-session-this-tab-s-keyframes-was = { $arg1 }, this tab’s keyframes, was not found.
+session-this-tab-s-keyframes-was = Keyframes file not found for this tab: { $arg1 }.
 
-session-this-tab-s-timecodes-file = { $arg1 }, this tab’s timecodes file, was not found.
+session-this-tab-s-timecodes-file = Timecodes file not found for this tab: { $arg1 }.
 
 session-was-not-found = { $arg1 } was not found.
 
@@ -144,7 +144,7 @@ session-relink = Relink…
 
 session-remove = Remove
 
-session-could-not-open-nothing-was = Could not open { $arg1 }; nothing was changed.
+session-could-not-open-nothing-was = Could not open { $arg1 }. Nothing was changed.
 
 session-earlier-save-c180196f = { $arg1 } (earlier save)
 
@@ -152,7 +152,7 @@ session-recovered = { $arg1 } (recovered)
 
 session-the-autosave-folder-is-empty = The autosave folder is empty.
 
-session-the-autosave-folder-cannot-be = The autosave folder cannot be opened.
+session-the-autosave-folder-cannot-be = Could not open the autosave folder.
 
 session-failed-to-load-autosave = Failed to load autosave
 
@@ -162,7 +162,7 @@ session-text = { $arg1 }: { $arg2 }
 
 session-it-was-kept-as = { $arg1 } It was kept as { $arg2 }.
 
-session-no-tabs-were-restored-and = { $arg1 } No tabs were restored, and HikariSub will not write over it.
+session-no-tabs-were-restored-and = { $arg1 } No tabs were restored, and HikariSub won’t overwrite it.
 
 session-it-was-kept-as-no = { $arg1 } It was kept as { $arg2 }; no tabs were restored.
 
@@ -172,7 +172,7 @@ session-restore-session = Restore session
 
 session-could-not-find = Could not find { $arg1 }
 
-session-the-tab-of-has-other = The tab of { $arg1 } has other work now; open the file in a new tab.
+session-the-tab-of-has-other = The tab for { $arg1 } now holds another document. Open the file in a new tab.
 
 session-the-last-session-had-1 = The last session had 1 document: { $arg1 }.
 
@@ -240,4 +240,4 @@ session-tab-has-the-wrong-type = Tab { $arg1 }: “{ $arg2 }” has the wrong ty
 session-files-not-opened = Files not opened
 
 # { $arg1 }: the file names
-session-closed-twice-while-opening = HikariSub closed twice before these files were open, so it didn’t try again: { $arg1 }
+session-closed-twice-while-opening = HikariSub closed twice while opening these files, so they were skipped: { $arg1 }
