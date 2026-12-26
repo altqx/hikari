@@ -73,16 +73,16 @@ visual-tools-this-line = This line
 # Apply to: the lines picked for the visual tools; %1 how many
 visual-tools-picked-lines-5480c1d5 = Picked lines ({ $arg1 })
 
-visual-tools-picks-the-selected-lines-the = Lock visual tools to the selected lines instead of the active line
+visual-tools-picks-the-selected-lines-the = Picks the selected lines so visual tools edit them instead of the active line
 
 visual-tools-more-options = More options
 
-visual-tools-pick-selected-lines-1-line = Pick selected lines (1 line locked)
+visual-tools-pick-selected-lines-1-line = Pick selected lines (1 line picked)
 
 visual-tools-pick-selected-lines-lines-picked =
     { $count ->
-        [one] Pick selected lines ({ $count } line locked)
-       *[other] Pick selected lines ({ $count } lines locked)
+        [one] Pick selected lines ({ $count } line picked)
+       *[other] Pick selected lines ({ $count } lines picked)
     }
 
 visual-tools-1-line-picked = 1 line picked
@@ -781,7 +781,10 @@ visual-tools-delete-point = Delete point
 
 visual-tools-a-double-m-was-blocked = A double “m” was blocked because of a VSFilter bug
 
-visual-tools-list-of-ass-drawings-with = Choose a drawing, point where it should start, then drag with the left mouse button.
+visual-tools-list-of-ass-drawings-with =
+    List of ASS drawings with an edit option.
+    After choosing a drawing from the list, put the cursor
+    where the drawing should start, then hold the left mouse button and drag.
 
 visual-tools-list-of-tags-the-visual = List of tags the visual tool can edit
 
@@ -932,7 +935,9 @@ visual-tools-left-below = Left-below
 
 visual-tools-line-is-not-visible-on = Line is not visible on video or has zero duration
 
-visual-tools-lock-outer-quad-off-the = Lock outer quad: when off, resizes the inner quad within the plane; when on, resizes the outer quad while the inner quad sets perspective.
+visual-tools-lock-outer-quad-off-the =
+    Lock outer quad
+    Off: the inner quad is resized within the plane. On: the outer quad is, and the inner one sets the perspective
 
 visual-tools-middle-left = Middle-left
 
@@ -982,7 +987,9 @@ visual-tools-shear = Shear
 
 visual-tools-show-grid = Show grid
 
-visual-tools-show-surrounding-plane-a-rectangle = Show surrounding plane: align this rectangle to a plane in the shot, then place text inside it.
+visual-tools-show-surrounding-plane-a-rectangle =
+    Show surrounding plane
+    A rectangle of the text’s plane: match it to one in the shot, then place the text inside it
 
 visual-tools-top-centre = Top-centre
 

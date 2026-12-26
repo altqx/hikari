@@ -670,7 +670,7 @@ hss-slow-to-play = { $count ->
 
 hss-slow-menu = Slow to play
 
-hss-slow-detail = { $ms } ms/frame ({ $budget } budget)
+hss-slow-detail = { $ms } ms/frame ({ $budget } ms budget)
 
 hss-slow-looking = Looking for quicker settings…
 

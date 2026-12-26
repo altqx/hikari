@@ -1,23 +1,23 @@
-caption = "A source line and the lines it makes"
+caption = "Source lines and generated lines"
 picture = "0.1.0-beta.8.jpg"
 credit = "Sprite Fright © Blender Foundation | studio.blender.org, CC BY 4.0"
 
 [[item]]
 icon = "playback-speed"
-name = "Faster, and lighter on memory"
-text = "HikariSub is rebuilt from the ground up. It starts sooner, big files open and edit faster, and it uses less memory."
+name = "Faster and lighter"
+text = "HikariSub starts faster, opens and edits large files more quickly, and uses less memory."
 
 [[item]]
 icon = "source-control"
 name = "Source control"
-text = "See what changed line by line, commit and switch branches, and work with pull requests on GitHub, GitLab and Forgejo."
+text = "See line-by-line diffs, commit and switch branches, and manage pull requests on GitHub, GitLab and Forgejo."
 
 [[item]]
 icon = "mux"
 name = "Mux to MKV"
-text = "Put the video, subtitles, chapters and the fonts they use into one MKV without leaving HikariSub."
+text = "Combine video, subtitles, chapters and fonts into one MKV."
 
 [[item]]
 icon = "convert-to-hss"
 name = "HikariSub source files"
-text = "An .hss file keeps karaoke, templates and nodes in plain text, makes the finished lines as you type, and compiles to ASS."
+text = "Store karaoke, templates and node effects in plain-text .hss files that update generated lines live and compile to ASS."

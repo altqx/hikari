@@ -1,6 +1,6 @@
 agent-turn-on-ai-2d9447b4 = Turn on AI…
 
-agent-shows-the-agent-panel-where = Shows the agent panel
+agent-shows-the-agent-panel-where = Shows the Agent panel so you can turn AI on
 
 agent-agent = Agent
 

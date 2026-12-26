@@ -102,7 +102,7 @@ session-replace = Replace
 
 session-this-session-opens-files-on = This session references files on another computer.
 
-session-names-files-on-opening-it = “{ $arg1 }” references files on { $arg2 }. Opening it will connect to that host.
+session-names-files-on-opening-it = “{ $arg1 }” references files on { $arg2 }. Opening it will connect to them.
 
 session-subtitles = subtitles
 

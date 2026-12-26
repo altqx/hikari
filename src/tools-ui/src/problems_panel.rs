@@ -4102,7 +4102,7 @@ section: Timing
 
             panel.turn_to(Page::Problems, cx);
             let error = panel.listed(cx).entries[0].clone();
-            assert_eq!(error.message, "“1:99.2” isn’t a time.");
+            assert_eq!(error.message, "“1:99.2” is not a valid time.");
             assert_eq!(error.place, "Row 11, column 11 · in line 2");
             panel.go_to_entry(&error, cx);
         });
