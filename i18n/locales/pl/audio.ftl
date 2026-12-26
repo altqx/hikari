@@ -1,8 +1,8 @@
 audio-play = Odtwarzaj
 
-audio-play-line = Odtwarzaj linijkę
+audio-play-line = Odtwórz linijkę
 
-audio-play-the-current-line = Odtwórz aktywną linijkę
+audio-play-the-current-line = Odtwórz bieżącą linijkę
 
 audio-stop = Zatrzymaj
 
@@ -43,7 +43,7 @@ audio-next-line = Następna linijka
 
 audio-play-the-next-line = Odtwórz następną linijkę
 
-audio-play-the-current-syllable-line = Odtwórz aktualną sylabę / linijkę
+audio-play-the-current-syllable-line = Odtwórz bieżącą sylabę / linijkę
 
 audio-stop-playback = Zatrzymaj odtwarzanie
 
@@ -90,9 +90,9 @@ audio-play-after-the-mark = Odtwórz po znaczniku
 
 audio-options-for-applying-changes = Opcje zatwierdzania zmian
 
-audio-apply-changes-automatically = Automatyczne zatwierdzanie
+audio-apply-changes-automatically = Zatwierdzaj zmiany automatycznie
 
-audio-go-to-the-next-line = Dalej po zatwierdzeniu
+audio-go-to-the-next-line = Przejdź do następnej linijki po zatwierdzeniu
 
 audio-line-e74a3be3 = Linijka
 
@@ -111,6 +111,23 @@ audio-tap-options = Opcje timingu stukaniem
 audio-each-syllable = Każda sylaba
 
 audio-click-to-split-here = Kliknij, aby podzielić tutaj
+
+# Opens a field for the furigana over one karaoke syllable
+audio-edit-reading = Edytuj czytanie…
+
+# Title of the field for the furigana over one karaoke syllable
+audio-reading = Czytanie
+
+# Opens a field for the name of the effect that karaoke templates give the selected syllables
+audio-set-inline-fx = Ustaw inline-fx…
+
+audio-clear-inline-fx = Wyczyść inline-fx
+
+# Title of the field for the name of an inline effect of karaoke templates
+audio-inline-fx = Inline-fx
+
+# The button that takes the text typed in the field over it
+audio-set = Ustaw
 
 audio-hold-the-key-releasing-it = Przytrzymaj klawisz: puszczenie zostawia przerwę
 
@@ -192,7 +209,9 @@ audio-no-audio-open = Nie otwarto audio
 
 audio-indexing-video = Indeksowanie wideo { $arg1 }%
 
-audio-not-applied-the-line-cannot = Nie zastosowano: linijka w obecnej postaci nie może przyjąć tych czasów.
+audio-loading-audio = Wczytywanie audio { $arg1 }%
+
+audio-not-applied-the-line-cannot = Nie zastosowano: linijka nie może przyjąć tych czasów.
 
 audio-every-line-is-tapped = Wszystkie linijki są wystukane.
 
@@ -200,13 +219,34 @@ audio-undid-the-line = Cofnięto linijkę
 
 audio-of-tapped = Wystukano { $arg1 } z { $arg2 }
 
-audio-undid = Cofnięto “{ $arg1 }”
+audio-undid = Cofnięto „{ $arg1 }”
+
+# In the audio panel's output menu while the system's output devices are first listed
+audio-looking-for-devices = Szukanie urządzeń…
 
 # The output device chosen on the audio panel or in Settings > Audio was unplugged and no other is connected; %1 is its name
-audio-is-not-connected-no-output = Urządzenie { $arg1 } nie jest podłączone. Brak dostępnego urządzenia wyjściowego.
+audio-is-not-connected-no-output = Urządzenie { $arg1 } nie jest podłączone i brak innego dostępnego urządzenia wyjściowego.
+
+# Playing couldn't start. When the reason is known, one of the sentences from audio-no-output-device to audio-output-stopped follows
+audio-cannot-open-output = Nie udało się utworzyć urządzenia odtwarzania audio.
+
+# The sound broke off and didn't come back. When the reason is known, one of the sentences from audio-no-output-device to audio-output-stopped follows
+audio-player-failed = Błąd odtwarzacza audio.
+
+audio-no-output-device = Brak dostępnego urządzenia wyjściowego.
+
+audio-output-refuses-format = Urządzenie wyjściowe nie obsługuje formatu tego audio.
+
+audio-output-not-available = Urządzenie wyjściowe jest niedostępne.
+
+audio-output-in-use = Inny program używa urządzenia wyjściowego.
+
+audio-output-stopped = Urządzenie wyjściowe zostało zatrzymane.
+
+audio-try-again = Spróbuj ponownie
 
 # The output device chosen on the audio panel or in Settings > Audio was unplugged; %1 is its name, %2 the system default that plays instead
-audio-is-not-connected-audio-plays = Urządzenie { $arg1 } nie jest podłączone. Audio jest odtwarzane przez { $arg2 }.
+audio-is-not-connected-audio-plays = Urządzenie { $arg1 } nie jest podłączone. Odtwarzanie przez { $arg2 }.
 
 # Status bar while Snap to vocal onsets (the audio panel's Tap menu, Karaoke mode) reads the audio
 audio-finding-vocal-onsets = Wyszukiwanie początków wokalu…
@@ -261,3 +301,19 @@ audio-start-again = Zacznij od nowa
 audio-cancel = Anuluj
 
 audio-apply = Zastosuj
+
+audio-frequency-curve = Krzywa częstotliwości
+
+audio-linear = Liniowa
+
+audio-logarithmic = Logarytmiczna
+
+audio-save-audio-of-selected-lines = Zapisz audio zaznaczonych linijek
+
+audio-wav-audio-wav = Audio WAV (*.wav)
+
+audio-open-audio-and-select-lines = Najpierw otwórz audio i zaznacz linijki o niezerowym czasie trwania.
+
+audio-the-audio-is-still-loading = Audio nadal się wczytuje.
+
+audio-the-audio-couldn-t-be = Nie udało się tam zapisać audio.

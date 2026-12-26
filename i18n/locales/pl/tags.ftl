@@ -5,7 +5,7 @@ tags-changed-line-s =
        *[other] Zmieniono { $count } linijek
     }
 
-tags-no-line-changes-9f5a60aa = Żadna linijka się nie zmienia.
+tags-no-line-changes-9f5a60aa = Brak zmian w linijkach.
 
 tags-remove-tags-d6876eb9 = Usuń tagi…
 
@@ -15,7 +15,7 @@ tags-colour = Kolor
 
 tags-alpha = Alfa
 
-tags-border = Obramowanie
+tags-border = Obwódka
 
 tags-shadow = Cień
 
@@ -49,7 +49,7 @@ tags-karaoke = Karaoke
 
 tags-reset = Reset
 
-tags-wrap-style = Styl zawijania
+tags-wrap-style = Styl łamania wiersza
 
 tags-drawing = Rysunek
 
@@ -67,11 +67,11 @@ tags-becomes = { $arg1 } staje się { $arg2 }
 
 tags-drop-overridden-tags = Usuń nadpisane tagi
 
-tags-a-tag-a-later-one = Tag, który zastępuje późniejszy tag w tym samym bloku, oraz powtórzenia { $arg1 }, { $arg2 }, { $arg3 } i { $arg4 }
+tags-a-tag-a-later-one = Tagi zastąpione późniejszym tagiem w tym samym bloku oraz powtórzenia { $arg1 }, { $arg2 }, { $arg3 } i { $arg4 }
 
 tags-clean-tags-rules = Reguły Clean Tags
 
-tags-what-the-bundled-clean-tags = To samo co dołączony skrypt Clean Tags: scala bloki, przenosi tagi całej linijki na początek, usuwa puste bloki
+tags-what-the-bundled-clean-tags = Zgodnie z dołączonym skryptem Clean Tags: scala bloki, przenosi tagi obejmujące całą linijkę na początek i usuwa puste bloki
 
 tags-delete-lines-left-empty = Usuń linijki, które zostały puste
 
@@ -79,7 +79,7 @@ tags-lines = Linijki
 
 tags-selected-lines = Zaznaczone linijki
 
-tags-whole-file-without-comment-lines = Cały plik bez linijek-komentarzy
+tags-whole-file-without-comment-lines = Cały plik (bez komentarzy)
 
 tags-blocks = Bloki
 
@@ -105,7 +105,7 @@ tags-deleted-e92cda6b = usunięta
 
 tags-line-deleted = Linijka usunięta
 
-tags-no-line-changes-2e08c4d7 = Żadna linijka się nie zmienia
+tags-no-line-changes-2e08c4d7 = Brak zmian w linijkach
 
 tags-line-s-change =
     { $count ->

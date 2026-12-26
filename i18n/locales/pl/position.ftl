@@ -46,7 +46,7 @@ position-horizontally = Poziomo
 
 position-vertically = Pionowo
 
-position-active-line = Aktywnego wiersza
+position-active-line = Aktywnej linijki
 
 position-video-frame = Klatki wideo
 

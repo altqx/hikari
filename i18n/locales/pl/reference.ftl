@@ -28,7 +28,7 @@ reference-next-match = Następne dopasowanie
 
 reference-reference-lines-protected-read-only = Linijki dokumentu referencyjnego (chronione, tylko do odczytu)
 
-reference-read-only-independent-it-moves = Tylko do odczytu. Niezależna: dokument przesuwa się samodzielnie; Powiązana podąża za edytowaną linijką według czasu.
+reference-read-only-independent-it-moves = Tylko do odczytu. Niezależna przewija się osobno. Powiązana podąża za edytowaną linijką według czasu.
 
 reference-copy = Kopiuj
 
@@ -36,6 +36,6 @@ reference-also-in = Również w
 
 reference-no-other-occurrences = Brak innych wystąpień
 
-reference-the-reference-is-protected-read = Dokument referencyjny jest chroniony (tylko do odczytu).
+reference-the-reference-is-protected-read = Dokument referencyjny jest chroniony i tylko do odczytu.
 
 reference-line = { $arg1 }, linijka { $arg2 }
