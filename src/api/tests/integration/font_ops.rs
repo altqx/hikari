@@ -1059,21 +1059,30 @@ fn fonts_collect_and_attach_enforce_strict_path_confinement() {
         "reviewed AI collect must stage instead of writing directly to disk"
     );
 
-    let mut bad_attach_files: Vec<Value> = vec![
+    let bad_attach_files: Vec<Value> = [
         json!(outside_font.to_string_lossy()),
         json!("../outside/secret.ttf"),
         json!("fonts/../../secret.ttf"),
         json!(".env"),
         json!("notes.txt"),
         json!("fonts/fake.ttf"),
-    ];
-    #[cfg(unix)]
-    {
-        bad_attach_files.push(json!("fonts/escape.ttf"));
-        if workspace.path.join("fonts/pipe.ttf").exists() {
-            bad_attach_files.push(json!("fonts/pipe.ttf"));
+    ]
+    .into_iter()
+    .chain({
+        #[cfg(unix)]
+        {
+            let mut extra = vec![json!("fonts/escape.ttf")];
+            if workspace.path.join("fonts/pipe.ttf").exists() {
+                extra.push(json!("fonts/pipe.ttf"));
+            }
+            extra
         }
-    }
+        #[cfg(not(unix))]
+        {
+            Vec::<Value>::new()
+        }
+    })
+    .collect();
 
     for bad_file in bad_attach_files {
         let err = api
