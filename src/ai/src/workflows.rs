@@ -595,6 +595,28 @@ pub fn looks_like_local_absolute_path(token: &str) -> bool {
     false
 }
 
+fn looks_like_auth_credential(token: &str, is_bearer: bool) -> bool {
+    let t = strip_wrappers(token);
+    if t.len() < 8 {
+        return false;
+    }
+    if contains_secret_token(token) {
+        return true;
+    }
+    if !t.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b':')
+    }) {
+        return false;
+    }
+    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
+    let has_cred_symbol = t
+        .bytes()
+        .any(|b| matches!(b, b'+' | b'/' | b'=' | b'_' | b':'));
+    let has_lower = t.bytes().any(|b| b.is_ascii_lowercase());
+    let has_inner_upper = t.as_bytes()[1..].iter().any(u8::is_ascii_uppercase);
+    has_digit || has_cred_symbol || (has_lower && has_inner_upper) || (is_bearer && t.len() >= 16)
+}
+
 pub fn scrub_sync_text(input: &str) -> String {
     if has_pem_or_pgp_private_key(input) {
         return String::new();
@@ -613,10 +635,6 @@ pub fn scrub_sync_text(input: &str) -> String {
             let word = tokens[i];
             let clean = strip_wrappers(word);
             let clean_lower = clean.to_ascii_lowercase();
-            if matches!(clean_lower.as_str(), "bearer" | "basic") {
-                i += 2;
-                continue;
-            }
             if clean_lower == "authorization:"
                 && i + 1 < tokens.len()
                 && matches!(
@@ -625,6 +643,13 @@ pub fn scrub_sync_text(input: &str) -> String {
                 )
             {
                 i += 3;
+                continue;
+            }
+            if matches!(clean_lower.as_str(), "bearer" | "basic")
+                && i + 1 < tokens.len()
+                && looks_like_auth_credential(tokens[i + 1], clean_lower == "bearer")
+            {
+                i += 2;
                 continue;
             }
             if contains_secret_token(word) || looks_like_local_absolute_path(word) {
@@ -1687,5 +1712,21 @@ mod tests {
             "-----begin rsa private key-----\nABCDEF\n-----end rsa private key-----",
         );
         assert!(pem_scrubbed.is_empty());
+
+        assert_eq!(scrub_sync_text("Basic QC"), "Basic QC");
+        assert_eq!(
+            scrub_sync_text("Run basic checks on the dialogue"),
+            "Run basic checks on the dialogue"
+        );
+        assert_eq!(
+            scrub_sync_text("Basic formatting and Basic Settings"),
+            "Basic formatting and Basic Settings"
+        );
+        let auth_scrubbed = scrub_sync_text(
+            "Keep Basic QC; drop Authorization: Basic dXNlcjpwYXNz Basic dXNlcjpwYXNz Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+        );
+        assert!(auth_scrubbed.contains("Keep Basic QC;"));
+        assert!(!auth_scrubbed.contains("dXNlcjpwYXNz"));
+        assert!(!auth_scrubbed.contains("eyJhbGci"));
     }
 }

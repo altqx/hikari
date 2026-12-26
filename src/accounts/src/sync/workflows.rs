@@ -289,6 +289,28 @@ fn is_safe_skill_ref(skill: &str) -> bool {
         && !contains_secret_token(trimmed)
 }
 
+fn looks_like_auth_credential(token: &str, is_bearer: bool) -> bool {
+    let t = strip_wrappers(token);
+    if t.len() < 8 {
+        return false;
+    }
+    if contains_secret_token(token) {
+        return true;
+    }
+    if !t.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b':')
+    }) {
+        return false;
+    }
+    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
+    let has_cred_symbol = t
+        .bytes()
+        .any(|b| matches!(b, b'+' | b'/' | b'=' | b'_' | b':'));
+    let has_lower = t.bytes().any(|b| b.is_ascii_lowercase());
+    let has_inner_upper = t.as_bytes()[1..].iter().any(u8::is_ascii_uppercase);
+    has_digit || has_cred_symbol || (has_lower && has_inner_upper) || (is_bearer && t.len() >= 16)
+}
+
 fn scrub_text(input: &str) -> String {
     if has_pem_or_pgp_private_key(input) {
         return String::new();
@@ -307,10 +329,6 @@ fn scrub_text(input: &str) -> String {
             let word = tokens[i];
             let clean = strip_wrappers(word);
             let clean_lower = clean.to_ascii_lowercase();
-            if matches!(clean_lower.as_str(), "bearer" | "basic") {
-                i += 2;
-                continue;
-            }
             if clean_lower == "authorization:"
                 && i + 1 < tokens.len()
                 && matches!(
@@ -319,6 +337,13 @@ fn scrub_text(input: &str) -> String {
                 )
             {
                 i += 3;
+                continue;
+            }
+            if matches!(clean_lower.as_str(), "bearer" | "basic")
+                && i + 1 < tokens.len()
+                && looks_like_auth_credential(tokens[i + 1], clean_lower == "bearer")
+            {
+                i += 2;
                 continue;
             }
             if contains_secret_token(word) || looks_like_local_absolute_path(word) {
@@ -540,6 +565,28 @@ mod tests {
         assert_eq!(entry["body"]["workflowMode"], "honya");
         assert_eq!(entry["body"]["skillRefs"], json!(["episode-swarm"]));
         assert_eq!(entry["body"]["swarmPreset"], "episode-swarm");
+
+        let basic_english = sanitize_workflow_template_value(
+            "basic-qc",
+            &json!({
+                "schemaVersion": 1,
+                "id": "basic-qc",
+                "name": "Basic QC",
+                "description": "Basic formatting and Basic Settings",
+                "workflowMode": "edit",
+                "promptTemplate": "Run basic checks on the dialogue; drop Authorization: Basic dXNlcjpwYXNz Basic dXNlcjpwYXNz Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"
+            }),
+        )
+        .expect("ordinary English 'basic' must remain valid");
+        assert_eq!(basic_english["name"], "Basic QC");
+        assert_eq!(
+            basic_english["description"],
+            "Basic formatting and Basic Settings"
+        );
+        let basic_prompt = basic_english["promptTemplate"].as_str().unwrap();
+        assert!(basic_prompt.contains("Run basic checks on the dialogue;"));
+        assert!(!basic_prompt.contains("dXNlcjpwYXNz"));
+        assert!(!basic_prompt.contains("eyJhbGci"));
 
         let mut remote_entries = std::collections::BTreeMap::new();
         remote_entries.insert(

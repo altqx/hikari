@@ -5076,7 +5076,6 @@ mod tests {
             });
             pop
         });
-        let side_before_custom = controller.current();
         vcx.update(|window, cx| {
             custom_popover.update(cx, |p, cx| {
                 p.dismiss_without_focus_restore(window, cx);
@@ -5088,26 +5087,78 @@ mod tests {
             "click-outside dismiss must not steal focus back to previous panel"
         );
 
-        let custom_for_shift = vcx.update(|window, cx| {
-            let pop = cx.new(|cx| {
-                crate::QuickActionPopoverView::new(controller.clone(), quick_ctx, None, window, cx)
-            });
-            pop.update(cx, |p, cx| {
-                p.set_custom_instruction("Rewrite sign phrasing", window, cx);
-            });
-            pop
-        });
+        controller.open(&initial_thread);
+        let queued_before_enter = controller.queued_messages().len();
+        let threads_before_enter = controller.threads().len();
         vcx.update(|window, cx| {
-            custom_for_shift.update(cx, |p, cx| {
-                let dispatched = p
-                    .dispatch_selected(true, window, cx)
-                    .expect("Shift+Enter custom instruction dispatch");
-                assert_ne!(
-                    dispatched, side_before_custom,
-                    "Shift+Enter in custom instruction must create a new side thread"
-                );
-            });
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx.clone(), window, cx);
         });
+        settle(vcx);
+        for _ in 0..5 {
+            vcx.simulate_keystrokes("down");
+            settle(vcx);
+        }
+        vcx.simulate_input("Tighten honourifics");
+        settle(vcx);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+        assert!(
+            !vcx.read(|cx| overlay.read(cx).is_open()),
+            "Enter in focused custom_input must close overlay"
+        );
+        assert_eq!(
+            controller.current(),
+            initial_thread,
+            "Enter in focused custom_input must stay on active thread"
+        );
+        assert_eq!(
+            controller.threads().len(),
+            threads_before_enter,
+            "Enter in focused custom_input must not spawn extra threads"
+        );
+        assert_eq!(
+            controller.queued_messages().len(),
+            queued_before_enter + 1,
+            "Enter in focused custom_input must dispatch exactly once (not double-dispatch)"
+        );
+        assert!(
+            controller
+                .queued_messages()
+                .last()
+                .expect("queued custom prompt")
+                .text
+                .contains("Tighten honourifics")
+        );
+
+        let threads_before_shift = controller.threads().len();
+        vcx.update(|window, cx| {
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx, window, cx);
+        });
+        settle(vcx);
+        for _ in 0..5 {
+            vcx.simulate_keystrokes("down");
+            settle(vcx);
+        }
+        vcx.simulate_input("Rewrite sign phrasing");
+        settle(vcx);
+        vcx.simulate_keystrokes("shift-enter");
+        settle(vcx);
+        assert!(
+            !vcx.read(|cx| overlay.read(cx).is_open()),
+            "Shift+Enter in focused custom_input must close overlay"
+        );
+        assert_ne!(
+            controller.current(),
+            initial_thread,
+            "Shift+Enter in focused custom_input must create a new side thread"
+        );
+        assert_eq!(
+            controller.threads().len(),
+            threads_before_shift + 1,
+            "Shift+Enter in focused custom_input must create exactly one side thread (not double-dispatch)"
+        );
     }
 
     #[gpui::test]

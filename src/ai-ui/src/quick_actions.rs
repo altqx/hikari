@@ -296,7 +296,9 @@ impl QuickActionPopoverView {
                 cx.stop_propagation();
             }
             "enter" if !m.control && !m.alt && !m.platform => {
-                let _ = self.dispatch_selected(m.shift, window, cx);
+                if !input_focused {
+                    let _ = self.dispatch_selected(m.shift, window, cx);
+                }
                 cx.stop_propagation();
             }
             _ => {}
