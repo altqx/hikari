@@ -8,6 +8,8 @@ release archive ships it.
 
 The library also contains:
 - CSRI, the common subtitle renderer interface, by David Lamparter: CSRI.txt
+- Microsoft DirectShow BaseClasses (Windows DirectShow filter), under the MIT
+  licence: BaseClasses-LICENSE.txt
 - functions ported from fdlibm 5.3 by Sun Microsystems: fdlibm.txt
 - FreeType 2.14.1, used under the GPL version 2 option of its dual licence:
   FreeType-LICENSE.TXT and FreeType-FTL.TXT
