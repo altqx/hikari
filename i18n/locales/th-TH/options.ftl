@@ -4,7 +4,7 @@ options-interface-theme = ธีมอินเทอร์เฟซ
 
 options-follow-system-theme = ใช้ธีมตามระบบ
 
-options-light-or-dark-as-the = สว่างหรือมืดตามชุดสีของระบบ ส่วนคอนทราสต์สูงจะคงตามที่เลือกไว้
+options-light-or-dark-as-the = สลับระหว่างสว่างและมืดตามชุดสีของระบบ ส่วนธีมคอนทราสต์สูงจะคงตามที่เลือกไว้
 
 options-choose-f13a012b = เลือก…
 
@@ -18,13 +18,21 @@ options-program-font = แบบอักษรของโปรแกรม
 
 options-preview-text = ข้อความตัวอย่าง
 
-options-the-sample-text-of-the = ข้อความที่ใช้แสดงตัวอย่างสไตล์และแบบอักษร
+options-the-sample-text-of-the = ข้อความตัวอย่างที่แสดงในตัวอย่างสไตล์และแบบอักษร
 
 options-window = หน้าต่าง
 
 options-use-system-title-bar = ใช้แถบชื่อเรื่องของระบบ
 
 options-off-by-default-on-windows = ปิดเป็นค่าเริ่มต้นบน Windows, KDE Plasma และ GNOME และเปิดเป็นค่าเริ่มต้นบนตัวจัดการหน้าต่างแบบเรียงต่อ
+
+options-ai-side-bar = แถบด้านข้าง AI
+
+options-the-other-side-bar-holds = เครื่องมือจะอยู่ในแถบด้านข้างฝั่งตรงข้าม ใช้ มุมมอง › สลับแถบด้านข้าง เพื่อสลับตำแหน่ง
+
+options-left = ซ้าย
+
+options-right = ขวา
 
 options-ui-colours = สีอินเทอร์เฟซ
 
@@ -36,7 +44,7 @@ options-cancel = ยกเลิก
 
 options-settings = การตั้งค่า
 
-options-font-size = ขนาดอักษร
+options-font-size = ขนาดแบบอักษร
 
 options-conversion = การแปลง
 
@@ -46,7 +54,7 @@ options-audio = เสียง
 
 options-shortcuts = ปุ่มลัด
 
-options-script-properties = คุณสมบัติของสคริปต์
+options-script-properties = คุณสมบัติสคริปต์
 
 options-appearance = ลักษณะที่ปรากฏ
 
@@ -82,11 +90,11 @@ options-remove-the-tag-button = ลบปุ่มแท็ก
 
 options-new-end-times = เวลาสิ้นสุดใหม่
 
-options-number-of-autosaves-can-be = จำนวนไฟล์บันทึกอัตโนมัติสามารถกำหนดค่าได้ตั้งแต่ 2 ถึง 1000000
+options-number-of-autosaves-can-be = จำนวนไฟล์บันทึกอัตโนมัติที่เก็บไว้ (2–1000000)
 
-options-number-of-tab-name-characters = จำนวนตัวอักษรชื่อของแท็บสามารถกำหนดค่าได้ตั้งแต่ 20 ถึง 150
+options-number-of-tab-name-characters = จำนวนอักขระของชื่อแท็บ ช่วงตั้งแต่ 20 ถึง 150
 
-options-left-mouse-button-pauses-video = คลิกซ้ายเพื่อหยุดวิดีโอชั่วคราว
+options-left-mouse-button-pauses-video = ปุ่มซ้ายของเมาส์หยุดวิดีโอชั่วคราว
 
 options-linear = เชิงเส้น
 
@@ -100,44 +108,43 @@ options-show-seconds-markers = แสดงเครื่องหมายว�
 
 options-show-keyframes = แสดงคีย์เฟรม
 
-options-follow-audio-during-playback = เลื่อนกราฟเสียงตามในระหว่างการเล่น
+options-follow-audio-during-playback = เลื่อนเสียงตามขณะเล่น
 
 options-focus-the-panel-under-the = โฟกัสแผงที่อยู่ใต้ตัวชี้
 
 options-choose-external-font-folder = เลือกโฟลเดอร์แบบอักษรภายนอก
 
-options-snap-to-other-lines = ปรับให้ตรงกับบรรทัดอื่น
+options-snap-to-other-lines = ดูดให้ตรงกับบรรทัดอื่น
 
 options-give-a-double-consonant-its = แยกพยัญชนะซ้อนเป็นพยางค์ของตัวเอง (so|ma|t|ta)
 
 options-split-thai-into-character-clusters = แยกภาษาไทยเป็นกลุ่มอักขระ
 
-options-auto-split-gives-each-thai = แบ่งอัตโนมัติจะให้กลุ่มอักขระภาษาไทยแต่ละกลุ่มเป็นพยางค์ของตัวเอง กิน จึงกลายเป็น กิ|น ปิดตัวเลือกนี้เพื่อให้คำภาษาไทยแต่ละคำเป็นพยางค์เดียว
+options-auto-split-gives-each-thai = การแบ่งอัตโนมัติจะให้กลุ่มอักขระไทยแต่ละกลุ่มเป็นพยางค์ของตัวเอง กิน จึงกลายเป็น กิ|น ปิดตัวเลือกนี้เพื่อให้คำไทยแต่ละคำเป็นหนึ่งพยางค์
 
 options-long-syllables-for = พยางค์ยาวสำหรับ { $arg1 }
 
 options-cs = cs
 
-options-switch-long-syllables-between-and = คำสั่ง “สลับพยางค์ยาวระหว่าง { $arg1 } และ { $arg2 }” จะเปลี่ยนพยางค์ที่ยาวอย่างน้อยเท่านี้
+options-switch-long-syllables-between-and = ใช้ “สลับพยางค์ยาวระหว่าง { $arg1 } และ { $arg2 }” กับพยางค์ที่ยาวอย่างน้อยเท่านี้
 
-options-load-audio-into-ram = โหลดเสียงลงในแรม
+options-load-audio-into-ram = โหลดเสียงลงใน RAM
 
 options-device = อุปกรณ์
-
 
 options-lead-in = ช่วงนำ
 
 options-lead-out = ช่วงต่อท้าย
 
-options-line-boundaries-thickness = ความหนาของเส้นขอบ
+options-line-boundaries-thickness = ความหนาของเส้นขอบบรรทัด
 
-options-0-10000-at-0-audio = 0–10000 ถ้าเป็น 0 จะไม่ลบไฟล์แคชเสียงเลย
+options-0-10000-at-0-audio = 0–10000 ตั้งเป็น 0 เพื่อเก็บไฟล์แคชเสียงไว้ตลอดไป
 
 options-none = ไม่มี
 
 options-before-and-after-the-active = ก่อนและหลังบรรทัดปัจจุบัน
 
-options-all-visible = มองเห็นทั้งหมด
+options-all-visible = ทั้งหมดที่มองเห็น
 
 options-choose-filtering = เลือกการกรอง
 
@@ -159,13 +166,13 @@ options-privacy = ความเป็นส่วนตัว
 
 options-send-anonymous-usage-data = ส่งข้อมูลการใช้งานแบบไม่ระบุตัวตน
 
-options-which-features-are-used-errors = ฟีเจอร์ที่ใช้ ข้อผิดพลาดและการขัดข้อง และความเร็วในการเปิด ไม่ส่งไฟล์ของคุณ ชื่อไฟล์ หรือเนื้อหาในไฟล์เด็ดขาด
+options-which-features-are-used-errors = ฟีเจอร์ที่ใช้ ข้อผิดพลาด การขัดข้อง และเวลาเริ่มทำงาน ไม่ส่งไฟล์ ชื่อไฟล์ หรือเนื้อหาคำบรรยายของคุณเด็ดขาด
 
 options-what-is-sent = สิ่งที่ส่ง
 
 options-reset-all-settings-7aabd440 = รีเซ็ตการตั้งค่าทั้งหมด
 
-options-reset-all-settings-to-their = ต้องการรีเซ็ตการตั้งค่าทั้งหมดเป็นค่าเริ่มต้นหรือไม่?
+options-reset-all-settings-to-their = รีเซ็ตการตั้งค่าทั้งหมดเป็นค่าเริ่มต้นหรือไม่
 
 options-reset-all-b4e682e5 = รีเซ็ตทั้งหมด
 
@@ -177,15 +184,35 @@ options-tabs = แท็บ
 
 options-tab-name-length = ความยาวชื่อแท็บ
 
-options-characters = ตัวอักษร
+options-characters = อักขระ
 
 options-saving-1f0e8abe = การบันทึก
+
+options-new-documents-save-as = บันทึกเอกสารใหม่เป็น
+
+options-opened-file-keeps-its-format = ไฟล์ที่เปิดอยู่จะคงรูปแบบเดิมไว้เสมอ
+
+options-hikarisub-source-hss = ซอร์ส HikariSub (*.hss)
+
+options-ass-subtitles-ass = คำบรรยาย ASS (*.ass)
+
+options-also-write-an-ass-file = เขียนไฟล์ .ass ด้วยเมื่อบันทึกไฟล์ .hss
+
+options-ass-is-written-beside-the-hss = สำหรับโปรแกรมเล่นและโปรแกรมอื่น ไฟล์ .ass จะถูกเขียนไว้ข้างไฟล์ .hss
+
+options-generated-lines = บรรทัดที่สร้างขึ้น
+
+options-what-to-do-when-a-finished-ass = สิ่งที่จะทำเมื่อไฟล์ .ass ที่มีอยู่แล้วมีบรรทัดที่สร้างขึ้นชุดเดียวกัน
+
+options-use-the-finished-lines-again = ใช้บรรทัดที่สร้างไว้แล้วซ้ำ
+
+options-always-make-them-again = สร้างใหม่เสมอ
 
 options-autosave-files-kept = จำนวนไฟล์บันทึกอัตโนมัติที่เก็บไว้
 
 options-show-notices-as-toasts = แสดงการแจ้งเตือนเป็นข้อความป๊อปอัป
 
-options-off-notices-go-to-the = ปิด: การแจ้งเตือนจะไปที่ล็อกเท่านั้น
+options-off-notices-go-to-the = ปิด: การแจ้งเตือนจะส่งไปที่ล็อกเท่านั้น
 
 options-questions-hidden-with-don-t = คำถามที่ซ่อนด้วย “ไม่ต้องถามอีก”
 
@@ -205,9 +232,9 @@ options-spelling-and-grammar = การสะกดและไวยากร�
 
 options-clear-last-answers-9a0f6ba8 = ล้างคำตอบล่าสุด
 
-options-forget-the-answers-given-in = ลืมคำตอบที่ให้ไว้ในกล่องโต้ตอบสคริปต์ทั้งหมดหรือไม่?
+options-forget-the-answers-given-in = ลืมคำตอบที่กรอกไว้ในกล่องโต้ตอบสคริปต์ทั้งหมดหรือไม่
 
-options-repeat-last-run-is-off = “เรียกใช้ครั้งล่าสุดซ้ำ” จะปิดอยู่จนกว่าจะมีการเรียกใช้แมโครอีกครั้ง พรีเซ็ตยังคงอยู่
+options-repeat-last-run-is-off = “เรียกใช้ครั้งล่าสุดซ้ำ” จะปิดอยู่จนกว่าจะเรียกใช้แมโครอีกครั้ง พรีเซ็ตยังคงอยู่
 
 options-clear = ล้าง
 
@@ -216,6 +243,8 @@ options-user-folder = โฟลเดอร์ผู้ใช้
 options-open = เปิด
 
 options-open-user-folder = เปิดโฟลเดอร์ผู้ใช้
+
+options-import-settings = นำเข้าการตั้งค่า…
 
 options-hide-tags = ซ่อนแท็ก
 
@@ -237,27 +266,31 @@ options-grammar = ไวยากรณ์
 
 options-grammar-check = ตรวจไวยากรณ์
 
-options-harper-checks-the-text-field = Harper ตรวจช่อง “ข้อความ” (ช่อง “คำแปล” ในโหมดการแปล) หลังจากคุณหยุดพิมพ์ โดยทำงานเป็นโปรแกรมแยกต่างหากเฉพาะขณะเปิดการตรวจไวยากรณ์เท่านั้น
+options-harper-checks-the-text-field = Harper ตรวจช่องข้อความ (หรือข้อความแปลในโหมดการแปล) หลังจากคุณหยุดพิมพ์ โดยทำงานเป็นโปรแกรมแยกต่างหากเฉพาะขณะเปิดตรวจไวยากรณ์เท่านั้น
 
 options-off = ปิด
 
-options-english-us = ภาษาอังกฤษ (สหรัฐอเมริกา)
+options-english-us = อังกฤษ (สหรัฐอเมริกา)
 
-options-english-uk = ภาษาอังกฤษ (สหราชอาณาจักร)
+options-english-uk = อังกฤษ (สหราชอาณาจักร)
 
-options-english-canada = ภาษาอังกฤษ (แคนาดา)
+options-english-canada = อังกฤษ (แคนาดา)
 
-options-english-australia = ภาษาอังกฤษ (ออสเตรเลีย)
+options-english-australia = อังกฤษ (ออสเตรเลีย)
 
-options-while-spelling-is-checked-harper = ขณะตรวจการสะกดอยู่ Harper จะปล่อยให้พจนานุกรมด้านบนตรวจการสะกด คำหนึ่งคำจึงไม่ถูกทำเครื่องหมายซ้ำสองครั้ง
+options-while-spelling-is-checked-harper = ขณะเปิดตัวตรวจการสะกด Harper จะให้พจนานุกรมด้านบนตรวจการสะกดเพื่อไม่ให้ทำเครื่องหมายคำซ้ำสองครั้ง
 
 options-rule-groups = กลุ่มกฎ
 
-options-choose-an-english-above-to = เลือกรูปแบบภาษาอังกฤษด้านบนเพื่อเปิดหรือปิดกลุ่มกฎ
+options-choose-an-english-above-to = เลือกรูปแบบภาษาอังกฤษด้านบนเพื่อกำหนดค่ากฎ
 
-options-rules = { $count } กฎ
+options-rules =
+    { $count ->
+        [1] 1 กฎ
+       *[other] { $count } กฎ
+    }
 
-options-harper-by-automattic-apache-license = Harper { $arg1 } โดย Automattic สัญญาอนุญาต Apache License 2.0 ดู { $arg2 } ได้ใน วิธีใช้ › เครดิต
+options-harper-by-automattic-apache-license = Harper { $arg1 } โดย Automattic, Apache License 2.0 ดู { $arg2 } ใน วิธีใช้ › เครดิต
 
 options-licence-notice = ประกาศสัญญาอนุญาต
 
@@ -267,13 +300,23 @@ options-active-line = บรรทัดปัจจุบัน
 
 options-export = ส่งออก
 
-options-keys = คีย์
+options-muxing = การรวมไฟล์
+
+options-mkvtoolnix-folder = โฟลเดอร์ MKVToolNix
+
+options-the-mkvtoolnix-that-muxes = ใช้สำหรับการรวมไฟล์ เว้นว่างไว้เพื่อให้ตรวจหา MKVToolNix โดยอัตโนมัติ
+
+options-jobs-at-once = งานพร้อมกัน
+
+options-how-many-queued-muxes-run = จำนวนงานรวมไฟล์ในคิวสูงสุดที่ทำงานพร้อมกัน
+
+options-keys = ปุ่มลัด
 
 options-discord = Discord
 
-options-show-the-line-as-it = แสดงบรรทัดก่อนแก้ไข
+options-show-the-line-as-it = แสดงบรรทัดเดิม
 
-options-above-the-text-with-what = อยู่เหนือข้อความ พร้อมสิ่งที่คุณแก้ไขตั้งแต่บรรทัดนี้กลายเป็นบรรทัดปัจจุบัน
+options-above-the-text-with-what = แสดงการแก้ไขของคุณในบรรทัดปัจจุบันเหนือช่องข้อความ
 
 options-glossary = อภิธานศัพท์
 
@@ -281,13 +324,25 @@ options-change-the-active-line-when = เปลี่ยนบรรทัดป
 
 options-keep-the-selection-when-duplicating = คงส่วนที่เลือกไว้เมื่อทำสำเนาบรรทัด
 
-options-find-the-visible-line-after = เลื่อนไปยังบรรทัดที่มองเห็นหลังออกจากโหมดเต็มหน้าจอ
+options-find-the-visible-line-after = ค้นหาบรรทัดที่มองเห็นหลังออกจากโหมดเต็มหน้าจอ
 
-options-the-symbol-that-stands-for = สัญลักษณ์ที่ใช้แทนบล็อกแท็กแต่ละบล็อกเมื่อแทนที่แท็ก
+options-the-symbol-that-stands-for = สัญลักษณ์ที่ใช้แทนแต่ละบล็อกแท็กเมื่อแทนที่แท็ก
 
-options-mark-lines-on-the-current = ทำเครื่องหมายบรรทัดในเฟรมปัจจุบัน
+options-mark-lines-on-the-current = ทำเครื่องหมายบรรทัดบนเฟรมปัจจุบัน
 
-options-tints-the-lines-that-show = แต้มสีบรรทัดที่แสดงในเฟรมวิดีโอปัจจุบัน
+options-tints-the-lines-that-show = แต้มสีบรรทัดที่แสดงบนเฟรมวิดีโอปัจจุบัน
+
+options-scroll-bar = แถบเลื่อน
+
+options-minimap = มินิแมป
+
+options-the-minimap-shows-the-whole = แสดงภาพรวมย่อของทั้งไฟล์ริมขอบขวาของตาราง และจะสลับเป็นแถบเลื่อนปกติเมื่อตารางมีขนาดเล็กเกินไป
+
+options-separated-by-semicolons-applies-when = คั่นด้วยอัฒภาค มีผลเมื่อเปิดเสียงอีกครั้ง
+
+options-applies-when-the-audio-opens = มีผลเมื่อเปิดเสียงอีกครั้ง
+
+options-0-keeps-them-all-applies = ตั้งเป็น 0 เพื่อเก็บทุกไฟล์ มีผลเมื่อเปิดเสียงอีกครั้ง
 
 options-styles-for-new-files = สไตล์สำหรับไฟล์ใหม่
 
@@ -297,17 +352,17 @@ options-activities = กิจกรรม
 
 options-columns = คอลัมน์
 
-options-hide-empty-columns = ซ่อนคอลัมน์ที่ว่าง
+options-hide-empty-columns = ซ่อนคอลัมน์ว่าง
 
 options-counting = การนับ
 
-options-count-spaces-and-punctuation-for-f1091407 = นับช่องว่างและเครื่องหมายวรรคตอนในการตัดบรรทัด
+options-count-spaces-and-punctuation-for-f1091407 = นับช่องว่างและเครื่องหมายวรรคตอนสำหรับการตัดบรรทัด
 
-options-count-spaces-and-punctuation-for-16b5e325 = นับช่องว่างและเครื่องหมายวรรคตอนในการคำนวณ CPS
+options-count-spaces-and-punctuation-for-16b5e325 = นับช่องว่างและเครื่องหมายวรรคตอนสำหรับ CPS
 
 options-cps-warning = คำเตือน CPS
 
-options-lines-that-read-faster-are = บรรทัดที่อ่านเร็วกว่านี้จะถูกแต้มสี และสีจะเข้มขึ้นจนถึงระดับข้อผิดพลาด
+options-lines-that-read-faster-are = แต้มสีบรรทัดที่มีความเร็วการอ่านเกินค่านี้ โดยเข้มขึ้นจนถึงขีดข้อผิดพลาด
 
 options-cps = CPS
 
@@ -317,7 +372,7 @@ options-characters-per-line = อักขระต่อบรรทัด
 
 options-lines = จำนวนบรรทัด
 
-options-a-subtitle-file-can-set = ไฟล์คำบรรยายสามารถกำหนดขีดจำกัดของตัวเองได้ในคุณสมบัติของสคริปต์
+options-a-subtitle-file-can-set = ไฟล์คำบรรยายตั้งขีดจำกัดของตัวเองได้ในคุณสมบัติสคริปต์
 
 options-show-reading-limit-problems = แสดงปัญหาขีดจำกัดการอ่าน
 
@@ -339,7 +394,7 @@ options-full-screen = เต็มหน้าจอ
 
 options-bar-position = ตำแหน่งแถบ
 
-options-below-keeps-the-whole-picture = ใต้ภาพจะแสดงภาพทั้งหมด โดยแถบอยู่ในขอบดำใต้ภาพ
+options-below-keeps-the-whole-picture = ใต้ภาพจะคงภาพทั้งหมดให้มองเห็นได้โดยวางแถบไว้ในแถบด้านล่าง
 
 options-below-the-picture-letterbox = ใต้ภาพ (เลตเตอร์บ็อกซ์)
 
@@ -347,15 +402,19 @@ options-over-the-picture = ทับภาพ
 
 options-show-bar = แสดงแถบ
 
-options-auto-hide-shows-it-when = ซ่อนอัตโนมัติจะแสดงแถบเมื่อขยับตัวชี้หรือกดปุ่ม และซ่อนแถบหลังจากนั้น 2 วินาทีขณะเล่น เมื่ออยู่ใต้ภาพ พื้นที่ขอบดำจะยังคงสงวนไว้
+options-auto-hide-shows-it-when = ซ่อนอัตโนมัติจะแสดงแถบเมื่อขยับตัวชี้หรือกดปุ่ม และซ่อนหลังผ่านไป 2 วินาทีขณะเล่น เมื่ออยู่ใต้ภาพจะยังคงสงวนพื้นที่แถบไว้
 
 options-auto-hide = ซ่อนอัตโนมัติ
 
-options-hide-the-pointer-with-the = ซ่อนตัวชี้พร้อมกับแถบ
+options-always = เสมอ
 
-options-show-the-render-time-and = แสดงข้อมูลซ้อนทับของเวลาเรนเดอร์และตำแหน่ง
+options-never = ไม่เลย
 
-options-opens-in = เปิดในโหมด
+options-hide-the-pointer-with-the = ซ่อนตัวชี้พร้อมแถบ
+
+options-show-the-render-time-and = แสดงข้อมูลซ้อนทับเวลาแสดงผลและตำแหน่ง
+
+options-opens-in = เปิดใน
 
 options-simple = แบบง่าย
 
@@ -371,17 +430,25 @@ options-subtitles-on-video = คำบรรยายบนวิดีโอ
 
 options-preview-subtitles-at = แสดงตัวอย่างคำบรรยายที่
 
-options-screen-size-draws-subtitles-at = “ขนาดหน้าจอ” วาดคำบรรยายตามขนาดที่ภาพแสดงบนหน้าจอ คำบรรยายจึงคมชัดบนหน้าจอขนาดใหญ่และหน้าจอ DPI สูง เค้าโครงของสคริปต์เหมือนเดิมไม่ว่าจะเลือกแบบใด ตัวอย่างในตัวจัดการสไตล์ ตัวเลือกแบบอักษร และตัวแก้ไขเทมเพลตก็ใช้ค่านี้ด้วย
+options-screen-size-draws-subtitles-at = ขนาดหน้าจอจะแสดงผลคำบรรยายตามความละเอียดจอเพื่อให้คมชัดบนจอขนาดใหญ่และจอความละเอียดสูงโดยไม่เปลี่ยนเค้าโครง ใช้กับตัวอย่างในตัวจัดการสไตล์ ตัวเลือกแบบอักษร และตัวแก้ไขเทมเพลตด้วย
+
+options-video-resolution-only-with = ความละเอียดวิดีโอเท่านั้นสำหรับตัวกรองนี้
 
 options-video-resolution-as-encoded = ความละเอียดวิดีโอ (ตามที่เข้ารหัส)
 
 options-screen-size-sharp = ขนาดหน้าจอ (คมชัด)
 
-options-turn-off-the-edits-preview = ปิดการแสดงตัวอย่างการแก้ไข
+options-turn-off-the-edits-preview = ปิดตัวอย่างการแก้ไข
 
-options-applies-when-the-tab-opens = มีผลเมื่อเปิดแท็บอีกครั้ง
+options-applies-when-the-tab-opens = มีผลเมื่อเปิดแท็บครั้งถัดไป
 
 options-decoding = การถอดรหัส
+
+options-decode-video-with-the-graphics-card = ถอดรหัสวิดีโอด้วยการ์ดจอ
+
+options-plays-large-videos-more-smoothly-turn = ช่วยให้เล่นวิดีโอขนาดใหญ่ได้ลื่นไหลขึ้น ปิดหากภาพผิดเพี้ยนหรือว่างเปล่า มีผลเมื่อเปิดวิดีโอครั้งถัดไป
+
+options-applies-when-the-video-opens = มีผลเมื่อเปิดวิดีโอครั้งถัดไป
 
 options-preferred-audio = เสียงที่ต้องการ
 
@@ -389,25 +456,28 @@ options-view = มุมมอง
 
 options-zoom-and-pan = ซูมและเลื่อนภาพ
 
-options-middle-drag-pans-a-touchpad = ลากด้วยปุ่มกลางเพื่อเลื่อนภาพ การจีบนิ้วบนทัชแพดจะซูมรอบตัวชี้
+options-middle-drag-pans-a-touchpad = ลากปุ่มกลางเพื่อเลื่อนภาพ จีบนิ้วบนทัชแพดเพื่อซูมรอบตัวชี้
 
 options-built-in-default = Default ในตัว
 
+# Settings > Audio > Device, while the system's output devices are first listed
+options-looking-for-devices = กำลังค้นหาอุปกรณ์…
+
 options-a-project-can-t-set-06448a36 = โปรเจกต์ตั้งค่า “{ $arg1 }” ไม่ได้ จึงเปิดในแท็บของคุณ
 
-options-this-window-has-no-project = หน้าต่างนี้ไม่มีโปรเจกต์ ลิงก์จึงเปิดแท็บของคุณ
+options-this-window-has-no-project = หน้าต่างนี้ไม่มีโปรเจกต์ ลิงก์จึงเปิดในแท็บของคุณ
 
 options-waits-for-trust = รอการเชื่อถือ
 
-options-reset-the-settings-on-to = ต้องการรีเซ็ตการตั้งค่าใน { $arg1 } เป็นค่าเริ่มต้นหรือไม่?
+options-reset-the-settings-on-to = รีเซ็ตการตั้งค่าใน { $arg1 } เป็นค่าเริ่มต้นหรือไม่
 
-options-shortcuts-and-the-appearance-stay = ปุ่มลัดและลักษณะที่ปรากฏจะคงไว้ตามเดิม รีเซ็ตได้ในหน้าของแต่ละรายการ
+options-shortcuts-and-the-appearance-stay = ปุ่มลัดและลักษณะที่ปรากฏจะไม่ได้รับผลกระทบ รีเซ็ตได้ในหน้าของแต่ละรายการ
 
 options-plugins-1aed34a5 = ปลั๊กอิน
 
 options-reset-all-992c28ad = รีเซ็ตทั้งหมด…
 
-options-resets-every-setting-but-the = รีเซ็ตการตั้งค่าทั้งหมด ยกเว้นปุ่มลัดและลักษณะที่ปรากฏ
+options-resets-every-setting-but-the = รีเซ็ตการตั้งค่าทั้งหมดยกเว้นปุ่มลัดและลักษณะที่ปรากฏ
 
 options-close = ปิด
 
@@ -425,13 +495,17 @@ options-modified = แก้ไขแล้ว
 
 options-plugin = ปลั๊กอิน
 
-options-setting-s-match = การตั้งค่าที่ตรงกัน { $count } รายการ
+options-setting-s-match =
+    { $count ->
+        [1] ตรงกับการตั้งค่า 1 รายการ
+       *[other] ตรงกับการตั้งค่า { $count } รายการ
+    }
 
 options-settings-contents = สารบัญการตั้งค่า
 
 options-reset-page-c4c0bc83 = รีเซ็ตหน้า…
 
-options-hikarisub-keeps-the-last-values = HikariSub จะใช้ค่าล่าสุดที่อ่านได้ และการเปลี่ยนแปลงของคุณที่นี่จะรอจนกว่าจะอ่านไฟล์ได้อีกครั้ง
+options-hikarisub-keeps-the-last-values = HikariSub จะเก็บค่าล่าสุดที่อ่านได้ การเปลี่ยนแปลงที่นี่จะรอจนกว่าจะอ่านไฟล์ได้อีกครั้ง
 
 options-nothing-is-changed-here = ไม่มีการเปลี่ยนแปลงที่นี่
 
@@ -439,7 +513,7 @@ options-no-settings-match = ไม่มีการตั้งค่าที�
 
 options-backup-copies-kept = จำนวนสำเนาสำรองที่เก็บไว้
 
-options-earlier-saves-of-each-file = จำนวนการบันทึกก่อนหน้าของแต่ละไฟล์ที่เก็บไว้ในโฟลเดอร์กู้คืน ช่วง 0 ถึง 100
+options-earlier-saves-of-each-file = การบันทึกก่อนหน้านี้ที่เก็บไว้ในโฟลเดอร์ “Recovery” (0–100)
 
 options-show = แสดง
 
@@ -471,7 +545,13 @@ options-pans-the-video-x-and = เลื่อนวิดีโอ (สลั�
 
 options-does-nothing = ไม่ทำอะไร
 
-options-a-visual-tool-that-uses = เครื่องมือภาพที่ใช้ล้อเมาส์ หรือลากด้วยปุ่มกลาง จะใช้การป้อนนั้นเอง
+options-resizes-the-video-panel = ปรับขนาดแผงวิดีโอ
+
+options-resizes-the-video-panel-reversed = ปรับขนาดแผงวิดีโอ (กลับทิศ)
+
+options-always-fit-the-video-panel = ปรับแผงวิดีโอให้พอดีกับวิดีโอเสมอ
+
+options-a-visual-tool-that-uses = เครื่องมือภาพที่ใช้ล้อเมาส์หรือลากปุ่มกลางจะได้รับสิทธิ์ก่อน
 
 options-start-zoom = การซูมเริ่มต้น
 
@@ -479,17 +559,17 @@ options-visual-tools = เครื่องมือภาพ
 
 options-handle-size = ขนาดจุดจับ
 
-options-size-of-the-visual-tools = ขนาดจุดจับของเครื่องมือภาพสามารถกำหนดค่าได้ตั้งแต่ 50 ถึง 400
+options-size-of-the-visual-tools = ขนาดจุดจับของเครื่องมือภาพ (50–400)
 
 options-script-resolution = ความละเอียดสคริปต์
 
-options-turn-off-the-visual-tools = ปิดคำเตือนของเครื่องมือภาพ
+options-turn-off-the-visual-tools = ปิดคำเตือนเครื่องมือภาพ
 
 options-don-t-warn-about-a = ไม่ต้องเตือนเมื่อความละเอียดไม่ตรงกัน
 
 options-no-ycbcr-matrix-in-the = คำบรรยายไม่มีเมทริกซ์ YCbCr
 
-options-leave-it-unset = ไม่ต้องตั้งค่า
+options-leave-it-unset = ไม่กำหนด
 
 options-ask = ถาม
 
@@ -499,7 +579,7 @@ options-a-different-ycbcr-matrix-from = เมทริกซ์ YCbCr ต่า
 
 options-keep-the-subtitles = คงค่าของคำบรรยายไว้
 
-options-convert-the-colours-and-set = แปลงสีแล้วตั้งเป็นค่าของวิดีโอ
+options-convert-the-colours-and-set = แปลงสีและตั้งเป็นค่าของวิดีโอ
 
 options-no-layout-resolution-in-the = คำบรรยายไม่มีความละเอียดเค้าโครง
 
@@ -507,7 +587,7 @@ options-set-it-to-the-script = ตั้งเป็นความละเอ�
 
 options-a-different-layout-resolution-from = ความละเอียดเค้าโครงต่างจากของวิดีโอ
 
-options-never-ask = ไม่ต้องถาม
+options-never-ask = ไม่ถามเลย
 
 options-ask-when-the-aspect-ratio = ถามเมื่ออัตราส่วนภาพต่างกัน
 
@@ -521,10 +601,9 @@ options-warn-when-the-video-has-9c878c26 = เตือนเมื่อวิ�
 
 options-output = เอาต์พุต
 
-
 options-audio-delay = ความหน่วงเสียง
 
-options-play-around-the-marker = เล่นช่วงรอบเครื่องหมาย
+options-play-around-the-marker = เล่นรอบเครื่องหมาย
 
 options-lead-in-and-lead-out = ช่วงนำและช่วงต่อท้าย
 
@@ -532,19 +611,19 @@ options-don-t-play-after-changing = ไม่ต้องเล่นหลั�
 
 options-play-in-mono = เล่นแบบโมโน
 
-options-mixes-the-channels-for-the = ผสมช่องเสียงสำหรับแผงเสียงและการเล่นขณะแก้ไข การเล่นวิดีโอทั่วไปจะคงช่องเสียงของไฟล์ไว้
+options-mixes-the-channels-for-the = ผสมช่องเสียงเป็นโมโนสำหรับแผงเสียงและการเล่นขณะแก้ไข การเล่นวิดีโอปกติยังคงช่องเสียงเดิม
 
 options-show-the-time-beside-the = แสดงเวลาข้างเคอร์เซอร์
 
-options-show-the-selection-background = แสดงพื้นหลังของส่วนที่เลือก
+options-show-the-selection-background = แสดงพื้นหลังส่วนที่เลือก
 
 options-show-the-video-position = แสดงตำแหน่งวิดีโอ
 
-options-inactive-lines = บรรทัดอื่น
+options-inactive-lines = บรรทัดที่ไม่ได้เลือก
 
-options-snapping = การปรับให้ตรง
+options-snapping = การดูดติด
 
-options-snap-to-keyframes = ปรับให้ตรงกับคีย์เฟรม
+options-snap-to-keyframes = ดูดติดคีย์เฟรม
 
 options-karaoke = คาราโอเกะ
 
@@ -578,7 +657,7 @@ options-width = ความกว้าง
 
 options-height = ความสูง
 
-options-tags-at-the-start-of = แท็กที่ต้นทุกบรรทัด
+options-tags-at-the-start-of = แท็กที่ต้นแต่ละบรรทัด
 
 options-files-6cd32472 = ไฟล์
 
@@ -592,7 +671,7 @@ options-script-dialogs = กล่องโต้ตอบสคริปต์
 
 options-fill-in-my-last-answers = กรอกคำตอบล่าสุดของฉัน
 
-options-script-dialogs-open-with-the = กล่องโต้ตอบสคริปต์จะเปิดพร้อมคำตอบที่คุณให้ไว้ครั้งล่าสุด ค่าที่สคริปต์คำนวณเอง เช่น จากส่วนที่เลือก ยังคงมีผลเหนือกว่า เมื่อปิด: กล่องโต้ตอบจะเปิดพร้อมค่าของสคริปต์ และ ⋯ › ใช้ล่าสุด จะกรอกคำตอบของคุณให้
+options-script-dialogs-open-with-the = เปิดกล่องโต้ตอบสคริปต์พร้อมคำตอบล่าสุดของคุณ โดยคงค่าที่สคริปต์คำนวณเองไว้ เมื่อปิด กล่องโต้ตอบจะใช้ค่าเริ่มต้นของสคริปต์และ ⋯ › ใช้ล่าสุด จะกรอกคำตอบของคุณ
 
 options-kept-answers-and-presets = คำตอบและพรีเซ็ตที่เก็บไว้
 
@@ -632,11 +711,11 @@ options-autosave-every = บันทึกอัตโนมัติทุก
 
 options-seconds = วินาที
 
-options-seconds-from-a-change-to = จำนวนวินาทีนับจากการแก้ไขจนถึงการบันทึกอัตโนมัติ ช่วง 5 ถึง 3600
+options-seconds-from-a-change-to = ระยะเวลารอหลังแก้ไขก่อนบันทึกอัตโนมัติ (5–3600 วินาที)
 
 options-trusted-folders = โฟลเดอร์ที่เชื่อถือ
 
-options-hikarisub-trusts-these-folders-and = HikariSub เชื่อถือโฟลเดอร์เหล่านี้และโฟลเดอร์ที่อยู่ข้างใน: สคริปต์ที่ไฟล์คำบรรยายระบุจะโหลดโดยไม่ถาม และไฟล์ที่อยู่ในโปรเจกต์จะเปิดโปรเจกต์นั้น
+options-hikarisub-trusts-these-folders-and = HikariSub เชื่อถือโฟลเดอร์เหล่านี้และโฟลเดอร์ย่อย: สคริปต์ที่ไฟล์คำบรรยายระบุจะโหลดโดยไม่ถาม และการเปิดไฟล์จะเปิดโปรเจกต์ของไฟล์นั้น
 
 options-legacy = รุ่นเดิม
 
@@ -646,13 +725,13 @@ options-roll-back-the-last-import = ย้อนการนำเข้าค�
 
 options-script-shortcuts = ปุ่มลัดสคริปต์
 
-options-adds-the-script-shortcuts-of = เพิ่มปุ่มลัดสคริปต์จาก Hotkeys.txt ของรุ่นเดิมทันที
+options-adds-the-script-shortcuts-of = นำเข้าปุ่มลัดสคริปต์จากไฟล์ “Hotkeys.txt” รุ่นเดิม
 
 options-macro = แมโคร
 
 options-source = แหล่งที่มา
 
-options-conflicts = ความขัดแย้ง
+options-conflicts = ข้อขัดแย้ง
 
 options-global = ส่วนกลาง
 
@@ -668,11 +747,11 @@ options-missing-macro = แมโครที่หายไป
 
 options-map-shortcut = กำหนดปุ่มลัด…
 
-options-restore-default = เรียกคืนค่าเริ่มต้น
+options-restore-default = คืนค่าเริ่มต้น
 
 options-delete = ลบ
 
-options-checking-a0ed4786 = การตรวจหา
+options-checking-a0ed4786 = การตรวจสอบ
 
 options-translator-model = โมเดลผู้แปล
 
@@ -682,17 +761,17 @@ options-never-send-to-ai = ไม่ส่งให้ AI เด็ดขาด
 
 options-check-for-updates-automatically = ตรวจหาอัปเดตโดยอัตโนมัติ
 
-options-at-most-once-a-day = ไม่เกินวันละครั้ง เมื่อ HikariSub เริ่มทำงาน
+options-at-most-once-a-day = ไม่เกินวันละครั้งเมื่อเปิด HikariSub
 
 options-stable-versions-only = เฉพาะเวอร์ชันเสถียร
 
-options-off-prereleases-beta-versions-are = ปิด: จะเสนอรุ่นก่อนเผยแพร่ (เวอร์ชันเบต้า) ด้วย
+options-off-prereleases-beta-versions-are = เมื่อปิด จะเสนอรุ่นก่อนเผยแพร่ (เวอร์ชันเบต้า) ด้วย
 
 options-skipped-version = เวอร์ชันที่ข้าม
 
 options-offer-it-again = เสนออีกครั้ง
 
-options-skip-this-version-hides-one = “ข้ามเวอร์ชันนี้” จะซ่อนเพียงเวอร์ชันเดียว เวอร์ชันที่ใหม่กว่าจะถูกเสนออีกครั้ง
+options-skip-this-version-hides-one = “ข้ามเวอร์ชันนี้” จะซ่อนเฉพาะรุ่นนั้น รุ่นที่ใหม่กว่ายังคงถูกเสนอ
 
 options-installing = การติดตั้ง
 
@@ -700,27 +779,111 @@ options-install-updates-automatically = ติดตั้งอัปเดต�
 
 options-downloads-the-update-in-the = ดาวน์โหลดอัปเดตในเบื้องหลังและติดตั้งเมื่อคุณออกจาก HikariSub
 
-options-you-installed-hikarisub-from-the = คุณติดตั้ง HikariSub จาก AUR ดังนั้นตัวจัดการแพ็กเกจของคุณจะเป็นผู้ติดตั้งอัปเดต
+options-you-installed-hikarisub-from-the = คุณติดตั้ง HikariSub จาก AUR ตัวจัดการแพ็กเกจของคุณจึงเป็นผู้ติดตั้งอัปเดต
 
-options-this-copy-does-not-install = สำเนานี้ไม่ได้ติดตั้งอัปเดตเอง: หน้าต่างอัปเดตจะเปิดหน้าดาวน์โหลด
+options-this-copy-does-not-install = รุ่นนี้ไม่ติดตั้งอัปเดตอัตโนมัติ หน้าต่างอัปเดตจะเปิดหน้าดาวน์โหลดแทน
+
+options-the-mode = โหมด
+
+options-the-file-name = ชื่อไฟล์
+
+options-the-project-s-name = ชื่อโปรเจกต์
+
+options-stays-empty-while-is-off = {"{"}{ $arg1 }{"}"} จะว่างอยู่ขณะที่ปิด { $arg2 }
+
+options-128 = { $arg1 }/128
 
 options-show-what-i-am-doing = แสดงสิ่งที่ฉันกำลังทำใน Discord
 
+options-your-discord-status-shows-what = แสดงเฉพาะสิ่งที่คุณเลือกด้านล่างใน Discord ไม่แสดงชื่อโฟลเดอร์ คำบรรยาย วิดีโอ หรือจำนวนบรรทัดเด็ดขาด
+
+options-what-shows = สิ่งที่แสดง
+
+options-the-mode-follows-your-layout = เปลี่ยนตามเค้าโครงปัจจุบันของคุณ หรือแสดงงานที่กำลังทำด้านล่างแทน
+
+options-unticked-activities-show-the-layout = กิจกรรมที่ไม่ได้เลือกจะกลับไปใช้โหมดของเค้าโครง เค้าโครงกำหนดเองจะสืบทอดโหมดจากเค้าโครงต้นแบบ
+
+options-the-mode-s-icon = ไอคอนของโหมด
+
+options-text-d7c1da12 = ข้อความ
+
+options-standard = มาตรฐาน
+
+options-my-own = กำหนดเอง
+
+options-details-first-line = รายละเอียด (บรรทัดแรก)
+
+options-state-second-line = สถานะ (บรรทัดที่สอง)
+
+options-insert = แทรก
+
+options-text-from-plugin = ข้อความจากปลั๊กอิน
+
+options-shows-only-where-you-put = แสดงเฉพาะตำแหน่งที่คุณใส่ {"{"}plugin{"}"} ในข้อความของคุณเอง
+
+options-time = เวลา
+
+options-time-shown = เวลาที่แสดง
+
+options-since-hikarisub-started = ตั้งแต่เปิด HikariSub
+
+options-since-the-file-opened = ตั้งแต่เปิดไฟล์
+
+options-hidden = ซ่อน
+
+options-idle-and-away = ไม่ได้ใช้งานและไม่อยู่
+
+options-after-no-input-for = หลังไม่มีการโต้ตอบเป็นเวลา
+
+options-minutes-without-input = นาทีที่ไม่มีการโต้ตอบ
+
+options-min = นาที
+
+options-when-idle = เมื่อไม่ได้ใช้งาน
+
+options-show-idle = แสดง “ไม่ได้ใช้งาน”
+
+options-clear-the-status = ล้างสถานะ
+
+options-keep-it = คงไว้ตามเดิม
+
+options-do-the-same-while-hikarisub = ทำแบบเดียวกันขณะที่ HikariSub อยู่เบื้องหลัง
+
+options-buttons = ปุ่ม
+
+options-get-hikarisub = “รับ HikariSub”
+
+options-a-link-of-your-own = ลิงก์ของคุณเอง
+
+options-label = ป้ายกำกับ
+
+options-address = ที่อยู่
+
+options-needs-an-https-address = ต้องเป็นที่อยู่ https://
+
+options-preview = ตัวอย่าง
+
+options-nothing-is-shown-in-discord = ไม่มีสิ่งใดแสดงใน Discord ปิดการแสดงสถานะอยู่
+
+options-12-34-elapsed = ผ่านไป 12:34
+
+options-roughly-how-discord-shows-it = ตัวอย่างคร่าวๆ ของสิ่งที่คนอื่นเห็นบน Discord ปุ่มจะมองเห็นได้เฉพาะคนอื่น ไม่แสดงให้คุณเห็น
+
 options-let-plugins-connect-to-the = อนุญาตให้ปลั๊กอินเชื่อมต่ออินเทอร์เน็ต
 
-options-hikarisub-makes-each-request-over = HikariSub เป็นผู้ส่งคำขอทุกรายการผ่าน HTTPS และเฉพาะไปยังโฮสต์ที่ปลั๊กอินระบุไว้ตอนติดตั้ง ปิด: HikariSub ปฏิเสธคำขอทุกรายการที่ปลั๊กอินส่งผ่าน HikariSub แต่ปลั๊กอินแบบเชื่อถือเต็มที่ยังเชื่อมต่อเองได้
+options-hikarisub-makes-each-request-over = HikariSub ส่งคำขอผ่าน HTTPS เฉพาะไปยังโฮสต์ที่ประกาศไว้ตอนติดตั้ง เมื่อปิด HikariSub จะบล็อกคำขอเครือข่ายของปลั๊กอินทั้งหมด ปลั๊กอินแบบเชื่อถือเต็มรูปแบบยังเชื่อมต่อโดยตรงได้
 
 options-shortcuts-hotkeys-txt = ปุ่มลัด (Hotkeys.txt)
 
-options-all-files = ไฟล์ทั้งหมด (*)
+options-all-files = ทุกไฟล์ (*)
 
 options-import-legacy-shortcuts-a251f077 = นำเข้าปุ่มลัดจากรุ่นเดิม
 
-options-vector-clip-smoothing = การปรับให้เรียบของคลิปเวกเตอร์
+options-vector-clip-smoothing = ความเรียบของคลิปเวกเตอร์
 
-options-how-closely-a-freehand-stroke = เส้นที่วาดมือเปล่าจะตามการลากใกล้แค่ไหน ช่วงตั้งแต่ 0 ถึง 100
+options-how-closely-a-freehand-stroke = ระดับการยึดตามเส้นวาดอิสระ (0–100)
 
-options-drawing-smoothing = การปรับให้เรียบของภาพวาด
+options-drawing-smoothing = ความเรียบของภาพวาด
 
 options-node-graph-shortcuts = ปุ่มลัดกราฟโหนด
 
@@ -730,29 +893,45 @@ options-no-plugin-has-settings = ไม่มีปลั๊กอินที�
 
 options-plugins-01e3be80 = ปลั๊กอิน…
 
-options-show-all-shortcuts = แสดงปุ่มลัดทั้งหมด { $count } รายการ
+options-show-all-shortcuts =
+    { $count ->
+        [1] แสดง 1 ปุ่มลัด
+       *[other] แสดงปุ่มลัดทั้งหมด { $count } รายการ
+    }
 
 options-manage-plugin = จัดการปลั๊กอิน…
 
-options-is-turned-off-its-settings = { $arg1 } ปิดอยู่ การตั้งค่าจะมีผลเมื่อเปิดใช้
+options-is-turned-off-its-settings = { $arg1 } ปิดอยู่ การตั้งค่าจะมีผลเมื่อเปิดใช้งาน
 
 options-enter-a-number = ป้อนตัวเลข
 
-options-item = { $arg1 } รายการที่ { $arg2 }
+options-item = { $arg1 }, รายการที่ { $arg2 }
 
 options-remove-item = ลบรายการที่ { $arg1 }
 
 options-not-set = ยังไม่ได้ตั้งค่า
 
-options-the-file-could-not-be = ไม่สามารถอ่านไฟล์ได้
+options-the-file-could-not-be = อ่านไฟล์ไม่ได้
 
-options-added-script-shortcut-s = เพิ่มปุ่มลัดสคริปต์แล้ว { $count } รายการ
+options-added-script-shortcut-s =
+    { $count ->
+        [1] เพิ่มปุ่มลัดสคริปต์ 1 รายการแล้ว
+       *[other] เพิ่มปุ่มลัดสคริปต์ { $count } รายการแล้ว
+    }
 
 options-no-script-shortcuts-were-added = ไม่ได้เพิ่มปุ่มลัดสคริปต์ใดๆ
 
-options-kept-the-keys-you-gave = { $count } รายการยังคงใช้ปุ่มที่คุณกำหนดไว้
+options-kept-the-keys-you-gave =
+    { $count ->
+        [1] 1 รายการคงปุ่มที่คุณกำหนดไว้
+       *[other] { $count } รายการคงปุ่มที่คุณกำหนดไว้
+    }
 
-options-skipped-their-keys-are-taken = ข้าม { $count } รายการ: ปุ่มของรายการเหล่านี้ถูกใช้ไปแล้ว
+options-skipped-their-keys-are-taken =
+    { $count ->
+        [1] ข้าม 1 รายการเนื่องจากปุ่มถูกใช้แล้ว
+       *[other] ข้าม { $count } รายการเนื่องจากปุ่มถูกใช้แล้ว
+    }
 
 options-editing = แก้ไข
 
@@ -772,12 +951,12 @@ options-pink = ชมพู
 
 options-themes = ธีม
 
-options-a-built-in-theme-could = อ่านธีมในตัวไม่ได้ จึงแสดงธีมมืดแทน
+options-a-built-in-theme-could = อ่านธีมในตัวไม่ได้ จึงใช้ธีม “มืด” แทน
 
 # A plugin's spelling dictionary: %1 is its title, %2 the plugin's name.
 options-text-a99d9f30 = { $arg1 } ({ $arg2 })
 
-options-put-dic-and-aff-files = วางไฟล์ .dic และ .aff ลงในโฟลเดอร์ “Dictionary”
+options-put-dic-and-aff-files = วางไฟล์ .dic และ .aff ในโฟลเดอร์ “Dictionary”
 
 options-the-style-catalogue-chosen-for = แคตตาล็อกสไตล์ที่เลือกสำหรับการแปลงไม่มีอยู่แล้ว จึงใช้ค่าเริ่มต้นแทน
 
@@ -788,7 +967,7 @@ options-system-default = ค่าเริ่มต้นของระบบ
 # An output device chosen in Settings > Audio that is not plugged in; %1 is its name
 options-not-connected = { $arg1 } (ไม่ได้เชื่อมต่อ)
 
-options-cannot-find-translation-language-change = ไม่พบคำแปล เปลี่ยนภาษาไม่สำเร็จ
+options-cannot-find-translation-language-change = ไม่พบไฟล์ภาษา เปลี่ยนภาษาไม่สำเร็จ
 
 options-light = สว่าง
 
@@ -816,7 +995,7 @@ options-control-outlines = เส้นขอบตัวควบคุม
 
 options-disabled-text = ข้อความที่ปิดใช้งาน
 
-options-selection = การเลือก
+options-selection = ส่วนที่เลือก
 
 options-errors = ข้อผิดพลาด
 
@@ -826,11 +1005,11 @@ options-success = สำเร็จ
 
 options-always-send-crash-reports = ส่งรายงานการขัดข้องเสมอ
 
-options-after-a-crash-or-a = หลังจากขัดข้องหรือค้าง รายงานจะถูกส่งโดยไม่ถาม: สิ่งที่ขัดข้อง ระบบ การตั้งค่า และบรรทัดล่าสุดของล็อก ไม่รวมคำบรรยาย ไฟล์ หรือชื่อไฟล์ของคุณ
+options-after-a-crash-or-a = ส่งรายงานการขัดข้องและการค้างอัตโนมัติโดยไม่ถาม: รายละเอียดการขัดข้อง ข้อมูลระบบ การตั้งค่า และบรรทัดล่าสุดของล็อก ไม่ส่งคำบรรยาย ไฟล์ หรือชื่อไฟล์ของคุณเด็ดขาด
 
 options-primary-language = ภาษาหลัก
 
-options-words-in-other-languages-are = คำในภาษาอื่นจะตรวจด้วยพจนานุกรมอื่นที่ติดตั้งไว้สำหรับระบบอักษรของคำนั้น คำในระบบอักษรที่ไม่มีพจนานุกรมจะไม่ถูกทำเครื่องหมาย
+options-words-in-other-languages-are = ตรวจคำในภาษาอื่นด้วยพจนานุกรมที่ติดตั้งไว้สำหรับระบบอักษรนั้น ระบบอักษรที่ไม่มีพจนานุกรมจะไม่ถูกทำเครื่องหมาย
 
 options-chat = แชต
 
@@ -838,17 +1017,17 @@ options-translator = ผู้แปล
 
 options-reviewer = ผู้ตรวจทาน
 
-options-vision = การมองเห็น
+options-vision = มองเห็นภาพ
 
 options-judge = ผู้ตัดสิน
 
-options-custom-endpoint = เอนด์พอยต์ที่กำหนดเอง…
+options-custom-endpoint = เอนด์พอยต์กำหนดเอง…
 
 options-delete-provider = ลบผู้ให้บริการ
 
-options-delete-the-provider = ลบผู้ให้บริการ “{ $arg1 }” หรือไม่?
+options-delete-the-provider = ลบผู้ให้บริการ “{ $arg1 }” หรือไม่
 
-options-its-key-is-removed-from = คีย์ของผู้ให้บริการนี้จะถูกลบออกจากพวงกุญแจ บทบาทที่ใช้โมเดลของผู้ให้บริการนี้จะกลับไปใช้โมเดลแชต
+options-its-key-is-removed-from = ลบคีย์ออกจากพวงกุญแจ บทบาทที่ใช้โมเดลของผู้ให้บริการนี้จะกลับไปใช้โมเดลแชต
 
 options-roles-that-use-its-models = บทบาทที่ใช้โมเดลของผู้ให้บริการนี้จะกลับไปใช้โมเดลแชต
 
@@ -864,13 +1043,13 @@ options-openrouter-ai-refused-the-sign = openrouter.ai ปฏิเสธกา�
 
 options-auth-openai-com-refused-the = auth.openai.com ปฏิเสธการลงชื่อเข้าใช้ อนุมัติคำขอของ HikariSub ด้วยบัญชี ChatGPT ที่ต้องการ แล้วลองอีกครั้ง
 
-options-your-chatgpt-workspace-turns-off = พื้นที่ทำงาน ChatGPT ของคุณปิดรหัสลงชื่อเข้าใช้ไว้ ให้ลงชื่อเข้าใช้ผ่านเบราว์เซอร์แทน
+options-your-chatgpt-workspace-turns-off = พื้นที่ทำงาน ChatGPT ของคุณปิดการใช้รหัสลงชื่อเข้าใช้ ลงชื่อเข้าใช้ผ่านเบราว์เซอร์แทน
 
 options-the-code-expired-before-it = รหัสหมดอายุก่อนที่จะป้อน
 
 options-sign-in-timed-out-waiting = การลงชื่อเข้าใช้หมดเวลาระหว่างรอเบราว์เซอร์
 
-options-browser-sign-in-isn-t = ลงชื่อเข้าใช้ผ่านเบราว์เซอร์ไม่ได้ขณะที่แอปอื่นใช้พอร์ต 1455 อยู่ ปิดการลงชื่อเข้าใช้ของแอปนั้นเพื่อใช้งาน
+options-browser-sign-in-isn-t = ลงชื่อเข้าใช้ผ่านเบราว์เซอร์ไม่ได้ขณะที่แอปอื่นใช้พอร์ต 1455 ปิดหน้าต่างลงชื่อเข้าใช้ของแอปนั้นแล้วลองอีกครั้ง
 
 options-couldn-t-reach-check-the = ติดต่อ { $arg1 } ไม่ได้ ตรวจสอบการเชื่อมต่อ
 
@@ -892,17 +1071,17 @@ options-no-answer-from-the-provider = ผู้ให้บริการไม
 
 options-unexpected-answer = คำตอบที่ไม่คาดคิด
 
-options-a-key-goes-only-over = คีย์จะส่งผ่าน HTTPS ไปยังคอมพิวเตอร์เครื่องนี้ หรือไปยังเพียร์ Tailscale เท่านั้น
+options-a-key-goes-only-over = คีย์จะส่งผ่าน HTTPS ไปยัง localhost หรือเพียร์ Tailscale เท่านั้น
 
 options-enter-a-key = ป้อนคีย์
 
-options-no-system-keychain-is-available = ไม่มีพวงกุญแจของระบบให้ใช้
+options-no-system-keychain-is-available = ไม่มีพวงกุญแจของระบบ
 
 options-access-to-the-keychain-was = พวงกุญแจปฏิเสธการเข้าถึง
 
 options-can-t-save-the-provider = บันทึกรายการผู้ให้บริการไม่ได้
 
-options-fill-in-the-name-and = กรอกชื่อและที่อยู่ที่ถูกต้อง
+options-fill-in-the-name-and = ป้อนชื่อและ URL ที่ถูกต้อง
 
 options-can-t-download-the-ai = ดาวน์โหลดคอมโพเนนต์ AI ไม่ได้
 
@@ -916,9 +1095,17 @@ options-test-failed = ทดสอบไม่ผ่าน
 
 options-up-to-date-checked-just = เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อสักครู่
 
-options-up-to-date-checked-minute = เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ { $count } นาทีที่แล้ว
+options-up-to-date-checked-minute =
+    { $count ->
+        [1] เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ 1 นาทีที่แล้ว
+       *[other] เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ { $count } นาทีที่แล้ว
+    }
 
-options-up-to-date-checked-hour = เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ { $count } ชั่วโมงที่แล้ว
+options-up-to-date-checked-hour =
+    { $count ->
+        [1] เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ 1 ชั่วโมงที่แล้ว
+       *[other] เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ { $count } ชั่วโมงที่แล้ว
+    }
 
 options-up-to-date-checked = เป็นเวอร์ชันล่าสุด · ตรวจสอบเมื่อ { $arg1 }
 
@@ -928,19 +1115,19 @@ options-downloading-of-mb = กำลังดาวน์โหลด { $arg1 }
 
 options-couldn-t-check-no-connection = ตรวจสอบไม่ได้: ไม่มีการเชื่อมต่อ
 
-options-is-ready-starts-once-ai = { $arg1 } พร้อมแล้ว · จะเริ่มเมื่อไม่ได้ใช้ AI เป็นเวลา 2 นาที
+options-is-ready-starts-once-ai = { $arg1 } พร้อมแล้ว · จะสลับหลัง AI ว่าง 2 นาที
 
-options-is-available-mb = มี { $arg1 } ให้ใช้งาน · { $arg2 } MB
+options-is-available-mb = มี { $arg1 } พร้อมใช้งาน · { $arg2 } MB
 
-options-newest-this-hikarisub-runs = ใหม่ที่สุดที่ HikariSub นี้ใช้ได้
+options-newest-this-hikarisub-runs = เวอร์ชันใหม่ที่สุดที่ HikariSub รุ่นนี้รองรับ
 
 options-up-to-date = เป็นเวอร์ชันล่าสุด
 
-options-last-checked-hikarisub-tries-again = ตรวจสอบล่าสุดเมื่อ { $arg1 } HikariSub จะลองอีกครั้งในหนึ่งชั่วโมง
+options-last-checked-hikarisub-tries-again = ตรวจสอบล่าสุดเมื่อ { $arg1 } จะลองอีกครั้งใน 1 ชั่วโมง
 
-options-hikarisub-tries-again-in-an = HikariSub จะลองอีกครั้งในหนึ่งชั่วโมง
+options-hikarisub-tries-again-in-an = จะลองอีกครั้งใน 1 ชั่วโมง
 
-options-hikarisub-keeps-and-installs-nothing = HikariSub ยังใช้ { $arg1 } และไม่ติดตั้งอะไรจากรายการนั้น
+options-hikarisub-keeps-and-installs-nothing = HikariSub จะคง { $arg1 } ไว้และข้ามทุกรายการจากชุดนั้น
 
 options-update-hikarisub-to-get-newer = อัปเดต HikariSub เพื่อรับฟีเจอร์ AI ที่ใหม่กว่า
 
@@ -950,23 +1137,23 @@ options-codex-s-installer = ตัวติดตั้งของ Codex
 
 options-running-new-sessions-use-the = กำลังเรียกใช้ { $arg1 } เซสชันใหม่จะใช้เวอร์ชันใหม่
 
-options-still-after-run-it-in = ยังเป็น { $arg1 } หลัง { $arg2 } ลองเรียกใช้ในเทอร์มินัลเพื่อดูสาเหตุ
+options-still-after-run-it-in = ยังเป็น { $arg1 } หลัง { $arg2 } เรียกใช้ในเทอร์มินัลเพื่อดูสาเหตุ
 
-options-didn-t-finish-run-it = { $arg1 } ทำงานไม่เสร็จ ลองเรียกใช้ในเทอร์มินัลเพื่อดูสาเหตุ
+options-didn-t-finish-run-it = { $arg1 } ทำงานไม่เสร็จ เรียกใช้ในเทอร์มินัลเพื่อดูสาเหตุ
 
-options-a-session-is-running-in = มีเซสชัน { $arg1 } ทำงานอยู่ในแผงเอเจนต์ อัปเดตเลยจะรอจนกว่าเซสชันจะจบ
+options-a-session-is-running-in = มีเซสชัน { $arg1 } ทำงานอยู่ในแผงเอเจนต์ การอัปเดตตอนนี้จะรอจนกว่าเซสชันจะจบ
 
 options-installed-with-80e776eb = ติดตั้งด้วย { $arg1 }
 
 options-installed-with-so-hikarisub-won = ติดตั้งด้วย { $arg1 } HikariSub จึงไม่อัปเดตให้ เรียกใช้คำสั่งนี้ในเทอร์มินัล:
 
-options-installed-with-update-it-as = ติดตั้งด้วย { $arg1 } โปรดอัปเดตด้วยวิธีเดียวกับที่ติดตั้ง
+options-installed-with-update-it-as = ติดตั้งด้วย { $arg1 } อัปเดตด้วยวิธีเดียวกัน
 
-options-installed-in-an-unknown-way-f2378454 = ติดตั้งด้วยวิธีที่ไม่ทราบ โปรดอัปเดตด้วยวิธีเดียวกับที่ติดตั้ง
+options-installed-in-an-unknown-way-f2378454 = ติดตั้งจากภายนอก อัปเดตด้วยวิธีเดียวกับที่ติดตั้ง
 
-options-has-a-fault-that-breaks = { $arg1 } มีข้อบกพร่องที่ทำให้เอเจนต์ของ HikariSub ใช้งานไม่ได้
+options-has-a-fault-that-breaks = { $arg1 } มีข้อบกพร่องที่ทราบซึ่งทำให้เอเจนต์ของ HikariSub ใช้งานไม่ได้
 
-options-is-older-than-the-oldest-69488482 = { $arg1 } เก่ากว่าเวอร์ชันเก่าที่สุดที่ HikariSub รองรับ ({ $arg2 })
+options-is-older-than-the-oldest-69488482 = { $arg1 } เก่ากว่าเวอร์ชันต่ำสุดที่ HikariSub รองรับ ({ $arg2 })
 
 options-is-out-installed-with = { $arg1 } · { $arg2 } ออกแล้ว · ติดตั้งด้วย { $arg3 }
 
@@ -986,17 +1173,31 @@ options-unsupported-version = เวอร์ชันที่ไม่รอ�
 
 options-known-broken-version = เวอร์ชันที่ทราบว่ามีปัญหา
 
-options-update-now = อัปเดตเลย
+options-only-the-first-of-its = แสดงเฉพาะ { $arg1 } ไฟล์แรกจากทั้งหมด { $arg2 } ไฟล์
+
+options-file-s =
+    { $count ->
+        [1] 1 ไฟล์
+       *[other] { $count } ไฟล์
+    }
+
+options-project = โปรเจกต์
+
+options-built-in-5ab392f7 = ในตัว
+
+options-update-now = อัปเดตตอนนี้
 
 options-edit-aaf1511f = แก้ไข “{ $arg1 }”
 
-options-add-a-custom-endpoint = เพิ่มเอนด์พอยต์ที่กำหนดเอง
+options-add-a-custom-endpoint = เพิ่มเอนด์พอยต์กำหนดเอง
 
 options-add-9348a0c5 = เพิ่ม { $arg1 }
 
 options-name = ชื่อ
 
 options-base-url = URL ฐาน
+
+options-api = API
 
 options-gemini-api-key = คีย์ API ของ Gemini
 
@@ -1024,9 +1225,9 @@ options-get-a-key-in-google = รับคีย์ใน Google AI Studio
 
 options-a-key-from-google-ai = คีย์จาก Google AI Studio ไม่รองรับ Vertex AI และการลงชื่อเข้าใช้ Google Cloud
 
-options-sign-in-opens-openrouter-ai = การลงชื่อเข้าใช้จะเปิด openrouter.ai ในเบราว์เซอร์และสร้างคีย์สำหรับ HikariSub คีย์นี้จะเก็บในพวงกุญแจเหมือนคีย์ที่วาง
+options-sign-in-opens-openrouter-ai = เปิด openrouter.ai ในเบราว์เซอร์เพื่อสร้างคีย์สำหรับ HikariSub และบันทึกไว้ในพวงกุญแจ
 
-options-sign-out-deletes-the-key = การออกจากระบบจะลบคีย์ออกจากคอมพิวเตอร์นี้ คีย์ยังอยู่ใน { $arg1 } จนกว่าคุณจะลบที่นั่น
+options-sign-out-deletes-the-key = การออกจากระบบจะลบคีย์ออกจากคอมพิวเตอร์นี้ แต่คีย์ยังคงอยู่ใน { $arg1 } จนกว่าคุณจะเพิกถอนที่นั่น
 
 options-your-openrouter-keys = คีย์ OpenRouter ของคุณ
 
@@ -1034,13 +1235,13 @@ options-waiting-for-openrouter-ai-in = กำลังรอ openrouter.ai ใ�
 
 options-open-the-page-again = เปิดหน้าอีกครั้ง
 
-options-a-local-server-such-as = เซิร์ฟเวอร์ภายในเครื่องอย่าง Ollama หรือ LM Studio ไม่ต้องใช้คีย์ คีย์จะส่งผ่าน HTTPS ไปยังคอมพิวเตอร์เครื่องนี้ หรือไปยังเพียร์ Tailscale เท่านั้น
+options-a-local-server-such-as = เซิร์ฟเวอร์ในเครื่องอย่าง Ollama หรือ LM Studio ไม่ต้องใช้คีย์ คีย์จะส่งผ่าน HTTPS ไปยัง localhost หรือเพียร์ Tailscale เท่านั้น
 
-options-your-first-provider-downloads-the-89b9c29a = ผู้ให้บริการรายแรกจะดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว: { $arg1 } MB
+options-your-first-provider-downloads-the-89b9c29a = การเพิ่มผู้ให้บริการรายแรกจะดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว ({ $arg1 } MB)
 
-options-your-first-provider-downloads-the-0f4a36f6 = ผู้ให้บริการรายแรกจะดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว
+options-your-first-provider-downloads-the-0f4a36f6 = การเพิ่มผู้ให้บริการรายแรกจะดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว
 
-options-test-connection-and-add-download = ทดสอบการเชื่อมต่อ และ เพิ่ม จะดาวน์โหลดคอมโพเนนต์นี้ คอมโพเนนต์ทำงานเฉพาะเมื่อคุณใช้ฟีเจอร์ AI และไม่ทำงานเลยขณะปิด AI
+options-test-connection-and-add-download = “ทดสอบการเชื่อมต่อ” และ “เพิ่ม” จะเริ่มการดาวน์โหลด โดยจะทำงานเฉพาะเมื่อคุณใช้ฟีเจอร์ AI และไม่ทำงานขณะปิด AI
 
 options-of-mb = { $arg1 } จาก { $arg2 } MB
 
@@ -1050,7 +1251,11 @@ options-testing = กำลังทดสอบ…
 
 options-saving-db7d613f = กำลังบันทึก…
 
-options-connected-model-s = เชื่อมต่อแล้ว · { $count } โมเดล
+options-connected-model-s =
+    { $count ->
+        [1] เชื่อมต่อแล้ว · 1 โมเดล
+       *[other] เชื่อมต่อแล้ว · { $count } โมเดล
+    }
 
 options-test-connection = ทดสอบการเชื่อมต่อ
 
@@ -1080,13 +1285,17 @@ options-mcp-server-which-stops-listening = เซิร์ฟเวอร์ MCP
 
 options-providers = ผู้ให้บริการ
 
-options-no-providers-yet-ai-sends = ยังไม่มีผู้ให้บริการ AI จะไม่ส่งอะไรเลยจนกว่าคุณจะเพิ่มผู้ให้บริการ
+options-no-providers-yet-ai-sends = ยังไม่มีผู้ให้บริการ AI จะไม่ส่งสิ่งใดจนกว่าคุณจะเพิ่มผู้ให้บริการ
 
-options-not-tested-model-s = ยังไม่ได้ทดสอบ · { $count } โมเดล
+options-not-tested-model-s =
+    { $count ->
+        [1] ยังไม่ได้ทดสอบ · 1 โมเดล
+       *[other] ยังไม่ได้ทดสอบ · { $count } โมเดล
+    }
 
-options-replace-the-key-with-edit = แทนที่คีย์ด้วย แก้ไข
+options-replace-the-key-with-edit = แทนที่คีย์ด้วยปุ่ม แก้ไข
 
-options-sign-in-again-with-edit = ลงชื่อเข้าใช้อีกครั้งด้วย แก้ไข
+options-sign-in-again-with-edit = ลงชื่อเข้าใช้อีกครั้งด้วยปุ่ม แก้ไข
 
 options-key-in-keychain = มีคีย์ในพวงกุญแจ
 
@@ -1106,11 +1315,15 @@ options-same-as-chat = เหมือนแชต
 
 options-add-a-provider-first = เพิ่มผู้ให้บริการก่อน
 
-options-a-role-without-its-own = บทบาทที่ไม่มีโมเดลของตัวเองจะใช้โมเดลแชต การมองเห็นแสดงเฉพาะโมเดลที่อ่านภาพได้
+options-a-role-without-its-own = บทบาทที่ไม่มีโมเดลของตัวเองจะใช้โมเดลแชต หมวดมองเห็นภาพแสดงเฉพาะโมเดลที่รองรับรูปภาพ
 
 options-external-agents = เอเจนต์ภายนอก
 
 options-not-found-on-path = ไม่พบใน PATH
+
+options-not-offered-this-system-can = ไม่พร้อมใช้งาน: ระบบนี้จำกัดการทำงานให้อยู่ในโฟลเดอร์ของตัวเองไม่ได้
+
+options-not-offered-its-command-is = ไม่พร้อมใช้งาน: คำสั่งอยู่ในโฟลเดอร์โปรเจกต์ที่เปิดอยู่
 
 options-found-on-path = พบใน PATH
 
@@ -1122,15 +1335,15 @@ options-import-from-codex-read-only = นำเข้าจาก ~/.codex (อ�
 
 options-import-the-chatgpt-sign-in-81e1f8db = นำเข้าการลงชื่อเข้าใช้ ChatGPT
 
-options-import-the-chatgpt-sign-in-e4d11ab1 = นำเข้าการลงชื่อเข้าใช้ ChatGPT จาก ~/.codex หรือไม่ HikariSub กับ Codex ในเทอร์มินัลจะใช้การลงชื่อเข้าใช้เดียวกัน และเมื่อฝั่งหนึ่งรีเฟรช อีกฝั่งต้องลงชื่อเข้าใช้ใหม่
+options-import-the-chatgpt-sign-in-e4d11ab1 = นำเข้าการลงชื่อเข้าใช้ ChatGPT จาก ~/.codex หรือไม่ HikariSub และ Codex ในเทอร์มินัลจะใช้เซสชันเดียวกัน ดังนั้นเมื่อฝั่งหนึ่งรีเฟรช อีกฝั่งจะออกจากระบบ
 
 options-import = นำเข้า
 
-options-hikarisub-keeps-its-own-chatgpt = HikariSub เก็บการลงชื่อเข้าใช้ ChatGPT สำหรับ Codex ของตัวเอง แยกจากของ ~/.codex จึงไม่มีฝั่งใดทำให้อีกฝั่งออกจากระบบ
+options-hikarisub-keeps-its-own-chatgpt = HikariSub เก็บการลงชื่อเข้าใช้ ChatGPT สำหรับ Codex แยกจาก ~/.codex เพื่อไม่ให้ฝั่งหนึ่งทำให้อีกฝั่งออกจากระบบ
 
 options-signed-in-as = ลงชื่อเข้าใช้เป็น { $arg1 }
 
-options-codex-runs-with-this-sign = Codex ทำงานด้วยการลงชื่อเข้าใช้นี้ การออกจากระบบที่นี่ไม่ทำให้ Codex ในเทอร์มินัลออกจากระบบ
+options-codex-runs-with-this-sign = Codex ทำงานด้วยการลงชื่อเข้าใช้นี้ การออกจากระบบที่นี่จะคงการลงชื่อเข้าใช้ Codex ในเทอร์มินัลไว้
 
 options-sign-in-expired = การลงชื่อเข้าใช้หมดอายุ
 
@@ -1144,19 +1357,33 @@ options-open-auth-openai-com-sign = เปิด auth.openai.com ลงชื่
 
 options-copy = คัดลอก
 
-options-nothing-ai-related-downloads-starts = จะไม่มีสิ่งใดที่เกี่ยวกับ AI ดาวน์โหลด เริ่มทำงาน หรืออ่านพวงกุญแจของคุณ ผู้ให้บริการ คีย์ และเธรดจะยังเก็บไว้ และเมื่อเปิด AI อีกครั้งทุกอย่างจะกลับมาโดยไม่ต้องรีสตาร์ต
+options-nothing-was-saved-because-hikarisub = ไม่ได้บันทึกสิ่งใดเนื่องจากโฟลเดอร์คีย์ของ HikariSub จำกัดสิทธิ์เฉพาะผู้ใช้ของคุณไม่ได้ (เช่น บน FAT32 หรือ exFAT)
 
-options-inline-ai-actions-and-ai = การทำงาน AI ในบรรทัด และรายการ AI ในทุกเมนู แผงเอเจนต์จะแสดงเพียงปุ่มสำหรับเปิด AI
+options-not-offered-hikarisub-can-t = ไม่พร้อมใช้งาน: HikariSub เปิดช่องทางเครื่องมือส่วนตัวบนระบบนี้ไม่ได้
+
+options-on-windows-this-agent-runs = บน Windows เอเจนต์นี้ทำงานด้วยสิทธิ์ที่จำกัดลง ยังคงอ่านไฟล์ของคุณและรหัสผ่านที่บันทึกไว้ของแอปอื่นได้ แต่เข้าถึงคีย์ของ HikariSub ไม่ได้
+
+options-is-older-than-the-oldest-031309b8 = { $arg1 } เก่ากว่าเวอร์ชันต่ำสุดที่ HikariSub รองรับ ({ $arg2 }) เรียกใช้คำสั่งนี้ในเทอร์มินัล:
+
+options-command = คำสั่ง
+
+options-arguments = อาร์กิวเมนต์
+
+options-id = รหัส
+
+options-nothing-ai-related-downloads-starts = หยุดการดาวน์โหลด กระบวนการ และการเข้าถึงพวงกุญแจทั้งหมดของ AI ผู้ให้บริการ คีย์ และเธรดยังคงบันทึกไว้และกลับมาทันทีเมื่อเปิด AI อีกครั้ง
+
+options-inline-ai-actions-and-ai = คำสั่ง AI ในบรรทัดและรายการ AI ในทุกเมนู แผงเอเจนต์จะแสดงเฉพาะปุ่มเปิด AI
 
 options-open-auth-openai-com = เปิด auth.openai.com
 
-options-auth-openai-com-is-open = auth.openai.com เปิดอยู่ในเบราว์เซอร์ ลงชื่อเข้าใช้ที่นั่น HikariSub จะทำงานเสร็จเมื่อหน้าเว็บบอกว่าปิดได้
+options-auth-openai-com-is-open = auth.openai.com เปิดอยู่ในเบราว์เซอร์ ลงชื่อเข้าใช้ที่นั่นจนกว่าหน้าเว็บจะแจ้งว่าปิดได้
 
 options-waiting-for-the-code-it = กำลังรอรหัส · หมดอายุใน { $arg1 }
 
 options-waiting-for-the-browser = กำลังรอเบราว์เซอร์
 
-options-can-t-use-a-code = ใช้รหัสไม่ได้ใช่ไหม ลงชื่อเข้าใช้ผ่านเบราว์เซอร์
+options-can-t-use-a-code = ใช้รหัสไม่ได้หรือ ลงชื่อเข้าใช้ผ่านเบราว์เซอร์
 
 options-sign-in-through-the-browser = ลงชื่อเข้าใช้ผ่านเบราว์เซอร์
 
@@ -1164,17 +1391,37 @@ options-get-a-new-code = รับรหัสใหม่
 
 options-try-again = ลองอีกครั้ง
 
+options-sign-in-with-google = ลงชื่อเข้าใช้ด้วย Google…
+
+options-signed-in-with-google = ลงชื่อเข้าใช้ด้วย Google แล้ว
+
+options-google-s-sign-in-page = หน้าลงชื่อเข้าใช้ของ Google เปิดอยู่ในเบราว์เซอร์ ลงชื่อเข้าใช้ที่นั่น แล้ววางรหัสที่หน้าเว็บแสดง
+
+options-checking-the-code = กำลังตรวจสอบรหัส…
+
+options-starting-antigravity-s-sign-in = กำลังเริ่มการลงชื่อเข้าใช้ Antigravity…
+
+options-code-from-google-s-page = รหัสจากหน้าของ Google
+
+options-continue = ดำเนินการต่อ
+
+options-hikarisub-keeps-its-own-google = HikariSub เก็บการลงชื่อเข้าใช้ Google ของตัวเองสำหรับ Antigravity และไม่อ่าน ~/.gemini
+
+options-add-agent = เพิ่มเอเจนต์
+
+options-any-agent-that-speaks-acp = เอเจนต์ ACP ใดๆ ที่สื่อสารผ่าน stdio โดยทำงานในโฟลเดอร์หลักของตัวเองและเขียนนอกโฟลเดอร์ไม่ได้
+
 options-mcp = MCP
 
-options-let-agents-outside-hikarisub-edit = ให้เอเจนต์ภายนอก HikariSub แก้ไขผ่าน MCP
+options-let-agents-outside-hikarisub-edit = อนุญาตให้เอเจนต์ภายนอก HikariSub แก้ไขผ่าน MCP
 
-options-claude-code-codex-and-other = Claude Code, Codex และเอเจนต์อื่นอ่านเอกสารที่เปิดอยู่ การแก้ไขของเอเจนต์จะรออยู่ในการตรวจทานจนกว่าคุณจะเก็บไว้หรือเลิกทำ
+options-claude-code-codex-and-other = Claude Code, Codex และเอเจนต์ภายนอกอื่นสามารถอ่านเอกสารที่เปิดอยู่ การแก้ไขจะรออยู่ในการตรวจทานจนกว่าคุณจะคงไว้หรือเลิกทำ
 
-options-mcp-needs-the-ai-component-0339b2b6 = MCP ต้องใช้คอมโพเนนต์ AI ซึ่งดาวน์โหลดครั้งเดียว: { $arg1 } MB
+options-mcp-needs-the-ai-component-0339b2b6 = MCP ต้องดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว ({ $arg1 } MB)
 
-options-mcp-needs-the-ai-component-a63e74df = MCP ต้องใช้คอมโพเนนต์ AI ซึ่งดาวน์โหลดครั้งเดียว
+options-mcp-needs-the-ai-component-a63e74df = MCP ต้องดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว
 
-options-it-runs-only-while-an = คอมโพเนนต์ทำงานเฉพาะเมื่อเอเจนต์ใช้ HikariSub และไม่ทำงานเลยขณะปิด AI
+options-it-runs-only-while-an = ทำงานเฉพาะขณะมีเอเจนต์ภายนอกเชื่อมต่ออยู่ และไม่ทำงานขณะปิด AI
 
 options-download = ดาวน์โหลด
 
@@ -1186,7 +1433,11 @@ options-also-listen-on-http-127-a88a4a78 = รับการเชื่อม�
 
 options-also-listen-on-http-127-33704542 = รับการเชื่อมต่อที่ http://127.0.0.1:{ $arg1 } ด้วย
 
-options-for-agents-that-connect-over = สำหรับเอเจนต์ที่เชื่อมต่อผ่าน HTTP เข้าถึงได้จากคอมพิวเตอร์เครื่องนี้เท่านั้น และต้องมีโทเค็น
+options-for-agents-that-connect-over = สำหรับเอเจนต์ที่เชื่อมต่อผ่าน HTTP เข้าถึงได้จากคอมพิวเตอร์เครื่องนี้เท่านั้นด้วยโทเค็นของคุณ
+
+options-let-them-read-your-skills = อนุญาตให้อ่านทักษะของคุณ
+
+options-yours-this-project-s-and = รวมทักษะของคุณ ทักษะของโปรเจกต์นี้ และทักษะในตัว ทักษะช่วยแนะนำเอเจนต์โดยไม่เพิ่มสิทธิ์ใดๆ
 
 options-copy-setup = คัดลอกการตั้งค่า
 
@@ -1204,11 +1455,11 @@ options-codex-config-toml = Codex config.toml
 
 options-json-with-the-address-and = JSON พร้อมที่อยู่และโทเค็น
 
-options-holds-your-token-keep-it = มีโทเค็นของคุณอยู่ โปรดเก็บไว้เป็นความลับ
+options-holds-your-token-keep-it = มีโทเค็นของคุณ เก็บไว้เป็นความลับ
 
-options-reset-token-makes-a-new = รีเซ็ตโทเค็น จะสร้างโทเค็นใหม่ เอเจนต์ที่ตั้งค่าด้วยโทเค็นเดิมจะหยุดทำงานจนกว่าคุณจะคัดลอกการตั้งค่าอีกครั้ง
+options-reset-token-makes-a-new = สร้างโทเค็นใหม่ เอเจนต์เดิมจะหยุดทำงานจนกว่าคุณจะอัปเดตการตั้งค่า
 
-options-the-json-setup-is-for = การตั้งค่า JSON มีไว้สำหรับเอเจนต์ที่เชื่อมต่อผ่าน HTTP จึงต้องเปิด “รับการเชื่อมต่อที่ http://127.0.0.1 ด้วย”
+options-the-json-setup-is-for = การตั้งค่า JSON ใช้ HTTP และต้องเปิด “รับการเชื่อมต่อที่ http://127.0.0.1 ด้วย”
 
 options-agent = เอเจนต์
 
@@ -1226,59 +1477,105 @@ options-cost-cap-per-day = วงเงินค่าใช้จ่ายต�
 
 options-no-cap = ไม่จำกัด
 
-options-at-a-cap-the-turn = เมื่อถึงวงเงิน รอบนี้จะหยุดหลังการเปลี่ยนแปลงปัจจุบัน เอเจนต์จะไม่เพิ่มวงเงินเอง มีเพียงคุณที่เพิ่มได้
+options-at-a-cap-the-turn = เมื่อถึงวงเงิน รอบนี้จะหยุดหลังจบขั้นตอนปัจจุบัน มีเพียงคุณที่เพิ่มวงเงินได้
 
 options-show-the-cost-meter = แสดงมาตรวัดค่าใช้จ่าย
 
+options-skills = ทักษะ
+
+options-about-skills = เกี่ยวกับทักษะ
+
+options-this-project = โปรเจกต์นี้
+
+options-no-skills-in-this-project = ยังไม่มีทักษะในโปรเจกต์นี้ เพิ่มโฟลเดอร์ที่มีไฟล์ SKILL.md
+
+options-no-skills-of-yours-yet = ยังไม่มีทักษะส่วนตัว เพิ่มโฟลเดอร์ที่มีไฟล์ SKILL.md
+
+options-open-folder = เปิดโฟลเดอร์
+
+options-open-project-folder = เปิดโฟลเดอร์โปรเจกต์
+
+options-read-the-folders-again = โหลดโฟลเดอร์ใหม่
+
+options-skill-s-can-t-be =
+    { $count ->
+        [1] โหลดทักษะ 1 รายการไม่ได้ แก้ไขในโฟลเดอร์แล้วโหลดใหม่
+       *[other] โหลดทักษะ { $count } รายการไม่ได้ แก้ไขในโฟลเดอร์แล้วโหลดใหม่
+    }
+
+options-threads-started-in-this-window = เธรดใหม่ในหน้าต่างนี้จะใช้ทักษะของโปรเจกต์นี้ ทักษะที่เพิ่มหรือแก้ไขจะปรากฏในเธรดถัดไป
+
+options-hikari-ai-reads-a-skill = Hikari AI จะโหลดทักษะเมื่องานตรงกับคำอธิบาย ทักษะเป็นเพียงคำแนะนำและไม่ได้ให้สิทธิ์เพิ่มเติม การเปลี่ยนแปลงจะปรากฏในเธรดถัดไป
+
+options-inline-actions = คำสั่งในบรรทัด
+
+options-asks-each-time = ถามทุกครั้ง
+
+options-add-an-action = เพิ่มคำสั่ง
+
+options-instruction = คำสั่ง
+
+options-for-example-make-it-sound = ตัวอย่าง: เขียนใหม่ให้ฟังดูเหมือนโจรสลัด
+
 options-model = โมเดล
+
+options-ask-each-time-starting-from = ถามทุกครั้ง โดยเริ่มจากคำสั่งนี้
+
+options-save-action = บันทึกคำสั่ง
+
+options-translate-to = แปลเป็น
+
+options-lines-of-context = จำนวนบรรทัดบริบท
+
+options-before-and-after-each-line = ก่อนและหลังแต่ละบรรทัด
 
 options-ai-components = คอมโพเนนต์ AI
 
 options-what-s-new = มีอะไรใหม่
 
-options-ai-component-stopped-working-so = คอมโพเนนต์ AI { $arg1 } หยุดทำงาน HikariSub จึงกลับไปใช้ { $arg2 } และจะไม่ติดตั้ง { $arg1 } อีก
+options-ai-component-stopped-working-so = คอมโพเนนต์ AI { $arg1 } หยุดทำงาน HikariSub ย้อนกลับไปใช้ { $arg2 } และจะไม่ติดตั้ง { $arg1 } อีก
 
-options-a-crash-report-was-sent = ส่งรายงานข้อขัดข้องแล้ว
+options-a-crash-report-was-sent = ส่งรายงานการขัดข้องแล้ว
 
-options-dismiss = ปิด
+options-dismiss = ปิดการแจ้งเตือน
 
 options-ai-component = คอมโพเนนต์ AI
 
 options-runs-on = ทำงานบน
 
-options-provider-libraries = ไลบรารีของผู้ให้บริการ
+options-provider-libraries = ไลบรารีผู้ให้บริการ
 
 options-status = สถานะ
 
-options-check-now = ตรวจสอบเลย
+options-check-now = ตรวจสอบตอนนี้
 
 options-update-ai-components-automatically = อัปเดตคอมโพเนนต์ AI โดยอัตโนมัติ
 
-options-your-administrator-turned-automatic-upda = ผู้ดูแลระบบปิดการอัปเดตอัตโนมัติในคอมพิวเตอร์เครื่องนี้
+options-your-administrator-turned-automatic-upda = ผู้ดูแลระบบปิดการอัปเดตอัตโนมัติบนคอมพิวเตอร์เครื่องนี้
 
-options-hikarisub-checks-every-hour-while = HikariSub ตรวจสอบทุกชั่วโมงขณะที่เปิด AI อยู่ เวอร์ชันใหม่จะดาวน์โหลดเบื้องหลังและเริ่มเมื่อไม่ได้ใช้ AI เป็นเวลา 2 นาที หากเริ่มไม่ได้ HikariSub จะกลับไปใช้เวอร์ชันก่อนหน้า
+options-hikarisub-checks-every-hour-while = ตรวจสอบทุกชั่วโมงขณะเปิด AI อัปเดตจะดาวน์โหลดในเบื้องหลังและสลับหลัง AI ว่าง 2 นาที โดยย้อนกลับอัตโนมัติหากรุ่นใหม่เริ่มทำงานไม่ได้
 
-options-hikarisub-still-checks-every-hour = HikariSub ยังตรวจสอบทุกชั่วโมง และจะดาวน์โหลดเมื่อคุณกด อัปเดตเลย เท่านั้น
+options-hikarisub-still-checks-every-hour = ยังคงตรวจสอบทุกชั่วโมง แต่จะดาวน์โหลดเฉพาะเมื่อคุณคลิก อัปเดตตอนนี้
 
 options-use-prompt-caching = ใช้การแคชพรอมต์
 
-options-the-provider-keeps-the-start = ผู้ให้บริการจะเก็บช่วงต้นของบทสนทนาไว้สองสามนาที รอบถัดไปจึงมีค่าใช้จ่ายน้อยลง ไม่มีสิ่งใดถูกเก็บไว้ในคอมพิวเตอร์เครื่องนี้
+options-the-provider-keeps-the-start = ให้ผู้ให้บริการแคชช่วงต้นของการสนทนาไว้สักครู่เพื่อลดค่าใช้จ่ายในรอบถัดไป ไม่มีการจัดเก็บในเครื่อง
 
 options-what-is-sent-to-providers = สิ่งที่ส่งไปยังผู้ให้บริการ
 
-options-requests-go-only-to-the-d1a0e4e2 = คำขอจะส่งไปยังผู้ให้บริการที่คุณเพิ่มเท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
+options-requests-go-only-to-the-d1a0e4e2 = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มเท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
 
-options-requests-go-only-to-the-2298355f = คำขอจะส่งไปยังผู้ให้บริการที่คุณเพิ่มเท่านั้น ระบบนี้ไม่ได้รันคอมโพเนนต์ AI ในแซนด์บ็อกซ์
+options-requests-go-only-to-the-2298355f = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มเท่านั้น คอมโพเนนต์ AI ไม่ได้อยู่ในแซนด์บ็อกซ์บนระบบนี้
 
 options-web-search = การค้นหาเว็บ
 
-options-let-ai-search-the-web = ให้ AI ค้นหาเว็บ
+options-let-ai-search-the-web = อนุญาตให้ AI ค้นหาเว็บ
 
-options-the-agent-can-look-up = เอเจนต์ค้นหาชื่อ คำศัพท์ เนื้อเพลง และข้อมูลอ้างอิงได้ และบอกว่าพบจากที่ใด ผู้ให้บริการหรือบริการค้นหาของคุณจะได้รับคำค้นทุกคำที่เอเจนต์เขียนและหน้าที่เอเจนต์เปิด
+options-the-agent-can-look-up = ให้เอเจนต์ค้นหาชื่อ คำศัพท์ เนื้อเพลง และข้อมูลอ้างอิงพร้อมระบุแหล่งที่มา คำค้นและหน้าเว็บที่เปิดจะถูกส่งไปยังผู้ให้บริการหรือบริการค้นหาของคุณ
 
-options-google-search-and-reads-pages = Google Search และอ่านหน้าเว็บได้
+options-google-search-and-reads-pages = Google Search และอ่านหน้าเว็บ
 
-options-its-own-search-and-reads = ค้นหาเอง และอ่านหน้าเว็บได้
+options-its-own-search-and-reads = ค้นหาเองและอ่านหน้าเว็บ
 
 options-needs-a-search-service = ต้องใช้บริการค้นหา
 
@@ -1288,15 +1585,15 @@ options-search-service = บริการค้นหา
 
 options-brave-search-search-only = Brave Search (ค้นหาอย่างเดียว)
 
-options-brave-search-only-searches-providers = Brave Search ค้นหาได้อย่างเดียว ผู้ให้บริการที่ไม่มีการค้นหาของตัวเองจะใช้บริการนี้อ่านหน้าเว็บไม่ได้
+options-brave-search-only-searches-providers = Brave Search คืนเฉพาะผลการค้นหา ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะเปิดอ่านหน้าเว็บเต็มด้วยบริการนี้ไม่ได้
 
-options-for-providers-without-their-own = สำหรับผู้ให้บริการที่ไม่มีการค้นหาของตัวเอง Anthropic, Google Gemini, OpenAI และ OpenRouter ค้นหาได้โดยไม่ต้องใช้
+options-for-providers-without-their-own = สำหรับผู้ให้บริการที่ไม่มีระบบค้นหาในตัว Anthropic, Google Gemini, OpenAI และ OpenRouter ค้นหาได้โดยไม่ต้องใช้
 
 options-key = คีย์ { $arg1 }
 
 options-replace-key = แทนที่คีย์…
 
-options-add-anyway = เพิ่มอยู่ดี
+options-add-anyway = เพิ่มต่อไป
 
 options-remove-key = นำคีย์ออก
 
@@ -1304,41 +1601,141 @@ options-get-a-key = รับคีย์ { $arg1 }
 
 options-connected = เชื่อมต่อแล้ว
 
-options-searches-used-up = ใช้การค้นหาหมดแล้ว ({ $arg1 })
+options-searches-used-up = ใช้โควตาการค้นหาหมดแล้ว ({ $arg1 })
 
 options-add-a-provider-to-test = เพิ่มผู้ให้บริการเพื่อทดสอบคีย์
 
-options-can-t-reach = เชื่อมต่อ { $arg1 } ไม่ได้
+options-can-t-reach = ติดต่อ { $arg1 } ไม่ได้
 
-options-search-service-error = บริการค้นหาผิดพลาด ({ $arg1 })
+options-search-service-error = ข้อผิดพลาดของบริการค้นหา ({ $arg1 })
 
 options-not-tested = ยังไม่ได้ทดสอบ
 
-options-saved-in-the-keychain-hikarisub = บันทึกในพวงกุญแจ HikariSub ส่งเฉพาะคำค้นที่เอเจนต์เขียน ไม่ส่งไฟล์ของคุณ ทดสอบการเชื่อมต่อจะค้นหาหนึ่งครั้ง ซึ่งนับรวมในแพ็กเกจ { $arg1 } ของคุณ
+options-saved-in-the-keychain-hikarisub = บันทึกในพวงกุญแจ ส่งเฉพาะคำค้นของเอเจนต์ ไม่ส่งไฟล์ของคุณเด็ดขาด การทดสอบการเชื่อมต่อจะค้นหา 1 ครั้งในแพ็กเกจ { $arg1 } ของคุณ
 
 options-refused-the-key-paste-a = { $arg1 } ปฏิเสธคีย์ วางคีย์ใหม่จากแดชบอร์ด { $arg1 } ของคุณ
 
-options-your-plan-has-no-searches = แพ็กเกจ { $arg1 } ของคุณไม่มีการค้นหาเหลือแล้ว จนกว่าจะรีเซ็ต ผู้ให้บริการที่ไม่มีการค้นหาของตัวเองจะตอบโดยไม่ค้นหาและแจ้งให้ทราบ
+options-your-plan-has-no-searches = แพ็กเกจ { $arg1 } ของคุณหมดโควตาการค้นหาแล้ว จนกว่าจะรีเซ็ต ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะตอบโดยไม่ค้นหาและแจ้งให้คุณทราบ
 
-options-the-key-is-in-the = คีย์อยู่ในพวงกุญแจ ผู้ให้บริการคิดค่าการค้นหาของตัวเองเพิ่มจากโทเค็น { $arg1 } คิดค่าการค้นหาตามแพ็กเกจ { $arg1 } ของคุณ
+options-the-key-is-in-the = บันทึกในพวงกุญแจ การค้นหาในตัวของผู้ให้บริการจะคิดค่าบริการแยกจากโทเค็น ส่วน { $arg1 } คิดค่าการค้นหาตามแพ็กเกจ { $arg1 } ของคุณ
 
-options-remove-the-key = ลบคีย์ { $arg1 } ไหม
+options-remove-the-key = นำคีย์ { $arg1 } ออกหรือไม่
 
-options-it-is-deleted-from-the = คีย์จะถูกลบออกจากพวงกุญแจ ผู้ให้บริการที่ไม่มีการค้นหาของตัวเองจะหยุดค้นหาจนกว่าคุณจะเพิ่มคีย์
+options-it-is-deleted-from-the = ลบคีย์ออกจากพวงกุญแจ ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะไม่ค้นหาจนกว่าคุณจะเพิ่มคีย์ใหม่
 
-options-requests-go-only-to-the-15d279b8 = คำขอจะส่งไปยังผู้ให้บริการที่คุณเพิ่มและ { $arg1 } เท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
+options-your-actions-appear-in-the = คำสั่งของคุณจะแสดงในเมนู AI โดยใช้โหมดสำหรับเธรดใหม่และเปลี่ยนแปลงเฉพาะข้อความ
 
-options-requests-go-only-to-the-85134a7b = คำขอจะส่งไปยังผู้ให้บริการที่คุณเพิ่มและ { $arg1 } เท่านั้น ระบบนี้ไม่ได้รันคอมโพเนนต์ AI ในแซนด์บ็อกซ์
+options-requests-go-only-to-the-15d279b8 = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มและ { $arg1 } เท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
+
+options-requests-go-only-to-the-85134a7b = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มและ { $arg1 } เท่านั้น คอมโพเนนต์ AI ไม่ได้อยู่ในแซนด์บ็อกซ์บนระบบนี้
 
 options-cycle-values = ค่าวนรอบ
 
-options-each-cycle-command-steps-the = คำสั่งวนรอบแต่ละคำสั่งจะเลื่อนแท็กในบล็อกเริ่มต้นของบรรทัดที่เลือกไปยังค่าถัดไป วนรอบย้อนกลับจะเลื่อนไปอีกทาง
+options-each-cycle-command-steps-the = คำสั่งวนรอบแต่ละคำสั่งจะเลื่อนแท็กในบล็อกเริ่มต้นของบรรทัดที่เลือกไปยังค่าถัดไป การวนรอบย้อนกลับจะเลื่อนไปอีกทาง
 
-options-values-for-in-order = ค่าของ { $arg1 } ตามลำดับ
+options-values-for-in-order = ค่าสำหรับ { $arg1 } ตามลำดับ
+
+options-delete-mcp-server = ลบเซิร์ฟเวอร์ MCP
+
+options-delete-the-mcp-server = ลบเซิร์ฟเวอร์ MCP “{ $arg1 }” หรือไม่
+
+options-its-secrets-are-removed-from = ลบข้อมูลลับออกจากพวงกุญแจและตัดการเชื่อมต่อเครื่องมือจากเอเจนต์
+
+options-starting = กำลังเริ่ม…
+
+options-connected-tool-s =
+    { $count ->
+        [1] เชื่อมต่อแล้ว · 1 เครื่องมือ
+       *[other] เชื่อมต่อแล้ว · { $count } เครื่องมือ
+    }
+
+options-failed-98f799be = ล้มเหลว: { $arg1 }
+
+options-failed-c85abb4c = ล้มเหลว
+
+options-starts-when-the-agent-needs = เริ่มเมื่อเอเจนต์ต้องใช้งาน
 
 options-yours = ของคุณ
 
-options-the-json-setup-needs-the-f8e5ba8f = การตั้งค่า JSON ต้องใช้ที่อยู่ ซึ่งจะได้มาเมื่อ HikariSub เริ่มรับการเชื่อมต่อที่ 127.0.0.1
+options-add-an-mcp-server = เพิ่มเซิร์ฟเวอร์ MCP
+
+options-runs-as = เรียกใช้เป็น
+
+options-a-command-on-this-computer = คำสั่งบนคอมพิวเตอร์เครื่องนี้
+
+options-a-url-streamable-http = URL (streamable HTTP)
+
+options-environment = ตัวแปรสภาพแวดล้อม
+
+options-leave-empty-to-keep-the-fbf08fa3 = เว้นว่างเพื่อคงตัวแปรที่เก็บไว้
+
+options-url = URL
+
+options-bearer-token = โทเค็น Bearer
+
+options-leave-empty-to-keep-the-9552452b = เว้นว่างเพื่อคงโทเค็นที่เก็บไว้
+
+options-optional = ไม่บังคับ
+
+options-one-name-value-per-line = หนึ่ง NAME=value ต่อบรรทัด เก็บไว้ในพวงกุญแจและส่งให้เฉพาะเซิร์ฟเวอร์นี้
+
+options-the-token-goes-to-the = เก็บไว้ในพวงกุญแจและส่งไปยัง URL นี้เท่านั้น
+
+options-trust-what-this-server-says = เชื่อถือข้อมูลที่เซิร์ฟเวอร์นี้ระบุเกี่ยวกับเครื่องมือ
+
+options-a-trusted-server-s-read = เครื่องมือแบบอ่านอย่างเดียวบนเซิร์ฟเวอร์ที่เชื่อถือจะทำงานโดยไม่ถาม เซิร์ฟเวอร์ที่ไม่เชื่อถือจะถามก่อนทุกการเรียกใช้เครื่องมือ
+
+options-give-the-server-a-name = ตั้งชื่อให้เซิร์ฟเวอร์
+
+options-type-the-command-that-starts = พิมพ์คำสั่งที่ใช้เริ่มเซิร์ฟเวอร์
+
+options-type-the-server-s-http = พิมพ์ URL แบบ http หรือ https ของเซิร์ฟเวอร์
+
+options-write-each-variable-as-name = เขียนแต่ละตัวแปรเป็น NAME=value แยกบรรทัด
+
+options-the-keychain-didn-t-take = จัดเก็บข้อมูลลับในพวงกุญแจไม่ได้ ไม่ได้บันทึกสิ่งใด
+
+options-the-json-setup-needs-the-f8e5ba8f = การตั้งค่า JSON ต้องใช้ที่อยู่ เปิด “รับการเชื่อมต่อที่ http://127.0.0.1 ด้วย” ก่อน
+
+options-mcp-servers = เซิร์ฟเวอร์ MCP
+
+options-no-mcp-servers-yet-add = ยังไม่มีเซิร์ฟเวอร์ MCP เพิ่มเพื่อมอบเครื่องมือให้เอเจนต์
+
+options-add-server = เพิ่มเซิร์ฟเวอร์…
+
+options-trust-what-it-says-about = เชื่อถือข้อมูลที่ระบุเกี่ยวกับเครื่องมือ
+
+options-run-without-asking = เรียกใช้ { $arg1 } โดยไม่ถาม
+
+options-only-reads-never-asks = { $arg1 } · อ่านอย่างเดียว ไม่ถาม
+
+options-asks-every-time = { $arg1 } · ถามทุกครั้ง
+
+options-servers-run-as-you-outside = เซิร์ฟเวอร์ทำงานด้วยสิทธิ์ผู้ใช้ของคุณนอกแซนด์บ็อกซ์ AI เครื่องมือที่แก้ไขหรือลบข้อมูลได้จะถามก่อนเสมอ การเปลี่ยนแปลงมีผลทันที
+
+options-compact-long-conversations-automatically = บีบอัดการสนทนายาวโดยอัตโนมัติ
+
+options-at-90-of-the-model = เมื่อใช้หน้าต่างบริบทถึง 90% ระบบจะล้างผลเครื่องมือเก่าและสรุปรอบก่อนหน้า ประวัติเต็มยังคงแสดงในแผง
+
+options-found-an-asdf-shim-that = พบ shim ของ asdf ที่ asdf หาปลายทางไม่ได้: { $arg1 }
+
+options-found-a-mise-shim-that = พบ shim ของ mise ที่ mise หาปลายทางไม่ได้: { $arg1 }
+
+options-antigravity-isn-t-on-path = ไม่พบ Antigravity ใน PATH
+
+options-frequency-curve = เส้นโค้งความถี่
+
+options-speech = เสียงพูด
+
+options-logarithmic = ลอการิทึม
+
+options-default-line-duration = ความยาวบรรทัดเริ่มต้น
+
+options-timing-keys-work-in-every = ปุ่มจัดเวลาใช้ได้ในทุกแผง
+
+options-in-the-timing-layout = ในเค้าโครงจัดเวลา
+
+options-the-audio-panel-s-shortcuts = ให้ปุ่มลัดแผงเสียงทำงานในแผงวิดีโอ ตัวแก้ไขบรรทัด และตาราง แตกต่างจากปุ่ม Medusa ของ Aegisub ตรงที่ปุ่มนำทางและแก้ไข (ลูกศร, Page Up/Down, Home, End, Enter, Tab, Escape) ยังคงทำงานตามปกติของแผง ภายในช่องข้อความจะมีผลเฉพาะปุ่มลัด Ctrl, Alt หรือ Meta
 
 options-not-installed = ยังไม่ได้ติดตั้ง
 
@@ -1350,7 +1747,7 @@ options-retry = ลองอีกครั้ง
 
 options-downloading-the-ai-component-of = กำลังดาวน์โหลดคอมโพเนนต์ AI · { $arg1 } จาก { $arg2 } MB
 
-options-changed = เปลี่ยนแล้ว
+options-changed = เปลี่ยนแปลงแล้ว
 
 options-reset-980860cb = รีเซ็ต { $arg1 }
 
@@ -1358,7 +1755,7 @@ options-use-yours = ใช้ของคุณ
 
 options-reset-to-the-default = รีเซ็ตเป็นค่าเริ่มต้น
 
-options-options = ตัวเลือกของ { $arg1 }
+options-options = ตัวเลือก { $arg1 }
 
 options-reset-5acca524 = รีเซ็ต
 
@@ -1368,18 +1765,25 @@ options-copy-link = คัดลอกลิงก์
 
 options-settings-toml-has-an-error = settings.toml มีข้อผิดพลาดที่บรรทัด { $arg1 }
 
-options-from-a-plugin-in-its = มาจากปลั๊กอิน ทำงานในแซนด์บ็อกซ์ของปลั๊กอิน
+options-from-a-plugin-in-its = จากปลั๊กอิน ในแซนด์บ็อกซ์ของปลั๊กอิน
 
 options-on = เปิด
 
 options-icons = ไอคอน
 
-options-replaces-hikarisub-s-interface-icons = แทนที่ไอคอนในอินเทอร์เฟซของ HikariSub ไอคอนที่ธีมไม่มีจะแสดงเป็นไอคอนของ HikariSub เอง
+options-replaces-hikarisub-s-interface-icons = แทนที่ไอคอนอินเทอร์เฟซของ HikariSub โดยใช้ไอคอนเริ่มต้นของ HikariSub สำหรับไอคอนที่ขาดหาย
 
-options-this-window-has-no-trusted = หน้าต่างนี้ไม่มีโปรเจกต์ที่เชื่อถือให้เก็บค่านี้
+options-this-window-has-no-trusted = หน้าต่างนี้ไม่มีโปรเจกต์ที่เชื่อถือสำหรับบันทึกค่านี้
 
 options-a-project-can-t-set-0a50e93a = โปรเจกต์ตั้งค่า “{ $arg1 }” ไม่ได้
 
 options-project-toml-can-t-be = เขียน project.toml ไม่ได้
 
 options-keep-the-layout-when-splitting = คงเค้าโครงเมื่อแบ่งตามพยางค์คาราโอเกะ
+
+options-fit-video-panel-to-video = ปรับแผงวิดีโอให้พอดีกับวิดีโอ
+
+options-resize-the-video-panel-to-match = ปรับขนาดแผงวิดีโอให้ตรงกับอัตราส่วนภาพของวิดีโอ
+
+# $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
+options-renderer-slow-only-for-vsfiltermod = { $arg1 } (ช้า ใช้เฉพาะสำหรับแท็ก VSFilterMod)
