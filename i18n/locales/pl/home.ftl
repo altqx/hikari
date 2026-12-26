@@ -25,7 +25,7 @@ home-more = Więcej
 
 home-new-files-use = Nowe pliki używają: { $arg1 }…
 
-home-new-files-use-no-catalogue = Nowe pliki nie używają katalogu stylów…
+home-new-files-use-no-catalogue = Nowe pliki nie używają katalogu…
 
 home-search-files-projects-and-commands = Szukaj plików, projektów i poleceń
 
@@ -42,7 +42,7 @@ home-documents =
        *[other] { $count } dokumentów
     }
 
-home-continue-where-you-left-off = Kontynuuj tam, gdzie skończono
+home-continue-where-you-left-off = Kontynuuj tam, gdzie przerwano
 
 home-last-tabs = Ostatnie zakładki: { $arg1 }
 
@@ -52,7 +52,7 @@ home-restore-session = Przywróć sesję
 
 home-autosaves = Autozapisy…
 
-home-restore-it-at-every-start = Przywracaj ją przy każdym uruchomieniu
+home-restore-it-at-every-start = Przywracaj automatycznie przy uruchomieniu
 
 home-dismiss = Odrzuć
 
@@ -62,9 +62,9 @@ home-recent-projects = Ostatnie projekty
 
 home-filter-recent-projects = Filtruj ostatnie projekty
 
-home-files-and-projects-you-open = Tutaj pojawią się otwierane pliki i projekty.
+home-files-and-projects-you-open = Otwarte pliki i projekty pojawią się tutaj.
 
-home-nothing-matches = Nic nie pasuje do “{ $arg1 }”.
+home-nothing-matches = Nic nie pasuje do „{ $arg1 }”.
 
 home-remove-missing-folders = Usuń brakujące foldery
 
@@ -80,11 +80,11 @@ home-filter = Filtruj
 
 home-filter-recent-files = Filtruj ostatnie pliki
 
-home-last-opened-a5b04fc2 = ostatnio otwarty { $arg1 }
+home-last-opened-a5b04fc2 = ostatnio otwarto { $arg1 }
 
-home-missing-aeb88850 = brak pliku
+home-missing-aeb88850 = brak
 
-home-missing-706ad13d = Brak pliku
+home-missing-706ad13d = Brak
 
 home-remove = Usuń
 
@@ -118,9 +118,9 @@ home-on =
 
 home-update-s-ask-s-for =
     { $count ->
-        [one] { $count } aktualizacja prosi o więcej uprawnień.
-        [few] { $count } aktualizacje proszą o więcej uprawnień.
-       *[other] { $count } aktualizacji prosi o więcej uprawnień.
+        [one] { $count } aktualizacja prosi o nowe uprawnienia.
+        [few] { $count } aktualizacje proszą o nowe uprawnienia.
+       *[other] { $count } aktualizacji prosi o nowe uprawnienia.
     }
 
 home-update-checks-are-off = Sprawdzanie aktualizacji jest wyłączone.
@@ -135,12 +135,12 @@ home-marketplace = Katalog wtyczek
 
 home-ai-is-off = AI jest wyłączone
 
-home-translation-help-review-and-the = Pomoc w tłumaczeniu, przegląd i panel agenta. Nic nie zostanie wysłane, dopóki nie włączysz AI.
+home-translation-help-review-and-the = Pomoc w tłumaczeniu, przegląd i panel agenta. Nic nie jest wysyłane, dopóki nie włączysz AI.
 
 home-turn-on = Włącz…
 
 home-new-in = Nowości w { $arg1 }
 
-home-close-until-the-next-version = Zamknij do następnej wersji
+home-close-until-the-next-version = Ukryj do następnej wersji
 
-home-all-that-s-new = Wszystkie nowości
+home-all-that-s-new = Zobacz nowości
