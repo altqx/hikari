@@ -234,6 +234,8 @@ pub const READ_OPERATIONS: &[&str] = &[
     "plugins.review",
     "problems.list",
     "project.info",
+    "project.list_files",
+    "project.status",
     "qc.audit",
     "selection.get",
     "settings.get",
@@ -392,7 +394,10 @@ where
         RiskCheck::default()
     };
 
-    if matches!(operation, "files.write" | "mux.cut" | "mux.run") {
+    if matches!(
+        operation,
+        "files.write" | "mux.cut" | "mux.run" | "document.export"
+    ) {
         let target = write_target(params);
         let in_project = target
             .as_deref()
@@ -463,7 +468,13 @@ where
     {
         return exchanges_commits();
     }
-    if operation.starts_with("vcs.") && !matches!(operation, "vcs.stage" | "vcs.unstage") {
+    if matches!(operation, "vcs.stage" | "vcs.commit") {
+        return RiskCheck {
+            risk: Risk::Programs,
+            reason: "It changes the Git repository index or history.".to_owned(),
+        };
+    }
+    if operation.starts_with("vcs.") && operation != "vcs.unstage" {
         return changes_the_repository();
     }
     if operation == "plugins.run" {
@@ -679,10 +690,16 @@ mod tests {
         if handle == "outside" {
             return Some("/home/u/subsidiary/b.ass".to_owned());
         }
-        if string_at(params, "folder") == "project" {
+        if string_at(params, "folder") == "project" || string_at(params, "folder").is_empty() {
             let p = string_at(params, "path");
             if !p.is_empty() {
                 return Some(format!("/home/u/show/{p}"));
+            }
+        }
+        if string_at(params, "folder") == "external" {
+            let p = string_at(params, "path");
+            if !p.is_empty() {
+                return Some(format!("/tmp/outside/{p}"));
             }
         }
         None
@@ -737,11 +754,11 @@ mod tests {
             if !is_git || !is_change(name) {
                 continue;
             }
-            let stages = matches!(name, "vcs.stage" | "vcs.unstage");
-            assert_eq!(risk_of(name, json!({})) == Risk::None, stages, "{name}");
-            asked += usize::from(!stages);
+            let unstages = name == "vcs.unstage";
+            assert_eq!(risk_of(name, json!({})) == Risk::None, unstages, "{name}");
+            asked += usize::from(!unstages);
         }
-        assert_eq!(asked, 20);
+        assert_eq!(asked, 21);
     }
 
     #[test]
@@ -822,6 +839,37 @@ mod tests {
         );
         assert_eq!(
             risk_of("files.write", json!({"file": "unknown"})),
+            Risk::Files
+        );
+        assert_eq!(
+            risk_of(
+                "document.export",
+                json!({"format": "srt", "folder": "external", "path": "out.srt"})
+            ),
+            Risk::Files
+        );
+        assert_eq!(
+            always_ask(
+                "document.export",
+                &json!({"format": "srt", "path": "out/ep01.srt"}),
+                write_target,
+                &|_| false,
+                SAFE,
+                "/home/u/show",
+            )
+            .risk,
+            Risk::None
+        );
+        assert_eq!(
+            always_ask(
+                "document.export",
+                &json!({"format": "srt", "path": ".hikari/out.srt"}),
+                write_target,
+                &|_| false,
+                SAFE,
+                "/home/u/show",
+            )
+            .risk,
             Risk::Files
         );
         assert_eq!(command_risk("GLOBAL_DELETE_TEMPORARY_FILES"), Risk::Files);

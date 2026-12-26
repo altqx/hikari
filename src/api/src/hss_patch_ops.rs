@@ -52,7 +52,7 @@ fn document_paths(
     (file, project)
 }
 
-struct DenyIncludeResolver;
+pub(crate) struct DenyIncludeResolver;
 
 impl IncludeResolver for DenyIncludeResolver {
     fn load(&self, rel_path: &str) -> Result<Vec<u8>, IncludeError> {
@@ -81,12 +81,30 @@ fn resolve_relative_include(base_file: &str, rel: &str) -> String {
     parts.join("/")
 }
 
-struct ConfinedIncludeResolver {
+fn has_symlink_component(base: &Path, rel: &str) -> bool {
+    let mut cursor = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    for seg in rel.split(['/', '\\']) {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            cursor.pop();
+            continue;
+        }
+        cursor.push(seg);
+        if std::fs::symlink_metadata(&cursor).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) struct ConfinedIncludeResolver {
     files: HashMap<String, Result<Vec<u8>, IncludeError>>,
 }
 
 impl ConfinedIncludeResolver {
-    fn build(
+    pub(crate) fn build(
         api: &Api,
         host: &ApiHost<'_>,
         caller: &Caller,
@@ -129,7 +147,7 @@ impl ConfinedIncludeResolver {
                 continue;
             }
             let candidate = folder.join(&target);
-            if !may_read(api, host, caller, &candidate) {
+            if has_symlink_component(folder, &target) || !may_read(api, host, caller, &candidate) {
                 files.insert(target.clone(), Err(IncludeError::OutsideProject(target)));
                 continue;
             }

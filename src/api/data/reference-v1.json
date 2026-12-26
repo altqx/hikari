@@ -15772,6 +15772,887 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "project.status",
+      "access": "read",
+      "summary": "Returns the confined active project root, open tabs, active video/audio/font associations, and granted folders.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "string"
+                  },
+                  "trusted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "root",
+                  "trusted"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activeDocument": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/DocumentId"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "dirty": {
+                  "type": "boolean"
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "reference": {
+                  "type": "boolean"
+                },
+                "readOnly": {
+                  "type": "boolean"
+                },
+                "revision": {
+                  "$ref": "#/$defs/Revision"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "path",
+                "kind",
+                "dirty",
+                "active",
+                "reference",
+                "readOnly",
+                "revision"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "media": {
+            "type": "object",
+            "properties": {
+              "video": {
+                "type": "object",
+                "properties": {
+                  "open": {
+                    "type": "boolean"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "fps": {
+                    "type": "number"
+                  },
+                  "frameCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "open"
+                ],
+                "additionalProperties": false
+              },
+              "audio": {
+                "type": "object",
+                "properties": {
+                  "open": {
+                    "type": "boolean"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "sampleRate": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "channels": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "open"
+                ],
+                "additionalProperties": false
+              },
+              "keyframesCount": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "video",
+              "audio"
+            ],
+            "additionalProperties": false
+          },
+          "fonts": {
+            "type": "object",
+            "properties": {
+              "projectFolders": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "attached": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "projectFolders",
+              "attached"
+            ],
+            "additionalProperties": false
+          },
+          "grantedFolders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "folder": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "access": {
+                  "enum": [
+                    "read",
+                    "write"
+                  ]
+                }
+              },
+              "required": [
+                "folder",
+                "name",
+                "access"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "project",
+          "activeDocument",
+          "tabs",
+          "media",
+          "fonts",
+          "grantedFolders"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.list_files",
+      "access": "read",
+      "summary": "Lists files and folders under the granted project root with bounded depth and count, enforcing ai.exclude and symlink confinement.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle; defaults to project."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative subfolder inside the granted folder; defaults to the folder root."
+          },
+          "maxDepth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "Maximum directory traversal depth (default 3)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Maximum number of entries to return (default 200)."
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Optional file extension filter (case-insensitive, e.g. hss, ass, srt)."
+          },
+          "includeDirectories": {
+            "type": "boolean",
+            "description": "Include directory entries in results (default true when extensions is omitted)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "folder": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "file",
+                    "directory"
+                  ]
+                },
+                "category": {
+                  "enum": [
+                    "subtitle",
+                    "video",
+                    "audio",
+                    "font",
+                    "other"
+                  ]
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "path",
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder",
+          "path",
+          "entries",
+          "truncated"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.open_document",
+      "access": "write",
+      "summary": "Switches to an already-open tab by document id or opens a confined subtitle file inside the granted project root.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Already-open document tab id to activate."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a subtitle file inside the granted folder."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path; defaults to project."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "opened": {
+            "type": "boolean"
+          },
+          "alreadyOpen": {
+            "type": "boolean"
+          },
+          "queued": {
+            "type": "boolean"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "opened",
+          "alreadyOpen",
+          "queued",
+          "document",
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "document.resample",
+      "access": "write",
+      "summary": "Resamples script resolution, borders, margins, override tags, drawings, and YCbCr color matrix with optional dryRun preview and single-step atomic undo.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision",
+            "description": "Expected document revision for conflict checking."
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Target PlayResX."
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Target PlayResY."
+          },
+          "fromWidth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Optional source PlayResX override."
+          },
+          "fromHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Optional source PlayResY override."
+          },
+          "resample": {
+            "type": "boolean",
+            "description": "Scale styles, margins, tags, and drawings (default true; false updates PlayRes headers only)."
+          },
+          "stretch": {
+            "type": "boolean",
+            "description": "Stretch aspect ratio instead of preserving proportions (default false)."
+          },
+          "aspectMode": {
+            "enum": [
+              "keep",
+              "add_borders",
+              "crop",
+              "stretch"
+            ],
+            "description": "Aspect-ratio adaptation mode when explicit borders are omitted."
+          },
+          "borders": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "integer",
+                "minimum": -16384,
+                "maximum": 16384
+              },
+              "right": {
+                "type": "integer",
+                "minimum": -16384,
+                "maximum": 16384
+              },
+              "top": {
+                "type": "integer",
+                "minimum": -16384,
+                "maximum": 16384
+              },
+              "bottom": {
+                "type": "integer",
+                "minimum": -16384,
+                "maximum": 16384
+              }
+            },
+            "additionalProperties": false,
+            "description": "Pixels added (+) or cropped (-) on each edge before scaling."
+          },
+          "matrix": {
+            "enum": [
+              "TV.601",
+              "PC.601",
+              "TV.709",
+              "PC.709",
+              "TV.FCC",
+              "PC.FCC",
+              "TV.240M",
+              "PC.240M"
+            ],
+            "description": "Target YCbCr Matrix for color conversion."
+          },
+          "adjustRotations": {
+            "type": "boolean",
+            "description": "Preserve 3D rotated line shapes across aspect or layout changes (default true)."
+          },
+          "layoutWidth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Optional target LayoutResX (requires layoutHeight)."
+          },
+          "layoutHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384,
+            "description": "Optional target LayoutResY (requires layoutWidth)."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Preview resample counts and sample diffs without mutating the document (default false)."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Optional undo step label."
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "matrix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              },
+              "matrix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
+          "scaleX": {
+            "type": "number"
+          },
+          "scaleY": {
+            "type": "number"
+          },
+          "borders": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "integer"
+              },
+              "right": {
+                "type": "integer"
+              },
+              "top": {
+                "type": "integer"
+              },
+              "bottom": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "left",
+              "right",
+              "top",
+              "bottom"
+            ],
+            "additionalProperties": false
+          },
+          "stylesChanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "linesChanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sampleChanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "$ref": "#/$defs/LineId"
+                },
+                "row": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "beforeText": {
+                  "type": "string"
+                },
+                "afterText": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "line",
+                "row",
+                "beforeText",
+                "afterText"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unscaledWarnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "value": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "row",
+                "value",
+                "tag"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unadjustedRotations": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "required": [
+          "document",
+          "revision",
+          "applied",
+          "dryRun",
+          "from",
+          "to",
+          "scaleX",
+          "scaleY",
+          "borders",
+          "stylesChanged",
+          "linesChanged",
+          "sampleChanges",
+          "unscaledWarnings",
+          "unadjustedRotations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "document.export",
+      "access": "write",
+      "summary": "Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "format": {
+            "enum": [
+              "ass",
+              "srt",
+              "vtt",
+              "srv3"
+            ],
+            "description": "Target subtitle export format."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative output path inside the granted folder with an extension matching format."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle; defaults to project."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Allow replacing an existing output file (default false)."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Compile and report export stats without writing or staging output (default false)."
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "stripComments": {
+                "type": "boolean"
+              },
+              "stripEmpty": {
+                "type": "boolean"
+              },
+              "stripTags": {
+                "type": "boolean"
+              },
+              "fixStyles": {
+                "type": "boolean"
+              },
+              "mergeOverlaps": {
+                "type": "boolean"
+              },
+              "srtFontColour": {
+                "type": "boolean"
+              },
+              "srtAlignmentTags": {
+                "type": "boolean"
+              },
+              "vttPositions": {
+                "type": "boolean"
+              },
+              "vttStyles": {
+                "type": "boolean"
+              },
+              "vttKaraoke": {
+                "type": "boolean"
+              },
+              "vttNotes": {
+                "type": "boolean"
+              },
+              "forcedOnly": {
+                "type": "boolean"
+              },
+              "noSdh": {
+                "type": "boolean"
+              },
+              "lineIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/LineId"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "description": "Optional export filter settings."
+          }
+        },
+        "required": [
+          "format",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "format": {
+            "enum": [
+              "ass",
+              "srt",
+              "vtt",
+              "srv3"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "linesWritten": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "commentsSkipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "emptySkipped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lossCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "losses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "written": {
+            "type": "boolean"
+          },
+          "staged": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "document",
+          "format",
+          "path",
+          "bytes",
+          "linesWritten",
+          "commentsSkipped",
+          "emptySkipped",
+          "lossCount",
+          "losses",
+          "warnings",
+          "exists",
+          "written",
+          "staged",
+          "dryRun"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "events": [

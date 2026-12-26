@@ -11,9 +11,9 @@ use hikari_ai::review_controller::ReviewController;
 use hikari_api::{
     AI_EXCLUDE_DEFAULTS, APP_SETTINGS, AiReviewHost, AppPlaces, AttachedMotionTrack, DocumentHost,
     FileHost, FontHost, GrammarFinding, GrammarHost, GrammarHostError, Kept, KeptFiles, MotionHost,
-    MotionTrackKind, NODE_GRAPH_FOLDER, PresenceHost, ProjectHost, ProjectList, ProjectState,
-    SettingInfo, SettingRefusal, SettingsHost, SpellingHost, SpellingHostError, StagedFile,
-    TranslationHost, WorkspaceDocument,
+    MotionTrackKind, NODE_GRAPH_FOLDER, OpenDocumentOutcome, PresenceHost, ProjectHost,
+    ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, SpellingHost,
+    SpellingHostError, StagedFile, TranslationHost, WorkspaceDocument, WorkspaceHost,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
@@ -34,7 +34,7 @@ use hikari_settings::{
     find_setting, ids, load_project_file,
 };
 use hikari_shell::{
-    OpenProject, ProjectsHandle, SettingsHandle, active_project, document_project,
+    OpenProject, ProjectsHandle, SettingsHandle, WorkspaceHandle, active_project, document_project,
     document_settings_window,
 };
 use hikari_spelling::{
@@ -45,11 +45,13 @@ use hikari_spelling_ui::{GrammarServiceHandle, SpellingServiceHandle};
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::translation_project::honya_folder_for_document;
 use hikari_vcs_panel::source_control::UNREADABLE_SETTINGS;
+use hikari_workspace::OpenEntryPoint;
 use serde_json::{Value, json};
 
 use super::commands::dispatch_in_main_window;
 use super::slow::{Done, SlowWork, Wanted};
 use super::{AfterCallQueue, AppApi, with_i18n};
+use crate::background_open::BackgroundOpenHandle;
 use crate::{AUTOMATION_INCLUDE_ENV, dictionary_folders};
 
 pub(super) struct DocumentsPort {
@@ -717,6 +719,73 @@ impl ProjectHost for ProjectPort<'_, '_> {
         args.set("path", settings_file.to_string_lossy());
         self.0
             .read(|cx| with_i18n(cx, |i18n| i18n.format(UNREADABLE_SETTINGS, &args)))
+    }
+}
+
+pub(super) struct WorkspacePort<'a, 'b> {
+    pub(super) cx: AppCell<'a, 'b>,
+    pub(super) after: AfterCallQueue,
+}
+
+impl WorkspaceHost for WorkspacePort<'_, '_> {
+    fn activate_document(&mut self, document: DocumentId) -> bool {
+        let state = self.cx.read(|cx| {
+            let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+            if !ws.open_documents().contains(&document) {
+                return None;
+            }
+            Some(ws.active_document() == Some(document))
+        });
+        match state {
+            Some(true) => true,
+            Some(false) => {
+                self.after.borrow_mut().push(Box::new(move |cx| {
+                    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+                        ws.update(cx, |ws, cx| {
+                            ws.set_active(document, cx);
+                        });
+                    }
+                }));
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn open_file(&mut self, path: &Path) -> OpenDocumentOutcome {
+        let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let existing = self.cx.read(|cx| {
+            let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+            ws.open_documents().iter().copied().find(|&id| {
+                ws.destination(id).is_some_and(|dest| {
+                    fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf()) == canon
+                })
+            })
+        });
+        if let Some(document) = existing {
+            self.activate_document(document);
+            return OpenDocumentOutcome::Opened {
+                document,
+                already_open: true,
+            };
+        }
+        let has_opener = self.cx.read(|cx| cx.has_global::<BackgroundOpenHandle>());
+        if !has_opener {
+            return OpenDocumentOutcome::Failed(
+                "Document opening is not available on this host.".to_owned(),
+            );
+        }
+        let target = canon.clone();
+        self.after.borrow_mut().push(Box::new(move |cx| {
+            if let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) {
+                handle.update(cx, |service, cx| {
+                    service.open_file(target, OpenEntryPoint::FileOpen, cx);
+                });
+            }
+        }));
+        OpenDocumentOutcome::Queued {
+            path: canon.to_string_lossy().into_owned(),
+        }
     }
 }
 

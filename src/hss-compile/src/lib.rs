@@ -11,6 +11,7 @@ pub use check::{
     CheckDiagnostic, CheckReport, CheckSeverity, check_source, check_source_with_resolver,
 };
 pub use fonts::own_fonts;
+pub use hikari_export as export;
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
 pub use tries::{Reroll, TriedLines, lines_alone, lines_of_source};
@@ -20,8 +21,8 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
     CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssBlock, HssDiagnostic,
-    HssDocument, HssSeverity, IncludeError, IncludeResolver, LiveBlocks, StyleBlock, TextDirection,
-    compile_to_ass, parse_hss,
+    HssDocument, HssSeverity, IncludeError, IncludeResolver, LiveBlocks, NoopGeneratorProvider,
+    StyleBlock, TextDirection, compile_to_ass, parse_hss,
 };
 use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
@@ -67,6 +68,88 @@ pub fn compile_file(job: &CompileJob<'_>) -> Result<Compiled, CompileFailure> {
     let source =
         std::fs::read(job.file).map_err(|error| CompileFailure::Unreadable(error.kind()))?;
     compile_source(job, &source, &[])
+}
+
+/// Result of compiling `.hss` source bytes with an explicit include resolver.
+pub struct ConfinedCompiled {
+    pub ass: CompiledAss,
+    pub language: Option<String>,
+    pub text_layouts: std::collections::BTreeMap<Vec<u8>, TextLayout>,
+    pub warnings: Vec<Problem>,
+}
+
+/// Compiles `.hss` source bytes into ASS using an explicit include resolver and no external generators.
+pub fn compile_source_with_resolver(
+    source: &[u8],
+    file: &Path,
+    output: &Path,
+    resolver: Option<&dyn IncludeResolver>,
+    forced_only: bool,
+    no_sdh: bool,
+    app_version: &str,
+) -> Result<ConfinedCompiled, CompileFailure> {
+    let parsed = parse_hss(source);
+    let (errors, mut warnings): (Vec<_>, Vec<_>) = parsed
+        .diagnostics
+        .into_iter()
+        .partition(|d| d.severity == HssSeverity::Error);
+    if !errors.is_empty() || parsed.document.is_read_only() {
+        let reasons = parsed.document.read_only;
+        return Err(CompileFailure::Refused {
+            problems: errors
+                .into_iter()
+                .map(|d| Problem::in_file(file, source, d))
+                .collect(),
+            reasons,
+        });
+    }
+    warnings.retain(|d| d.severity == HssSeverity::Warning);
+    let source_dir = source_folder(file, output);
+    let options = CompileOptions {
+        forced_only,
+        no_sdh,
+        app_version,
+        root_path: file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default(),
+        source_folder: &source_dir,
+        ..CompileOptions::default()
+    };
+    let mut ass = compile_to_ass(&parsed.document, resolver, &NoopGeneratorProvider, &options)
+        .map_err(|error| Problem::of_compile_error(file, source, error, None))
+        .map_err(|problem| CompileFailure::Refused {
+            problems: vec![problem],
+            reasons: Vec::new(),
+        })?;
+    let mut problems: Vec<Problem> = warnings
+        .into_iter()
+        .chain(std::mem::take(&mut ass.diagnostics))
+        .map(|d| Problem::in_file(file, source, d))
+        .collect();
+    problems.dedup();
+    let layouts = text_layouts(&ass.styles);
+    Ok(ConfinedCompiled {
+        ass,
+        language: parsed.document.header.language,
+        text_layouts: layouts,
+        warnings: problems,
+    })
+}
+
+/// Loads compiled ASS bytes, remaps LineIds back to `document`'s `.hss` lines, and translates an optional line filter.
+pub fn document_for_export(
+    compiled: &ConfinedCompiled,
+    document: &SubtitleDocument,
+    chosen_lines: Option<&std::collections::BTreeSet<hikari_subtitle::LineId>>,
+) -> (
+    SubtitleDocument,
+    Option<std::collections::BTreeSet<hikari_subtitle::LineId>>,
+) {
+    let mut parts = load_ass(&compiled.ass.ass_bytes).document;
+    let mapped = source_lines::take_ids(&mut parts, &compiled.ass.sources, document);
+    let lines = chosen_lines.map(|chosen| mapped.of(chosen));
+    (SubtitleDocument::new(parts), lines)
 }
 
 /// Compiles an open `.hss` as it is now, saved or not. `job.file` is where it is saved, or would be.

@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use hikari_document::{DocumentId, SubtitleDocument};
@@ -8,11 +9,23 @@ use hikari_vcs::{
 };
 use serde_json::{Value, json};
 
+use crate::file_ops::{KeptInFolder, project_folder};
+use crate::folder::path_inside;
 use crate::host::{ApiHost, ProjectHost, ProjectState};
 use crate::operations::{resolve_document, target};
 use crate::registry::{ApiError, ApiResult, Caller, err, err_with, errors};
+use crate::workspace_ops::{reject_symlink_components, validate_relative_path};
 
 const DEFAULT_COMMITS: usize = 50;
+const MAX_COMMIT_MESSAGE_BYTES: usize = 65_536;
+
+fn is_valid_commit_message(message: &str) -> bool {
+    !message.trim().is_empty()
+        && message.len() <= MAX_COMMIT_MESSAGE_BYTES
+        && message
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+}
 
 fn is_safe_vcs_ref(r: &str) -> bool {
     !r.is_empty()
@@ -210,27 +223,212 @@ pub fn asked_git(
         ));
     };
     require_right(caller, &work)?;
+    let proj_root = project_root(host, caller, params);
+    let repo_param = params["repository"].as_str().map(PathBuf::from);
+    validate_git_security(
+        host,
+        caller,
+        &work,
+        repo_param.as_deref(),
+        proj_root.as_deref(),
+    )?;
     let is_line_history = matches!(work, GitWork::LineHistory { .. });
     let line = if is_line_history {
         Some(asked_line(host, caller, params)?)
     } else {
         None
     };
-    let file = if is_line_history {
+    let mut file = if is_line_history {
         let path = document_path(host, caller, params)?;
         let path = path.ok_or_else(no_path)?;
         Some(path)
     } else {
         document_path(host, caller, params).ok().flatten()
     };
+    if caller.reviewed
+        && let Some(proj) = proj_root.as_deref()
+        && let Some(doc_path) = file.as_deref()
+    {
+        let within_project = fs::canonicalize(proj)
+            .ok()
+            .zip(fs::canonicalize(doc_path).ok())
+            .is_some_and(|(canon_proj, canon_doc)| canon_doc.starts_with(&canon_proj));
+        if !within_project {
+            if is_line_history {
+                return Err(err_with(
+                    errors::NOT_GRANTED,
+                    "Document must stay inside the granted project root.",
+                    json!({ "reason": "outside_project" }),
+                ));
+            }
+            file = None;
+        }
+    }
     Ok(AskedGit {
         work,
-        repository: params["repository"].as_str().map(PathBuf::from),
-        project: project_root(host, caller, params),
+        repository: repo_param,
+        project: proj_root,
         file: file.map(PathBuf::from),
         line,
         by_plugin: caller.is_plugin(),
     })
+}
+
+fn validate_git_security(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    work: &GitWork,
+    repository: Option<&Path>,
+    project: Option<&Path>,
+) -> Result<(), Box<ApiError>> {
+    if caller.reviewed && project.is_none() {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            "A granted project folder is required for VCS operations.",
+            json!({ "reason": "no_project" }),
+        ));
+    }
+
+    if let Some(repo) = repository {
+        let repo_str = repo.to_string_lossy();
+        if repo_str.is_empty()
+            || repo_str.starts_with('-')
+            || repo_str.contains('\0')
+            || repo_str.chars().any(char::is_control)
+        {
+            return Err(err_with(
+                errors::REFUSED,
+                "Invalid repository path.",
+                json!({ "reason": "invalid_repository" }),
+            ));
+        }
+        if caller.reviewed {
+            let proj = project.ok_or_else(|| {
+                err_with(
+                    errors::NOT_GRANTED,
+                    "A granted project folder is required for VCS operations.",
+                    json!({ "reason": "no_project" }),
+                )
+            })?;
+            let canon_proj = fs::canonicalize(proj).map_err(|_| {
+                err_with(
+                    errors::NOT_GRANTED,
+                    "The granted project root could not be verified.",
+                    json!({ "reason": "outside_project" }),
+                )
+            })?;
+            let canon_repo = fs::canonicalize(repo).map_err(|_| {
+                err_with(
+                    errors::NOT_GRANTED,
+                    "Repository must stay inside the granted project root.",
+                    json!({ "reason": "outside_project" }),
+                )
+            })?;
+            if !canon_repo.starts_with(&canon_proj) {
+                return Err(err_with(
+                    errors::NOT_GRANTED,
+                    "Repository must stay inside the granted project root.",
+                    json!({ "reason": "outside_project" }),
+                ));
+            }
+        }
+    }
+
+    let check_root = repository.or(project);
+    let kept =
+        project_folder(host, caller).and_then(|folder| KeptInFolder::new(host, caller, &folder));
+
+    match work {
+        GitWork::Diff {
+            paths,
+            commit,
+            since,
+            ..
+        } => {
+            if let Some(c) = commit
+                && !is_safe_vcs_ref(c)
+            {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!("Unsafe commit reference \"{c}\"."),
+                    json!({ "reason": "invalid_ref" }),
+                ));
+            }
+            if let Some(s) = since
+                && !is_safe_vcs_ref(s)
+            {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!("Unsafe base reference \"{s}\"."),
+                    json!({ "reason": "invalid_ref" }),
+                ));
+            }
+            for path in paths {
+                let clean = validate_relative_path("/paths", path, false, true)?;
+                if let Some(root) = check_root {
+                    reject_symlink_components(root, &clean)?;
+                    let real = path_inside(root, &clean).map_err(|why| {
+                        err_with(
+                            errors::NOT_GRANTED,
+                            format!("\"{clean}\": {why}."),
+                            json!({ "path": clean }),
+                        )
+                    })?;
+                    if let Some(k) = kept.as_ref() {
+                        let is_folder = fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir());
+                        k.check(&clean, &real, is_folder)?;
+                    }
+                }
+            }
+        }
+        GitWork::Stage { paths, .. } => {
+            for path in paths {
+                let clean = validate_relative_path("/paths", path, false, true)?;
+                if let Some(root) = check_root {
+                    reject_symlink_components(root, &clean)?;
+                    let real = path_inside(root, &clean).map_err(|why| {
+                        err_with(
+                            errors::NOT_GRANTED,
+                            format!("\"{clean}\": {why}."),
+                            json!({ "path": clean }),
+                        )
+                    })?;
+                    if let Some(k) = kept.as_ref() {
+                        let is_folder = fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir());
+                        k.check(&clean, &real, is_folder)?;
+                    }
+                }
+            }
+        }
+        GitWork::Commit {
+            message,
+            amend,
+            staged,
+            ..
+        } => {
+            if caller.reviewed && *amend {
+                return Err(err_with(
+                    errors::REFUSED,
+                    "AI callers cannot amend commits.",
+                    json!({ "reason": "amend_forbidden" }),
+                ));
+            }
+            if !is_valid_commit_message(message) {
+                return Err(err_with(
+                    errors::INVALID_PARAMS,
+                    "Commit message must be non-empty, at most 64 KiB, and contain no control characters other than newline and tab.",
+                    json!({ "pointer": "/message" }),
+                ));
+            }
+            if let Some(staged_paths) = staged {
+                for path in staged_paths {
+                    validate_relative_path("/staged", path, false, true)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn require_right(caller: &Caller, work: &GitWork) -> Result<(), Box<ApiError>> {

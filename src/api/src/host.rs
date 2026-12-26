@@ -884,6 +884,26 @@ pub trait OperationDelegate {
     fn handle(&mut self, operation: &str, caller: &Caller, params: &Value) -> Option<ApiResult>;
 }
 
+/// Outcome of asking the host workspace to open a confined subtitle file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenDocumentOutcome {
+    /// Tab is open and active (either newly opened or already open).
+    Opened {
+        document: DocumentId,
+        already_open: bool,
+    },
+    /// Opening was queued asynchronously on the host UI.
+    Queued { path: String },
+    /// Opening failed or was refused by the host.
+    Failed(String),
+}
+
+/// Host port for switching tabs and opening confined subtitle documents.
+pub trait WorkspaceHost {
+    fn activate_document(&mut self, document: DocumentId) -> bool;
+    fn open_file(&mut self, path: &Path) -> OpenDocumentOutcome;
+}
+
 pub trait GitHost {
     /// `None` while it still runs. The host makes the call again when it is done.
     fn work(&mut self, asked: AskedGit) -> Option<Result<Value, VcsFailure>>;
@@ -900,6 +920,7 @@ pub struct ApiHost<'a> {
     pub review: Option<&'a mut dyn AiReviewHost>,
     pub skills: Option<&'a dyn SkillHost>,
     pub project: Option<&'a dyn ProjectHost>,
+    pub workspace: Option<&'a mut dyn WorkspaceHost>,
     pub translation: Option<&'a dyn TranslationHost>,
     pub plugins: Option<&'a mut dyn PluginHost>,
     pub vcs: Option<&'a dyn VcsPort>,

@@ -237,6 +237,39 @@ describe("the tool catalogue", () => {
         }
     });
 
+    test("offers workspace tools in workspace group and marks vcs_stage/vcs_commit destructive without amend", () => {
+        const workspace = kOwn.entries.filter((e) => e.group === "workspace");
+        expect(workspace.map((e) => e.tool.name).sort()).toEqual([
+            "document_export", "document_resample", "project_list_files", "project_open_document", "project_status",
+        ]);
+        const byWs = new Map(workspace.map((e) => [e.tool.name, e.tool]));
+        for (const name of ["project_status", "project_list_files"]) {
+            expect(byWs.get(name)!.annotations).toEqual({
+                readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+            });
+            expect(byWs.get(name)!.outputSchema?.type).toBe("object");
+        }
+        expect(byWs.get("project_open_document")!.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false,
+        });
+        expect(byWs.get("document_resample")!.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false,
+        });
+        expect(byWs.get("document_export")!.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
+        });
+
+        const byName = new Map(kOwn.entries.map((e) => [e.tool.name, e.tool]));
+        expect(byName.get("vcs_stage")!.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false,
+        });
+        expect(byName.get("vcs_commit")!.annotations).toEqual({
+            readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false,
+        });
+        const commitSchema = byName.get("vcs_commit")!.inputSchema as any;
+        expect(commitSchema.properties.amend).toBeUndefined();
+    });
+
     test("offers the macro list but no plugin-only operation and no raw frame batches", () => {
         const names = kOwn.entries.map((e) => e.tool.name);
         expect(kOwn.entries.find((e) => e.tool.name === "automation_macros")!.group).toBe("automation");

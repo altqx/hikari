@@ -220,6 +220,11 @@ pub(crate) enum OpKind {
     StatusItemsSet,
     FormatsList,
     ProjectInfo,
+    ProjectStatus,
+    ProjectListFiles,
+    ProjectOpenDocument,
+    DocumentResample,
+    DocumentExport,
     CommandsList,
     CommandsRun,
     PanelsList,
@@ -391,6 +396,11 @@ impl OpKind {
             "status_items.set" => Self::StatusItemsSet,
             "formats.list" => Self::FormatsList,
             "project.info" => Self::ProjectInfo,
+            "project.status" => Self::ProjectStatus,
+            "project.list_files" => Self::ProjectListFiles,
+            "project.open_document" => Self::ProjectOpenDocument,
+            "document.resample" => Self::DocumentResample,
+            "document.export" => Self::DocumentExport,
             "commands.list" => Self::CommandsList,
             "commands.run" => Self::CommandsRun,
             "panels.list" => Self::PanelsList,
@@ -680,6 +690,11 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "motion.inspect" => Some(162),
         "motion.apply_tracking" => Some(163),
         "node.trace_image" => Some(164),
+        "project.status" => Some(165),
+        "project.list_files" => Some(166),
+        "project.open_document" => Some(167),
+        "document.resample" => Some(168),
+        "document.export" => Some(169),
         _ => None,
     }
 }
@@ -1069,8 +1084,11 @@ impl Api {
         if let Some(file) = params.get("file").and_then(Value::as_str) {
             return self.granted_path(&caller.id, file).map(str::to_owned);
         }
-        let folder = params.get("folder").and_then(Value::as_str)?;
         let rel = params.get("path").and_then(Value::as_str)?;
+        let folder = params
+            .get("folder")
+            .and_then(Value::as_str)
+            .unwrap_or(PROJECT_FOLDER_HANDLE);
         let mut root: Option<&str> = None;
         if caller.reviewed && !caller.project.is_empty() && folder == PROJECT_FOLDER_HANDLE {
             root = Some(caller.project.as_str());
@@ -1560,7 +1578,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 165);
+        assert_eq!(reg.operations().len(), 170);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);
@@ -1653,5 +1671,22 @@ mod tests {
             "//server/share/dir/x.txt"
         );
         assert_eq!(lexical_join("/bob/dir", "/abs/y.txt"), "/abs/y.txt");
+
+        let mut api = Api::new();
+        let caller = Caller {
+            id: "ai:t".to_owned(),
+            reviewed: true,
+            project: "/home/u/show".to_owned(),
+            ..Caller::default()
+        };
+        assert_eq!(
+            api.write_target(&caller, &json!({ "path": "out/ep01.srt" })),
+            Some("/home/u/show/out/ep01.srt".to_owned())
+        );
+        let ext = api.grant_folder(&caller.id, "/tmp/external", true);
+        assert_eq!(
+            api.write_target(&caller, &json!({ "folder": ext, "path": "out.srt" })),
+            Some("/tmp/external/out.srt".to_owned())
+        );
     }
 }

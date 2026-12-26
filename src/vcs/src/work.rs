@@ -29,6 +29,7 @@ const LIMITS: SummaryLimits = SummaryLimits {
 const COMMITS: usize = 30;
 const LINE_CHANGES: usize = 20;
 const KEPT_FROM_AI: &str = "kept_from_ai";
+const MAX_COMMIT_MESSAGE_BYTES: usize = 65_536;
 
 fn yes() -> bool {
     true
@@ -399,6 +400,28 @@ impl GitWork {
                 commit,
                 since,
             } => {
+                for path in paths {
+                    validate_vcs_path(repo, path, true)?;
+                    if is_kept_back(path) || is_kept_back(&format!("{path}/")) {
+                        return Err(kept_from_ai());
+                    }
+                }
+                if let Some(c) = commit
+                    && !is_safe_vcs_ref(c)
+                {
+                    return Err(VcsFailure::new(
+                        VcsProblem::NoRef,
+                        format!("Invalid commit reference “{c}”."),
+                    ));
+                }
+                if let Some(s) = since
+                    && !is_safe_vcs_ref(s)
+                {
+                    return Err(VcsFailure::new(
+                        VcsProblem::NoRef,
+                        format!("Invalid base reference “{s}”."),
+                    ));
+                }
                 let compared = match (commit, since, staged) {
                     (Some(commit), None, false) => Compared::Commit(commit.clone()),
                     (None, Some(since), false) => Compared::Between {
@@ -449,6 +472,9 @@ impl GitWork {
                 loses,
                 resolves,
             } => {
+                for path in paths {
+                    validate_vcs_path(repo, path, true)?;
+                }
                 let groups = ChangeGroups::new(&git.status(repo)?);
                 require_listed(paths, &[&groups.changes, &groups.conflicts])?;
                 require_no_conflict_marks(git, repo, paths)?;
@@ -603,8 +629,12 @@ impl GitWork {
                 settled.pin("staged", staged);
             }
             Self::Stage { paths, .. } | Self::Unstage { paths, .. } => {
+                let is_stage = matches!(self, Self::Stage { .. });
+                for path in paths {
+                    validate_vcs_path(repo, path, is_stage)?;
+                }
                 let groups = ChangeGroups::new(&status);
-                if matches!(self, Self::Stage { .. }) {
+                if is_stage {
                     require_listed(paths, &[&groups.changes, &groups.conflicts])?;
                 } else {
                     require_listed(paths, &[&groups.staged])?;
@@ -701,6 +731,73 @@ impl GitWork {
         }
         Ok(settled)
     }
+}
+
+fn is_safe_vcs_ref(r: &str) -> bool {
+    !r.is_empty()
+        && !r.starts_with('-')
+        && !r.contains("..")
+        && !r.contains('\0')
+        && !r.contains('\\')
+        && !r.starts_with('/')
+        && !r.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn validate_vcs_path(repo: &Path, path: &str, check_symlinks: bool) -> Result<(), VcsFailure> {
+    if path.is_empty()
+        || path.starts_with('-')
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains('\\')
+        || path.contains('\0')
+        || path.chars().any(char::is_control)
+        || (path.len() >= 2
+            && path.as_bytes()[0].is_ascii_alphabetic()
+            && path.as_bytes()[1] == b':')
+    {
+        return Err(VcsFailure::new(
+            VcsProblem::NoFile,
+            format!("Refused unsafe repository path “{path}”."),
+        ));
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    for seg in &segments {
+        if seg.is_empty()
+            || *seg == "."
+            || *seg == ".."
+            || seg.eq_ignore_ascii_case(".git")
+            || seg.eq_ignore_ascii_case(".hikari")
+        {
+            return Err(VcsFailure::new(
+                VcsProblem::NoFile,
+                format!("Refused unsafe repository path “{path}”."),
+            ));
+        }
+    }
+    if check_symlinks {
+        let root = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+        let mut cursor = root;
+        for seg in segments {
+            cursor.push(seg);
+            match std::fs::symlink_metadata(&cursor) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(VcsFailure::new(
+                        VcsProblem::NoFile,
+                        format!("Refused symlink path “{path}”."),
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                Err(_) => {
+                    return Err(VcsFailure::new(
+                        VcsProblem::NoFile,
+                        format!("Could not verify path “{path}”."),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn in_plain_parts(path: &str) -> Result<String, VcsFailure> {
@@ -1080,6 +1177,15 @@ fn commit(
     }
     if message.trim().is_empty() {
         return Err(failed("The message is empty."));
+    }
+    if message.len() > MAX_COMMIT_MESSAGE_BYTES
+        || message
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(failed(
+            "The message exceeds the maximum length or contains disallowed control characters.",
+        ));
     }
     let large = git.large_staged_files(repo, LARGE_FILE_BYTES)?;
     if !large.is_empty() {
