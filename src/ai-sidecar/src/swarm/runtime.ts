@@ -376,13 +376,57 @@ export class SwarmRuntime {
             return this.workerSnapshot(worker);
         worker.pendingWake = false;
         const idx = this.wakeQueue.indexOf(name);
-        if (idx !== -1)
+        if (idx !== -1) {
             this.wakeQueue.splice(idx, 1);
+            worker.pendingWake = true;
+        }
         worker.abort?.abort(new Error(reason ?? "Worker killed"));
         worker.abort = undefined;
         worker.state = "killed";
         const snap = this.workerSnapshot(worker);
         this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: snap });
+        return snap;
+    }
+
+    pauseWorker(name: string, reason?: string): WorkerSnapshot {
+        const worker = this.workers.get(name);
+        if (!worker)
+            throw new Error(`Unknown worker "${name}".`);
+        if (worker.state === "killed")
+            throw new Error(`Worker "${name}" is killed and cannot be paused.`);
+        if (worker.state === "paused")
+            return this.workerSnapshot(worker);
+        const idx = this.wakeQueue.indexOf(name);
+        if (idx !== -1) {
+            this.wakeQueue.splice(idx, 1);
+            worker.pendingWake = true;
+        }
+        if (worker.state === "working") {
+            worker.abort?.abort(new Error(reason ?? "Worker paused"));
+            worker.abort = undefined;
+            worker.pendingWake = true;
+        }
+        worker.state = "paused";
+        const snap = this.workerSnapshot(worker);
+        this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: snap });
+        return snap;
+    }
+
+    resumeWorker(name: string): WorkerSnapshot {
+        const worker = this.workers.get(name);
+        if (!worker)
+            throw new Error(`Unknown worker "${name}".`);
+        if (worker.state === "killed")
+            throw new Error(`Worker "${name}" is killed and cannot be resumed.`);
+        if (worker.state !== "paused" && worker.state !== "stopped")
+            return this.workerSnapshot(worker);
+        worker.state = "waiting";
+        const snap = this.workerSnapshot(worker);
+        this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: snap });
+        if (worker.pendingWake && this.state === "running" && !this.budgetExceeded) {
+            worker.pendingWake = false;
+            this.wakeWorker(worker);
+        }
         return snap;
     }
 
@@ -423,7 +467,7 @@ export class SwarmRuntime {
                 worker.abort = undefined;
                 worker.state = "stopped";
                 this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
-            } else if (worker.state === "waiting") {
+            } else if (worker.state === "waiting" || worker.state === "paused") {
                 worker.state = "stopped";
                 this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
             }
@@ -552,6 +596,14 @@ export class SwarmRuntime {
         case "stop_all":
             this.stopAll(cmd.reason);
             return { ok: true, state: this.state };
+        case "pause_worker": {
+            const worker = this.pauseWorker(cmd.worker, cmd.reason);
+            return { ok: true, worker };
+        }
+        case "resume_worker": {
+            const worker = this.resumeWorker(cmd.worker);
+            return { ok: true, worker };
+        }
         case "switch_worker_model":
             return { ok: true, ...this.switchModel(cmd) };
         case "post_message": {
@@ -756,7 +808,7 @@ export class SwarmRuntime {
     private queuePausedWake(worker: WorkerRecord): void {
         if (worker.state === "killed" || !this.runWorkerTurn)
             return;
-        if (worker.state === "working") {
+        if (worker.state === "working" || worker.state === "paused") {
             worker.pendingWake = true;
             return;
         }
@@ -776,6 +828,10 @@ export class SwarmRuntime {
     private wakeWorker(worker: WorkerRecord): void {
         if (worker.state === "killed" || this.state !== "running" || this.budgetExceeded)
             return;
+        if (worker.state === "paused") {
+            worker.pendingWake = true;
+            return;
+        }
         if (!this.runWorkerTurn) {
             if (worker.state === "stopped") {
                 worker.state = "waiting";
@@ -800,7 +856,7 @@ export class SwarmRuntime {
         while (this.activeWorkingCount() < this.maxActiveWorkers && this.wakeQueue.length > 0) {
             const nextName = this.wakeQueue.shift()!;
             const worker = this.workers.get(nextName);
-            if (!worker || worker.state === "killed" || worker.state === "working")
+            if (!worker || worker.state === "killed" || worker.state === "working" || worker.state === "paused")
                 continue;
             this.launchWorkerTurn(worker);
         }

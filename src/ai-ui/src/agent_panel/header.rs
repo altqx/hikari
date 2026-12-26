@@ -2,22 +2,25 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_ai::agent_controller::AgentController;
 use hikari_ai::follow::FollowMode;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{ToolButton, theme_icon, with_tooltip};
+use hikari_shell::controls::{Segment, SegmentedButtons, ToolButton, theme_icon, with_tooltip};
 use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px};
 use hikari_theme::{Roles, TypeRole, UiFontStyled as _};
 
 use super::popups::{PopupAnchors, track_bounds};
+use super::swarm::SwarmTab;
 use super::threads::chip;
 use super::{AGENT_HEADER_HEIGHT_PX, AgentPanelView, PanelLayoutTier};
 use crate::direction::flow_row;
 use crate::{tr_cx, tr_fmt_cx};
+
+pub(super) const SWARM_COMPACT_SWITCHER_HEIGHT_PX: f32 = 28.0;
 
 pub struct PanelHeaderView {
     panel: WeakEntity<AgentPanelView>,
@@ -26,6 +29,9 @@ pub struct PanelHeaderView {
     layout_tier: PanelLayoutTier,
     rail_open: bool,
     inspector_open: bool,
+    has_swarm: bool,
+    swarm_tab: SwarmTab,
+    swarm_board_count: usize,
     render_count: Cell<usize>,
 }
 
@@ -38,6 +44,9 @@ impl PanelHeaderView {
         rail_open: bool,
         inspector_open: bool,
     ) -> Self {
+        let swarm_snap = controller.active_swarm_snapshot();
+        let has_swarm = swarm_snap.is_some();
+        let swarm_board_count = swarm_snap.map_or(0, |s| s.board.len());
         Self {
             panel,
             controller,
@@ -45,6 +54,9 @@ impl PanelHeaderView {
             layout_tier,
             rail_open,
             inspector_open,
+            has_swarm,
+            swarm_tab: SwarmTab::Thread,
+            swarm_board_count,
             render_count: Cell::new(0),
         }
     }
@@ -65,6 +77,27 @@ impl PanelHeaderView {
             self.inspector_open = inspector_open;
             cx.notify();
         }
+    }
+
+    pub(super) fn sync_swarm(
+        &mut self,
+        has_swarm: bool,
+        swarm_tab: SwarmTab,
+        swarm_board_count: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.has_swarm != has_swarm
+            || self.swarm_tab != swarm_tab
+            || self.swarm_board_count != swarm_board_count
+        {
+            let presence_changed = self.has_swarm != has_swarm;
+            self.has_swarm = has_swarm;
+            self.swarm_tab = swarm_tab;
+            self.swarm_board_count = swarm_board_count;
+            cx.notify();
+            return presence_changed;
+        }
+        false
     }
 
     pub fn render_count(&self) -> usize {
@@ -201,6 +234,36 @@ impl PanelHeaderView {
             }
         }
     }
+
+    fn build_swarm_switcher(&self, fills_row: bool, cx: &App) -> SegmentedButtons {
+        let board_label = if self.swarm_board_count > 0 {
+            let mut args = FluentArgs::new();
+            args.set("count", self.swarm_board_count as i64);
+            tr_fmt_cx(cx, "agent-swarm-tab-board-count", &args)
+        } else {
+            tr_cx(cx, "agent-swarm-tab-board")
+        };
+        let segments = vec![
+            Segment::new(tr_cx(cx, "agent-swarm-tab-thread")),
+            Segment::new(tr_cx(cx, "agent-swarm-tab-overview")),
+            Segment::new(board_label),
+        ];
+        let panel = self.panel.clone();
+        let mut switcher =
+            SegmentedButtons::new("agentSwarmTabs", segments, self.swarm_tab.index())
+                .height(22.0)
+                .aria_label(tr_cx(cx, "agent-swarm-tabs-label"))
+                .on_activate(move |index, window, cx| {
+                    let tab = SwarmTab::from_index(index);
+                    let _ = panel.update(cx, |panel, cx| panel.set_swarm_tab(tab, window, cx));
+                });
+        switcher = if fills_row {
+            switcher.fills_row()
+        } else {
+            switcher.shortens()
+        };
+        switcher
+    }
 }
 
 impl Render for PanelHeaderView {
@@ -241,16 +304,17 @@ impl Render for PanelHeaderView {
         let panel_menu = self.panel.clone();
         let panel_new = self.panel.clone();
 
-        flow_row(cx)
+        let show_swarm_switcher = ready && !in_sub_agent && self.has_swarm;
+        let inline_switcher = show_swarm_switcher && self.layout_tier != PanelLayoutTier::Compact;
+        let stacked_switcher = show_swarm_switcher && self.layout_tier == PanelLayoutTier::Compact;
+
+        let top_row = flow_row(cx)
             .id("agentHeader")
             .w_full()
             .h(px(AGENT_HEADER_HEIGHT_PX))
             .items_center()
             .gap(px(4.0))
             .px(panel_padding_px())
-            .bg(colour_to_rgba(roles.panel()))
-            .border_b_1()
-            .border_color(colour_to_rgba(roles.line()))
             .when(ready && in_sub_agent, |d| {
                 d.child(
                     ToolButton::new(
@@ -299,6 +363,9 @@ impl Render for PanelHeaderView {
                     .whitespace_nowrap()
                     .child(title_text),
             )
+            .when(inline_switcher, |d| {
+                d.child(self.build_swarm_switcher(false, cx))
+            })
             .when(mode == "full" && open_thread.is_some(), |d| {
                 d.child(chip(tr_cx(cx, "agent-full-access"), roles.danger()))
             })
@@ -348,6 +415,27 @@ impl Render for PanelHeaderView {
                         });
                     },
                 )
-            }))
+            }));
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .bg(colour_to_rgba(roles.panel()))
+            .border_b_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .child(top_row)
+            .when(stacked_switcher, |col| {
+                col.child(
+                    flow_row(cx)
+                        .id("agentCompactSwarmTabs")
+                        .w_full()
+                        .h(px(SWARM_COMPACT_SWITCHER_HEIGHT_PX))
+                        .items_center()
+                        .px(panel_padding_px())
+                        .pb(px(4.0))
+                        .child(self.build_swarm_switcher(true, cx)),
+                )
+            })
     }
 }

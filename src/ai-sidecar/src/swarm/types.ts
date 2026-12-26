@@ -44,7 +44,7 @@ export type SwarmScope =
     };
 
 export type SwarmRunState = "running" | "paused" | "done" | "stopped" | "failed";
-export type WorkerState = "waiting" | "working" | "stopped" | "killed";
+export type WorkerState = "waiting" | "working" | "paused" | "stopped" | "killed";
 export type SwarmTaskStatus = "pending" | "in_progress" | "done" | "blocked" | "failed";
 export type QaArtifactKind = "screenshot" | "clip";
 export type QaStatus = "pending" | "approved" | "fix_requested";
@@ -133,6 +133,15 @@ export interface HonyaBibleEntry {
     conflict?: boolean;
 }
 
+export interface HonyaCharacterEntry {
+    name: string;
+    translatedName: string;
+    pronouns?: string;
+    honorific?: string;
+    speechStyle?: string;
+    notes?: string;
+}
+
 export interface HonyaLiveSnapshot {
     glossaryTerms: number;
     lockedTerms: number;
@@ -176,6 +185,7 @@ export interface SwarmSnapshot {
     qaTimeline: QaTimelineEntry[];
     honyaBible: HonyaBibleEntry[];
     honya?: HonyaLiveSnapshot;
+    honyaCharacters?: HonyaCharacterEntry[];
     budget: SwarmBudgetSnapshot;
     reason?: string;
 }
@@ -195,6 +205,8 @@ export type SwarmCommand =
     | { command: "pause_all" }
     | { command: "resume_all" }
     | { command: "stop_all"; reason?: string }
+    | { command: "pause_worker"; worker: string; reason?: string }
+    | { command: "resume_worker"; worker: string }
     | { command: "switch_worker_model"; target: string; model: SessionModel; reason?: string; resume?: boolean }
     | { command: "post_message"; from?: string; channel?: string; to?: string[]; body: string }
     | { command: "kill_worker"; worker: string; reason?: string }

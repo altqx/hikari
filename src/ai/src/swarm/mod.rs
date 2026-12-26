@@ -2,10 +2,10 @@ pub mod contract;
 pub mod scope;
 
 pub use contract::{
-    BoardMessage, HonyaBibleEntry, HonyaLiveSnapshot, HonyaTermPolicy, QaArtifactKind, QaStatus,
-    QaTimelineEntry, SwarmBudgetSnapshot, SwarmCommand, SwarmEvent, SwarmGoal, SwarmGroup,
-    SwarmModelRef, SwarmPlan, SwarmProjection, SwarmRunState, SwarmSnapshot, SwarmTaskItem,
-    SwarmTaskStatus, WorkerSnapshot, WorkerState, WorkerTokenUsage,
+    BoardMessage, HonyaBibleEntry, HonyaCharacterEntry, HonyaLiveSnapshot, HonyaTermPolicy,
+    QaArtifactKind, QaStatus, QaTimelineEntry, SwarmBudgetSnapshot, SwarmCommand, SwarmEvent,
+    SwarmGoal, SwarmGroup, SwarmModelRef, SwarmPlan, SwarmProjection, SwarmRunState, SwarmSnapshot,
+    SwarmTaskItem, SwarmTaskStatus, WorkerSnapshot, WorkerState, WorkerTokenUsage,
 };
 pub use scope::{
     HonyaFilesScope, LineField, LineFieldMask, LineFieldScope, MuxOutputScope, ScopeViolation,
@@ -399,6 +399,13 @@ mod tests {
             SwarmCommand::StopAll {
                 reason: Some("emergency".to_owned()),
             },
+            SwarmCommand::PauseWorker {
+                worker: "tl-1".to_owned(),
+                reason: Some("hold".to_owned()),
+            },
+            SwarmCommand::ResumeWorker {
+                worker: "tl-1".to_owned(),
+            },
             SwarmCommand::SwitchWorkerModel {
                 target: "tl-1".to_owned(),
                 model: SwarmModelRef {
@@ -418,12 +425,30 @@ mod tests {
                 worker: "tl-1".to_owned(),
                 reason: None,
             },
+            SwarmCommand::SetQaStatus {
+                seq: 2,
+                artifact_index: Some(0),
+                status: QaStatus::FixRequested,
+                note: Some("Lower blur".to_owned()),
+            },
+            SwarmCommand::UpdateHonyaTerm {
+                entry: HonyaBibleEntry {
+                    term: "結界".to_owned(),
+                    translation: "Barrier".to_owned(),
+                    policy: HonyaTermPolicy::Locked,
+                    notes: None,
+                    proposed_by: Some("tl-1".to_owned()),
+                    conflict: false,
+                },
+            },
         ];
         for cmd in commands {
             let encoded = serde_json::to_value(&cmd).expect("serialize cmd");
             let decoded: SwarmCommand = serde_json::from_value(encoded).expect("deserialize cmd");
             assert_eq!(cmd, decoded);
         }
+        let paused: WorkerState = serde_json::from_value(json!("paused")).expect("paused");
+        assert_eq!(paused, WorkerState::Paused);
     }
 
     #[test]
