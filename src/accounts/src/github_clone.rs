@@ -895,7 +895,7 @@ impl GitHubCloneAskpass {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_allowed_origin(client: Arc<GitHubCloneClient>, origin: impl Into<String>) -> Self {
         Self {
             client,
@@ -1045,16 +1045,22 @@ fn is_loopback_host(host: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    #[cfg(unix)]
     use std::fs;
-    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::io::Write as _;
+    #[cfg(unix)]
+    use std::io::{BufRead as _, BufReader};
     use std::net::{TcpListener, TcpStream};
+    #[cfg(unix)]
     use std::path::{Path, PathBuf};
+    #[cfg(unix)]
     use std::process::Command;
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
     use hikari_seams::{CredentialStore, ServiceError};
+    #[cfg(unix)]
     use hikari_vcs::{AskpassBridge, GitEngine, SignInPrompt, TrustMode};
     use serde_json::{Value, json};
     use url::Url;
@@ -1717,8 +1723,10 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     struct TempDir(PathBuf);
 
+    #[cfg(unix)]
     impl TempDir {
         fn new(tag: &str) -> Self {
             let dir = std::env::temp_dir().join(format!(
@@ -1732,12 +1740,14 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(unix)]
     fn run_git(cwd: &Path, args: &[&str]) {
         let status = Command::new("git")
             .args(args)
