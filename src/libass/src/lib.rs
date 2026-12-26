@@ -8,7 +8,7 @@ mod stacking;
 pub mod sys;
 
 #[cfg(feature = "vcpkg")]
-pub use renderer::LibassRendererFactory;
+pub use renderer::{AtlasDirtyBand, LibassRendererFactory, PackedAtlasView};
 
 #[cfg(not(feature = "vcpkg"))]
 #[derive(Clone, Copy, Debug, Default)]
@@ -57,9 +57,9 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
         };
 
         let version = renderer::library_version();
-        if version < 0x0170_5020 {
+        if version < 0x0170_5050 {
             return Err(format!(
-                "libass 0x{version:08x} is older than altqx fork 0x01705020"
+                "libass 0x{version:08x} is older than altqx fork 0x01705050"
             ));
         }
         let mut libass = renderer::LibassRenderer::new();
@@ -89,14 +89,23 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
             .set_script(script.as_bytes())
             .map_err(|e| format!("libass parse: {e:?}"))?;
 
-        let (atlas_pages, atlas_instances) = libass
-            .with_packed_atlas(500, 256, 0, 1, |_w, _h, pages, _buf, instances| {
-                (pages, instances.len())
+        let (atlas_pages, atlas_instances, dirty_bands) = libass
+            .with_packed_atlas_view(500, 256, 0, 1, |view| {
+                (view.pages, view.instances.len(), view.dirty_bands.to_vec())
             })
             .map_err(|e| format!("ass_frame_pack_atlas: {e:?}"))?;
         if atlas_pages != 1 || atlas_instances < 1 {
             return Err(format!(
                 "ass_frame_pack_atlas packed pages={atlas_pages} instances={atlas_instances}"
+            ));
+        }
+        if dirty_bands.is_empty()
+            || dirty_bands
+                .iter()
+                .any(|b| b.page >= atlas_pages || b.height == 0)
+        {
+            return Err(format!(
+                "ass_frame_atlas_dirty_bands invalid bands={dirty_bands:?}"
             ));
         }
 
@@ -123,6 +132,13 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
         let mut diagnostics = Vec::new();
         libass.font_diagnostics(&mut diagnostics);
         libass.reset_atlas();
+        let mut bands_after_reset = Vec::new();
+        libass.atlas_dirty_bands(&mut bands_after_reset);
+        if !bands_after_reset.is_empty() {
+            return Err(format!(
+                "ass_frame_atlas_dirty_bands non-empty after reset: {bands_after_reset:?}"
+            ));
+        }
         Ok(ForkDependencyProbe {
             library_version: version,
             atlas_pages,
