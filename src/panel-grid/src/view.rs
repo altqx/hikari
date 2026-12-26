@@ -62,7 +62,10 @@ use crate::a11y::{
 };
 
 use crate::added_words::added_words;
-use crate::cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ElidedKey, ShapeCache, ShapeKey};
+use crate::cache::{
+    DEFAULT_SHAPE_CACHE_CAPACITY, DEFAULT_TEXT_SHAPE_CACHE_CAPACITY, ElidedKey, ShapeCache,
+    ShapeKey, TextShapeCache,
+};
 use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
@@ -232,11 +235,22 @@ pub struct GridView {
     _program_font_sub: Subscription,
     pub minimap: MinimapState,
     pub cache: ShapeCache,
+    text_shape_cache: TextShapeCache,
+    empty_line: Arc<ShapedLine>,
     pub(crate) made: MadeRuns,
     selection_facts: SelectionFacts,
     strips: StripCache,
     pub(crate) elided_cache: ShapeCache<ElidedKey>,
     ellipsis_widths: [Option<f32>; 4],
+    row_cache_epoch: u64,
+    prepared_rows_key: Option<PreparedRowsKey>,
+    prepared_rows: Vec<(usize, Arc<PreparedRow>)>,
+    prepared_rows_reused: u64,
+    prepared_rows_built: u64,
+    layout_cache_key: Option<LayoutCacheKey>,
+    header_cells_cache: Vec<Arc<ShapedLine>>,
+    header_cells_widths: Vec<f32>,
+    header_cells_key: (u64, Option<(u64, bool)>, Vec<GridColumn>),
     has_document: bool,
     has_review_marks: bool,
     pub(crate) focus_handle: FocusHandle,
@@ -312,11 +326,22 @@ impl GridView {
             _program_font_sub: cx.observe_global::<UiFont>(Self::follow_program_font),
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
+            text_shape_cache: TextShapeCache::new(DEFAULT_TEXT_SHAPE_CACHE_CAPACITY),
+            empty_line: Arc::new(ShapedLine::default()),
             made: MadeRuns::default(),
             selection_facts: SelectionFacts::default(),
             strips: StripCache::default(),
             elided_cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             ellipsis_widths: [None; 4],
+            row_cache_epoch: 0,
+            prepared_rows_key: None,
+            prepared_rows: Vec::new(),
+            prepared_rows_reused: 0,
+            prepared_rows_built: 0,
+            layout_cache_key: None,
+            header_cells_cache: Vec::new(),
+            header_cells_widths: Vec::new(),
+            header_cells_key: (0, None, Vec::new()),
             has_document: false,
             has_review_marks: false,
             focus_handle: cx.focus_handle().tab_stop(true),
@@ -379,6 +404,7 @@ impl GridView {
         }
         self.ai_active_lines = lines;
         self.ai_active_label = label;
+        self.invalidate_prepared_rows();
         cx.notify();
         true
     }
@@ -998,17 +1024,23 @@ impl GridView {
     }
 
     pub fn shaped_cell_count(&self) -> u64 {
-        self.cache.misses
+        self.cache.misses + self.text_shape_cache.misses
     }
 
     pub fn paint_count(&self) -> u64 {
         self.paint_count
     }
 
+    pub(crate) fn invalidate_prepared_rows(&mut self) {
+        self.row_cache_epoch = self.row_cache_epoch.wrapping_add(1);
+    }
+
     fn clear_shaped_lines(&mut self) {
         self.cache.clear();
+        self.text_shape_cache.clear();
         self.elided_cache.clear();
         self.ellipsis_widths = [None; 4];
+        self.invalidate_prepared_rows();
     }
 
     pub fn last_prepaint_ms(&self) -> f64 {
@@ -1402,6 +1434,7 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         if self.model.set_tags_mode(mode, swap) {
+            self.clear_shaped_lines();
             cx.notify();
         }
     }
@@ -1435,12 +1468,14 @@ impl GridView {
         }
         self.has_review_marks = !marks.is_empty();
         self.model.set_review_marks(&marks);
+        self.invalidate_prepared_rows();
         cx.notify();
     }
 
     /// Marks translated lines whose original formatting is not all placed yet.
     pub fn set_run_marks(&mut self, on: bool, cx: &mut Context<Self>) {
         self.model.set_run_marks(on.then_some(unplaced_runs_rule));
+        self.invalidate_prepared_rows();
         cx.notify();
     }
 
@@ -1452,6 +1487,7 @@ impl GridView {
     ) {
         if self.model.current_misspell() != misspell {
             self.model.set_current_misspell(misspell);
+            self.invalidate_prepared_rows();
             cx.notify();
         }
     }
@@ -1461,6 +1497,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        self.invalidate_prepared_rows();
         cx.notify();
     }
 
@@ -1975,6 +2012,7 @@ impl GridView {
             .minimap
             .scrollbar_room(self.layout.total_size.width, self.layout.total_size.height);
         self.layout.recompute(&self.model, self.row_count(), room);
+        self.layout_cache_key = Some(self.current_layout_cache_key(room));
         if let Some(vis) = self.layout.index_of(self.current_column_kind) {
             self.current_column = vis;
         } else {
@@ -1982,6 +2020,38 @@ impl GridView {
             if let Some(col) = self.layout.column(self.current_column) {
                 self.current_column_kind = col;
             }
+        }
+    }
+
+    fn current_layout_cache_key(&self, room: f32) -> LayoutCacheKey {
+        let mut shown_mask = 0u32;
+        for (idx, col) in GridColumn::ALL.into_iter().enumerate() {
+            if self.model.column_shown(col) {
+                shown_mask |= 1u32 << idx;
+            }
+        }
+        LayoutCacheKey {
+            width_bits: self.layout.total_size.width.to_bits(),
+            height_bits: self.layout.total_size.height.to_bits(),
+            row_height_bits: self.layout.geometry.row_height.to_bits(),
+            room_bits: room.to_bits(),
+            row_count: self.row_count(),
+            shown_mask,
+            has_qc_notes: self.model.has_qc_notes() || self.model.has_source_notes(),
+            has_source_glyphs: self.model.has_source_glyphs(),
+            has_row_marks: self.model.has_row_marks(),
+            is_filtered: self.model.is_filtered(),
+            widths_gen: self.layout.widths_generation(),
+        }
+    }
+
+    fn ensure_layout_current(&mut self) {
+        let room = self
+            .minimap
+            .scrollbar_room(self.layout.total_size.width, self.layout.total_size.height);
+        let key = self.current_layout_cache_key(room);
+        if self.layout_cache_key != Some(key) {
+            self.recompute_layout();
         }
     }
 
@@ -2887,8 +2957,50 @@ pub(crate) enum NoteFlag {
     Review,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LayoutCacheKey {
+    width_bits: u32,
+    height_bits: u32,
+    row_height_bits: u32,
+    room_bits: u32,
+    row_count: usize,
+    shown_mask: u32,
+    has_qc_notes: bool,
+    has_source_glyphs: bool,
+    has_row_marks: bool,
+    is_filtered: bool,
+    widths_gen: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PreparedRowsKey {
+    structure_gen: u64,
+    content_gen: u64,
+    draft_gen: u64,
+    selection_gen: u64,
+    minimap_gen: u64,
+    minimap_marks_gen: u64,
+    run_marks_gen: u64,
+    filter_gen: u64,
+    frame_gen: u64,
+    theme_gen: u64,
+    made_gen: u64,
+    made_cursor: Option<MadeRow>,
+    row_cache_epoch: u64,
+    tags_mode: GridTagsMode,
+    muted_columns: bool,
+    columns: Vec<GridColumn>,
+    widths_bits: Vec<u32>,
+    viewport_width_bits: u32,
+    block_strip_bits: u32,
+    qc_gutter_bits: u32,
+    marks_gutter_bits: u32,
+    karaoke_gutter_bits: u32,
+    scale_factor_bits: u32,
+}
+
 pub(crate) struct PreparedRow {
-    pub(crate) top: f32,
+    pub(crate) line_id: Option<LineId>,
     pub(crate) text_indent: f32,
     pub(crate) fold: GridFoldState,
     pub(crate) folded_run: bool,
@@ -2923,10 +3035,10 @@ pub(crate) struct PreparedRow {
 }
 
 impl PreparedRow {
-    /// A row at `top` with nothing in it.
-    pub(crate) fn at(top: f32, palette: &GridPalette) -> Self {
+    /// An empty row with default colours from `palette`.
+    pub(crate) fn at(palette: &GridPalette) -> Self {
         Self {
-            top,
+            line_id: None,
             text_indent: 0.0,
             fold: GridFoldState::NotRunFirst,
             folded_run: false,
@@ -2975,8 +3087,9 @@ struct GridPrepaint {
     header_cells: Vec<Arc<ShapedLine>>,
     columns: Vec<GridColumn>,
     widths: Vec<f32>,
-    rows: Vec<PreparedRow>,
+    rows: Vec<(usize, Arc<PreparedRow>)>,
     content_x: f32,
+    content_y: f32,
     viewport_width: f32,
     viewport_height: f32,
     scroll_handle: (f32, f32),
@@ -3056,6 +3169,7 @@ impl Element for SubtitleGridElement {
 
         let vw_total = f32::from(bounds.size.width).max(1.0);
         let vh_total = f32::from(bounds.size.height).max(1.0);
+        let scale_factor_bits = window.scale_factor().to_bits();
         let text_system = window.text_system().clone();
 
         let state = self.view.update(cx, |view, cx| {
@@ -3064,27 +3178,41 @@ impl Element for SubtitleGridElement {
                 let runtime = entity.read(cx).runtime();
                 view.refresh_headers_from_i18n(runtime, i18n_gen);
             }
-            let look = ShapedLook {
-                theme,
-                font: ui_font.clone(),
-                muted_font: muted_font.clone(),
-                size_bits: f32::from(font_size).to_bits(),
-            };
-            if view.shaped_look.as_ref() != Some(&look) {
-                view.shaped_look = Some(look);
+            let size_bits = f32::from(font_size).to_bits();
+            let look_unchanged = view.shaped_look.as_ref().is_some_and(|prev| {
+                prev.size_bits == size_bits
+                    && prev.scale_factor_bits == scale_factor_bits
+                    && prev.font == ui_font
+                    && prev.muted_font == muted_font
+                    && prev.theme == theme
+            });
+            if !look_unchanged {
+                view.shaped_look = Some(ShapedLook {
+                    theme,
+                    font: ui_font.clone(),
+                    muted_font: muted_font.clone(),
+                    size_bits,
+                    scale_factor_bits,
+                });
                 view.theme_gen += 1;
                 view.ellipsis_widths = [None; 4];
             }
-            let fit_key = ColumnFitKey {
-                headers: view.header_i18n_state,
-                font: ui_font.clone(),
-                size_bits: f32::from(font_size).to_bits(),
-                runs_folded: view.model.any_run_folded(),
-            };
-            if view.fitted_widths_key.as_ref() != Some(&fit_key) {
+            let runs_folded = view.model.any_run_folded();
+            let fit_unchanged = view.fitted_widths_key.as_ref().is_some_and(|prev| {
+                prev.headers == view.header_i18n_state
+                    && prev.size_bits == size_bits
+                    && prev.runs_folded == runs_folded
+                    && prev.font == ui_font
+            });
+            if !fit_unchanged {
                 let fitted = fitted_column_widths(view, &ui_font, font_size, &text_system);
                 view.layout.set_fitted_widths(fitted);
-                view.fitted_widths_key = Some(fit_key);
+                view.fitted_widths_key = Some(ColumnFitKey {
+                    headers: view.header_i18n_state,
+                    font: ui_font.clone(),
+                    size_bits,
+                    runs_folded,
+                });
             }
             let origin_changed = view.origin != bounds.origin;
             let size_changed = (view.layout.total_size.width - vw_total).abs() > 0.5
@@ -3093,7 +3221,7 @@ impl Element for SubtitleGridElement {
             if size_changed {
                 view.set_size(vw_total, vh_total);
             } else {
-                view.recompute_layout();
+                view.ensure_layout_current();
             }
             if window.is_a11y_active() && (origin_changed || size_changed) {
                 cx.notify();
@@ -3119,6 +3247,8 @@ impl Element for SubtitleGridElement {
                 let track_h = (viewport_height - header_height).max(1.0);
                 view.minimap
                     .ensure_synced(&view.model, &view.filter, view.frame_gen, track_h);
+                view.minimap
+                    .ensure_strips(&palette, view.theme_gen, track_h);
             }
 
             let first = view.layout.geometry.first_visible_row(content_y);
@@ -3126,8 +3256,12 @@ impl Element for SubtitleGridElement {
                 view.layout
                     .geometry
                     .visible_row_count(content_y, viewport_height, row_count);
-            view.label_rows(first..first + visible_count, cx);
-            view.name_made_runs(first..first + visible_count, cx);
+            if view.model.has_source_rows() || view.model.fold_generated() {
+                view.label_rows(first..first + visible_count, cx);
+            }
+            if view.made.has_info() {
+                view.name_made_runs(first..first + visible_count, cx);
+            }
             view.forget_made_labels();
             let row_look = RowLook {
                 palette: &palette,
@@ -3150,12 +3284,56 @@ impl Element for SubtitleGridElement {
             let theme_gen = view.theme_gen;
             let comp_colours = palette.comparison;
 
+            let rows_key = PreparedRowsKey {
+                structure_gen: view.model.structure_generation(),
+                content_gen: view.model.content_generation(),
+                draft_gen,
+                selection_gen: view.model.selection_generation(),
+                minimap_gen: committed_content_gen,
+                minimap_marks_gen: view.model.minimap_marks_generation(),
+                run_marks_gen: view.model.run_marks_generation(),
+                filter_gen: view.filter.refilter_count(),
+                frame_gen: view.frame_gen,
+                theme_gen,
+                made_gen: view.made.generation,
+                made_cursor: view.made.cursor(),
+                row_cache_epoch: view.row_cache_epoch,
+                tags_mode,
+                muted_columns,
+                columns: columns.clone(),
+                widths_bits: widths.iter().map(|w| w.to_bits()).collect(),
+                viewport_width_bits: viewport_width.to_bits(),
+                block_strip_bits: block_strip.to_bits(),
+                qc_gutter_bits: qc_gutter.to_bits(),
+                marks_gutter_bits: marks_gutter.to_bits(),
+                karaoke_gutter_bits: karaoke_gutter.to_bits(),
+                scale_factor_bits,
+            };
+            let prev_rows = if view.prepared_rows_key.as_ref() == Some(&rows_key) {
+                std::mem::take(&mut view.prepared_rows)
+            } else {
+                view.prepared_rows.clear();
+                view.prepared_rows_key = Some(rows_key);
+                Vec::new()
+            };
+
             let mut prepared_rows = Vec::with_capacity(visible_count);
             for proxy_row in first..(first + visible_count) {
+                if let Ok(idx) = prev_rows.binary_search_by_key(&proxy_row, |&(row, _)| row) {
+                    let cached = Arc::clone(&prev_rows[idx].1);
+                    if let (Some(line_id), Some(label)) = (cached.line_id, cached.label.as_ref()) {
+                        view.made.label_widths.insert(line_id, label.width());
+                    }
+                    view.prepared_rows_reused += 1;
+                    prepared_rows.push((proxy_row, cached));
+                    continue;
+                }
                 let src = match view.filter.shown_row(proxy_row) {
                     Some(ShownRow::Line(row)) => row,
                     Some(ShownRow::Made(made)) => {
-                        prepared_rows.push(view.prepare_made_row(proxy_row, made, &row_look));
+                        view.prepared_rows_built += 1;
+                        let built = Arc::new(view.prepare_made_row(proxy_row, made, &row_look));
+                        prepared_rows.push((proxy_row, built));
                         continue;
                     }
                     None => continue,
@@ -3163,6 +3341,7 @@ impl Element for SubtitleGridElement {
                 let Some(line_id) = view.model.line_at(src) else {
                     continue;
                 };
+                view.prepared_rows_built += 1;
                 let comment = view.model.record_at(src).is_some_and(|line| line.comment);
                 let untranslated = view.model.is_untranslated(src);
                 let selected = view.model.is_selected(src);
@@ -3262,7 +3441,7 @@ impl Element for SubtitleGridElement {
                             col,
                             GridColumn::Number | GridColumn::Start | GridColumn::End
                         );
-                    let ink = colour_to_hsla(if col == GridColumn::Number {
+                    let ink_colour = if col == GridColumn::Number {
                         number_label_ink(label_bg, &theme.roles)
                     } else if muted_cell
                         || col == GridColumn::Status
@@ -3281,7 +3460,8 @@ impl Element for SubtitleGridElement {
                         quiet_ink
                     } else {
                         row_ink
-                    });
+                    };
+                    let ink = colour_to_hsla(ink_colour);
                     let (cell_font, cell_font_size, font_slot) = if muted_cell {
                         (&muted_font, muted_font_size, 3usize)
                     } else if untranslated_text {
@@ -3308,7 +3488,59 @@ impl Element for SubtitleGridElement {
                             room,
                             |text| shape_one_line(&text_system, text, &ui_font, ink, font_size),
                         ));
-                        cells.push(Arc::default());
+                        cells.push(Arc::clone(&view.empty_line));
+                        continue;
+                    }
+                    if uses_text_shape_cache(col) {
+                        let text = shown_text(&view.model, &view.row_labels, src, col);
+                        if text.is_empty() {
+                            cells.push(Arc::clone(&view.empty_line));
+                            continue;
+                        }
+                        let shaped = view.text_shape_cache.get_or_shape(
+                            font_slot as u8,
+                            ink_colour.0,
+                            u32::MAX,
+                            theme_gen,
+                            &text,
+                            || shape_one_line(&text_system, &text, cell_font, ink, cell_font_size),
+                        );
+                        let shaped = if f32::from(shaped.width) > room {
+                            let tail_width =
+                                *view.ellipsis_widths[font_slot].get_or_insert_with(|| {
+                                    f32::from(
+                                        shape_one_line(
+                                            &text_system,
+                                            "\u{2026}",
+                                            cell_font,
+                                            ink,
+                                            cell_font_size,
+                                        )
+                                        .width,
+                                    )
+                                });
+                            view.text_shape_cache.get_or_shape(
+                                font_slot as u8,
+                                ink_colour.0,
+                                room.to_bits(),
+                                theme_gen,
+                                &text,
+                                || {
+                                    elided_with_tail_width(
+                                        &shaped,
+                                        room,
+                                        cell_font,
+                                        cell_font_size,
+                                        ink,
+                                        &text_system,
+                                        Some(tail_width),
+                                    )
+                                },
+                            )
+                        } else {
+                            shaped
+                        };
+                        cells.push(shaped);
                         continue;
                     }
                     let target_width = prefix_target_width(room, f32::from(cell_font_size));
@@ -3411,19 +3643,14 @@ impl Element for SubtitleGridElement {
                         let marks = view.model.spell_marks_at(src);
                         let current_mark = view.model.current_spell_mark_at(src);
                         if !marks.is_empty() || current_mark.is_some() {
-                            let cell_left = view.layout.column_x(vis_col) + CELL_PAD_X + indent;
-                            let visible_left = block_strip.max(cell_left);
-                            let visible_right = viewport_width.min(cell_left + room.max(0.0));
                             let text = view.model.display_text(src, col);
                             for (u16_start, u16_end_incl) in marks {
                                 let b_start = utf16_to_utf8_offset(&text, u16_start);
                                 let b_end = utf16_to_utf8_offset(&text, u16_end_incl + 1);
-                                let x0 = cell_left + f32::from(shaped.x_for_index(b_start));
-                                let x1 = cell_left + f32::from(shaped.x_for_index(b_end));
-                                let clipped_x0 = x0.max(visible_left);
-                                let clipped_x1 = x1.min(visible_right);
-                                if clipped_x1 > clipped_x0 {
-                                    spell_spans.push((clipped_x0, clipped_x1));
+                                let x0 = f32::from(shaped.x_for_index(b_start));
+                                let x1 = f32::from(shaped.x_for_index(b_end));
+                                if x1 > x0 {
+                                    spell_spans.push((x0, x1));
                                 }
                             }
                             if let Some((u16_start, u16_end_incl)) = current_mark {
@@ -3437,12 +3664,10 @@ impl Element for SubtitleGridElement {
                                 let trimmed_u16_end = u16_start + word.encode_utf16().count();
                                 let s_start = utf16_to_utf8_offset(&shaped.text, u16_start);
                                 let s_end = utf16_to_utf8_offset(&shaped.text, trimmed_u16_end);
-                                let x0 = cell_left + f32::from(shaped.x_for_index(s_start));
-                                let x1 = cell_left + f32::from(shaped.x_for_index(s_end));
-                                let clipped_x0 = x0.max(visible_left);
-                                let clipped_x1 = x1.min(visible_right);
-                                if clipped_x1 > clipped_x0 {
-                                    current_spell_span = Some((clipped_x0, clipped_x1));
+                                let x0 = f32::from(shaped.x_for_index(s_start));
+                                let x1 = f32::from(shaped.x_for_index(s_end));
+                                if x1 > x0 {
+                                    current_spell_span = Some((x0, x1));
                                 }
                             }
                         }
@@ -3451,46 +3676,49 @@ impl Element for SubtitleGridElement {
                     cells.push(shaped);
                 }
 
-                let top = header_height + (proxy_row as f32) * row_height - content_y;
-                prepared_rows.push(PreparedRow {
-                    top,
-                    text_indent: row_text_indent,
-                    fold,
-                    folded_run: folded,
-                    group_closed,
-                    block_mark: view.model.block_mark(src),
-                    ink: row_ink,
-                    selected,
-                    active,
-                    is_draft,
-                    unplaced_runs,
-                    label_bg,
-                    background,
-                    label_ink: number_label_ink(label_bg, &theme.roles),
-                    line_state: view.model.line_state_at(src),
-                    cps_severity: view.model.cps_severity_at(src),
-                    bad_wraps: view.model.bad_wraps_at(src),
-                    comparison_bg,
-                    comparison_marks,
-                    note_flag,
-                    qc_current: view.model.qc_current_at(src),
-                    glyph: match source.and_then(|source| source.tool) {
-                        Some(tool) => Some(tool_icon(tool)),
-                        None => matches!(source_kind, Some(SourceKind::Karaoke(_)))
-                            .then_some(KARAOKE_ICON),
-                    },
-                    label,
-                    included: matches!(source_kind, Some(SourceKind::Included { .. })),
-                    strip,
-                    marks,
-                    spell_spans,
-                    current_spell_span,
-                    review: view.model.review_state(src),
-                    review_spans,
-                    ai_active: view.ai_active_lines.contains(&line_id),
-                    cells,
-                });
+                prepared_rows.push((
+                    proxy_row,
+                    Arc::new(PreparedRow {
+                        line_id: Some(line_id),
+                        text_indent: row_text_indent,
+                        fold,
+                        folded_run: folded,
+                        group_closed,
+                        block_mark: view.model.block_mark(src),
+                        ink: row_ink,
+                        selected,
+                        active,
+                        is_draft,
+                        unplaced_runs,
+                        label_bg,
+                        background,
+                        label_ink: number_label_ink(label_bg, &theme.roles),
+                        line_state: view.model.line_state_at(src),
+                        cps_severity: view.model.cps_severity_at(src),
+                        bad_wraps: view.model.bad_wraps_at(src),
+                        comparison_bg,
+                        comparison_marks,
+                        note_flag,
+                        qc_current: view.model.qc_current_at(src),
+                        glyph: match source.and_then(|source| source.tool) {
+                            Some(tool) => Some(tool_icon(tool)),
+                            None => matches!(source_kind, Some(SourceKind::Karaoke(_)))
+                                .then_some(KARAOKE_ICON),
+                        },
+                        label,
+                        included: matches!(source_kind, Some(SourceKind::Included { .. })),
+                        strip,
+                        marks,
+                        spell_spans,
+                        current_spell_span,
+                        review: view.model.review_state(src),
+                        review_spans,
+                        ai_active: view.ai_active_lines.contains(&line_id),
+                        cells,
+                    }),
+                ));
             }
+            view.prepared_rows = prepared_rows.clone();
 
             let header_state = view.header_i18n_state;
             if view.header_cache_key.0 != theme_gen
@@ -3511,21 +3739,9 @@ impl Element for SubtitleGridElement {
                     .collect();
                 view.header_cache_key = (theme_gen, header_state, columns.clone());
             }
-
-            view.last_prepaint_ms = t_prepaint.elapsed().as_secs_f64() * 1000.0;
-            view.last_painted_rows = prepared_rows.len();
-
-            GridPrepaint {
-                palette,
-                underline_offset: f32::from(font_size) * UNDERLINE_OFFSET_EM,
-                marks_gutter,
-                source_glyph_inset,
-                qc_gutter,
-                block_strip,
-                header_block: view.model.header_block(),
-                divider_hitboxes: Vec::new(),
-                label_hitboxes: Vec::new(),
-                header_cells: view
+            if view.header_cells_key != view.header_cache_key || view.header_cells_widths != widths
+            {
+                view.header_cells_cache = view
                     .header_cache
                     .iter()
                     .zip(&widths)
@@ -3544,11 +3760,30 @@ impl Element for SubtitleGridElement {
                             Arc::clone(shaped)
                         }
                     })
-                    .collect(),
+                    .collect();
+                view.header_cells_widths = widths.clone();
+                view.header_cells_key = view.header_cache_key.clone();
+            }
+
+            view.last_prepaint_ms = t_prepaint.elapsed().as_secs_f64() * 1000.0;
+            view.last_painted_rows = prepared_rows.len();
+
+            GridPrepaint {
+                palette,
+                underline_offset: f32::from(font_size) * UNDERLINE_OFFSET_EM,
+                marks_gutter,
+                source_glyph_inset,
+                qc_gutter,
+                block_strip,
+                header_block: view.model.header_block(),
+                divider_hitboxes: Vec::new(),
+                label_hitboxes: Vec::new(),
+                header_cells: view.header_cells_cache.clone(),
                 columns,
                 widths,
                 rows: prepared_rows,
                 content_x,
+                content_y,
                 viewport_width,
                 viewport_height,
                 scroll_handle,
@@ -3637,45 +3872,154 @@ impl Element for SubtitleGridElement {
                 bounds: body_bounds,
             }),
             |window| {
-                for row in &prepaint.rows {
-                    let row_y = oy + row.top;
-                    let row_bounds = Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
+                let row_y_of =
+                    |proxy_row: usize| oy + hh + (proxy_row as f32) * rh - prepaint.content_y;
+                let number_col = prepaint
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .find_map(|(vis_col, &col)| {
+                        if col != GridColumn::Number {
+                            return None;
+                        }
+                        let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
+                        let w = prepaint.widths[vis_col];
+                        (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
+                    });
+                let cps_col = prepaint
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .find_map(|(vis_col, &col)| {
+                        if col != GridColumn::Cps {
+                            return None;
+                        }
+                        let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
+                        let w = prepaint.widths[vis_col];
+                        (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
+                    });
+                let wraps_col = prepaint
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .find_map(|(vis_col, &col)| {
+                        if col != GridColumn::Wraps {
+                            return None;
+                        }
+                        let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
+                        let w = prepaint.widths[vis_col];
+                        (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
+                    });
 
-                    window.paint_quad(fill(row_bounds, colour_to_hsla(row.background)));
-                    if row.ai_active {
-                        if palette.is_high_contrast {
-                            window.paint_quad(outline(
-                                row_bounds,
-                                colour_to_hsla(palette.accent),
-                                gpui::BorderStyle::Solid,
-                            ));
-                        } else {
+                window.paint_layer(|window| {
+                    for (proxy_row, row) in &prepaint.rows {
+                        let row_y = row_y_of(*proxy_row);
+                        let row_bounds =
+                            Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
+                        if row.background != palette.panel {
+                            window.paint_quad(fill(row_bounds, colour_to_hsla(row.background)));
+                        }
+                        if row.ai_active {
+                            if palette.is_high_contrast {
+                                window.paint_quad(outline(
+                                    row_bounds,
+                                    colour_to_hsla(palette.accent),
+                                    gpui::BorderStyle::Solid,
+                                ));
+                            } else {
+                                window.paint_quad(fill(
+                                    row_bounds,
+                                    colour_to_hsla(palette.accent.with_alpha(28)),
+                                ));
+                            }
                             window.paint_quad(fill(
-                                row_bounds,
-                                colour_to_hsla(palette.accent.with_alpha(28)),
+                                Bounds::new(point(px(ox), px(row_y)), size(px(3.0), px(rh))),
+                                colour_to_hsla(palette.accent),
                             ));
                         }
-                        window.paint_quad(fill(
-                            Bounds::new(point(px(ox), px(row_y)), size(px(3.0), px(rh))),
-                            colour_to_hsla(palette.accent),
-                        ));
+                        if let Some(comp) = row.comparison_bg {
+                            let from = columns_left
+                                + if prepaint.columns.first() == Some(&GridColumn::Number) {
+                                    prepaint.widths[0]
+                                } else {
+                                    0.0
+                                };
+                            let from = from.max(ox + strip);
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(px(from), px(row_y)),
+                                    size(px(ox + vw - from), px(rh)),
+                                ),
+                                colour_to_hsla(comp),
+                            ));
+                        }
                     }
-                    if let Some(comp) = row.comparison_bg {
-                        let from = columns_left
-                            + if prepaint.columns.first() == Some(&GridColumn::Number) {
-                                prepaint.widths[0]
-                            } else {
-                                0.0
-                            };
-                        let from = from.max(ox + strip);
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(px(from), px(row_y)),
-                                size(px(ox + vw - from), px(rh)),
-                            ),
-                            colour_to_hsla(comp),
-                        ));
+
+                    if let Some((num_x, num_w)) = number_col {
+                        let mut run: Option<(f32, f32, hikari_grid_core::Rgb)> = None;
+                        for (proxy_row, row) in &prepaint.rows {
+                            let row_y = row_y_of(*proxy_row);
+                            match run {
+                                Some((start_y, end_y, bg))
+                                    if bg == row.label_bg && (row_y - end_y).abs() <= 0.5 =>
+                                {
+                                    run = Some((start_y, row_y + rh, bg));
+                                }
+                                Some((start_y, end_y, bg)) => {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(px(num_x), px(start_y)),
+                                            size(px(num_w), px(end_y - start_y)),
+                                        ),
+                                        rgb_to_hsla(bg),
+                                    ));
+                                    run = Some((row_y, row_y + rh, row.label_bg));
+                                }
+                                None => run = Some((row_y, row_y + rh, row.label_bg)),
+                            }
+                        }
+                        if let Some((start_y, end_y, bg)) = run {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(px(num_x), px(start_y)),
+                                    size(px(num_w), px(end_y - start_y)),
+                                ),
+                                rgb_to_hsla(bg),
+                            ));
+                        }
                     }
+
+                    if let Some((col_x, w)) = cps_col {
+                        for (proxy_row, row) in &prepaint.rows {
+                            if row.cps_severity > 0.0 {
+                                let row_y = row_y_of(*proxy_row);
+                                let alpha = f64::from(palette.grid_warning.a()) * row.cps_severity;
+                                let tint = palette
+                                    .grid_warning
+                                    .with_alpha(alpha.round().clamp(0.0, 255.0) as u8);
+                                window.paint_quad(fill(
+                                    Bounds::new(point(px(col_x), px(row_y)), size(px(w), px(rh))),
+                                    colour_to_hsla(tint),
+                                ));
+                            }
+                        }
+                    }
+                    if let Some((col_x, w)) = wraps_col {
+                        for (proxy_row, row) in &prepaint.rows {
+                            if row.bad_wraps {
+                                let row_y = row_y_of(*proxy_row);
+                                window.paint_quad(fill(
+                                    Bounds::new(point(px(col_x), px(row_y)), size(px(w), px(rh))),
+                                    colour_to_hsla(palette.grid_warning),
+                                ));
+                            }
+                        }
+                    }
+                });
+
+                for (proxy_row, row) in &prepaint.rows {
+                    let row_y = row_y_of(*proxy_row);
+                    let row_bounds = Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
 
                     let mut col_x = columns_left;
                     for (vis_col, &w) in prepaint.widths.iter().enumerate() {
@@ -3734,19 +4078,6 @@ impl Element for SubtitleGridElement {
                             let folded = row.fold == GridFoldState::Folded;
                             paint_fold_arrow(window, cell_bounds, folded, palette.text);
                         }
-                        if col == GridColumn::Cps && row.cps_severity > 0.0 {
-                            let alpha = f64::from(palette.grid_warning.a()) * row.cps_severity;
-                            let tint = palette
-                                .grid_warning
-                                .with_alpha(alpha.round().clamp(0.0, 255.0) as u8);
-                            window.paint_quad(fill(cell_bounds, colour_to_hsla(tint)));
-                        }
-                        if col == GridColumn::Wraps && row.bad_wraps {
-                            window.paint_quad(fill(
-                                cell_bounds,
-                                colour_to_hsla(palette.grid_warning),
-                            ));
-                        }
 
                         if col == GridColumn::Text && !row.review_spans.is_empty() {
                             let height = row
@@ -3774,6 +4105,8 @@ impl Element for SubtitleGridElement {
                         }
 
                         if col == GridColumn::Text && !row.spell_spans.is_empty() {
+                            let visible_left = (ox + strip).max(text_x);
+                            let visible_right = (ox + vw).min(text_x + text_room.max(0.0));
                             let wave_color = colour_to_hsla(palette.spell_wave);
                             let (ascent, descent) = row
                                 .cells
@@ -3782,9 +4115,12 @@ impl Element for SubtitleGridElement {
                             let baseline = row_y + (rh - ascent - descent) / 2.0 + ascent;
                             let wave_y =
                                 (baseline + prepaint.underline_offset + 2.0).min(row_y + rh - 1.0);
-                            for &(x0, x1) in &row.spell_spans {
-                                let end_x = ox + x1;
-                                let mut x = ox + x0;
+                            for &(rel_x0, rel_x1) in &row.spell_spans {
+                                let mut x = (text_x + rel_x0).max(visible_left);
+                                let end_x = (text_x + rel_x1).min(visible_right);
+                                if end_x <= x {
+                                    continue;
+                                }
                                 let mut wave = PathBuilder::stroke(px(1.0));
                                 wave.move_to(point(px(x), px(wave_y)));
                                 let mut up = true;
@@ -3801,41 +4137,50 @@ impl Element for SubtitleGridElement {
                         }
 
                         if col == GridColumn::Text
-                            && let Some((x0, x1)) = row.current_spell_span
+                            && let Some((rel_x0, rel_x1)) = row.current_spell_span
                             && text_room > 0.0
                         {
-                            let text_bounds = Bounds::new(
-                                point(px(text_x), px(row_y)),
-                                size(px(text_room), px(rh)),
-                            );
-                            let font_height = row
-                                .cells
-                                .get(vis_col)
-                                .map_or(rh, |s| f32::from(s.ascent + s.descent));
-                            let ring = Bounds::new(
-                                point(px(ox + x0 - 1.0), px(row_y + (rh - font_height) / 2.0)),
-                                size(px(x1 - x0 + 2.0), px(font_height)),
-                            );
-                            let (mark_bounds, border_width) = if palette.is_high_contrast {
-                                (ring, px(1.0))
-                            } else {
-                                (ring.inset(px(0.5)), px(0.0))
-                            };
-                            window.with_content_mask(
-                                Some(ContentMask {
-                                    bounds: text_bounds,
-                                }),
-                                |window| {
-                                    window.paint_quad(gpui::quad(
-                                        mark_bounds,
-                                        px(2.0),
-                                        colour_to_hsla(palette.current_spell_fill),
-                                        border_width,
-                                        colour_to_hsla(palette.danger),
-                                        gpui::BorderStyle::Solid,
-                                    ));
-                                },
-                            );
+                            let visible_left = (ox + strip).max(text_x);
+                            let visible_right = (ox + vw).min(text_x + text_room);
+                            let clipped_x0 = (text_x + rel_x0).max(visible_left);
+                            let clipped_x1 = (text_x + rel_x1).min(visible_right);
+                            if clipped_x1 > clipped_x0 {
+                                let text_bounds = Bounds::new(
+                                    point(px(text_x), px(row_y)),
+                                    size(px(text_room), px(rh)),
+                                );
+                                let font_height = row
+                                    .cells
+                                    .get(vis_col)
+                                    .map_or(rh, |s| f32::from(s.ascent + s.descent));
+                                let ring = Bounds::new(
+                                    point(
+                                        px(clipped_x0 - 1.0),
+                                        px(row_y + (rh - font_height) / 2.0),
+                                    ),
+                                    size(px(clipped_x1 - clipped_x0 + 2.0), px(font_height)),
+                                );
+                                let (mark_bounds, border_width) = if palette.is_high_contrast {
+                                    (ring, px(1.0))
+                                } else {
+                                    (ring.inset(px(0.5)), px(0.0))
+                                };
+                                window.with_content_mask(
+                                    Some(ContentMask {
+                                        bounds: text_bounds,
+                                    }),
+                                    |window| {
+                                        window.paint_quad(gpui::quad(
+                                            mark_bounds,
+                                            px(2.0),
+                                            colour_to_hsla(palette.current_spell_fill),
+                                            border_width,
+                                            colour_to_hsla(palette.danger),
+                                            gpui::BorderStyle::Solid,
+                                        ));
+                                    },
+                                );
+                            }
                         }
 
                         if col == GridColumn::Text
@@ -3963,8 +4308,8 @@ impl Element for SubtitleGridElement {
                         ));
                     }
                 }
-                for row in &prepaint.rows {
-                    let border = oy + row.top + rh;
+                for (proxy_row, row) in &prepaint.rows {
+                    let border = row_y_of(*proxy_row) + rh;
                     paint_block_mark(window, ox, border, vw, row.block_mark, palette.muted);
                 }
             },
@@ -4023,54 +4368,62 @@ impl Element for SubtitleGridElement {
             window.paint_quad(fill(track_bounds, colour_to_hsla(palette.panel)));
 
             if prepaint.minimap_mode == ScrollbarMode::Minimap {
-                let buckets = self.view.read(cx).minimap.projection().buckets.clone();
-                if !buckets.is_empty() {
-                    let bh = (track_h / (buckets.len() as f32)).max(1.0);
-                    let mut edge_mark = |x: f32, y: f32, colour: Colour| {
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(px(x), px(y)),
-                                size(px(MINIMAP_EDGE_MARK), px(bh.ceil().max(2.0))),
-                            ),
-                            colour_to_hsla(colour),
-                        ));
-                    };
-                    for (idx, bucket) in buckets.iter().enumerate() {
-                        let y = track_y + (idx as f32) * bh;
-                        if bucket.has_search_hit {
-                            edge_mark(track_x, y, palette.accent);
-                        }
-                        if bucket.has_overlap {
-                            edge_mark(track_x + track_w - MINIMAP_EDGE_MARK, y, palette.warning);
-                        }
-                    }
-                    for (idx, bucket) in buckets.iter().enumerate() {
-                        if let Some(col) = MinimapState::bucket_colour(bucket, &palette) {
-                            let y = track_y + (idx as f32) * bh;
+                let view_ref = self.view.read(cx);
+                let strips = view_ref.minimap.cached_strips();
+                if !strips.search_hits.is_empty()
+                    || !strips.overlaps.is_empty()
+                    || !strips.body.is_empty()
+                {
+                    let body_x = track_x + MINIMAP_EDGE_MARK;
+                    let body_w = (track_w - 2.0 * MINIMAP_EDGE_MARK).max(2.0);
+                    let search_colour = colour_to_hsla(palette.accent);
+                    let overlap_colour = colour_to_hsla(palette.warning);
+                    window.paint_layer(|window| {
+                        for &(y_offset, height) in &strips.search_hits {
                             window.paint_quad(fill(
                                 Bounds::new(
-                                    point(px(track_x + MINIMAP_EDGE_MARK), px(y)),
-                                    size(
-                                        px((track_w - 2.0 * MINIMAP_EDGE_MARK).max(2.0)),
-                                        px(bh.ceil()),
-                                    ),
+                                    point(px(track_x), px(track_y + y_offset)),
+                                    size(px(MINIMAP_EDGE_MARK), px(height)),
                                 ),
-                                colour_to_hsla(col),
+                                search_colour,
                             ));
                         }
-                    }
+                        for &(y_offset, height) in &strips.overlaps {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(
+                                        px(track_x + track_w - MINIMAP_EDGE_MARK),
+                                        px(track_y + y_offset),
+                                    ),
+                                    size(px(MINIMAP_EDGE_MARK), px(height)),
+                                ),
+                                overlap_colour,
+                            ));
+                        }
+                        for strip in &strips.body {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(px(body_x), px(track_y + strip.y_offset)),
+                                    size(px(body_w), px(strip.height)),
+                                ),
+                                colour_to_hsla(strip.colour),
+                            ));
+                        }
+                    });
                 }
             }
 
-            let layout_snap = self.view.read(cx).layout.clone();
-            let slider = MinimapState::slider_bounds(
-                track_x + 1.0,
-                track_y,
-                (track_w - 2.0).max(4.0),
-                track_h,
-                &layout_snap,
-                prepaint.row_count,
-            );
+            let slider = {
+                let view_ref = self.view.read(cx);
+                MinimapState::slider_bounds(
+                    track_x + 1.0,
+                    track_y,
+                    (track_w - 2.0).max(4.0),
+                    track_h,
+                    &view_ref.layout,
+                    prepaint.row_count,
+                )
+            };
             let slider_fill = if palette.is_high_contrast {
                 palette.focus.with_alpha(120)
             } else {
@@ -4159,7 +4512,6 @@ fn paint_number_cell(
     palette: &GridPalette,
     marks_gutter: f32,
 ) {
-    window.paint_quad(fill(cell, rgb_to_hsla(row.label_bg)));
     let ink = colour_to_hsla(row.label_ink);
     let x = f32::from(cell.origin.x);
     let y = f32::from(cell.origin.y);
@@ -4264,6 +4616,13 @@ fn paint_number_cell(
     }
 }
 
+fn uses_text_shape_cache(col: GridColumn) -> bool {
+    !matches!(
+        col,
+        GridColumn::Number | GridColumn::Text | GridColumn::Translation
+    )
+}
+
 /// What shaped cells hold besides their text; a change shapes them all again.
 #[derive(PartialEq)]
 struct ShapedLook {
@@ -4271,6 +4630,7 @@ struct ShapedLook {
     font: Font,
     muted_font: Font,
     size_bits: u32,
+    scale_factor_bits: u32,
 }
 
 #[derive(PartialEq)]
@@ -4507,6 +4867,7 @@ fn bind_spelling(grid: &Entity<GridView>, cx: &mut App) {
     if !checker.is_noop() {
         grid.update(cx, |g, cx| {
             g.model.set_spelling(spell_marks_adapter(checker));
+            g.invalidate_prepared_rows();
             cx.notify();
         });
     }
@@ -4861,6 +5222,7 @@ impl GridPanelView {
                     .unwrap_or_default();
                 self.grid.update(cx, |g, cx| {
                     g.model.set_saved_versions(&saved);
+                    g.invalidate_prepared_rows();
                     g.start_document();
                     g.set_show_only(show_only, cx);
                     g.set_document(doc, comparison.as_deref(), cx);
@@ -5000,6 +5362,7 @@ impl GridPanelView {
         self.grid.update(cx, |g, cx| {
             if let Some(saved) = saved {
                 g.model.set_saved_versions(&saved);
+                g.invalidate_prepared_rows();
             }
             if let Some(doc) = doc {
                 g.set_document(doc, comparison.as_deref(), cx);
@@ -6422,6 +6785,252 @@ mod prefix_shaping_tests {
             custom_keymap.resolve_keystroke(HotkeyWindow::Grid, &ctrl_k, false, false),
             Some("VIDEO_PLAY_PAUSE"),
             "Shared Video Ctrl-K binding must resolve under Grid scope so GridPanelView does not hijack it"
+        );
+    }
+
+    #[gpui::test]
+    fn vertical_scroll_reuses_shifted_rows_merges_minimap_and_invalidates_on_mutations(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::fmt::Write as _;
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+        });
+
+        let mut script = String::from("[Events]\n");
+        for i in 0..600 {
+            let _ = writeln!(
+                script,
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line {i} content"
+            );
+        }
+        let doc = Document::new(load_ass(script.as_bytes()).document);
+        let line0 = doc.lines().next().expect("line 0").id;
+        let line5 = doc.lines().nth(5).expect("line 5").id;
+
+        let grid = cx.new(GridView::new);
+        let grid_in_root = grid.clone();
+        let (_, vcx) = cx.add_window_view(move |window, _| {
+            window.resize(size(px(1280.0), px(400.0)));
+            TestRoot { grid: grid_in_root }
+        });
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_size(1280.0, 400.0);
+                g.set_document(doc.clone(), None, gcx);
+            });
+        });
+        vcx.run_until_parked();
+
+        let (row_h, initial_visible, initial_built, initial_text_misses, strip_count) =
+            vcx.read(|cx| {
+                let g = grid.read(cx);
+                (
+                    g.layout.geometry.row_height,
+                    g.last_painted_row_count(),
+                    g.prepared_rows_built,
+                    g.text_shape_cache.misses,
+                    g.minimap.cached_strips().body.len(),
+                )
+            });
+        assert!(initial_visible > 5);
+        assert!(initial_built >= initial_visible as u64);
+        assert!(
+            strip_count <= 4,
+            "200 identical dialogue lines should run-length merge into at most a few minimap strips, got {strip_count}"
+        );
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_content_y(row_h * 3.0);
+                gcx.notify();
+            });
+        });
+        vcx.run_until_parked();
+
+        let (reused, built_after_scroll, text_misses_after_scroll, text_hits_after_scroll) = vcx
+            .read(|cx| {
+                let g = grid.read(cx);
+                (
+                    g.prepared_rows_reused,
+                    g.prepared_rows_built,
+                    g.text_shape_cache.misses,
+                    g.text_shape_cache.hits,
+                )
+            });
+        assert!(
+            reused >= (initial_visible - 4) as u64,
+            "shifted visible rows must be reused on vertical scroll: reused={reused} visible={initial_visible}"
+        );
+        assert!(
+            built_after_scroll - initial_built <= 4,
+            "only newly scrolled-in rows should be built: delta={}",
+            built_after_scroll - initial_built
+        );
+        assert_eq!(
+            text_misses_after_scroll, initial_text_misses,
+            "repeated metadata cells (Layer/Start/End/Style) must hit text_shape_cache on scroll"
+        );
+        assert!(text_hits_after_scroll > 0);
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_selection(Selection::single(line5), Some(line5), gcx);
+            });
+        });
+        vcx.run_until_parked();
+        let built_after_sel = vcx.read(|cx| grid.read(cx).prepared_rows_built);
+        assert!(
+            built_after_sel > built_after_scroll,
+            "selection change must invalidate prepared rows"
+        );
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_lines_on_frame(&[line5], gcx);
+            });
+        });
+        vcx.run_until_parked();
+        let built_after_frame = vcx.read(|cx| grid.read(cx).prepared_rows_built);
+        assert!(
+            built_after_frame > built_after_sel,
+            "set_lines_on_frame must invalidate prepared rows"
+        );
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_ai_active_lines([line0].into_iter().collect(), None, gcx);
+            });
+        });
+        vcx.run_until_parked();
+        let built_after_ai = vcx.read(|cx| grid.read(cx).prepared_rows_built);
+        assert!(
+            built_after_ai > built_after_frame,
+            "set_ai_active_lines must invalidate prepared rows"
+        );
+    }
+
+    #[gpui::test]
+    fn horizontal_scroll_keeps_spell_spans_text_relative_and_tags_swap_invalidates(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+        });
+
+        let script =
+            "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}badwrd ok\n";
+        let doc = Document::new(load_ass(script.as_bytes()).document);
+        let line0 = doc.lines().next().expect("line 0").id;
+
+        let grid = cx.new(GridView::new);
+        let grid_in_root = grid.clone();
+        let (_, vcx) = cx.add_window_view(move |window, _| {
+            window.resize(size(px(500.0), px(200.0)));
+            TestRoot { grid: grid_in_root }
+        });
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_size(500.0, 200.0);
+                g.set_document(doc.clone(), None, gcx);
+                g.set_tags_mode(GridTagsMode::ReplaceWithSymbol, "★", gcx);
+                g.model.set_spelling(Box::new(|text: &str, _, _| {
+                    let Some(idx) = text.find("badwrd") else {
+                        return Vec::new();
+                    };
+                    let start = text[..idx].encode_utf16().count();
+                    vec![(start, start + "badwrd".len() - 1)]
+                }));
+                let raw = "{\\i1}badwrd ok";
+                let idx = raw.find("badwrd").expect("badwrd in raw text");
+                let start = raw[..idx].encode_utf16().count();
+                g.set_current_misspell(
+                    Some(CurrentMisspell {
+                        line: line0,
+                        start,
+                        end: start + "badwrd".len() - 1,
+                    }),
+                    gcx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+
+        let (text_col_x0, spans0, cur0, shaped0, built0, reused0) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            let text_col = g.layout.index_of(GridColumn::Text).expect("text col");
+            let row = &g.prepared_rows[0].1;
+            (
+                g.layout.column_x(text_col),
+                row.spell_spans.clone(),
+                row.current_spell_span,
+                row.cells[text_col].text.to_string(),
+                g.prepared_rows_built,
+                g.prepared_rows_reused,
+            )
+        });
+        assert!(
+            text_col_x0 > 100.0,
+            "text column starts after metadata columns"
+        );
+        assert_eq!(spans0.len(), 1);
+        assert!(
+            spans0[0].1 < text_col_x0,
+            "spell_spans must be text-relative offsets, not viewport-absolute: {:?} vs col_x={text_col_x0}",
+            spans0[0]
+        );
+        assert_eq!(cur0, Some(spans0[0]));
+        assert!(shaped0.contains('★'), "expected swap char ★ in {shaped0:?}");
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_content_x(120.0);
+                gcx.notify();
+            });
+        });
+        vcx.run_until_parked();
+
+        let (spans1, cur1, reused1) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            let row = &g.prepared_rows[0].1;
+            (
+                row.spell_spans.clone(),
+                row.current_spell_span,
+                g.prepared_rows_reused,
+            )
+        });
+        assert!(
+            reused1 > reused0,
+            "horizontal scroll must reuse PreparedRow"
+        );
+        assert_eq!(spans1, spans0);
+        assert_eq!(cur1, cur0);
+
+        vcx.update(|_, cx| {
+            grid.update(cx, |g, gcx| {
+                g.set_tags_mode(GridTagsMode::ReplaceWithSymbol, "◆", gcx);
+            });
+        });
+        vcx.run_until_parked();
+
+        let (shaped2, built2) = vcx.read(|cx| {
+            let g = grid.read(cx);
+            let text_col = g.layout.index_of(GridColumn::Text).expect("text col");
+            (
+                g.prepared_rows[0].1.cells[text_col].text.to_string(),
+                g.prepared_rows_built,
+            )
+        });
+        assert!(
+            built2 > built0,
+            "changing tags swap char under the same GridTagsMode must invalidate prepared rows"
+        );
+        assert!(
+            shaped2.contains('◆'),
+            "expected updated swap char ◆ in {shaped2:?}"
         );
     }
 }

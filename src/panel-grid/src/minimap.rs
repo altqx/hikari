@@ -42,6 +42,27 @@ struct MinimapCacheKey {
     frame_gen: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MinimapStripsKey {
+    cache_key: Option<MinimapCacheKey>,
+    theme_gen: u64,
+    track_h_bits: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MinimapStrip {
+    pub y_offset: f32,
+    pub height: f32,
+    pub colour: Colour,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct MinimapStrips {
+    pub search_hits: Vec<(f32, f32)>,
+    pub overlaps: Vec<(f32, f32)>,
+    pub body: Vec<MinimapStrip>,
+}
+
 /// Cached bucket projection for the Grid minimap scrollbar (#1667).
 ///
 /// Updates lazily only when model generations or height change, avoiding row-by-row scans during repaint.
@@ -52,6 +73,8 @@ pub struct MinimapState {
     overlaps: Vec<bool>,
     without_current: MinimapProjection,
     projection: MinimapProjection,
+    strips_key: Option<MinimapStripsKey>,
+    strips: MinimapStrips,
     external_gen: u64,
     external: MinimapExternalMarks,
     dragging: bool,
@@ -154,7 +177,72 @@ impl MinimapState {
         self.projection.clone_from(&self.without_current);
         self.projection.mark_current(model, filter);
         self.key = Some(key);
+        self.strips_key = None;
         true
+    }
+
+    pub(crate) fn cached_strips(&self) -> &MinimapStrips {
+        &self.strips
+    }
+
+    pub(crate) fn ensure_strips(
+        &mut self,
+        palette: &GridPalette,
+        theme_gen: u64,
+        track_height_px: f32,
+    ) {
+        let key = MinimapStripsKey {
+            cache_key: self.key,
+            theme_gen,
+            track_h_bits: track_height_px.to_bits(),
+        };
+        if self.strips_key == Some(key) {
+            return;
+        }
+        self.strips.search_hits.clear();
+        self.strips.overlaps.clear();
+        self.strips.body.clear();
+        let buckets = &self.projection.buckets;
+        if !buckets.is_empty() {
+            let bh = (track_height_px / (buckets.len() as f32)).max(1.0);
+            let edge_h = bh.ceil().max(2.0);
+            let body_h = bh.ceil();
+            let push_edge = |runs: &mut Vec<(f32, f32)>, y: f32| {
+                let end = y + edge_h;
+                if let Some(last) = runs.last_mut()
+                    && y <= last.0 + last.1 + 0.01
+                {
+                    last.1 = (end - last.0).max(last.1);
+                } else {
+                    runs.push((y, edge_h));
+                }
+            };
+            for (idx, bucket) in buckets.iter().enumerate() {
+                let y = (idx as f32) * bh;
+                if bucket.has_search_hit {
+                    push_edge(&mut self.strips.search_hits, y);
+                }
+                if bucket.has_overlap {
+                    push_edge(&mut self.strips.overlaps, y);
+                }
+                if let Some(colour) = Self::bucket_colour(bucket, palette) {
+                    let end = y + body_h;
+                    if let Some(last) = self.strips.body.last_mut()
+                        && last.colour == colour
+                        && y <= last.y_offset + last.height + 0.01
+                    {
+                        last.height = (end - last.y_offset).max(last.height);
+                    } else {
+                        self.strips.body.push(MinimapStrip {
+                            y_offset: y,
+                            height: body_h,
+                            colour,
+                        });
+                    }
+                }
+            }
+        }
+        self.strips_key = Some(key);
     }
 
     /// Maps a local y coordinate inside the vertical track to the target proxy row and scroll offset.

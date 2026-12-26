@@ -22,6 +22,7 @@ use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
+    with_tooltip_content,
 };
 use hikari_shell::{
     CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, GeneratedLinesStore, HotkeyWindow,
@@ -74,10 +75,11 @@ use crate::source::{
 use crate::stage::{StagePaintInput, StagePaintStats, StageShared, VideoStageElement};
 use crate::transport::{
     CONTROLS_SPACING, SEEK_SLIDER_HEIGHT, SliderBounds, TRANSPORT_MIN_HEIGHT, TransportPalette,
-    VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
+    icon, icon_button, slider,
 };
 
 mod chapter_marks;
+mod chrome_cache;
 mod cover;
 mod fullscreen_overlays;
 mod fullscreen_strip;
@@ -88,7 +90,12 @@ mod slider_values;
 mod typesetting_regions;
 mod zoom;
 
+use chapter_marks::ChapterMarksCache;
 pub use chapter_marks::{ChapterMark, mark_chapters};
+use chrome_cache::{
+    FrameReadoutCache, PaletteKey, TransportButtonsSnapshot, VideoTransportButtonsView,
+    VideoVolumeView, VolumeControlSnapshot,
+};
 use fullscreen_overlays::FullscreenHint;
 pub use fullscreen_strip::OUTPUT_MENU_COMMAND;
 use jump_to::{JumpToField, TIME_TEXT_SIZE, TypesettingTime, time_line_height};
@@ -405,6 +412,14 @@ pub struct VideoPanelView {
     released: bool,
     tool_chrome: Option<VideoToolChrome>,
     cover: cover::CoverState,
+    locale_gen: u64,
+    keymap_gen: u64,
+    transport_buttons_view: Entity<VideoTransportButtonsView>,
+    volume_view: Entity<VideoVolumeView>,
+    transport_buttons_render_gen: u64,
+    volume_render_gen: u64,
+    frame_readout_cache: FrameReadoutCache,
+    chapter_marks_cache: ChapterMarksCache,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -444,7 +459,8 @@ impl VideoPanelView {
             }
         }));
         subscriptions.push(
-            cx.subscribe(&i18n, |_this, _i18n, _event: &LocaleChanged, cx| {
+            cx.subscribe(&i18n, |this, _i18n, _event: &LocaleChanged, cx| {
+                this.locale_gen = this.locale_gen.wrapping_add(1);
                 cx.notify();
             }),
         );
@@ -534,7 +550,8 @@ impl VideoPanelView {
         if let Some(keymap_handle) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
             subscriptions.push(cx.subscribe(
                 &keymap_handle,
-                |_this, _entity, _event: &KeymapChanged, cx| {
+                |this, _entity, _event: &KeymapChanged, cx| {
+                    this.keymap_gen = this.keymap_gen.wrapping_add(1);
                     cx.notify();
                 },
             ));
@@ -556,6 +573,13 @@ impl VideoPanelView {
         }));
 
         cx.on_release(|this, cx| this.teardown(cx)).detach();
+
+        let volume_bounds = SliderBounds::default();
+        let panel_weak = cx.weak_entity();
+        let transport_buttons_view =
+            cx.new(|_| VideoTransportButtonsView::new(panel_weak.clone(), i18n.clone()));
+        let volume_view =
+            cx.new(|_| VideoVolumeView::new(panel_weak, i18n.clone(), volume_bounds.clone()));
 
         Self {
             shell,
@@ -627,7 +651,7 @@ impl VideoPanelView {
             pinch_scale: 1.0,
             context_menu_open: false,
             seek_bounds: SliderBounds::default(),
-            volume_bounds: SliderBounds::default(),
+            volume_bounds,
             slider_drag: None,
             play_until_ms: None,
             loop_span_ms: None,
@@ -639,6 +663,14 @@ impl VideoPanelView {
             released: false,
             tool_chrome: None,
             cover: cover::CoverState::default(),
+            locale_gen: 0,
+            keymap_gen: 0,
+            transport_buttons_view,
+            volume_view,
+            transport_buttons_render_gen: 0,
+            volume_render_gen: 0,
+            frame_readout_cache: FrameReadoutCache::default(),
+            chapter_marks_cache: ChapterMarksCache::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -2989,7 +3021,8 @@ impl Render for VideoPanelView {
 
         let tool_chrome = self.tool_chrome(cx);
         let pal = TransportPalette::from_app(cx);
-        let meta = self.active_meta(cx);
+        let source = self.active_source(cx);
+        let meta = source.as_ref().and_then(|s| s.metadata());
         let frame_count = meta.as_ref().map_or(0, |m| m.frame_count.max(0));
         let has_video = meta.is_some();
 
@@ -3001,9 +3034,16 @@ impl Render for VideoPanelView {
                 .h_full()
                 .bg(pal.panel)
         } else {
-            self.render_stage_wrap(&pal, has_video, cx)
+            self.render_stage_wrap_with(&pal, has_video, source, meta, tool_chrome.as_ref(), cx)
         };
-        let controls = self.render_controls(&pal, has_video, frame_count, window, cx);
+        let controls = self.render_controls(
+            &pal,
+            has_video,
+            frame_count,
+            tool_chrome.as_ref(),
+            window,
+            cx,
+        );
 
         let mut panel = div()
             .id("video-panel")
@@ -3047,14 +3087,27 @@ impl VideoPanelView {
         has_video: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let source = self.active_source(cx);
+        let meta = source.as_ref().and_then(|s| s.metadata());
+        let tool_chrome = self.tool_chrome(cx);
+        self.render_stage_wrap_with(pal, has_video, source, meta, tool_chrome.as_ref(), cx)
+    }
+
+    fn render_stage_wrap_with(
+        &mut self,
+        pal: &TransportPalette,
+        has_video: bool,
+        source: Option<Arc<dyn VideoFrameSource>>,
+        meta: Option<VideoSourceMeta>,
+        tool_chrome: Option<&VideoToolChrome>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let matte = gpui::Rgba {
             r: 0.0,
             g: 0.0,
             b: 0.0,
             a: 1.0,
         };
-        let source = self.active_source(cx);
-        let meta = source.as_ref().and_then(|s| s.metadata());
         let video_frame = source.as_ref().and_then(|s| s.current_video_frame());
         let subtitle_frame = source.as_ref().and_then(|s| s.current_subtitle_overlay());
         let fs_hide_pointer = self.fullscreen_pointer_hidden();
@@ -3127,8 +3180,8 @@ impl VideoPanelView {
                 .then(|| EmptyStateView::new(self.no_video_text(cx)).with_icon("open-video"));
             stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(pal.panel).children(empty));
         }
-        if let Some(chrome) = self.tool_chrome(cx) {
-            stage_wrap = stage_wrap.child(chrome.stage);
+        if let Some(chrome) = tool_chrome {
+            stage_wrap = stage_wrap.child(chrome.stage.clone());
         }
         if has_video && let Some(cover) = self.cover_view(cx) {
             stage_wrap = stage_wrap.child(div().absolute().inset_0().child(cover));
@@ -3154,6 +3207,7 @@ impl VideoPanelView {
         pal: &TransportPalette,
         has_video: bool,
         frame_count: i64,
+        tool_chrome: Option<&VideoToolChrome>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -3196,22 +3250,61 @@ impl VideoPanelView {
                 );
         }
 
-        let play_role = if self.playing {
-            "media-pause"
-        } else {
-            "media-play"
+        let palette_key = PaletteKey::from_app(cx);
+        let buttons_snap = TransportButtonsSnapshot {
+            has_video,
+            playing: self.playing,
+            can_prev: frame > 0,
+            can_next: frame + 1 < frame_count,
+            dir,
+            locale_gen: self.locale_gen,
+            keymap_gen: self.keymap_gen,
+            palette: palette_key,
         };
-        let play_text = if self.playing {
-            self.t("video-pause", cx)
-        } else {
-            self.t("video-play", cx)
-        };
-        let prev_text = self.t("video-previous-frame", cx);
-        let next_text = self.t("video-next-frame", cx);
-        let play_line_text = self.t("video-play-the-current-line", cx);
-        let stop_text = self.t("video-stop", cx);
+        if self.transport_buttons_view.read(cx).snapshot() != buttons_snap
+            && self
+                .transport_buttons_view
+                .update(cx, |v, _| v.replace_snapshot(buttons_snap))
+        {
+            self.transport_buttons_render_gen = self.transport_buttons_render_gen.wrapping_add(1);
+        }
+        let buttons_host = div()
+            .id((
+                "video-transport-buttons-host",
+                self.transport_buttons_render_gen,
+            ))
+            .flex_shrink_0()
+            .child(
+                self.transport_buttons_view
+                    .clone()
+                    .cached(VideoTransportButtonsView::cached_style()),
+            );
 
-        let tool_chrome = self.tool_chrome(cx);
+        let volume_snap = VolumeControlSnapshot {
+            has_video,
+            muted: self.muted,
+            volume_steps: self.volume_steps,
+            dragging: self.slider_drag == Some(SliderDrag::Volume),
+            dir,
+            locale_gen: self.locale_gen,
+            palette: palette_key,
+        };
+        if self.volume_view.read(cx).snapshot() != volume_snap
+            && self
+                .volume_view
+                .update(cx, |v, _| v.replace_snapshot(volume_snap))
+        {
+            self.volume_render_gen = self.volume_render_gen.wrapping_add(1);
+        }
+        let volume_host = div()
+            .id(("video-volume-host", self.volume_render_gen))
+            .flex_shrink_0()
+            .child(
+                self.volume_view
+                    .clone()
+                    .cached(VideoVolumeView::cached_style()),
+            );
+
         let mut transport = div()
             .on_children_prepainted(self.min_body_reporter(cx))
             .id("video-transport")
@@ -3222,76 +3315,24 @@ impl VideoPanelView {
             .w_full()
             .min_h(px(TRANSPORT_MIN_HEIGHT))
             .flex_shrink_0()
-            .child(self.transport_button(
-                "video-prev-frame-btn",
-                "frame-previous",
-                prev_text,
-                has_video && frame > 0,
-                "GLOBAL_PREVIOUS_FRAME",
+            .child(buttons_host)
+            .child(margin_before(div(), 4.0, dir).child(self.render_time_field(
                 pal,
-                window,
-                cx,
-            ))
-            .child(self.transport_button(
-                "video-play-btn",
-                play_role,
-                play_text,
+                TimeFieldProps {
+                    ink: pal.text,
+                    row_id: "video-time-row",
+                    field_id: "video-time-field",
+                    time_id: "video-time",
+                    editable_here: !self.fullscreen,
+                    text_size: TIME_TEXT_SIZE,
+                },
                 has_video,
-                "VIDEO_PLAY_PAUSE",
-                pal,
                 window,
                 cx,
-            ))
-            .child(self.transport_button(
-                "video-next-frame-btn",
-                "frame-next",
-                next_text,
-                has_video && frame + 1 < frame_count,
-                "GLOBAL_NEXT_FRAME",
-                pal,
-                window,
-                cx,
-            ))
-            .child(tool_separator(pal))
-            .child(self.transport_button(
-                "video-play-line-btn",
-                "play-line",
-                play_line_text,
-                has_video,
-                "GLOBAL_PLAY_ACTUAL_LINE",
-                pal,
-                window,
-                cx,
-            ))
-            .child(self.transport_button(
-                "video-stop-btn",
-                "media-stop",
-                stop_text,
-                has_video,
-                "VIDEO_STOP",
-                pal,
-                window,
-                cx,
-            ))
-            .child(
-                margin_before(div(), 4.0, program_direction(cx)).child(self.render_time_field(
-                    pal,
-                    TimeFieldProps {
-                        ink: pal.text,
-                        row_id: "video-time-row",
-                        field_id: "video-time-field",
-                        time_id: "video-time",
-                        editable_here: !self.fullscreen,
-                        text_size: TIME_TEXT_SIZE,
-                    },
-                    has_video,
-                    window,
-                    cx,
-                )),
-            );
+            )));
 
         let readout = if has_video {
-            self.frame_status_text(cx)
+            self.frame_status_text_cached(frame_count, cx)
         } else if let Some(indexing) = &self.indexing {
             self.t1("video-indexing", &indexing.file_name, cx)
                 .to_string()
@@ -3333,14 +3374,14 @@ impl VideoPanelView {
                                 .child(readout),
                         ),
                 )
-                .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
+                .children(tool_chrome.map(|chrome| chrome.readout.clone())),
         );
         let generated = self.generated_lines_buttons(pal, window, cx);
         transport = transport.children(generated.into_iter().flatten());
         if has_video {
             transport = transport.child(self.render_zoom_readout(pal, pal.text, window, cx));
         }
-        transport = transport.child(self.render_volume(pal, has_video, window, cx));
+        transport = transport.child(volume_host);
 
         div()
             .id("video-controls")
@@ -3350,10 +3391,27 @@ impl VideoPanelView {
             .w_full()
             .flex_shrink_0()
             .on_scroll(cx.listener(Self::handle_controls_wheel))
-            .children(tool_chrome.map(|chrome| chrome.bar))
+            .children(tool_chrome.map(|chrome| chrome.bar.clone()))
             .child(seek)
             .child(transport)
             .children(self.render_jump_to_error(window, cx))
+    }
+
+    fn frame_status_text_cached(&mut self, frame_count: i64, cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
+        if let Some(formatted) =
+            self.frame_readout_cache
+                .format(i18n, self.current_frame, frame_count)
+        {
+            return formatted;
+        }
+        self.t2(
+            "video-frame-e9268061",
+            &self.current_frame.to_string(),
+            &frame_count.to_string(),
+            cx,
+        )
+        .to_string()
     }
 
     fn min_body_reporter(
@@ -3612,9 +3670,17 @@ impl VideoPanelView {
                 .a11y_button(self.time_accessible_name(&time, cx))
                 .child(SharedString::from(time));
             if has_video {
-                button = button
-                    .hover(move |s| s.bg(hover).border_1().border_color(control))
-                    .hk_tooltip(self.time_tooltip(cx));
+                let panel_weak = cx.weak_entity();
+                button = with_tooltip_content(
+                    button.hover(move |s| s.bg(hover).border_1().border_color(control)),
+                    move |cx| {
+                        let text = panel_weak
+                            .upgrade()
+                            .map(|panel| panel.read(cx).time_tooltip(cx))
+                            .unwrap_or_default();
+                        SharedString::from(text).into_any_element()
+                    },
+                );
                 button = self.readout_button(button, props.time_id, Self::ask_jump_to, window, cx);
             } else {
                 button = button.opacity(0.5);
@@ -3632,32 +3698,6 @@ impl VideoPanelView {
             ));
         }
         field
-    }
-
-    fn render_volume(
-        &mut self,
-        pal: &TransportPalette,
-        has_video: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let role = if self.muted { "volume-muted" } else { "volume" };
-        let track = self.volume_track(pal, has_video, VOLUME_SLIDER_WIDTH, cx);
-        div()
-            .flex()
-            .flex_row_for(program_direction(cx))
-            .items_center()
-            .gap(px(2.0))
-            .flex_shrink_0()
-            .children(icon(
-                role,
-                16.0,
-                pal.ink(has_video),
-                pal.accent_colour,
-                window,
-                cx,
-            ))
-            .child(track)
     }
 
     fn volume_track(
@@ -3842,7 +3882,7 @@ pub fn register_video_panel(cx: &mut App) {
 }
 
 /// Convenience helper returning the Fluent message ID for a [`ScrollAction`] option.
-const TRANSPORT_READOUT_INDEX: usize = 7;
+const TRANSPORT_READOUT_INDEX: usize = 2;
 const OFFER_MIN_TEXT_WIDTH: f32 = 16.0 * 13.0;
 const VISUAL_TOOL_BAR_LINE_HEIGHT: f32 = 32.0;
 const VIDEO_STAGE_MIN_HEIGHT: f32 = 72.0;
@@ -4663,6 +4703,172 @@ mod tests {
                 .unwrap()
                 .contains(&ManualInputSurface::Video),
             "manual click on Video panel must report ManualInputSurface::Video"
+        );
+    }
+
+    #[gpui::test]
+    fn playback_frames_keep_transport_and_volume_cached_and_skip_viewport_callback(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use gpui::size;
+        use hikari_seams::VideoViewport;
+
+        use crate::source::DummyVideoFrameSource;
+        use crate::{ChapterMark, mark_chapters};
+
+        struct CountingViewportSource {
+            inner: DummyVideoFrameSource,
+            fps: f64,
+            viewport_callbacks: AtomicUsize,
+        }
+
+        impl VideoFrameSource for CountingViewportSource {
+            fn metadata(&self) -> Option<VideoSourceMeta> {
+                self.inner.metadata().map(|mut meta| {
+                    meta.fps = self.fps;
+                    meta
+                })
+            }
+            fn current_video_frame(&self) -> Option<Arc<gpui::VideoFrameData>> {
+                self.inner.current_video_frame()
+            }
+            fn current_subtitle_overlay(&self) -> Option<Arc<gpui::VideoFrameData>> {
+                self.inner.current_subtitle_overlay()
+            }
+            fn on_viewport_changed(&self, viewport: &VideoViewport) {
+                self.viewport_callbacks.fetch_add(1, Ordering::SeqCst);
+                self.inner.on_viewport_changed(viewport);
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+            mark_chapters(
+                WindowId(0),
+                vec![ChapterMark {
+                    start_ms: 10_000,
+                    number: 1,
+                    name: Some("Ch 1".into()),
+                }],
+                cx,
+            );
+        });
+        let source = Arc::new(CountingViewportSource {
+            inner: DummyVideoFrameSource::with_solid_frame(1920, 1080),
+            fps: 24_000.0 / 1_001.0,
+            viewport_callbacks: AtomicUsize::new(0),
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            window.resize(size(px(800.0), px(520.0)));
+            let mut panel = VideoPanelView::new(WindowId(0), i18n, cx);
+            panel.set_frame_source(Some(Arc::clone(&source) as Arc<dyn VideoFrameSource>), cx);
+            panel.seek_to_frame(5, cx);
+            panel
+        });
+        vcx.run_until_parked();
+
+        let read_counts = |vcx: &mut gpui::VisualTestContext| {
+            view.read_with(vcx, |v, cx| {
+                (
+                    v.transport_buttons_view.read(cx).render_count(),
+                    v.volume_view.read(cx).render_count(),
+                    source.viewport_callbacks.load(Ordering::SeqCst),
+                )
+            })
+        };
+
+        let (base_buttons, base_volume, base_vp) = read_counts(vcx);
+        assert!(base_buttons >= 1);
+        assert!(base_volume >= 1);
+        assert!(base_vp >= 1);
+
+        for frame in 6..12 {
+            view.update(vcx, |v, cx| {
+                v.current_frame = frame;
+                v.pts_ms = frame * 42;
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        }
+        let (after_frames_buttons, after_frames_volume, after_frames_vp) = read_counts(vcx);
+        assert_eq!(
+            after_frames_buttons, base_buttons,
+            "mid-stream playback frames must not re-render cached transport buttons"
+        );
+        assert_eq!(
+            after_frames_volume, base_volume,
+            "mid-stream playback frames must not re-render cached volume control"
+        );
+        assert_eq!(
+            after_frames_vp, base_vp,
+            "frame/pts-only updates must not trigger source.on_viewport_changed"
+        );
+
+        view.update(vcx, |v, cx| v.toggle_play_pause_opt(None, cx));
+        vcx.run_until_parked();
+        let (after_play_buttons, after_play_volume, _) = read_counts(vcx);
+        assert_eq!(after_play_buttons, after_frames_buttons + 1);
+        assert_eq!(after_play_volume, after_frames_volume);
+
+        view.update(vcx, |v, cx| v.toggle_mute(cx));
+        vcx.run_until_parked();
+        let (after_mute_buttons, after_mute_volume, _) = read_counts(vcx);
+        assert_eq!(after_mute_buttons, after_play_buttons);
+        assert_eq!(after_mute_volume, after_play_volume + 1);
+
+        vcx.simulate_resize(size(px(900.0), px(560.0)));
+        vcx.run_until_parked();
+        let (_, _, after_resize_vp) = read_counts(vcx);
+        assert!(
+            after_resize_vp > after_frames_vp,
+            "actual viewport resize must still notify source.on_viewport_changed"
+        );
+
+        let ratios_24fps = view.read_with(vcx, |v, _| v.chapter_marks_cache.ratios());
+        assert_eq!(ratios_24fps.len(), 1);
+        assert!(
+            (ratios_24fps[0] - 240.0 / 999.0).abs() < 0.01,
+            "unexpected 23.976fps chapter ratio: {ratios_24fps:?}"
+        );
+
+        let source2 = Arc::new(CountingViewportSource {
+            inner: DummyVideoFrameSource::with_solid_frame(1920, 1080),
+            fps: 60.0,
+            viewport_callbacks: AtomicUsize::new(0),
+        });
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source2) as Arc<dyn VideoFrameSource>), cx);
+        });
+        vcx.run_until_parked();
+
+        assert!(
+            source2.viewport_callbacks.load(Ordering::SeqCst) >= 1,
+            "swapping to a new same-resolution VideoFrameSource must deliver initial on_viewport_changed"
+        );
+        let ratios_60fps = view.read_with(vcx, |v, _| v.chapter_marks_cache.ratios());
+        assert_eq!(ratios_60fps.len(), 1);
+        assert!(
+            (ratios_60fps[0] - 600.0 / 999.0).abs() < 0.01,
+            "ChapterMarksCache must invalidate when FPS/timebase changes with same frame_count: {ratios_60fps:?}"
+        );
+
+        let vp2_before_frames = source2.viewport_callbacks.load(Ordering::SeqCst);
+        for frame in 1..4 {
+            view.update(vcx, |v, cx| {
+                v.current_frame = frame;
+                v.pts_ms = frame * 16;
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            source2.viewport_callbacks.load(Ordering::SeqCst),
+            vp2_before_frames,
+            "mid-stream playback on swapped source must still skip redundant on_viewport_changed"
         );
     }
 }

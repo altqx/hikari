@@ -123,12 +123,17 @@ impl SpectrumTileCache {
         }
     }
 
-    pub fn drop_all(&mut self, window: &mut Window) {
-        for (_, img) in self.tiles.drain() {
-            let _ = window.drop_image(img);
-            self.dropped_count += 1;
-        }
+    pub fn take_all(&mut self) -> Vec<Arc<RenderImage>> {
         self.lru.clear();
+        let drained: Vec<Arc<RenderImage>> = self.tiles.drain().map(|(_, img)| img).collect();
+        self.dropped_count += drained.len();
+        drained
+    }
+
+    pub fn drop_all(&mut self, window: &mut Window) {
+        for img in self.take_all() {
+            let _ = window.drop_image(img);
+        }
     }
 
     fn touch_lru(&mut self, key: SpectrumTileKey) {

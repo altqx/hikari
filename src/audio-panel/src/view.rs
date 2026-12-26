@@ -7,19 +7,18 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
     FocusHandle, Focusable, Global, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Subscription, WeakEntity,
-    Window, accesskit, canvas, div, prelude::*, px,
+    MouseUpEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Subscription, Task,
+    WeakEntity, Window, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
-    AudioLineSpan, AudioLiveSettings, AudioMarks, AudioTiming, AudioTimingOptions,
-    AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
-    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SPECTRUM_DOUBLE_LENGTH,
-    STOP_AFTER_END_SAMPLES, SpectrumCurve, TimingKeysEverywhere, audio_cursor,
-    audio_scale_from_slider, audio_scene, commit_audio_times, follow_cursor, karaoke_overlay,
-    karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines, legacy_karaoke_zoom,
-    legacy_key_from_position, legacy_play_range, legacy_play_request, line_selection_with_duration,
-    touches_audio_setting,
+    AudioLineSpan, AudioLiveSettings, AudioTiming, AudioTimingOptions, AudioTimingSelection,
+    AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine, KaraokeMousePort,
+    KaraokeTap, PlayMode, PlayRange, SPECTRUM_DOUBLE_LENGTH, STOP_AFTER_END_SAMPLES, SpectrumCurve,
+    TimingKeysEverywhere, audio_cursor, audio_scale_from_slider, commit_audio_times, follow_cursor,
+    karaoke_overlay, karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines,
+    legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range, legacy_play_request,
+    line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{
@@ -42,16 +41,14 @@ use hikari_shell::{
 use hikari_theme::ThemeRole;
 
 use crate::buttons;
-use crate::paint::{
-    AudioTextCache, TextWidth, apply_theme_audio_colours, audio_text_width_cached,
-    paint_audio_shapes_cached, paint_spectrum_tiles,
-};
+use crate::paint::{AudioTextCache, TextWidth, apply_theme_audio_colours, audio_text_width_cached};
 use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
 };
 
 mod back_to_line;
 mod button_row;
+mod canvas_cache;
 mod level_menus;
 mod mouse;
 mod onsets;
@@ -69,6 +66,12 @@ pub use level_menus::output_devices_changed;
 use button_row::{
     AudioButtonRowView, ButtonRowSnapshot, OutputDeviceLabel, PLAY_AROUNDS, RowFold, SLIDERS,
     SplitFaceBounds,
+};
+use canvas_cache::{
+    AudioBackdropView, AudioGridlinesView, BackdropSnapshot, ForegroundOverlayData,
+    GridlinesSnapshot, WaveformImageCache, WaveformImageKey, WaveformLayerData,
+    build_karaoke_shapes, compute_video_frame_overlay, paint_foreground_overlay,
+    paint_waveform_layer,
 };
 use scroll_track::{AudioScrollTrackView, ScrollTrackSnapshot};
 use slider_column::{AudioSliderColumnView, SliderColumnSnapshot};
@@ -303,6 +306,18 @@ pub struct AudioPanelView {
     spectrum_tiles: SpectrumTileCache,
     spectrum_tiles_generation: u64,
     waveform_cache: WaveformCache,
+    waveform_image_cache: WaveformImageCache,
+    backdrop_view: Entity<AudioBackdropView>,
+    gridlines_view: Entity<AudioGridlinesView>,
+    backdrop_render_gen: u64,
+    gridlines_render_gen: u64,
+    cached_keyframes_gen: u64,
+    cached_keyframes_ms: Arc<[i32]>,
+    cached_keyframe_snap_ms: Arc<[i32]>,
+    cached_audio_file_name: (u64, String),
+    cached_display_label: (u64, SharedString),
+    pending_level_stores: Vec<(&'static str, i32)>,
+    level_store_task: Option<Task<()>>,
     text_cache: Rc<RefCell<AudioTextCache>>,
     audio_generation: u64,
     onsets: onsets::VocalOnsets,
@@ -356,6 +371,7 @@ pub struct AudioPanelView {
     hidden_lines: HashSet<LineId>,
     hidden_lines_stale: bool,
     shown_in: Option<AnyWindowHandle>,
+    last_window: Option<AnyWindowHandle>,
 }
 
 /// Snapshot of the workspace's active document read by the audio display between session events.
@@ -442,8 +458,11 @@ impl BasePanel for AudioPanelView {
         }
     }
 
-    fn on_removed(&mut self, _: &mut Window, _: &mut Context<Self>) {
+    fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_level_stores(cx);
+        self.drop_gpu_caches(window, cx);
         self.shown_in = None;
+        self.last_window = None;
     }
 }
 
@@ -534,7 +553,34 @@ impl AudioPanelView {
         if active_audio_panel(cx).is_none() {
             set_active_audio_panel(&entity, cx);
         }
-        let _release_sub = cx.on_release(move |_this, cx| {
+        let _release_sub = cx.on_release(move |this, cx| {
+            let pending = std::mem::take(&mut this.pending_level_stores);
+            if !pending.is_empty()
+                && let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
+            {
+                settings.update(cx, |settings, cx| {
+                    for (id, value) in pending {
+                        let _ = settings.set(id, SettingValue::Int(i64::from(value)), cx);
+                    }
+                });
+            }
+            let images: Vec<_> = this
+                .waveform_image_cache
+                .take_images()
+                .into_iter()
+                .chain(this.spectrum_tiles.take_all())
+                .collect();
+            if !images.is_empty()
+                && let Some(window_handle) = this.shown_in.take().or(this.last_window.take())
+            {
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, _| {
+                        for img in images {
+                            let _ = window.drop_image(img);
+                        }
+                    });
+                });
+            }
             clear_active_audio_panel(entity_id, cx);
         });
         let _chrome_sync_sub = cx.observe_self(|this, cx| {
@@ -543,6 +589,9 @@ impl AudioPanelView {
         let face_bounds = SplitFaceBounds::default();
         let row_fold = Rc::new(RefCell::new(RowFold::default()));
         let scroll_track_bounds = Rc::default();
+        let text_cache = Rc::new(RefCell::new(AudioTextCache::default()));
+        let backdrop_view = cx.new(|_| AudioBackdropView::new(Rc::clone(&text_cache)));
+        let gridlines_view = cx.new(|_| AudioGridlinesView::new());
         let button_row_view = cx.new(|_| {
             AudioButtonRowView::new(
                 shell,
@@ -581,7 +630,19 @@ impl AudioPanelView {
             spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
             spectrum_tiles_generation: 0,
             waveform_cache: WaveformCache::default(),
-            text_cache: Rc::new(RefCell::new(AudioTextCache::default())),
+            waveform_image_cache: WaveformImageCache::default(),
+            backdrop_view,
+            gridlines_view,
+            backdrop_render_gen: 0,
+            gridlines_render_gen: 0,
+            cached_keyframes_gen: u64::MAX,
+            cached_keyframes_ms: Arc::from([]),
+            cached_keyframe_snap_ms: Arc::from([]),
+            cached_audio_file_name: (u64::MAX, String::new()),
+            cached_display_label: (u64::MAX, SharedString::default()),
+            pending_level_stores: Vec::new(),
+            level_store_task: None,
+            text_cache,
             audio_generation: 1,
             onsets: onsets::VocalOnsets::default(),
             selection_start_ms: 0,
@@ -637,6 +698,7 @@ impl AudioPanelView {
             hidden_lines: HashSet::new(),
             hidden_lines_stale: true,
             shown_in: None,
+            last_window: None,
         };
         panel._session_sub = shared_session(shell, cx)
             .or_else(|| cx.try_global::<SharedSessionHandle>().map(|h| h.0.clone()))
@@ -700,12 +762,29 @@ impl AudioPanelView {
         self.apply_live_settings(next, false, cx);
     }
 
+    fn drop_gpu_caches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.waveform_image_cache.clear(window);
+        self.spectrum_tiles.drop_all(window);
+        self.backdrop_view
+            .update(cx, |view, _| view.clear_spectrum_tiles());
+    }
+
     fn apply_live_settings(
         &mut self,
-        next: AudioLiveSettings,
+        mut next: AudioLiveSettings,
         initial: bool,
         cx: &mut Context<Self>,
     ) {
+        if !initial {
+            for &(id, value) in &self.pending_level_stores {
+                match id {
+                    ids::AUDIO_HORIZONTAL_ZOOM => next.horizontal_zoom = value,
+                    ids::AUDIO_VERTICAL_ZOOM => next.vertical_zoom = value,
+                    ids::AUDIO_VOLUME => next.volume = value,
+                    _ => {}
+                }
+            }
+        }
         let prev = std::mem::replace(&mut self.audio_settings, next);
         self.audio_settings
             .apply_to_display_options(&mut self.display_options);
@@ -826,8 +905,15 @@ impl AudioPanelView {
 
     /// Marks the frame the Video panel shows; while it plays, the cursor follows it.
     pub fn set_shown_video(&mut self, shown: Option<ShownVideo>, cx: &mut Context<Self>) {
-        if self.shown_video != shown {
-            self.shown_video = shown;
+        if self.shown_video == shown {
+            return;
+        }
+        let prev_paused = self.shown_video.and_then(|s| s.paused_frame);
+        let prev_followed = self.followed_video_ms();
+        self.shown_video = shown;
+        let next_paused = self.shown_video.and_then(|s| s.paused_frame);
+        let next_followed = self.followed_video_ms();
+        if self.has_audio() && (prev_paused != next_paused || prev_followed != next_followed) {
             cx.notify();
         }
     }
@@ -2018,6 +2104,54 @@ impl AudioPanelView {
         )
     }
 
+    pub(super) fn cached_keyframes(&mut self) -> (u64, Arc<[i32]>, Arc<[i32]>) {
+        if let Ok(tl) = self.shared.timeline.lock() {
+            let generation = tl.generation();
+            if self.cached_keyframes_gen != generation {
+                self.cached_keyframes_ms = tl
+                    .keyframes_ms()
+                    .iter()
+                    .map(|&ms| ms as i32)
+                    .collect::<Vec<_>>()
+                    .into();
+                self.cached_keyframe_snap_ms = tl
+                    .keyframe_snap_ms()
+                    .iter()
+                    .map(|&ms| ms as i32)
+                    .collect::<Vec<_>>()
+                    .into();
+                self.cached_keyframes_gen = generation;
+            }
+        }
+        (
+            self.cached_keyframes_gen,
+            Arc::clone(&self.cached_keyframes_ms),
+            Arc::clone(&self.cached_keyframe_snap_ms),
+        )
+    }
+
+    fn cached_audio_file_name(&mut self) -> String {
+        if let Ok(tl) = self.shared.timeline.lock() {
+            let generation = tl.generation();
+            if self.cached_audio_file_name.0 != generation {
+                let name = tl
+                    .audio_path()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.cached_audio_file_name = (generation, name);
+            }
+        }
+        self.cached_audio_file_name.1.clone()
+    }
+
+    fn cached_display_label(&mut self, cx: &App) -> SharedString {
+        if self.cached_display_label.0 != self.locale_gen {
+            self.cached_display_label = (self.locale_gen, self.tr("audio-audio-display", cx));
+        }
+        self.cached_display_label.1.clone()
+    }
+
     fn prepare_visible_spectrum_tiles(
         &mut self,
         audio: &DisplayAudio,
@@ -2066,7 +2200,9 @@ impl Focusable for AudioPanelView {
 impl Render for AudioPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         offer_panel_commands(window, cx);
-        self.shown_in = Some(window.window_handle());
+        let handle = window.window_handle();
+        self.shown_in = Some(handle);
+        self.last_window = Some(handle);
         let theme = active_theme(cx);
         apply_theme_audio_colours(&theme, &mut self.display_options);
         let options = self.display_options.clone();
@@ -2169,14 +2305,10 @@ impl Render for AudioPanelView {
                 .update(self.audio_generation, a, &self.view);
         } else {
             self.waveform_cache.clear();
+            self.waveform_image_cache.clear(window);
         }
 
-        let keyframes_ms: Vec<i32> = self
-            .shared
-            .timeline
-            .lock()
-            .map(|tl| tl.keyframes_ms().iter().map(|&ms| ms as i32).collect())
-            .unwrap_or_default();
+        let (keyframes_gen, keyframes_ms, _) = self.cached_keyframes();
 
         let karaoke_fn = if self.karaoke_mode && self.karaoke.count() > 0 {
             let played =
@@ -2222,18 +2354,6 @@ impl Render for AudioPanelView {
         let inactive =
             legacy_inactive_lines(self.display_options.inactive_lines, &spans, active_idx);
         let video_frame = self.current_video_frame();
-        let marks = AudioMarks {
-            start_ms: self.selection_start_ms,
-            end_ms: self.selection_end_ms,
-            modified: self.modified,
-            inactive,
-            keyframes_ms,
-            video_frame,
-            focused: self.focus_handle.is_focused(window),
-            mark_ms: self.timing.has_mark().then(|| self.timing.mark_ms()),
-            mark_text_height: 14,
-            karaoke_overlay: karaoke_fn,
-        };
 
         self.timing.drawn(
             &self.view,
@@ -2244,51 +2364,225 @@ impl Render for AudioPanelView {
             },
         );
 
-        let text_width = audio_text_width_cached(window, Rc::clone(&self.text_cache));
-        self.text_width = Some(Rc::clone(&text_width));
-        let mut shapes = audio_scene(
-            &self.view,
-            self.waveform_cache.columns(),
-            &marks,
-            &options,
-            text_width.as_ref(),
-            None,
-        );
+        let w = self.view.width();
+        let h = self.view.height();
+        let line_start = self.view.x_at_ms(i64::from(self.selection_start_ms)) as i64;
+        let line_end = self.view.x_at_ms(i64::from(self.selection_end_ms)) as i64;
+        let sel_start_cap = line_start.clamp(0, i64::from((w - 1).max(0)));
+        let sel_end_cap = line_end.clamp(0, i64::from((w - 1).max(0)));
 
-        if playing || video_ms.is_some() {
-            let cx_pos = self.view.x_at_ms(cursor_ms);
-            if cx_pos >= 0.0 && cx_pos <= self.view.width() as f32 {
-                shapes.extend(audio_cursor(
-                    &self.view,
-                    cx_pos,
-                    true,
-                    &options,
-                    self.karaoke_rows(),
-                ));
+        let mut inactive_ranges = Vec::new();
+        if options.inactive_lines != 0 && !inactive.is_empty() {
+            let sel_x1 = self
+                .view
+                .x_at_ms(i64::from(self.selection_start_ms))
+                .max(0.0) as i32;
+            let sel_x2 = self
+                .view
+                .x_at_ms(i64::from(self.selection_end_ms))
+                .min(w as f32) as i32;
+            for &(start_ms, end_ms) in &inactive {
+                let shade_x1 = self.view.x_at_ms(i64::from(start_ms)) as i32;
+                let shade_x2 = self.view.x_at_ms(i64::from(end_ms)) as i32;
+                if shade_x2 < 0 || shade_x1 > w {
+                    continue;
+                }
+                let mut x1 = shade_x1.max(0);
+                let mut x2 = shade_x2.min(w);
+                let x3 = x1.max(sel_x2);
+                let x4 = x2.max(sel_x2);
+                x1 = x1.min(sel_x1);
+                x2 = x2.min(sel_x1);
+                inactive_ranges.push((shade_x1, shade_x2, x1, x2, x3, x4));
             }
-        } else if let Some(hx) = self.pointer_line_x() {
-            shapes.extend(audio_cursor(
-                &self.view,
-                hx,
-                false,
-                &options,
-                self.karaoke_rows(),
-            ));
         }
 
-        let band_height = self.view.height().max(0) as f32;
+        let waveform_sel = if options.draw_selection_background {
+            if self.modified {
+                options.waveform_modified
+            } else {
+                options.waveform_selected
+            }
+        } else {
+            options.waveform
+        };
         let spectrum_active = self.spectrum_mode && !visible_tiles.is_empty();
+        let promoted = if !self.spectrum_mode
+            && let Some(ref a) = audio
+        {
+            let scale_bits = {
+                let s = self.view.scale();
+                if s.is_nan() {
+                    f32::NAN.to_bits()
+                } else if s == 0.0 {
+                    0.0_f32.to_bits()
+                } else {
+                    s.to_bits()
+                }
+            };
+            let wave_key = WaveformImageKey {
+                audio_generation: self.audio_generation,
+                decoded_samples: a.decoded(),
+                finished: a.finished(),
+                position_sample: self.view.position_sample(),
+                width: w,
+                height: h,
+                samples_per_px: self.view.samples(),
+                scale_bits,
+                waveform_colour: options.waveform,
+                selected_colour: waveform_sel,
+                inactive_colour: options.waveform_inactive,
+            };
+            self.waveform_image_cache.prepare(
+                wave_key,
+                self.waveform_cache.columns_arc(),
+                sel_end_cap > sel_start_cap,
+                !inactive_ranges.is_empty(),
+                window,
+            )
+        } else {
+            None
+        };
+        let waveform_columns = if !self.spectrum_mode && promoted.is_none() {
+            Some(Arc::clone(self.waveform_cache.columns_arc()))
+        } else {
+            None
+        };
+
+        let spectrum_end = self.spectrum_mode.then(|| {
+            visible_tiles
+                .last()
+                .map_or(0.0, |(left, width, _)| left + width)
+        });
+
+        let backdrop_snap = BackdropSnapshot {
+            width: w,
+            height: h,
+            timeline_height: self.view.timeline_height(),
+            position: self.view.position(),
+            samples: self.view.samples(),
+            sample_rate: self.view.sample_rate(),
+            background: options.background,
+            timescale_background: options.timescale_background,
+            timescale_text: options.timescale_text,
+            spectrum_mode: spectrum_active,
+            spectrum_tiles: visible_tiles,
+            scale_factor_bits: window.scale_factor().to_bits(),
+            font_family: window.text_style().font_family,
+        };
+        if self.backdrop_view.read(cx).snapshot() != &backdrop_snap
+            && self
+                .backdrop_view
+                .update(cx, |view, _| view.replace_snapshot(backdrop_snap))
+        {
+            self.backdrop_render_gen = self.backdrop_render_gen.wrapping_add(1);
+        }
+
+        let gridlines_snap = GridlinesSnapshot {
+            width: w,
+            height: h,
+            position: self.view.position(),
+            samples: self.view.samples(),
+            sample_rate: self.view.sample_rate(),
+            draw_second_boundaries: options.draw_second_boundaries,
+            second_boundaries: options.second_boundaries,
+            draw_keyframes: options.draw_keyframes,
+            keyframe_colour: options.keyframe,
+            keyframes_gen,
+            keyframes_ms,
+        };
+        if self.gridlines_view.read(cx).snapshot() != &gridlines_snap
+            && self
+                .gridlines_view
+                .update(cx, |view, _| view.replace_snapshot(gridlines_snap))
+        {
+            self.gridlines_render_gen = self.gridlines_render_gen.wrapping_add(1);
+        }
+
+        let karaoke_shapes = if let Some(ref overlay) = karaoke_fn {
+            let text_width = audio_text_width_cached(window, Rc::clone(&self.text_cache));
+            self.text_width = Some(Rc::clone(&text_width));
+            build_karaoke_shapes(
+                Some(overlay),
+                &self.view,
+                line_start,
+                text_width.as_ref(),
+                &options,
+            )
+        } else {
+            if self.text_width.is_none() {
+                self.text_width =
+                    Some(audio_text_width_cached(window, Rc::clone(&self.text_cache)));
+            }
+            Vec::new()
+        };
+
+        let cursor_shapes = if playing || video_ms.is_some() {
+            let cx_pos = self.view.x_at_ms(cursor_ms);
+            if cx_pos >= 0.0 && cx_pos <= w as f32 {
+                audio_cursor(&self.view, cx_pos, true, &options, self.karaoke_rows())
+            } else {
+                Vec::new()
+            }
+        } else if let Some(hx) = self.pointer_line_x() {
+            audio_cursor(&self.view, hx, false, &options, self.karaoke_rows())
+        } else {
+            Vec::new()
+        };
+
+        let waveform_layer = WaveformLayerData {
+            width: w,
+            height: h,
+            spectrum_mode: spectrum_active,
+            line_start,
+            line_end,
+            sel_start_cap,
+            sel_end_cap,
+            draw_selection_background: options.draw_selection_background,
+            selection_bg_colour: if self.modified {
+                options.selection_modified
+            } else {
+                options.selection_background
+            },
+            waveform_colour: options.waveform,
+            waveform_sel_colour: waveform_sel,
+            inactive_bg_colour: options.inactive_background,
+            inactive_waveform_colour: options.waveform_inactive,
+            inactive_boundary_colour: options.inactive_boundary,
+            line_boundary_width: options.line_boundary_width as f32,
+            inactive_ranges,
+            promoted,
+            columns: waveform_columns,
+        };
+
+        let foreground_layer = ForegroundOverlayData {
+            width: w,
+            height: h,
+            line_start,
+            line_end,
+            line_boundary_width: options.line_boundary_width,
+            line_start_colour: options.line_start,
+            line_end_colour: options.line_end,
+            cursor_colour: options.cursor,
+            waveform_colour: options.waveform,
+            line_boundary_mark: options.line_boundary_mark,
+            modified: self.modified,
+            focused: self.focus_handle.is_focused(window),
+            mark: self.timing.has_mark().then(|| {
+                let ms = self.timing.mark_ms();
+                (self.view.x_at_ms(i64::from(ms)) as i64, ms)
+            }),
+            video_frame: compute_video_frame_overlay(&self.view, &options, video_frame),
+            karaoke_shapes,
+            cursor_shapes,
+        };
+
         let entity = cx.entity().clone();
         let text_cache = Rc::clone(&self.text_cache);
 
         let panel_bg = theme.roles.get(ThemeRole::Panel).to_gpui_rgba();
         let has_audio = audio.is_some();
         let loading = self.shared.loading.lock().map_or(None, |loading| *loading);
-        let spectrum_end = self.spectrum_mode.then(|| {
-            visible_tiles
-                .last()
-                .map_or(0.0, |(left, width, _)| left + width)
-        });
         let still_loading = audio
             .as_deref()
             .and_then(|audio| self.render_still_loading(audio, loading, spectrum_end, cx));
@@ -2298,12 +2592,14 @@ impl Render for AudioPanelView {
             }
             _ => self.tr("audio-no-audio-open", cx),
         });
+        let display_label = has_audio.then(|| self.cached_display_label(cx));
+        let file_name = has_audio.then(|| self.cached_audio_file_name());
         let mut body = div()
             .id("audio-display")
-            .when(has_audio, |body| {
+            .when_some(display_label.zip(file_name), |body, (label, desc)| {
                 body.role(accesskit::Role::Image)
-                    .aria_label(self.tr("audio-audio-display", cx))
-                    .aria_description(self.audio_file_name())
+                    .aria_label(label)
+                    .aria_description(desc)
             })
             .relative()
             .flex_1()
@@ -2318,6 +2614,17 @@ impl Render for AudioPanelView {
             .when_some(self.mouse_cursor, |body, cursor| body.cursor(cursor))
             .child(self.drag_tracker(cx))
             .child(
+                div()
+                    .id(("audio-backdrop-host", self.backdrop_render_gen))
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        self.backdrop_view
+                            .clone()
+                            .cached(AudioBackdropView::cached_style()),
+                    ),
+            )
+            .child(
                 canvas(
                     move |bounds, window, cx| {
                         entity.update(cx, |panel, cx| {
@@ -2328,34 +2635,38 @@ impl Render for AudioPanelView {
                             panel.canvas_bounds = Some(bounds);
                         });
                     },
-                    move |bounds, (), window, cx| {
-                        let mut cache = text_cache.borrow_mut();
-                        if spectrum_active {
-                            if let Some(bg) = shapes.first() {
-                                paint_audio_shapes_cached(
-                                    window,
-                                    cx,
-                                    bounds,
-                                    std::slice::from_ref(bg),
-                                    &mut cache,
-                                );
-                            }
-                            paint_spectrum_tiles(window, bounds, 0.0, band_height, &visible_tiles);
-                            if shapes.len() > 1 {
-                                paint_audio_shapes_cached(
-                                    window,
-                                    cx,
-                                    bounds,
-                                    &shapes[1..],
-                                    &mut cache,
-                                );
-                            }
-                        } else {
-                            paint_audio_shapes_cached(window, cx, bounds, &shapes, &mut cache);
-                        }
+                    move |bounds, (), window, _| {
+                        paint_waveform_layer(window, bounds, &waveform_layer);
                     },
                 )
                 .size_full(),
+            )
+            .child(
+                div()
+                    .id(("audio-gridlines-host", self.gridlines_render_gen))
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        self.gridlines_view
+                            .clone()
+                            .cached(AudioGridlinesView::cached_style()),
+                    ),
+            )
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, cx| {
+                        paint_foreground_overlay(
+                            window,
+                            cx,
+                            bounds,
+                            &foreground_layer,
+                            &mut text_cache.borrow_mut(),
+                        );
+                    },
+                )
+                .absolute()
+                .inset_0(),
             )
             .children(still_loading)
             .children(self.render_tap_lane(window, cx))
@@ -2679,15 +2990,6 @@ impl AudioPanelView {
         )
         .absolute()
         .size_0()
-    }
-
-    fn audio_file_name(&self) -> String {
-        let timeline = self.shared.timeline.lock().ok();
-        timeline
-            .as_ref()
-            .and_then(|timeline| timeline.audio_path()?.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
     }
 
     fn tr(&self, id: &str, cx: &App) -> SharedString {
@@ -3117,9 +3419,11 @@ mod tests {
         struct Counters {
             wave_comp: u64,
             wave_hits: u64,
-            text_line_hits: u64,
+            wave_promotions: u64,
+            wave_img_hits: u64,
             text_line_misses: u64,
-            text_width_hits: u64,
+            backdrop_renders: u64,
+            gridlines_renders: u64,
             button_renders: u64,
             slider_renders: u64,
             scroll_renders: u64,
@@ -3154,9 +3458,11 @@ mod tests {
                 Counters {
                     wave_comp: p.waveform_cache.computations(),
                     wave_hits: p.waveform_cache.hits(),
-                    text_line_hits: text.line_hits(),
+                    wave_promotions: p.waveform_image_cache.promotions(),
+                    wave_img_hits: p.waveform_image_cache.image_hits(),
                     text_line_misses: text.line_misses(),
-                    text_width_hits: text.width_hits(),
+                    backdrop_renders: p.backdrop_view.read(cx).render_count(),
+                    gridlines_renders: p.gridlines_view.read(cx).render_count(),
                     button_renders: p.button_row_view.read(cx).render_count(),
                     slider_renders: p.slider_column_view.read(cx).render_count(),
                     scroll_renders: p.scroll_track_view.read(cx).render_count(),
@@ -3166,6 +3472,8 @@ mod tests {
 
         let base = read_counters(cx);
         assert!(base.wave_comp >= 1);
+        assert!(base.backdrop_renders >= 1);
+        assert!(base.gridlines_renders >= 1);
         assert!(base.button_renders >= 1);
         assert!(base.slider_renders >= 1);
         assert!(base.scroll_renders >= 1);
@@ -3186,8 +3494,10 @@ mod tests {
         let after_scrub = read_counters(cx);
         assert_eq!(after_scrub.wave_comp, base.wave_comp);
         assert!(after_scrub.wave_hits >= base.wave_hits + 3);
-        assert!(after_scrub.text_line_hits > base.text_line_hits);
-        assert!(after_scrub.text_width_hits >= base.text_width_hits + 3);
+        assert_eq!(after_scrub.backdrop_renders, base.backdrop_renders);
+        assert_eq!(after_scrub.gridlines_renders, base.gridlines_renders);
+        assert!(after_scrub.wave_promotions >= 1);
+        assert!(after_scrub.wave_img_hits > base.wave_img_hits);
         assert_eq!(after_scrub.button_renders, base.button_renders);
         assert_eq!(after_scrub.slider_renders, base.slider_renders);
         assert_eq!(after_scrub.scroll_renders, base.scroll_renders);
@@ -3197,6 +3507,14 @@ mod tests {
         assert!(panel.read_with(cx, |p, _| p.view.scrollbar().position) > 0);
         let after_scroll = read_counters(cx);
         assert_eq!(after_scroll.wave_comp, after_scrub.wave_comp + 1);
+        assert_eq!(
+            after_scroll.backdrop_renders,
+            after_scrub.backdrop_renders + 1
+        );
+        assert_eq!(
+            after_scroll.gridlines_renders,
+            after_scrub.gridlines_renders + 1
+        );
         assert_eq!(after_scroll.scroll_renders, after_scrub.scroll_renders + 1);
         assert_eq!(after_scroll.button_renders, after_scrub.button_renders);
         assert_eq!(after_scroll.slider_renders, after_scrub.slider_renders);
@@ -3205,6 +3523,10 @@ mod tests {
         cx.run_until_parked();
         let after_hzoom = read_counters(cx);
         assert_eq!(after_hzoom.wave_comp, after_scroll.wave_comp + 1);
+        assert_eq!(
+            after_hzoom.backdrop_renders,
+            after_scroll.backdrop_renders + 1
+        );
         assert_eq!(after_hzoom.button_renders, after_scroll.button_renders + 1);
         assert_eq!(after_hzoom.slider_renders, after_scroll.slider_renders + 1);
         assert_eq!(after_hzoom.scroll_renders, after_scroll.scroll_renders + 1);
@@ -3236,13 +3558,22 @@ mod tests {
         }
         let after_resize = read_counters(cx);
         assert!(after_resize.wave_comp > back_wave.wave_comp);
+        assert!(after_resize.backdrop_renders > back_wave.backdrop_renders);
         assert!(after_resize.button_renders > back_wave.button_renders);
 
-        cx.simulate_scale_factor_change(1.0);
+        let next_scale = cx.update(|window, _| {
+            if window.scale_factor() == 1.0 {
+                2.0
+            } else {
+                1.0
+            }
+        });
+        cx.simulate_scale_factor_change(next_scale);
         panel.update(cx, |_, cx| cx.notify());
         cx.executor().advance_clock(Duration::from_millis(20));
         cx.run_until_parked();
         let after_dpi = read_counters(cx);
+        assert!(after_dpi.backdrop_renders > after_resize.backdrop_renders);
         assert!(after_dpi.text_line_misses > after_resize.text_line_misses);
 
         panel.update(cx, |p, cx| p.set_audio(Some(Arc::clone(&audio2)), cx));
@@ -3298,5 +3629,193 @@ mod tests {
             after_followup_scrub.button_renders,
             after_render_sync.button_renders
         );
+
+        panel.update(cx, |p, cx| {
+            p.audio_settings.sync_video = false;
+            p.set_shown_video(
+                Some(ShownVideo {
+                    paused_frame: None,
+                    playing_ms: Some(100),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let before_unsynced_video = read_counters(cx);
+        for ms in [200, 300, 400] {
+            panel.update(cx, |p, cx| {
+                p.set_shown_video(
+                    Some(ShownVideo {
+                        paused_frame: None,
+                        playing_ms: Some(ms),
+                    }),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+        }
+        let after_unsynced_video = read_counters(cx);
+        assert_eq!(
+            after_unsynced_video.wave_hits, before_unsynced_video.wave_hits,
+            "playing_ms updates with sync_video disabled must not re-render AudioPanelView"
+        );
+    }
+
+    #[test]
+    fn straight_bgra_preserves_rgb_and_second_gridlines_match_timescale() {
+        use canvas_cache::{rasterize_waveform_image, second_boundary_xs, straight_bgra};
+        use hikari_audio_core::WaveformColumns;
+
+        assert_eq!(straight_bgra(0x80C8_6432), [0x32, 0x64, 0xC8, 0x80]);
+        assert_eq!(straight_bgra(0x00FF_8040), [0, 0, 0, 0]);
+        assert_eq!(straight_bgra(0xFF10_2030), [0x30, 0x20, 0x10, 0xFF]);
+
+        let cols = WaveformColumns {
+            min: vec![0; 4],
+            peak: vec![1; 4],
+        };
+        assert!(
+            rasterize_waveform_image(&cols, i32::MAX, i32::MAX, 0xFF_FF_FF_FF, false).is_none()
+        );
+
+        for (rate, samples, w) in [
+            (48_000i64, 100i32, 640i32),
+            (48_000, 137, 500),
+            (44_100, 512, 800),
+            (48_000, 1000, 320),
+        ] {
+            let s64 = i64::from(samples);
+            for start in [
+                0i64,
+                1,
+                s64 - 1,
+                s64,
+                s64 + 1,
+                rate - 1,
+                rate,
+                rate + 1,
+                rate + s64 - 1,
+                rate + s64,
+                rate * 7 + 333,
+            ] {
+                let expected: Vec<i32> = (0..w)
+                    .filter(|&x| (i64::from(x) * s64 + start) % rate < s64)
+                    .collect();
+                assert_eq!(
+                    second_boundary_xs(start, w, samples, rate),
+                    expected,
+                    "mismatch for rate={rate} samples={samples} start={start}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn debounced_wheel_zoom_survives_concurrent_settings_and_panel_removal_drops_gpu_caches(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::px;
+        use hikari_audio_core::{DisplayAudio, ram_audio_store};
+        use hikari_settings::Defaults;
+
+        let settings = cx.update(|cx| {
+            install_shell_globals(cx);
+            let s = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(s.clone()));
+            s
+        });
+
+        let rate = 48_000i32;
+        let total = i64::from(rate) * 10;
+        let audio = Arc::new(DisplayAudio::new(rate, total, Some(ram_audio_store(1))));
+        let buf = vec![8_000i16; 4096];
+        let mut written = 0i64;
+        while written < total {
+            let n = (total - written).min(buf.len() as i64) as usize;
+            audio.append_frames(&buf[..n], n as i64, 1);
+            written += n as i64;
+        }
+        audio.finish();
+
+        let shared = AudioPanelShared {
+            audio: Arc::new(Mutex::new(Some(audio))),
+            ..AudioPanelShared::default()
+        };
+        let (panel, vcx) = cx.add_window_view(|_, cx| AudioPanelView::new(shared, cx));
+        vcx.simulate_resize(gpui::size(px(640.0), px(200.0)));
+        for _ in 0..3 {
+            panel.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+        assert!(
+            panel.read_with(vcx, |p, _| p.waveform_image_cache.has_images()),
+            "waveform image cache must be promoted after steady frames"
+        );
+
+        panel.update(vcx, |p, cx| {
+            p.scroll_to_sample(96_000, cx);
+            p.set_horizontal_zoom_live(35, 0.25, cx);
+        });
+        vcx.run_until_parked();
+        let (zoom_samples, zoom_pos) =
+            panel.read_with(vcx, |p, _| (p.view.samples(), p.view.position_sample()));
+
+        settings.update(vcx, |s, cx| {
+            let _ = s.set(
+                ids::AUDIO_LOCK_SCROLL_ON_CURSOR,
+                SettingValue::Bool(true),
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+
+        panel.read_with(vcx, |p, _| {
+            assert_eq!(p.audio_settings.horizontal_zoom, 35);
+            assert_eq!(
+                p.view.samples(),
+                zoom_samples,
+                "concurrent SettingsChanged must not revert debounced horizontal zoom"
+            );
+            assert_eq!(
+                p.view.position_sample(),
+                zoom_pos,
+                "concurrent SettingsChanged must not clobber wheel-zoom anchor position"
+            );
+        });
+
+        panel.update(vcx, |p, cx| {
+            p.store_setting(ids::AUDIO_SPECTRUM_ON, SettingValue::Bool(true), cx);
+        });
+        vcx.run_until_parked();
+
+        let stored_hzoom = settings.read_with(vcx, |s, _| {
+            s.hub().integer(ids::AUDIO_HORIZONTAL_ZOOM, WindowId(0))
+        });
+        assert_eq!(
+            stored_hzoom, 35,
+            "store_setting must flush pending debounced wheel-zoom writes"
+        );
+        panel.read_with(vcx, |p, _| {
+            assert_eq!(p.view.samples(), zoom_samples);
+            assert_eq!(p.view.position_sample(), zoom_pos);
+        });
+
+        panel.update(vcx, |p, cx| p.set_spectrum_mode(false, cx));
+        for _ in 0..3 {
+            panel.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+        assert!(panel.read_with(vcx, |p, _| p.waveform_image_cache.has_images()));
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| BasePanel::on_removed(p, window, cx));
+        });
+        panel.read_with(vcx, |p, _| {
+            assert!(
+                !p.waveform_image_cache.has_images(),
+                "Panel::on_removed must drop promoted waveform GPU images"
+            );
+            assert!(p.spectrum_tiles.is_empty());
+        });
     }
 }
