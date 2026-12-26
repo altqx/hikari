@@ -560,6 +560,8 @@ impl TimelineView {
 
         let pending = pending_action_index_set(&items);
         let rows = build_timeline_rows(&items, self.tail_index, &pending);
+        let is_empty_main_thread =
+            items.is_empty() && self.controller.thread().is_none_or(|t| t.child.is_none());
         self.cached_items = items;
         follow_rows(
             &self.timeline_list,
@@ -567,6 +569,16 @@ impl TimelineView {
             &rows,
             px(TIMELINE_ROW_HEIGHT_PX),
         );
+
+        if is_empty_main_thread {
+            let templates = self.controller.workflow_templates();
+            return super::workflows::render_empty_state_workflows(
+                self.panel.clone(),
+                &templates,
+                window,
+                cx,
+            );
+        }
 
         let unfolds = std::mem::take(&mut self.timeline_unfolds);
         let new_len = self.shown_rows.len();

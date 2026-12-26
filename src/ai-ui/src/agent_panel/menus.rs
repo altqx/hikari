@@ -4,6 +4,7 @@ use hikari_shell::{ContextMenuSpec, MenuItem, show_context_menu};
 
 use super::AgentPanelView;
 use super::popups::{workflow_mode_detail_id, workflow_mode_name_id};
+use super::workflows::localized_template_name;
 use crate::tr_cx;
 
 const PANEL_MARGIN: Pixels = px(8.0);
@@ -15,6 +16,8 @@ const COMPACT: &str = "/compact";
 const NEW: &str = "/new";
 const MODE: &str = "/mode";
 const WORKFLOW: &str = "/workflow";
+const WORKFLOWS: &str = "/workflows";
+const RUN_WORKFLOW_PREFIX: &str = "/run ";
 const FORK: &str = "/fork";
 const REWIND: &str = "/rewind";
 const CLEAR_QUEUE: &str = "/clear-queue";
@@ -48,6 +51,8 @@ pub(super) enum SlashCommand<'a> {
     NewThread,
     Mode,
     Workflow(Option<WorkflowMode>),
+    ManageWorkflows,
+    RunWorkflow(&'a str),
     Fork,
     Rewind,
     ClearQueue,
@@ -61,7 +66,14 @@ pub(super) fn slash_command(text: &str) -> Option<SlashCommand<'_>> {
         REWIND => Some(SlashCommand::Rewind),
         CLEAR_QUEUE => Some(SlashCommand::ClearQueue),
         WORKFLOW => Some(SlashCommand::Workflow(None)),
+        WORKFLOWS => Some(SlashCommand::ManageWorkflows),
         _ => {
+            if let Some(rest) = text.strip_prefix(RUN_WORKFLOW_PREFIX) {
+                let slug = rest.trim();
+                if !slug.is_empty() {
+                    return Some(SlashCommand::RunWorkflow(slug));
+                }
+            }
             if let Some(rest) = text.strip_prefix(WORKFLOW)
                 && rest.starts_with(' ')
             {
@@ -183,12 +195,32 @@ impl AgentPanelView {
                 .enabled(true)
         };
         let has_queue = !self.controller.queued_messages().is_empty();
-        let rows = vec![
+        let template_rows: Vec<MenuItem> = self
+            .controller
+            .workflow_templates()
+            .into_iter()
+            .map(|tpl| {
+                let cmd = format!("{RUN_WORKFLOW_PREFIX}{}", tpl.id);
+                let icon = if tpl.swarm_preset.is_some() {
+                    "ai-assistant"
+                } else {
+                    "builtin-script"
+                };
+                MenuItem::literal(cmd, localized_template_name(&tpl, cx))
+                    .icon(icon)
+                    .detail(tr_cx(cx, workflow_mode_name_id(tpl.workflow_mode)))
+                    .enabled(true)
+                    .closes_menu()
+                    .into()
+            })
+            .collect();
+        let mut rows = vec![
             row(COMPACT, "compact", "agent-compact-thread")
                 .enabled(self.can_compact())
                 .into(),
             row(NEW, "add", "agent-new-thread").into(),
             row(WORKFLOW, "ai-assistant", "agent-slash-workflow").into(),
+            row(WORKFLOWS, "settings", "agent-workflows-slash-manage").into(),
             row(MODE, "plugin-sandbox", "agent-change-mode").into(),
             row(FORK, "branch", "agent-slash-fork").into(),
             row(REWIND, "checkpoint", "agent-slash-rewind").into(),
@@ -196,6 +228,17 @@ impl AgentPanelView {
                 .enabled(has_queue)
                 .into(),
         ];
+        if !template_rows.is_empty() {
+            rows.push(MenuItem::Separator);
+            rows.push(
+                MenuItem::submenu(
+                    "agent-slash-workflows",
+                    "agent-workflows-slash-run",
+                    template_rows,
+                )
+                .submenu_icon("builtin-script"),
+            );
+        }
         let spec = ContextMenuSpec::new(self.anchors.composer.get().origin, rows)
             .upwards(self.widest_menu(), VISIBLE_ROWS);
         open(spec, Self::slash_chosen, window, cx);
@@ -227,6 +270,10 @@ impl AgentPanelView {
                 self.choose_workflow_mode(mode, window, cx);
             }
             Some(SlashCommand::Workflow(None)) => self.open_workflow_mode_menu(window, cx),
+            Some(SlashCommand::ManageWorkflows) => self.open_workflow_manager(window, cx),
+            Some(SlashCommand::RunWorkflow(slug)) => {
+                let _ = self.launch_workflow_template(slug, window, cx);
+            }
             Some(SlashCommand::Fork) => self.fork_current_thread(window, cx),
             Some(SlashCommand::Rewind) => {
                 self.open_rewind_bar_for_latest(window, cx);

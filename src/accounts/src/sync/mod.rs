@@ -3,6 +3,7 @@ pub mod history;
 pub mod kinds;
 pub mod merge;
 pub mod plugins;
+pub mod workflows;
 
 use std::collections::BTreeMap;
 
@@ -28,6 +29,9 @@ pub use merge::{
     apply_conflict_resolution, build_local_payload, build_local_payload_with, merge_payloads,
 };
 pub use plugins::PluginsSyncKind;
+pub use workflows::{
+    AI_WORKFLOWS_PRESET_CATEGORY, MAX_WORKFLOW_SYNC_BYTES, sanitize_workflow_template_value,
+};
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
 pub const HISTORY_LIMIT: usize = 20;

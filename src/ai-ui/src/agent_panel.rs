@@ -58,6 +58,7 @@ mod swarm;
 mod threads;
 mod timeline;
 mod visual_review;
+mod workflows;
 
 pub use action_dock::{
     ActionDockView, PendingActionEntry, collect_pending_actions, is_pending_action_item,
@@ -371,6 +372,7 @@ pub struct AgentPanelView {
     model_picker: Entity<ModelPickerView>,
     model_picker_refreshes: Cell<usize>,
     full_access_prompt: Option<bool>,
+    workflow_manager: Option<workflows::WorkflowManagerState>,
     restore_checkpoint_cb: Option<RestoreCheckpointCb>,
     rewind_bar: Option<rewind::RewindBarState>,
     double_escape: DoubleEscapeTracker,
@@ -562,6 +564,7 @@ impl AgentPanelView {
             model_picker,
             model_picker_refreshes: Cell::new(0),
             full_access_prompt: None,
+            workflow_manager: None,
             restore_checkpoint_cb: None,
             rewind_bar: None,
             double_escape: DoubleEscapeTracker::default(),
@@ -1003,6 +1006,11 @@ impl AgentPanelView {
         {
             self.double_escape.reset();
             cx.notify();
+            return true;
+        }
+        if self.workflow_manager.is_some() {
+            self.close_workflow_manager(window, cx);
+            self.double_escape.reset();
             return true;
         }
         if self.full_access_prompt.take().is_some()
@@ -2093,6 +2101,7 @@ impl Render for AgentPanelView {
             .read(cx)
             .render_mention_popover(window, cx);
         let full_access_prompt = self.full_access_prompt;
+        let workflow_manager_modal = self.render_workflow_manager_modal(window, cx);
         let delete_title = self
             .confirm_delete_thread
             .as_ref()
@@ -2117,6 +2126,7 @@ impl Render for AgentPanelView {
             .child(body)
             .child(self.model_picker.clone())
             .children(mention_popover)
+            .children(workflow_manager_modal)
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
             })
@@ -4794,5 +4804,633 @@ mod tests {
             });
             vcx.update(|window, cx| window.draw(cx).clear(cx));
         }
+    }
+
+    struct OverlayHostRoot {
+        dock: Entity<DockWorkspace>,
+        overlay: Entity<hikari_shell::InlineOverlayHost>,
+    }
+
+    impl Render for OverlayHostRoot {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .relative()
+                .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
+                .child(self.overlay.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn quick_action_popover_keyboard_flow_attaches_selection_and_preserves_retained_cache(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_ai::workflows::QuickActionPresetId;
+        use hikari_document::{DocumentId, LineId};
+        use hikari_shell::{
+            InlineOverlayHandle, InlineOverlayHost, QUICK_ACTIONS_OVERLAY_ID, QuickActionContext,
+            QuickActionsHandle,
+        };
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("quick-actions");
+        let host = Arc::new(TestHost::new(Some(temp.0.to_str().unwrap())));
+        let controller = build_ready_controller(host, temp.0.join("user"), cx);
+        let initial_thread = controller.new_thread().expect("initial thread");
+
+        let sibling_renders = Rc::new(Cell::new(0usize));
+        let sibling_renders_for_panel = Rc::clone(&sibling_renders);
+        let sibling_focus_slot: Rc<std::cell::RefCell<Option<FocusHandle>>> =
+            Rc::new(std::cell::RefCell::new(None));
+        let sibling_focus_for_panel = Rc::clone(&sibling_focus_slot);
+
+        let overlay = cx.new(|_| InlineOverlayHost::new());
+        cx.update(|cx| {
+            cx.set_global(InlineOverlayHandle(overlay.clone()));
+            crate::install_quick_actions(controller.clone(), cx);
+        });
+
+        let mut panel_slot: Option<Entity<AgentPanelView>> = None;
+        let (_root, vcx) = cx.add_window_view(|window, cx| {
+            let panel = cx.new(|cx| AgentPanelView::new(controller.clone(), window, cx));
+            panel_slot = Some(panel.clone());
+            let sibling = cx.new(|cx| {
+                let focus = cx.focus_handle();
+                *sibling_focus_for_panel.borrow_mut() = Some(focus.clone());
+                SiblingPanel {
+                    focus,
+                    renders: Rc::clone(&sibling_renders_for_panel),
+                }
+            });
+            let agent_entry =
+                DockPanelEntry::new(DockPanelMeta::new(PANEL_AGENT, PANEL_AGENT), panel)
+                    .with_self_cached(true);
+            let sibling_entry =
+                DockPanelEntry::new(DockPanelMeta::new("Sibling", "Sibling"), sibling);
+            let catalog = PanelCatalog::new();
+            catalog.insert(agent_entry.clone());
+            catalog.insert(sibling_entry.clone());
+            let agent_view = agent_entry.panel_view();
+            let sibling_view = sibling_entry.panel_view();
+            let dock_entity = cx.new(|cx| {
+                DockWorkspace::new(
+                    "quick-action-cache-test",
+                    catalog,
+                    move |area, window, cx| {
+                        area.update(cx, |area, cx| {
+                            let layout = DockLayout::h_split()
+                                .child(DockLayout::tabs().panel_view(sibling_view, cx), None)
+                                .child(DockLayout::tabs().panel_view(agent_view, cx), None);
+                            area.set_center(layout, window, cx);
+                        });
+                        WorkspaceEnvelope::new("test", area.read(cx).dump(cx))
+                    },
+                    SideBarFrameState::with_defaults(&[], &[], 1280.0),
+                    FloatingWindowConfig::default(),
+                    window,
+                    cx,
+                )
+            });
+            OverlayHostRoot {
+                dock: dock_entity,
+                overlay: overlay.clone(),
+            }
+        });
+        let panel = panel_slot.expect("agent panel mounted");
+        let sibling_focus = sibling_focus_slot.borrow().clone().expect("sibling focus");
+
+        let settle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        vcx.simulate_resize(size(px(1280.0), px(640.0)));
+        vcx.update(|window, cx| {
+            window.focus(&sibling_focus, cx);
+        });
+        for _ in 0..4 {
+            settle(vcx);
+        }
+
+        let quick_ctx = QuickActionContext {
+            document_id: Some(DocumentId(7)),
+            selected_line_ids: vec![LineId(11), LineId(42)],
+            selected_lines_preview: vec![
+                (LineId(11), "First selected line".to_owned()),
+                (LineId(42), "Second selected line".to_owned()),
+            ],
+            active_line_id: Some(LineId(11)),
+            playhead_ms: Some(12_340),
+            anchor: Bounds::new(gpui::point(px(40.0), px(40.0)), size(px(160.0), px(22.0))),
+            from_editor: false,
+        };
+
+        let cached_snapshot = |vcx: &VisualTestContext| {
+            vcx.read(|cx| {
+                let p = panel.read(cx);
+                (
+                    sibling_renders.get(),
+                    p.timeline_view().read(cx).render_count(),
+                    p.thread_rail_view().read(cx).render_count(),
+                    p.header_view().read(cx).render_count(),
+                    p.composer_sub_view().read(cx).render_count(),
+                )
+            })
+        };
+
+        vcx.update(|window, cx| {
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx.clone(), window, cx);
+        });
+        settle(vcx);
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| overlay.read(cx).active_id().map(str::to_owned)),
+            Some(QUICK_ACTIONS_OVERLAY_ID.to_owned())
+        );
+
+        vcx.simulate_keystrokes("down");
+        settle(vcx);
+        let before_nav = cached_snapshot(vcx);
+        vcx.simulate_keystrokes("down");
+        settle(vcx);
+        vcx.simulate_keystrokes("up");
+        settle(vcx);
+        vcx.simulate_keystrokes("up");
+        settle(vcx);
+        vcx.simulate_keystrokes("down");
+        settle(vcx);
+        assert_eq!(
+            cached_snapshot(vcx),
+            before_nav,
+            "arrow navigation inside quick-action popover must not invalidate retained sibling or Agent panel caches"
+        );
+        vcx.simulate_keystrokes("escape");
+        settle(vcx);
+        settle(vcx);
+
+        assert!(
+            !vcx.read(|cx| overlay.read(cx).is_open()),
+            "Esc must dismiss quick-action overlay"
+        );
+        let focus_restored = vcx.update(|window, _cx| sibling_focus.is_focused(window));
+        assert!(
+            focus_restored,
+            "Esc must restore focus back to the previous panel without leaking focus"
+        );
+        let after_close = cached_snapshot(vcx);
+        settle(vcx);
+        settle(vcx);
+        assert_eq!(
+            cached_snapshot(vcx),
+            after_close,
+            "closed quick-action overlay must cause zero idle redraws"
+        );
+
+        let engine = controller.engine().expect("engine");
+        assert!(engine.begin_session_stream(&initial_thread));
+
+        vcx.update(|window, cx| {
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx.clone(), window, cx);
+        });
+        settle(vcx);
+        vcx.simulate_keystrokes("down");
+        settle(vcx);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+
+        assert!(
+            !vcx.read(|cx| overlay.read(cx).is_open()),
+            "Enter dispatch must close quick-action overlay"
+        );
+        assert_eq!(controller.current(), initial_thread);
+        assert_eq!(
+            controller.thread().expect("active thread").workflow_mode,
+            WorkflowMode::Honya
+        );
+        let queued = controller.queued_messages();
+        assert_eq!(queued.len(), 1);
+        assert!(
+            queued[0]
+                .text
+                .contains(QuickActionPresetId::PolishWithHonya.default_prompt())
+        );
+        assert!(
+            queued[0].attachments.iter().any(|att| {
+                let meta = att.metadata.to_string();
+                att.kind == "selection"
+                    && att.label.contains("(2)")
+                    && meta.contains("11")
+                    && meta.contains("42")
+            }),
+            "exact selected LineIds must be attached: {:?}",
+            queued[0].attachments
+        );
+        assert!(
+            queued[0].attachments.iter().any(|att| {
+                att.kind == "frame"
+                    && att.label.contains("00:12.34")
+                    && att.metadata.to_string().contains("12340")
+            }),
+            "active video playhead timestamp must be attached: {:?}",
+            queued[0].attachments
+        );
+
+        vcx.update(|window, cx| {
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx.clone(), window, cx);
+        });
+        settle(vcx);
+        vcx.simulate_keystrokes("down");
+        settle(vcx);
+        vcx.simulate_keystrokes("shift-enter");
+        settle(vcx);
+        let side_thread_1 = controller.current();
+        assert_ne!(
+            side_thread_1, initial_thread,
+            "Shift+Enter must dispatch into a new side thread"
+        );
+        assert_eq!(
+            controller.thread().expect("side thread").workflow_mode,
+            WorkflowMode::Honya
+        );
+
+        let custom_popover = vcx.update(|window, cx| {
+            let prev = Some(sibling_focus.clone());
+            let pop = cx.new(|cx| {
+                crate::QuickActionPopoverView::new(
+                    controller.clone(),
+                    quick_ctx.clone(),
+                    prev,
+                    window,
+                    cx,
+                )
+            });
+            pop.update(cx, |p, cx| {
+                p.set_custom_instruction("Tighten honourifics", window, cx);
+            });
+            pop
+        });
+        vcx.update(|window, cx| {
+            custom_popover.update(cx, |p, cx| {
+                p.dismiss_without_focus_restore(window, cx);
+            });
+        });
+        let stole_focus = vcx.update(|window, _cx| sibling_focus.is_focused(window));
+        assert!(
+            !stole_focus,
+            "click-outside dismiss must not steal focus back to previous panel"
+        );
+
+        controller.open(&initial_thread);
+        let queued_before_enter = controller.queued_messages().len();
+        let threads_before_enter = controller.threads().len();
+        vcx.update(|window, cx| {
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx.clone(), window, cx);
+        });
+        settle(vcx);
+        for _ in 0..5 {
+            vcx.simulate_keystrokes("down");
+            settle(vcx);
+        }
+        vcx.simulate_input("Tighten honourifics");
+        settle(vcx);
+        vcx.simulate_keystrokes("enter");
+        settle(vcx);
+        assert!(
+            !vcx.read(|cx| overlay.read(cx).is_open()),
+            "Enter in focused custom_input must close overlay"
+        );
+        assert_eq!(
+            controller.current(),
+            initial_thread,
+            "Enter in focused custom_input must stay on active thread"
+        );
+        assert_eq!(
+            controller.threads().len(),
+            threads_before_enter,
+            "Enter in focused custom_input must not spawn extra threads"
+        );
+        assert_eq!(
+            controller.queued_messages().len(),
+            queued_before_enter + 1,
+            "Enter in focused custom_input must dispatch exactly once (not double-dispatch)"
+        );
+        assert!(
+            controller
+                .queued_messages()
+                .last()
+                .expect("queued custom prompt")
+                .text
+                .contains("Tighten honourifics")
+        );
+
+        let threads_before_shift = controller.threads().len();
+        vcx.update(|window, cx| {
+            let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
+            qa.open(quick_ctx, window, cx);
+        });
+        settle(vcx);
+        for _ in 0..5 {
+            vcx.simulate_keystrokes("down");
+            settle(vcx);
+        }
+        vcx.simulate_input("Rewrite sign phrasing");
+        settle(vcx);
+        vcx.simulate_keystrokes("shift-enter");
+        settle(vcx);
+        assert!(
+            !vcx.read(|cx| overlay.read(cx).is_open()),
+            "Shift+Enter in focused custom_input must close overlay"
+        );
+        assert_ne!(
+            controller.current(),
+            initial_thread,
+            "Shift+Enter in focused custom_input must create a new side thread"
+        );
+        assert_eq!(
+            controller.threads().len(),
+            threads_before_shift + 1,
+            "Shift+Enter in focused custom_input must create exactly one side thread (not double-dispatch)"
+        );
+    }
+
+    #[gpui::test]
+    fn empty_state_workflows_slash_launch_and_manager_crud_persist_atomically(
+        cx: &mut TestAppContext,
+    ) {
+        use hikari_ai::mentions::{ContextPayload, MentionKind};
+        use hikari_ai::workflows::{BUILTIN_FULL_EPISODE_SWARM_ID, WorkflowScope};
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("workflows-ui");
+        let user_dir = temp.0.join("user");
+        let project_dir = temp.0.join("project");
+        fs::create_dir_all(&user_dir).unwrap();
+        fs::create_dir_all(&project_dir).unwrap();
+        let host = Arc::new(TestHost::new(Some(project_dir.to_str().unwrap())));
+        let controller = build_ready_controller(host, user_dir.clone(), cx);
+
+        let (panel, vcx) =
+            cx.add_window_view(|window, cx| AgentPanelView::new(controller.clone(), window, cx));
+        let settle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        settle(vcx);
+
+        assert_eq!(controller.workflow_templates().len(), 5);
+
+        let preserved_att = ContextAttachment {
+            id: 1,
+            kind: MentionKind::Selection,
+            label: "@selection (1)".to_owned(),
+            estimated_tokens: 10,
+            payload: ContextPayload::Selection {
+                document_id: Some(1),
+                line_ids: vec![7],
+                serialized: "#7: keep me".to_owned(),
+            },
+        };
+        vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel
+                    .composer_sub_view()
+                    .update(cx, |c, cx| c.set_attachments(vec![preserved_att], cx));
+                assert!(
+                    panel
+                        .launch_workflow_template("does-not-exist", window, cx)
+                        .is_err()
+                );
+                assert_eq!(
+                    panel.composer_sub_view().read(cx).attachments().len(),
+                    1,
+                    "failed workflow dispatch must preserve composer attachments"
+                );
+            });
+        });
+
+        let active = controller.new_thread().expect("thread");
+        let engine = controller.engine().expect("engine");
+        assert!(engine.begin_session_stream(&active));
+        let launched = vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.run_slash_command(
+                    &format!("/run {BUILTIN_FULL_EPISODE_SWARM_ID}"),
+                    window,
+                    cx,
+                )
+            })
+        });
+        assert!(launched);
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel
+                .read(cx)
+                .composer_sub_view()
+                .read(cx)
+                .attachments()
+                .len()),
+            0,
+            "successful workflow dispatch drains composer attachments"
+        );
+
+        let thread = controller.thread().expect("workflow thread");
+        assert_eq!(thread.workflow_mode, WorkflowMode::Swarm);
+        let queued = controller.queued_messages();
+        assert_eq!(queued.len(), 1);
+        assert!(queued[0].text.contains("[swarm:episode-swarm]"));
+        assert!(
+            queued[0]
+                .attachments
+                .iter()
+                .any(|a| a.kind == "skill" && a.label.contains("episode-swarm")),
+            "episode-swarm workflow must attach episode-swarm skill: {:?}",
+            queued[0].attachments
+        );
+
+        let opened = vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.run_slash_command("/workflows", window, cx)
+            })
+        });
+        assert!(opened);
+        settle(vcx);
+        assert!(vcx.read(|cx| panel.read(cx).is_workflow_manager_open()));
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+                mgr.begin_create(WorkflowScope::Project, window, cx);
+                assert!(panel.save_workflow_manager_form(cx).is_err());
+
+                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+                mgr.scope = WorkflowScope::Project;
+                mgr.mode = WorkflowMode::Honya;
+                mgr.name_input.update(cx, |i, cx| {
+                    i.set_value("Episode dialogue polish".to_owned(), window, cx)
+                });
+                mgr.desc_input.update(cx, |i, cx| {
+                    i.set_value("Honya polish pass".to_owned(), window, cx)
+                });
+                mgr.model_input.update(cx, |i, cx| {
+                    i.set_value("openai/gpt-test".to_owned(), window, cx)
+                });
+                mgr.skills_input.update(cx, |i, cx| {
+                    i.set_value("episode-swarm".to_owned(), window, cx)
+                });
+                mgr.prompt_input.update(cx, |i, cx| {
+                    i.set_value(
+                        "Polish dialogue lines for consistency.".to_owned(),
+                        window,
+                        cx,
+                    )
+                });
+                let saved = panel
+                    .save_workflow_manager_form(cx)
+                    .expect("save custom project workflow");
+                assert_eq!(saved.id, "episode-dialogue-polish");
+
+                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+                mgr.begin_create(WorkflowScope::Project, window, cx);
+                mgr.name_input.update(cx, |i, cx| {
+                    i.set_value("Episode dialogue polish".to_owned(), window, cx)
+                });
+                mgr.prompt_input.update(cx, |i, cx| {
+                    i.set_value("Colliding slug must fail.".to_owned(), window, cx)
+                });
+                assert!(
+                    panel.save_workflow_manager_form(cx).is_err(),
+                    "create must not silently overwrite an existing workflow slug"
+                );
+            });
+        });
+        settle(vcx);
+        assert!(
+            project_dir
+                .join(".hikari/workflows/episode-dialogue-polish.json")
+                .is_file()
+        );
+        assert_eq!(
+            controller.resolve_model_value("openai/gpt-test").as_deref(),
+            Some("openai\tgpt-test")
+        );
+        assert_eq!(
+            controller.resolve_model_value("gpt-test").as_deref(),
+            Some("openai\tgpt-test")
+        );
+
+        let dup = vcx.update(|_, cx| {
+            panel.update(cx, |panel, cx| {
+                assert!(
+                    panel
+                        .delete_workflow_from_ui(
+                            WorkflowScope::BuiltIn,
+                            BUILTIN_FULL_EPISODE_SWARM_ID,
+                            cx,
+                        )
+                        .is_err()
+                );
+                panel
+                    .duplicate_workflow_from_ui(BUILTIN_FULL_EPISODE_SWARM_ID, cx)
+                    .expect("duplicate built-in")
+            })
+        });
+        assert!(
+            user_dir
+                .join("presets/ai-workflows")
+                .join(format!("{}.json", dup.id))
+                .is_file()
+        );
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                let existing = controller
+                    .workflow_template("episode-dialogue-polish")
+                    .expect("saved template");
+                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+                mgr.begin_edit(&existing, window, cx);
+                mgr.scope = WorkflowScope::User;
+                mgr.name_input.update(cx, |i, cx| {
+                    i.set_value("Episode dialogue polish v2".to_owned(), window, cx)
+                });
+                let updated = panel
+                    .save_workflow_manager_form(cx)
+                    .expect("edit custom workflow across scopes");
+                assert_eq!(updated.name, "Episode dialogue polish v2");
+                assert_eq!(updated.scope, WorkflowScope::User);
+                assert!(
+                    !project_dir
+                        .join(".hikari/workflows/episode-dialogue-polish.json")
+                        .exists(),
+                    "scope change during edit must remove old project file"
+                );
+                assert!(
+                    user_dir
+                        .join("presets/ai-workflows/episode-dialogue-polish.json")
+                        .is_file()
+                );
+                panel
+                    .delete_workflow_from_ui(WorkflowScope::User, "episode-dialogue-polish", cx)
+                    .expect("delete custom workflow");
+            });
+        });
+        assert!(
+            !user_dir
+                .join("presets/ai-workflows/episode-dialogue-polish.json")
+                .exists()
+        );
+        assert!(
+            controller
+                .workflow_template("episode-dialogue-polish")
+                .is_none()
+        );
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                assert!(panel.handle_escape(window, cx));
+            });
+        });
+        assert!(!vcx.read(|cx| panel.read(cx).is_workflow_manager_open()));
+
+        let off_settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let off_store = cx.read(|cx| new_ai_settings_store(off_settings.read(cx)));
+        off_store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, true)
+            .expect("ai off");
+        let off_features = AiFeatures::new(Arc::clone(&off_store), AiFeaturePorts::default());
+        let off_ctrl =
+            AgentController::new(off_features, off_store, Arc::new(TestHost::new(None)), None);
+        assert!(
+            off_ctrl
+                .launch_workflow_template(BUILTIN_FULL_EPISODE_SWARM_ID, Vec::new(), false)
+                .is_err(),
+            "launch_workflow_template must return Err when engine is unavailable"
+        );
+        assert!(
+            off_ctrl
+                .dispatch_quick_action(hikari_ai::workflows::QuickActionDispatch {
+                    preset: hikari_ai::workflows::QuickActionPresetId::TranslateSelection,
+                    custom_instruction: String::new(),
+                    document_id: None,
+                    selected_line_ids: vec![1],
+                    selected_lines_preview: Vec::new(),
+                    playhead_ms: None,
+                    new_side_thread: false,
+                })
+                .is_err(),
+            "dispatch_quick_action must return Err when engine is unavailable"
+        );
     }
 }

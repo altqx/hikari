@@ -1,6 +1,8 @@
 use hikari_hss::{EffectKind, HssBlock};
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE};
+use hikari_shell::{
+    GRID_AI_QUICK_ACTIONS, GRID_AI_SUBMENU, LiteralMenuItem, MenuItem, TOGGLE_GENERATED_IN_PICTURE,
+};
 use hikari_subtitle::LineId;
 
 use crate::line_details::{DetailsTicks, details_menu};
@@ -469,6 +471,7 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             ],
         ),
         M::Separator,
+        M::command(GRID_AI_QUICK_ACTIONS, "grid-ask-ai-about-selection"),
         M::submenu(
             GRID_AI_SUBMENU,
             "inline-ai-ai-actions",

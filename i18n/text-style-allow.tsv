@@ -87,3 +87,5 @@ HikariSub.Documents	HikariSub Source (*.hss)	title-case	name of the file format
 HikariSub.Options	HikariSub Source (*.hss)	title-case	name of the file format
 HikariSub.Options	ASS Subtitles (*.ass)	title-case	as the file type in the save dialog
 HikariSub.Hss	The first line must be “HikariSub Source 1”.	title-case	quotes the first line of a .hss file
+HikariSub.Agent	Polish with Honya	title-case	Honya is the translation workflow’s proper name
+HikariSub.Agent	Full episode Honya and typeset swarm	title-case	Honya is the translation workflow’s proper name

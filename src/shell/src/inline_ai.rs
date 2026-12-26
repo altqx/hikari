@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Entity, Global};
+use gpui::{AnyView, App, Bounds, Entity, Global, Pixels, Window};
 use hikari_document::{ContentId, DocumentId, Line, LineId};
 
 use crate::menu_bar::MenuItem;
@@ -103,3 +103,40 @@ pub const GRID_AI_SUBMENU: &str = "grid-ai-actions";
 /// Opens the line editor's AI menu; answers `false` while its Line text hasn't the keyboard.
 pub const EDITOR_AI_MENU: &str = "editor.ai_menu";
 pub const GRID_AI_MENU: &str = "grid.ai_menu";
+
+/// Opens the contextual `Ctrl+K` / Grid selection AI quick-action popover.
+pub const GRID_AI_QUICK_ACTIONS: &str = "grid.ai_quick_actions";
+pub const QUICK_ACTIONS_OVERLAY_ID: &str = "ai-quick-actions";
+
+/// Snapshot of the Grid/Editor selection and active playhead timestamp passed to the `Ctrl+K`
+/// contextual quick-action popover.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QuickActionContext {
+    pub document_id: Option<DocumentId>,
+    pub selected_line_ids: Vec<LineId>,
+    pub selected_lines_preview: Vec<(LineId, String)>,
+    pub active_line_id: Option<LineId>,
+    pub playhead_ms: Option<i64>,
+    pub anchor: Bounds<Pixels>,
+    pub from_editor: bool,
+}
+
+/// Host installed by `hikari-ai-ui` so Grid and Editor can open the contextual AI quick-action
+/// popover without depending on L3 `hikari-ai-ui`.
+pub trait QuickActionsHost {
+    fn is_on(&self, cx: &App) -> bool;
+    fn open(&self, context: QuickActionContext, window: &mut Window, cx: &mut App);
+}
+
+#[derive(Clone)]
+pub struct QuickActionsHandle(pub Rc<dyn QuickActionsHost>);
+
+impl Global for QuickActionsHandle {}
+
+impl QuickActionsHandle {
+    pub fn when_on(cx: &App) -> Option<Rc<dyn QuickActionsHost>> {
+        cx.try_global::<Self>()
+            .map(|handle| Rc::clone(&handle.0))
+            .filter(|host| host.is_on(cx))
+    }
+}

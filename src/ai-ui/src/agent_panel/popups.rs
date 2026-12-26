@@ -66,7 +66,7 @@ pub(super) fn workflow_mode_detail_id(mode: WorkflowMode) -> &'static str {
     }
 }
 
-fn window_modal(window: &Window, dialog: impl IntoElement) -> AnyElement {
+pub(super) fn window_modal(window: &Window, dialog: impl IntoElement) -> AnyElement {
     let size = window.viewport_size();
     deferred(
         anchored().position(point(px(0.0), px(0.0))).child(

@@ -485,3 +485,5 @@ grid-made-by-layers = layers
 grid-made-by-frames = frames
 
 grid-made-by-motion = motion
+
+grid-ask-ai-about-selection = Ask AI about selection…

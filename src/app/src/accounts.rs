@@ -118,18 +118,28 @@ pub(crate) fn install(user_folder: Option<&Path>, version: &str, cx: &mut App) {
 
         let approval = install_plugin_sync_approval(plugin_bridge, cx);
         let approval_on_sync = approval.clone();
+        let mut last_seen_sync = sync_ctrl.read(cx).last_synced_at();
         cx.observe(&sync_ctrl, move |sync, cx| {
-            let state = sync.read(cx);
-            let active = state.is_signed_in(cx)
-                && state.preferences().enabled
-                && state
-                    .preferences()
-                    .enabled_kinds
-                    .contains(&SyncKindId::Plugins);
+            let (active, synced_at) = {
+                let state = sync.read(cx);
+                let active = state.is_signed_in(cx)
+                    && state.preferences().enabled
+                    && state
+                        .preferences()
+                        .enabled_kinds
+                        .contains(&SyncKindId::Plugins);
+                (active, state.last_synced_at())
+            };
             approval_on_sync.update(cx, |ctrl, cx| {
                 ctrl.set_sync_active(active, cx);
                 ctrl.refresh_from_bridge(cx);
             });
+            if synced_at != last_seen_sync {
+                last_seen_sync = synced_at;
+                if let Some(agent) = cx.try_global::<crate::presence::PresenceAgent>() {
+                    agent.0.reload_workflow_templates();
+                }
+            }
         })
         .detach();
 

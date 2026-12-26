@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value, json};
 
 use crate::error::AccountError;
+use crate::sync::workflows::{
+    AI_WORKFLOWS_PRESET_CATEGORY, MAX_WORKFLOW_SYNC_BYTES, MAX_WORKFLOW_TEMPLATES,
+    sanitize_workflow_template_value, workflow_slug_from_sync_name,
+};
 use crate::sync::{MAX_PRESET_BYTES, SyncKind, SyncKindId, SyncPayload};
 
 const SAVED_LAYOUTS_FILE: &str = "layouts.json";
@@ -530,6 +534,9 @@ impl SyncKind for PresetsSyncKind {
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
         let root = self.presets_dir();
         let mut out = BTreeMap::new();
+        if is_symlink(&root) {
+            return Ok(out);
+        }
         let Ok(entries) = fs::read_dir(&root) else {
             return Ok(out);
         };
@@ -548,12 +555,24 @@ impl SyncKind for PresetsSyncKind {
                 let Ok(files) = fs::read_dir(&path) else {
                     continue;
                 };
-                for file_entry in files.flatten() {
-                    let file_path = file_entry.path();
+                let mut file_paths: Vec<PathBuf> = files.flatten().map(|f| f.path()).collect();
+                if category == AI_WORKFLOWS_PRESET_CATEGORY {
+                    file_paths.sort();
+                }
+                let mut wf_count = 0usize;
+                for file_path in file_paths {
+                    if category == AI_WORKFLOWS_PRESET_CATEGORY
+                        && wf_count >= MAX_WORKFLOW_TEMPLATES
+                    {
+                        break;
+                    }
                     if !is_regular_file(&file_path) {
                         continue;
                     }
                     if let Some((key, val)) = read_preset_file(category, &file_path) {
+                        if category == AI_WORKFLOWS_PRESET_CATEGORY {
+                            wf_count += 1;
+                        }
                         out.insert(key, val);
                     }
                 }
@@ -564,11 +583,43 @@ impl SyncKind for PresetsSyncKind {
 
     fn sanitize_remote(&self, payload: &SyncPayload) -> SyncPayload {
         let mut entries = BTreeMap::new();
+        let mut active_workflows = 0usize;
         for (key, entry) in &payload.entries {
             let Some((category, name)) = key.split_once(':') else {
                 continue;
             };
             if !is_safe_name(category) || !is_safe_name(name) {
+                continue;
+            }
+            if category == AI_WORKFLOWS_PRESET_CATEGORY {
+                let Some(slug) = workflow_slug_from_sync_name(name) else {
+                    continue;
+                };
+                if entry.deleted {
+                    entries.insert(key.clone(), entry.clone());
+                    continue;
+                }
+                if active_workflows >= MAX_WORKFLOW_TEMPLATES {
+                    continue;
+                }
+                let Ok(mut blob) = serde_json::from_value::<PresetBlob>(entry.value.clone()) else {
+                    continue;
+                };
+                if blob.format != "json" || blob.ext != "json" {
+                    continue;
+                }
+                let Some(clean_body) = sanitize_workflow_template_value(slug, &blob.body) else {
+                    continue;
+                };
+                blob.body = clean_body;
+                if preset_body_bytes(&blob).is_some_and(|b| b.len() <= MAX_WORKFLOW_SYNC_BYTES)
+                    && let Ok(clean_value) = serde_json::to_value(&blob)
+                {
+                    let mut clean_entry = entry.clone();
+                    clean_entry.value = clean_value;
+                    entries.insert(key.clone(), clean_entry);
+                    active_workflows += 1;
+                }
                 continue;
             }
             if entry.deleted {
@@ -597,6 +648,9 @@ impl SyncKind for PresetsSyncKind {
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError> {
         let sanitized = self.sanitize_remote(payload);
         let root = self.presets_dir();
+        if is_symlink(&root) {
+            return Ok(());
+        }
         let mut desired_paths = BTreeSet::new();
 
         for (key, entry) in &sanitized.entries {
@@ -616,8 +670,14 @@ impl SyncKind for PresetsSyncKind {
                 continue;
             };
             let dir = root.join(category);
+            if is_symlink(&root) || is_symlink(&dir) {
+                continue;
+            }
             fs::create_dir_all(&dir).map_err(io_err)?;
             let path = dir.join(&file_name);
+            if is_symlink(&path) {
+                continue;
+            }
             write_file_atomically(&path, &bytes, None).map_err(io_err)?;
             desired_paths.insert(path);
         }
@@ -638,7 +698,7 @@ impl SyncKind for PresetsSyncKind {
                     for file in files.flatten() {
                         let file_path = file.path();
                         if !desired_paths.contains(&file_path)
-                            && is_syncable_preset_file(&file_path)
+                            && is_syncable_preset_file(category, &file_path)
                         {
                             let _ = fs::remove_file(&file_path);
                         }
@@ -908,11 +968,78 @@ fn write_sty_catalog(styles: &[StyleValues]) -> Vec<u8> {
     out
 }
 
-fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() as usize > MAX_PRESET_BYTES {
+fn read_preset_file_bounded(path: &Path, limit: usize) -> Option<String> {
+    use std::io::Read as _;
+    let sym = fs::symlink_metadata(path).ok()?;
+    if sym.file_type().is_symlink() || !sym.file_type().is_file() || sym.len() as usize > limit {
         return None;
     }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        #[cfg(all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "riscv64",
+                target_arch = "s390x"
+            )
+        ))]
+        const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
+        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+        const NOFOLLOW_NONBLOCK: i32 = 0x10000 | 0x800;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
+        #[cfg(not(any(
+            all(
+                target_os = "linux",
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "x86",
+                    target_arch = "riscv64",
+                    target_arch = "s390x",
+                    target_arch = "aarch64",
+                    target_arch = "arm"
+                )
+            ),
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd"
+        )))]
+        const NOFOLLOW_NONBLOCK: i32 = 0;
+        if NOFOLLOW_NONBLOCK != 0 {
+            opts.custom_flags(NOFOLLOW_NONBLOCK);
+        }
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if (meta.dev(), meta.ino()) != (sym.dev(), sym.ino()) {
+            return None;
+        }
+    }
+    let mut buf = Vec::new();
+    file.take((limit as u64) + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() > limit {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
+    let limit = if category == AI_WORKFLOWS_PRESET_CATEGORY {
+        MAX_WORKFLOW_SYNC_BYTES
+    } else {
+        MAX_PRESET_BYTES
+    };
     let file_name = path.file_name()?.to_str()?;
     if !is_safe_preset_file_name(file_name) {
         return None;
@@ -922,8 +1049,17 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_owned();
-    let text = fs::read_to_string(path).ok()?;
-    let blob = if ext == "json"
+    let text = read_preset_file_bounded(path, limit)?;
+    let blob = if category == AI_WORKFLOWS_PRESET_CATEGORY {
+        let stem = workflow_slug_from_sync_name(file_name)?;
+        let parsed = serde_json::from_str::<Value>(&text).ok()?;
+        let clean = sanitize_workflow_template_value(stem, &parsed)?;
+        PresetBlob {
+            format: "json".to_owned(),
+            ext,
+            body: clean,
+        }
+    } else if ext == "json"
         && let Ok(parsed) = serde_json::from_str::<Value>(&text)
     {
         PresetBlob {
@@ -942,7 +1078,10 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
     Some((format!("{category}:{file_name}"), encoded))
 }
 
-fn is_syncable_preset_file(path: &Path) -> bool {
+fn is_syncable_preset_file(category: &str, path: &Path) -> bool {
+    if category == AI_WORKFLOWS_PRESET_CATEGORY {
+        return read_preset_file(category, path).is_some();
+    }
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };

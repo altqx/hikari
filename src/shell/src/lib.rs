@@ -208,7 +208,9 @@ pub use i18n_layout::{
 };
 pub use inline_ai::{
     AiSteps, AiStepsHandle, EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU,
-    GRID_AI_SUBMENU, InlineAi, InlineAiHandle, LinesToReview, LinesToReviewHandle, WaitingLine,
+    GRID_AI_QUICK_ACTIONS, GRID_AI_SUBMENU, InlineAi, InlineAiHandle, LinesToReview,
+    LinesToReviewHandle, QUICK_ACTIONS_OVERLAY_ID, QuickActionContext, QuickActionsHandle,
+    QuickActionsHost, WaitingLine,
 };
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarProgress, InlineBarSources, InlineBarSpec,

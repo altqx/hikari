@@ -1240,7 +1240,9 @@ impl AssTextInput {
     }
 
     fn delete_to_end(&mut self, _: &DeleteToEnd, window: &mut Window, cx: &mut Context<Self>) {
-        if has_shortcut("ctrl-k", window, cx) {
+        if hikari_shell::QuickActionsHandle::when_on(cx).is_some()
+            || has_shortcut("ctrl-k", window, cx)
+        {
             cx.propagate();
         } else if !matches!(self.kind, AssInputKind::Masked) && !self.read_only {
             self.selected_range = self.selected_range.start..self.content.len();
