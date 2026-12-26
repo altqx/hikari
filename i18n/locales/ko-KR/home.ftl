@@ -42,7 +42,7 @@ home-restore-session = 세션 복원
 
 home-autosaves = 자동 저장 파일…
 
-home-restore-it-at-every-start = 시작할 때마다 복원
+home-restore-it-at-every-start = 시작할 때 자동으로 복원
 
 home-dismiss = 닫기
 
@@ -52,7 +52,7 @@ home-recent-projects = 최근 프로젝트
 
 home-filter-recent-projects = 최근 프로젝트 필터
 
-home-files-and-projects-you-open = 여는 파일과 프로젝트가 여기에 표시됩니다.
+home-files-and-projects-you-open = 열었던 파일과 프로젝트가 여기에 표시됩니다.
 
 home-nothing-matches = “{ $arg1 }”과(와) 일치하는 항목이 없습니다.
 
@@ -96,7 +96,7 @@ home-official-plugins-add-formats-presets = 공식 플러그인은 형식, 프�
 
 home-on = { $count }개 켜짐
 
-home-update-s-ask-s-for = 업데이트 { $count }개가 더 많은 권한을 요청합니다.
+home-update-s-ask-s-for = 업데이트 { $count }개가 새 권한을 요청합니다.
 
 home-update-checks-are-off = 업데이트 확인이 꺼져 있습니다.
 
@@ -116,6 +116,6 @@ home-turn-on = 켜기…
 
 home-new-in = { $arg1 }의 새로운 기능
 
-home-close-until-the-next-version = 다음 버전까지 닫기
+home-close-until-the-next-version = 다음 버전까지 숨기기
 
-home-all-that-s-new = 새로운 기능 모두 보기
+home-all-that-s-new = 새로운 기능 보기

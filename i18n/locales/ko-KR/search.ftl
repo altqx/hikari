@@ -6,7 +6,7 @@ search-text-5fce334e = ,{" "}
 
 search-has-no-style-named = { $arg1 }에 { $arg2 } 스타일이 없습니다.
 
-search-the-other-chosen-styles-are = 선택한 다른 스타일은 있습니다. 없는 스타일까지 포함해 검색하면 찾는 줄이 더 적어집니다.
+search-the-other-chosen-styles-are = 선택한 다른 스타일은 있습니다. 없는 스타일을 유지하면 검색 범위가 좁아집니다.
 
 search-has-none-of-the-chosen = { $arg1 }에 선택한 스타일이 하나도 없습니다.
 
@@ -16,17 +16,15 @@ search-replace-in-files-0680b145 = 파일에서 바꾸기
 
 search-replace-in-every-matching-file = “{ $arg1 }”에서 일치하는 모든 파일을 바꾸시겠습니까?
 
-search-the-files-are-changed-on = 파일이 디스크에서 직접 변경되며 실행 취소로 되돌릴 수 없습니다. 먼저 각 파일의 사본을 ReplaceBackup 폴더에 저장합니다.
+search-the-files-are-changed-on = 파일이 디스크에서 직접 수정되며 실행 취소로 되돌릴 수 없습니다. 먼저 ReplaceBackup에 백업이 저장됩니다.
 
 search-find = 찾기
 
 search-could-not-find = “{ $arg1 }”(을)를 찾을 수 없습니다.
 
-search-the-search-folder-does-not = 검색 폴더 “{ $arg1 }”(이)가 없습니다.
+search-the-search-folder-does-not = 폴더 “{ $arg1 }”(이)가 없습니다.
 
-search-line-cannot-be-replaced-because =
-    { $arg1 }번 줄은 편집되었으므로
-    바꿀 수 없습니다.
+search-line-cannot-be-replaced-because = { $arg1 }번 줄은 편집되어 바꿀 수 없습니다.
 
 search-match-case = 대소문자 구분
 
@@ -119,18 +117,18 @@ search-choose-folder-0b50a2ac = 폴더 선택…
 
 search-files = 파일
 
-search-file-patterns-separated-by-semicolons = 세미콜론으로 구분한 파일 패턴(예: *.ass; *.srt)
+search-file-patterns-separated-by-semicolons = 세미콜론으로 구분한 패턴(예: *.ass; *.srt)
 
 search-field = 찾을 부분
 
-search-lines = 검색 위치
+search-lines = 검색 대상
 
 search-results = 결과
 
 # %1 is the number of matches, such as "5 matches"
 search-in-file-s = 파일 { $count }개에서 { $arg1 }
 
-search-in-line-s = { $count }개 줄에서 { $arg1 }
+search-in-line-s = { $count }줄에서 { $arg1 }
 
 search-close-results = 결과 닫기
 
@@ -140,7 +138,7 @@ search-replace-checked = 선택한 { $count }개 바꾸기
 
 search-choose-folder-59b82299 = 폴더 선택
 
-search-selected-lines = 선택한 줄만
+search-selected-lines = 선택한 줄
 
 search-from-selected = 선택한 줄부터
 
@@ -172,6 +170,12 @@ search-cannot-back-up = { $arg1 }(을)를 백업할 수 없습니다.
 
 search-cannot-open-file = 파일 { $arg1 }(을)를 열 수 없습니다.
 
-search-cannot-write-file-it-was = 파일 { $arg1 }에 쓸 수 없어 원래대로 두었습니다.
+search-cannot-write-file-it-was = { $arg1 }에 쓸 수 없어 파일을 변경하지 않았습니다.
+
+search-file-has-bytes-it-would-lose = { $arg1 }에서 바꿀 수 없습니다: 일부 바이트를 안전하게 디코딩해 다시 쓸 수 없습니다. 파일을 변경하지 않았습니다.
+
+search-file-saved-as-utf-8 = 원래 인코딩으로 새 텍스트를 저장할 수 없어 { $arg1 }(을)를 UTF-8로 저장했습니다.
+
+search-lines-locked = { $arg1 }에서 노래방 블록이 소유한 줄을 건너뛰었습니다: { $arg2 }
 
 search-could-not-be-restored-its = { $arg1 }(을)를 복원할 수 없습니다. 백업은 { $arg2 }에 있습니다.

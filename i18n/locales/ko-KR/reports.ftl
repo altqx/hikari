@@ -2,7 +2,7 @@ reports-as-a-zip-to-drag = { $arg1 }, 이슈에 끌어다 놓을 .zip 파일
 
 reports-a-crash-report-was-sent = 충돌 보고서를 보냈습니다.
 
-reports-a-report-helps-find-the = 보고서는 원인을 찾는 데 도움이 됩니다. 보내기 전에 전체 내용을 읽을 수 있습니다.
+reports-a-report-helps-find-the = 보고서는 원인을 찾는 데 도움이 됩니다. 보내기 전에 전체 내용을 확인할 수 있습니다.
 
 reports-a-short-summary = 짧은 요약
 
@@ -14,15 +14,15 @@ reports-always-included = 항상 포함
 
 reports-always-send-crash-reports = 충돌 보고서 항상 보내기
 
-reports-ask-away-name-the-panel = 무엇이든 질문하십시오. 관련된 패널이나 명령을 적으십시오.
+reports-ask-away-name-the-panel = 질문과 관련된 패널이나 명령을 적어 주십시오.
 
-reports-attached = 첨부
+reports-attached = 첨부됨
 
 reports-bug = 버그
 
 reports-cancel = 취소
 
-reports-check-it-there-and-press = 확인한 뒤 Create를 누르십시오. GitHub 계정이 필요합니다.
+reports-check-it-there-and-press = GitHub에서 확인한 뒤 Create를 누르십시오. GitHub 계정이 필요합니다.
 
 reports-close = 닫기
 
@@ -46,11 +46,11 @@ reports-done = 완료
 
 reports-drag-it-into-the-description = 설명란에 끌어다 놓거나 복사해서 붙여 넣으십시오.
 
-reports-drag-the-zip-into-the = .zip 파일을 설명란에 끌어다 놓으십시오. 공유 여부는 직접 정합니다.
+reports-drag-the-zip-into-the = 공유하려면 .zip 파일을 설명란에 끌어다 놓으십시오.
 
 reports-feature-request = 기능 요청
 
-reports-file-names-become-file1-file2 = 파일 이름은 file1, file2…로 바뀝니다. 자막 파일, 그 텍스트와 폴더는 보고서에 절대 들어가지 않습니다.
+reports-file-names-become-file1-file2 = 파일 이름은 file1, file2…로 대체됩니다. 자막 파일, 자막 텍스트, 폴더 경로는 절대 포함되지 않습니다.
 
 reports-finish-on-github = GitHub에서 마치기
 
@@ -74,7 +74,7 @@ reports-hikarisub-stopped-responding-a-freeze = HikariSub이 응답하지 않았
 
 reports-it-froze-for-10-seconds = 10초 이상 멈췄습니다. 보고서에 멈춘 위치가 나옵니다.
 
-reports-the-crash-report-could-not-6a1c14a3 = 충돌 보고서를 보내지 못했습니다. 다음 시작 때까지 보관합니다.
+reports-the-crash-report-could-not-6a1c14a3 = 충돌 보고서를 보내지 못했습니다. HikariSub이 다음에 시작할 때 다시 시도합니다.
 
 reports-it-works-again-a-report = 다시 작동합니다. 보고서에 멈춘 위치가 나옵니다.
 
@@ -86,7 +86,7 @@ reports-log-excerpt = 로그 발췌
 
 reports-note = 메모
 
-reports-nothing-is-sent-until-you = 보고서 보내기를 누르기 전에는 아무것도 보내지 않습니다
+reports-nothing-is-sent-until-you = 보고서 보내기를 누르기 전에는 아무것도 전송되지 않습니다
 
 reports-open-github-issue = GitHub 이슈 열기
 
@@ -120,15 +120,15 @@ reports-subtitle-file = 자막 파일
 
 reports-system-and-settings = 시스템 및 설정
 
-reports-the-form-opened-in-your = { $arg1 } 양식이 채워진 상태로 브라우저에서 열렸습니다.
+reports-the-form-opened-in-your = 미리 채워진 { $arg1 } 양식을 브라우저에서 열었습니다.
 
 reports-the-crash-report-could-not-042f03f0 = 충돌 보고서를 보내지 못했습니다.
 
-reports-the-report-is-too-long-d0943502 = 보고서가 링크에 담기에는 너무 길어 클립보드에 복사했습니다.
+reports-the-report-is-too-long-d0943502 = 보고서가 URL에 담기에 너무 길어 클립보드에 복사했습니다.
 
-reports-the-report-is-too-long-238713f8 = 보고서가 링크에 담기에는 너무 길어 클립보드에 복사했습니다. 양식에 붙여 넣으십시오.
+reports-the-report-is-too-long-238713f8 = 보고서가 URL에 담기에 너무 길어 클립보드에 복사했습니다. 양식에 붙여 넣으십시오.
 
-reports-the-browser-did-not-open = 브라우저가 열리지 않았습니다. 이슈 내용이 클립보드에 있습니다. GitHub의 새 이슈에 붙여 넣으십시오.
+reports-the-browser-did-not-open = 브라우저를 열지 못했습니다. 새 GitHub 이슈에 붙여 넣을 수 있도록 보고서를 클립보드에 복사했습니다.
 
 reports-report-text = 보고서 내용
 
@@ -171,3 +171,7 @@ reports-yesterday-at = 어제 { $arg1 }에
 reports-always-send-crash-reports-is-ed07951a = “충돌 보고서 항상 보내기”가 켜져 있습니다.
 
 reports-always-send-crash-reports-is-4d175a72 = “충돌 보고서 항상 보내기”가 켜져 있습니다. 보낸 내용은 다음과 같습니다.
+
+reports-just-now = 방금 전
+
+reports-crash-monitor-did-not-start = 충돌 모니터를 시작하지 못했습니다: { $reason }. 이 세션 중 HikariSub이 충돌하면 충돌 보고서가 저장되지 않을 수 있습니다.

@@ -22,6 +22,10 @@ spelling-turns-off = { $arg1 }(을)를 끕니다
 
 spelling-add-to-dictionary-9899acc9 = 사전에 “{ $arg1 }” 추가
 
+spelling-add-to-project-dictionary-7eb3d606 = 프로젝트 사전에 추가
+
+spelling-add-to-my-dictionary-8484da3e = 내 사전에 추가
+
 spelling-fix-suggestions = 수정 제안
 
 spelling-spellchecker = 철자 검사기
@@ -87,9 +91,9 @@ spelling-checking-line-of-1998db01 = 검사 중 · 줄 { $arg1 }/{ $arg2 }
 
 spelling-spell-checking-is-turned-off = 철자 검사가 꺼져 있습니다.
 
-spelling-no-dictionary-for-was-found = { $arg1 } 사전을 찾을 수 없어 검사할 수 없습니다.
+spelling-no-dictionary-for-was-found = { $arg1 } 사전을 찾을 수 없습니다.
 
-spelling-no-dictionary-was-found-so = 사전을 찾을 수 없어 검사할 수 없습니다.
+spelling-no-dictionary-was-found-so = 사전을 찾을 수 없습니다.
 
 spelling-no-more-spelling-mistakes = 더 이상 철자 오류 없음
 
@@ -109,6 +113,8 @@ spelling-ignore = 무시
 
 spelling-ignore-all = 모두 무시
 
+spelling-where-to-add = 추가 위치
+
 spelling-add-to-dictionary-756732e4 = 사전에 추가
 
 spelling-filter = 필터
@@ -125,14 +131,14 @@ spelling-close = 닫기
 
 spelling-words-added-to-dictionary-92c328ff = 사전에 추가된 단어
 
-spelling-no-dictionary-files-were-found = “{ $arg1 }” 폴더에서 사전 파일을 찾을 수 없습니다. 철자 검사가 비활성화됩니다.
+spelling-no-dictionary-files-were-found = “{ $arg1 }”에서 사전 파일을 찾을 수 없습니다. 철자 검사가 비활성화됩니다.
 
 spelling-failed-to-initialise-the-spellchecker = 철자 검사기를 초기화하지 못했습니다.
 
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = 편집한 줄을 적용할 수 없습니다.
+spelling-the-edited-line-cannot-be = 현재 줄에 편집 내용을 적용하지 못했습니다.
 
 spelling-proper-nouns = 고유 명사
 
@@ -148,7 +154,7 @@ spelling-compound-words-written-as-one = 띄어 쓰지 않고 한 단어로 쓰�
 
 spelling-phrase-corrections = 구문 교정
 
-spelling-common-phrase-level-mistakes-where = 표준 표현을 권장하는 흔한 구문 수준의 실수.
+spelling-common-phrase-level-mistakes-where = 표준 표현을 권장하는 흔한 구문 오류.
 
 spelling-capitalisation-and-case = 대소문자 표기
 
@@ -184,7 +190,7 @@ spelling-agreement-articles-prepositions-verb-for = 일치, 관사, 전치사, �
 
 spelling-word-choice-and-usage = 단어 선택과 용법
 
-spelling-more-standard-or-idiomatic-wording = 이해는 되지만 더 표준적이거나 관용적인 표현이 있는 경우.
+spelling-more-standard-or-idiomatic-wording = 더 자연스럽거나 표준적인 표현.
 
 spelling-regionalisms-and-dialect = 지역어와 방언
 
@@ -192,7 +198,7 @@ spelling-wording-that-may-not-fit = 선택한 영어 종류에 맞지 않을 수
 
 spelling-miscellaneous = 기타
 
-spelling-rules-that-fit-none-of = 위 그룹 어디에도 속하지 않는 규칙.
+spelling-rules-that-fit-none-of = 위에 나열되지 않은 기타 규칙.
 
 spelling-the-grammar-checker-stopped = 문법 검사기가 중지되었습니다.
 
@@ -204,6 +210,6 @@ spelling-another-file-is-open-in = 편집기에 다른 파일이 열려 있습�
 
 spelling-the-line-changed-since-it = 검사한 뒤 줄이 변경되었습니다.
 
-spelling-the-text-there-cannot-be = 해당 위치의 텍스트는 바꿀 수 없습니다.
+spelling-the-text-there-cannot-be = 이 위치의 텍스트는 바꿀 수 없습니다.
 
-spelling-was-not-added-to-the = “{ $arg1 }” 단어를 사전에 추가하지 못했습니다.
+spelling-was-not-added-to-the = “{ $arg1 }”(을)를 사전에 추가하지 못했습니다.

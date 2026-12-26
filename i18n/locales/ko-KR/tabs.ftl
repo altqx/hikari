@@ -16,7 +16,7 @@ tabs-video = 영상
 
 tabs-audio = 소리
 
-tabs-keyframes = 키프레임
+tabs-keyframes = 키 프레임
 
 tabs-new-tab = 새 탭
 
@@ -58,9 +58,13 @@ tabs-turn-off-comparison = 비교 해제
 
 tabs-close-the-tab = 탭을 닫으시겠습니까?
 
-tabs-close-all-tabs-6e2e37c9 = 탭 { $count }개를 모두 닫으시겠습니까?
+tabs-close-all-tabs-6e2e37c9 =
+    { $count ->
+        [1] 탭 1개를 닫으시겠습니까?
+       *[other] 탭 { $count }개를 모두 닫으시겠습니까?
+    }
 
-tabs-you-are-asked-about-unsaved = 저장하지 않은 변경 사항은 다음 단계에서 확인합니다.
+tabs-you-are-asked-about-unsaved = 저장하지 않은 변경 사항이 있으면 저장 여부를 묻습니다.
 
 tabs-cancel = 취소
 
@@ -68,7 +72,7 @@ tabs-open-video = 영상 열기
 
 tabs-open-with-the-video = 영상과 함께 “{ $arg1 }”(을)를 여시겠습니까?
 
-tabs-it-is-next-to-and = { $arg1 } 옆에 있으며 이름이 같습니다.
+tabs-it-is-next-to-and = { $arg1 } 옆에서 같은 이름의 파일을 찾았습니다.
 
 tabs-open-both = 둘 다 열기
 

@@ -4,21 +4,21 @@ time-shift-to-video = 영상으로
 
 time-shift-moves-the-active-line-to-0b861fe2 = 활성 줄을 영상의 프레임으로 옮깁니다
 
-time-shift-to-audio-mark = 오디오 표시로
+time-shift-to-audio-mark = 소리 표시로
 
-time-shift-moves-the-active-line-to-73dcb9fd = 활성 줄을 오디오 표시로 옮깁니다
+time-shift-moves-the-active-line-to-73dcb9fd = 활성 줄을 소리 표시로 옮깁니다
 
 time-shift-move = 이동
 
 time-shift-move-the-active-line-s = 활성 줄에서 옮길 시간
 
-time-shift-end = 종료 시간
+time-shift-end = 종료
 
 time-shift-start = 시작
 
 time-shift-to-the-video-at = 영상의 { $arg1 }(으)로
 
-time-shift-to-the-audio-mark-at = { $arg1 }의 오디오 표시로
+time-shift-to-the-audio-mark-at = { $arg1 }의 소리 표시로
 
 time-shift-plus = 추가
 
@@ -68,9 +68,9 @@ time-shift-changes-line-s = { $count }줄 변경
 
 time-shift-changes-of-line-s = { $count }줄 중 { $arg1 }줄 변경
 
-time-shift-lead-in-994970a5 = 도입부 { $count }
+time-shift-lead-in-994970a5 = 도입부 { $count }개
 
-time-shift-lead-out-fc941e93 = 종결부 { $count }
+time-shift-lead-out-fc941e93 = 종결부 { $count }개
 
 time-shift-gap-s-closed = 간격 { $count }개 메움
 
@@ -106,7 +106,7 @@ time-shift-lines = 줄
 
 time-shift-all-lines = 모든 줄
 
-time-shift-selected-lines = 선택한 줄만
+time-shift-selected-lines = 선택한 줄
 
 time-shift-selected-line-and-below = 선택한 줄과 그 아래
 
@@ -122,7 +122,7 @@ time-shift-ms = { $arg1 }ms
 
 time-shift-back = 뒤로
 
-time-shift-the-rules-need-a-video = 규칙을 쓰려면 영상이 필요합니다.
+time-shift-the-rules-need-a-video = 이 규칙을 사용하려면 영상이 필요합니다.
 
 time-shift-lead-in-9ffdea16 = 도입부
 
@@ -138,7 +138,7 @@ time-shift-start-back-to-the-previous = 이전 종료까지 이 시간 안이면
 
 time-shift-end-on-to-the-next = 다음 시작까지 이 시간 안이면 종료를 늘리기
 
-time-shift-both-gap-limits-are-0 = 두 간격 한도가 모두 0ms입니다. 간격을 메우려면 하나를 늘리세요.
+time-shift-both-gap-limits-are-0 = 두 간격 한도가 모두 0ms입니다. 간격을 메우려면 하나를 높이십시오.
 
 time-shift-before = 이전
 
@@ -176,15 +176,25 @@ time-shift-no-document-open = 열린 문서 없음
 
 time-shift-no-styles-selected-for-time = 시간을 이동할 스타일이 선택되지 않음
 
-time-shift-no-lines-selected-for-shifting = 이동할 줄이 선택되지 않았습니다
+time-shift-no-lines-selected-for-shifting = 이동할 줄이 선택되지 않음
 
 time-shift-needs-a-video = 영상이 필요합니다.
 
 time-shift-video-was-not-loaded-using = FFMS2를 사용하여 영상을 불러오지 않았습니다
 
-time-shift-the-times-could-not-be = 시간을 이동할 수 없습니다.
+time-shift-the-times-could-not-be = 시간을 이동하지 못했습니다.
 
 time-shift-timing-default = { $arg1 } (타이밍 기본값)
+
+time-shift-move-preset = 프리셋 이동
+
+time-shift-copy-preset = 프리셋 복사
+
+time-shift-the-project-already-has-a = 프로젝트에 “{ $arg1 }” 프리셋이 이미 있습니다.
+
+time-shift-you-already-have-a-preset = “{ $arg1 }” 프리셋이 이미 있습니다.
+
+time-shift-copy = 복사
 
 time-shift-delete-preset-949189bf = 프리셋 삭제
 
@@ -200,6 +210,12 @@ time-shift-preset-a24d0f5e = 프리셋: { $arg1 }
 
 time-shift-last-used = 마지막 사용 값
 
+time-shift-hidden-by-the-project-s-ac978967 = { $arg1 }, 프로젝트 사본에 가려짐
+
+time-shift-hidden-by-the-project-s-e3b6cf8d = 프로젝트 사본에 가려짐
+
+time-shift-this-project = 이 프로젝트
+
 time-shift-yours = 내 항목
 
 time-shift-save-as-preset-d1ad494a = 프리셋으로 저장…
@@ -211,6 +227,10 @@ time-shift-copy-to-yours = 내 항목으로 복사
 time-shift-move-to-yours = 내 항목으로 이동
 
 time-shift-delete-preset-224b8dc3 = 프리셋 삭제…
+
+time-shift-copy-to-project = 프로젝트로 복사
+
+time-shift-move-to-project = 프로젝트로 이동
 
 time-shift-use-in-the-timing-layout = 타이밍 레이아웃에서 사용
 
@@ -230,4 +250,62 @@ time-shift-save = 저장
 
 time-shift-centre-times-within-frames = 프레임 안에서 시간 가운데 맞추기
 
-time-shift-times-were-not-centred-within = 열린 영상이 없어 시간을 프레임 안에서 가운데 맞추지 않았습니다
+time-shift-times-were-not-centred-within = 프레임 안에서 시간을 가운데 맞추지 못했습니다: 열린 영상이 없습니다
+
+time-shift-already-on-a-keyframe = 이미 키 프레임에 있습니다.
+
+time-shift-snapped-to-the-keyframe-frame-10666a16 = { $count }프레임 앞의 키 프레임에 맞췄습니다.
+
+time-shift-snapped-to-the-keyframe-frame-9faeaa2d = { $count }프레임 뒤의 키 프레임에 맞췄습니다.
+
+time-shift-lead-in-of-ms-linked = 도입부 { $arg1 }ms, 이전 줄과 연결됨.
+
+time-shift-lead-in-of-ms = 도입부 { $arg1 }ms.
+
+time-shift-lead-out-of-ms = 종결부 { $arg1 }ms.
+
+time-shift-no-rule-applies = 적용되는 규칙이 없습니다.
+
+time-shift-linked-it-ended-ms-before = 연결됨: 이전 줄이 { $arg1 }ms 먼저 끝났습니다.
+
+time-shift-linked-it-overlapped-this-line = 연결됨: 이전 줄과 { $arg1 }ms 겹쳤습니다.
+
+time-shift-no-more-lines-accepted-skipped = 더 이상 줄이 없습니다. 수락 { $arg1 }개, 건너뜀 { $arg2 }개.
+
+time-shift-select-a-line-to-time = 타이밍을 맞출 줄을 선택하십시오.
+
+time-shift-line-of = 줄 { $arg1 }/{ $arg2 }
+
+time-shift-now = 현재
+
+time-shift-suggested = 제안
+
+time-shift-why = 이유
+
+time-shift-suggested-start = 제안 시작
+
+time-shift-suggested-end = 제안 종료
+
+time-shift-previous-end = 이전 종료
+
+time-shift-accept = 수락
+
+time-shift-accept-enter = 수락 (Enter)
+
+time-shift-done = 완료
+
+time-shift-change = 변경
+
+time-shift-change-the-suggested-times-alt = 제안된 시간 변경 (Alt+C)
+
+time-shift-skip = 건너뛰기
+
+time-shift-skip-this-line-alt-s = 이 줄 건너뛰기 (Alt+S)
+
+time-shift-accepted-skipped-each-accepted-line = 수락 { $arg1 }개, 건너뜀 { $arg2 }개. 수락한 각 줄이 실행 취소 한 단계입니다.
+
+time-shift-join-lines-that-overlap-by = 최대 이 시간까지 겹치는 줄 이어 붙이기
+
+time-shift-overlap-closed = 겹침 해소됨
+
+time-shift-overlap-s-closed = 겹침 { $count }개 해소됨

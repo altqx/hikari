@@ -4,6 +4,16 @@ automation-load-at-start-8685c71c = 시작할 때 { $arg1 } 불러오기
 
 automation-changed-from-the-script-s-1d6d641a = 스크립트 값 { $arg1 }에서 변경되었습니다.
 
+automation-move-preset = 프리셋 이동
+
+automation-copy-preset = 프리셋 복사
+
+automation-the-project-already-has-a = 프로젝트에 “{ $arg1 }” 프리셋이 이미 있습니다.
+
+automation-you-already-have-a-preset = “{ $arg1 }” 프리셋이 이미 있습니다.
+
+automation-move = 이동
+
 automation-delete-preset = 프리셋 삭제
 
 automation-delete-the-preset = “{ $arg1 }” 프리셋을 삭제하시겠습니까?
@@ -16,11 +26,15 @@ automation-last-used = 마지막 사용 값
 
 automation-presets = 프리셋
 
+automation-project = 프로젝트
+
 automation-yours = 내 항목
 
 automation-copy-to-yours = 내 항목으로 복사
 
 automation-move-to-yours = 내 항목으로 이동
+
+automation-hidden-by-the-project-s = 프로젝트 사본에 가려짐
 
 automation-save-as-preset-e82aa9c7 = 프리셋으로 저장…
 
@@ -35,6 +49,10 @@ automation-a-preset-named-exists-saving = “{ $arg1 }” 프리셋이 이미 �
 automation-replace = 교체
 
 automation-save-59776579 = 저장
+
+automation-copy-to-project = 프로젝트로 복사
+
+automation-move-to-project = 프로젝트로 이동
 
 automation-changed-from-the-script-s-32244b20 = 스크립트 값 { $arg1 }에서 변경되었습니다. 막대를 클릭하면 되돌립니다.
 
@@ -96,7 +114,7 @@ automation-applied-the-templates-have-problems = 적용했습니다. 템플릿�
 
 automation-cancelling = 취소하는 중…
 
-automation-the-script-has-not-stopped = 스크립트가 아직 멈추지 않았습니다. 강제 중지하면 보조 프로세스가 종료되며, 아무것도 변경되지 않습니다.
+automation-the-script-has-not-stopped = 스크립트가 아직 중지되지 않았습니다. 강제 중지하면 문서를 변경하지 않고 보조 프로세스를 종료합니다.
 
 automation-log-1-line = 로그 · 1줄
 
@@ -118,7 +136,7 @@ automation-log = 로그
 
 automation-loading-a-script-runs-its = 스크립트를 불러오면 해당 코드가 실행됩니다.
 
-automation-not-installed-by-dependencycontrol-remov = DependencyControl로 설치하지 않았습니다. 자동 불러오기 폴더에서 파일을 삭제하십시오.
+automation-not-installed-by-dependencycontrol-remov = DependencyControl로 설치하지 않았습니다. 자동 불러오기 폴더에서 파일을 제거하십시오.
 
 automation-installed-4baa4f31 = 설치됨
 
@@ -136,13 +154,15 @@ automation-uninstall-script = 스크립트 설치 제거
 
 automation-uninstall-ef25ddde = { $arg1 }의 설치를 제거하시겠습니까?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl이 사용자 폴더에서 스크립트 파일을 삭제합니다. 함께 설치된 모듈은 다른 스크립트를 위해 남겨 둡니다.
+automation-dependencycontrol-deletes-its-files-from = DependencyControl이 사용자 폴더에서 스크립트 파일을 삭제합니다. 공유 모듈은 다른 스크립트를 위해 남겨 둡니다.
 
 automation-uninstall-4641d045 = 설치 제거
 
 automation-its-macros-are-in-automation = 매크로는 자동화 › { $arg1 }에 있습니다.
 
 automation-show = 표시
+
+automation-this-project = 이 프로젝트
 
 automation-scripts = 스크립트
 
@@ -234,7 +254,7 @@ automation-unfolded = 펼침
 
 automation-stopped = 중지됨
 
-automation-the-script-s-process-ended = 스크립트 프로세스가 종료되었습니다. 다시 시작하려면 다시 불러오십시오. 매크로는 다시 실행되지 않습니다.
+automation-the-script-s-process-ended = 스크립트 프로세스가 종료되었습니다. 다시 시작하려면 다시 불러오십시오. 매크로는 자동으로 다시 실행되지 않습니다.
 
 automation-show-less = 간단히 보기
 
@@ -255,6 +275,8 @@ automation-clear-shortcut = 단축키 지우기
 automation-already-assigned-to = 이미 할당됨: { $arg1 }
 
 automation-also-uses-and-takes-it = { $arg1 }도 { $arg2 }(을)를 사용하며 그쪽이 우선합니다.
+
+automation-trust-this-folder-to-use = 사용하려면 이 폴더를 신뢰하십시오
 
 automation-remove-shortcut = 단축키 제거
 
@@ -302,7 +324,19 @@ automation-this-subtitle-file-wants-to = 이 자막 파일이 컴퓨터에서 �
 
 automation-scripts-can-read-change-and = 스크립트는 파일을 읽고, 변경하고, 삭제할 수 있습니다. 이 자막 파일의 출처를 신뢰하는 경우에만 불러오십시오.
 
+automation-always-load-this-script = 이 스크립트 항상 불러오기
+
+automation-always-load-these-scripts = 이 스크립트 항상 불러오기
+
+automation-this-project-wants-to-run = 이 프로젝트가 컴퓨터에서 새 스크립트 또는 변경된 스크립트 { $count }개를 실행하려고 합니다.
+
+automation-load-project-scripts-only-if = 스크립트는 파일을 읽고, 변경하고, 삭제할 수 있습니다. 이 프로젝트의 출처를 신뢰하는 경우에만 불러오십시오.
+
 automation-don-t-load = 불러오지 않음
+
+automation-needs-a-file-that-is-new = “{ $arg1 }”에는 새로 추가되거나 변경된 파일이 필요합니다.
+
+automation-show-the-file = 파일 보기
 
 automation-select-a-script-editor = 스크립트 편집기 선택
 
@@ -328,39 +362,44 @@ automation-automation = 자동화
 
 automation-the-protected-reference-can-t = 보호된 참조 문서는 변경할 수 없습니다.
 
-automation-the-macro-s-changes-could = 매크로의 변경 사항을 적용하지 못해 아무것도 변경되지 않았습니다.
+automation-the-macro-s-changes-could = 매크로의 변경 사항을 적용하지 못했습니다. 아무것도 변경되지 않았습니다.
 
-automation-this-subtitle-file-does-not = 이 자막에는 스크립트가 추가되지 않았습니다
+automation-this-subtitle-file-does-not = 이 자막 파일에는 추가된 스크립트가 없습니다
 
 automation-has-no-macros-to-run = { $arg1 }에 실행할 매크로가 없습니다
 
-automation-did-not-load-its-error = { $arg1 }을(를) 불러오지 못했습니다. 오류는 세부 정보에 있습니다.
+automation-did-not-load-its-error = { $arg1 }(을)를 불러오지 못했습니다. 오류는 세부 정보에 있습니다.
 
-automation-cannot-start-editor = 편집기를 시작할 수 없습니다.
+automation-cannot-start-editor = 편집기를 시작하지 못했습니다.
 
-automation-not-loaded-its-macros-are = 불러오지 않음: 이 스크립트의 매크로 { $arg1 }은(는) 내장 Karaoke Templater의 매크로이며, 내장 버전이 대신 실행합니다.
+automation-not-loaded-its-macros-are = 불러오지 않음: 해당 매크로({ $arg1 })는 HikariSub의 노래방 템플릿 실행기에 기본 제공되므로 대신 기본 제공 버전이 실행됩니다.
 
 automation-built-in = 기본 제공
 
-automation-the-macro-was-cancelled-nothing = 매크로가 취소되어 아무것도 변경되지 않았습니다.
+automation-the-macro-was-cancelled-nothing = 매크로가 취소되었습니다. 아무것도 변경되지 않았습니다.
 
-automation-can-t-run-on-this-44f0c9a8 = “{ $arg1 }” 매크로를 이 문서에서 실행할 수 없습니다. { $arg2 }MB가 필요하지만 매크로는 최대 { $arg3 }MB까지만 사용할 수 있습니다.
+automation-can-t-run-on-this-44f0c9a8 = “{ $arg1 }”(은)는 이 문서에서 실행할 수 없습니다. { $arg2 }MB가 필요하지만 한도는 { $arg3 }MB입니다.
 
-automation-run-the-macro-on-a = 더 작은 파일에서 매크로를 실행하십시오. 예를 들어 필요한 줄만 남긴 사본을 사용하십시오.
+automation-run-the-macro-on-a = 필요한 줄만 남긴 더 작은 사본에서 매크로를 실행해 보십시오.
 
 automation-validation-lua-script-failed = Lua 스크립트 “{ $arg1 }”의 유효성 검사 실패
 
 automation-the-script-s-helper-ended = 스크립트의 보조 프로세스가 종료되었습니다. 다시 사용하려면 스크립트를 다시 불러오십시오.
 
-automation-the-document-changed-while-the = 매크로가 실행되는 동안 문서가 변경되어 아무것도 변경되지 않았습니다.
+automation-the-document-changed-while-the = 매크로가 실행되는 동안 문서가 변경되어 적용되지 않았습니다.
 
 automation-checking = 확인 중…
 
-automation-can-t-run-on-this-538ef0eb = 선택한 줄에서 실행할 수 없습니다
+# Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.
+automation-can-t-run-on-this-b614b0d4 = 이 문서에서 실행할 수 없음: { $arg1 }MB 필요 (한도 { $arg2 }MB)
 
-automation-its-validation-function-stopped-with = 유효성 검사 함수가 오류로 중지되었습니다
+automation-can-t-run-on-this-538ef0eb = 선택한 줄에서 실행할 수 없음
+
+automation-its-validation-function-stopped-with = 유효성 검사에서 오류가 발생했습니다
 
 automation-the-last-run-s-macro = 마지막으로 실행한 매크로를 더 이상 불러온 상태가 아니어서 반복할 수 없습니다.
+
+automation-new-or-changed-scripts-not-loaded = 새 스크립트 또는 변경된 스크립트를 건너뛰었습니다: { $arg1 }. 불러오려면 자동 불러오기 스크립트를 새로 고치십시오.
 
 automation-repeated-with-the-last-answers = 마지막 답변으로 반복함
 
@@ -370,25 +409,25 @@ automation-repeat-last-run-46d98250 = 마지막 실행 반복: { $arg1 }
 
 automation-repeat-last-run-as-with = 마지막 실행 반복: { $arg1 }, 같은 답변과 { $arg2 } 버튼으로
 
-automation-this-dialog-has-changed-since-b36a51dc = 플러그인이 기록한 뒤 이 대화 상자가 바뀌어서 답변을 채운 채로 표시합니다.
+automation-this-dialog-has-changed-since-b36a51dc = 플러그인이 기록한 뒤 이 대화 상자가 바뀌어 저장된 답변을 검토용으로 채워 표시합니다.
 
-automation-repeat-last-run-asks-questions = 마지막 실행 반복은 질문에 대신 답하지 않고 다시 묻습니다.
+automation-repeat-last-run-asks-questions = 마지막 실행 반복은 자동으로 답하지 않고 다시 묻습니다.
 
-automation-an-earlier-dialog-of-this = 이번 실행의 앞선 대화 상자가 바뀌었으므로 이 대화 상자는 마지막 답변을 채운 상태로 표시됩니다.
+automation-an-earlier-dialog-of-this = 이번 실행의 앞선 대화 상자가 바뀌어 이 대화 상자는 마지막 답변을 채운 상태로 표시됩니다.
 
-automation-this-dialog-has-changed-since-1433fe59 = 마지막 실행 이후 이 대화 상자가 바뀌었으므로 마지막 답변을 채운 상태로 표시됩니다.
+automation-this-dialog-has-changed-since-1433fe59 = 마지막 실행 이후 이 대화 상자가 바뀌어 마지막 답변을 채운 상태로 표시됩니다.
 
-automation-the-last-run-did-not = 마지막 실행에서는 이 대화 상자가 표시되지 않았으므로 마지막 답변을 채운 상태로 표시됩니다.
+automation-the-last-run-did-not = 마지막 실행에서는 이 대화 상자가 표시되지 않아 마지막 답변을 채운 상태로 표시됩니다.
 
-automation-this-window-s-project-doesn = 이 창의 프로젝트에서는 이 스크립트를 표시하지 않습니다.
+automation-this-window-s-project-doesn = 이 스크립트는 현재 프로젝트 안에 있지 않습니다.
 
-automation-open-a-document-to-run = 매크로를 실행할 문서를 여십시오.
+automation-open-a-document-to-run = 매크로를 실행하려면 먼저 문서를 여십시오.
 
-automation-the-line-being-edited-can = 편집 중인 줄을 적용할 수 없어 매크로를 시작할 수 없습니다.
+automation-the-line-being-edited-can = 편집 중인 줄을 적용하지 못해 매크로를 시작할 수 없습니다.
 
-automation-the-subtitles-were-reloaded-while = 매크로가 실행되는 동안 자막을 다시 불러와 아무것도 변경되지 않았습니다.
+automation-the-subtitles-were-reloaded-while = 매크로가 실행되는 동안 자막을 다시 불러와 적용되지 않았습니다.
 
-automation-its-document-was-closed-while = 매크로가 실행되는 동안 문서가 닫혀 아무것도 변경되지 않았습니다.
+automation-its-document-was-closed-while = 매크로가 실행되는 동안 문서가 닫혀 적용되지 않았습니다.
 
 automation-the-macro-was-force-stopped = 매크로가 강제 중지되었습니다. 다시 사용하려면 스크립트를 다시 불러오십시오.
 
@@ -439,9 +478,9 @@ automation-template-line-line-s-generated = 템플릿 줄 { $arg1 } ({ $arg2 }, 
 # After the karaoke template status; %n is the number of template problems the log lists
 automation-template-problem-s-see-the = 템플릿 문제 { $count }개: 로그를 확인하십시오.
 
-automation-the-script-wrote-more-than = 스크립트가 이 로그에 보관할 수 있는 양보다 많이 기록했습니다. 나머지는 보관되지 않습니다.
+automation-the-script-wrote-more-than = 스크립트가 로그 용량을 초과해 기록했습니다. 나머지는 잘렸습니다.
 
-automation-the-rest-of-this-message = 이 메시지의 나머지는 보관되지 않습니다.
+automation-the-rest-of-this-message = 이 메시지의 나머지는 잘렸습니다.
 
 automation-fatal = 치명적 오류
 
@@ -455,23 +494,23 @@ automation-debug = 디버그
 
 automation-trace = 추적
 
-automation-the-run-is-no-longer = 이 실행 기록은 더 이상 보관되지 않습니다.
+automation-the-run-is-no-longer = 이 실행 기록은 더 이상 기록에 없습니다.
 
 automation-empty-value = 빈 값
 
-automation-ticked = 체크됨
+automation-ticked = 선택됨
 
-automation-not-ticked = 체크 안 됨
+automation-not-ticked = 선택 안 됨
 
 automation-dependencycontrol-s-updater-is-turned = DependencyControl의 업데이트 기능이 꺼져 있습니다.
 
 automation-dependencycontrol-is-busy-with-another = DependencyControl이 다른 업데이트를 진행하고 있습니다. 나중에 다시 시도하십시오.
 
-automation-its-feed-has-no-release = 피드에 이 시스템에 맞는 릴리스가 없습니다.
+automation-its-feed-has-no-release = 이 피드에는 시스템에 맞는 릴리스가 없습니다.
 
-automation-couldn-t-read-the-feed = 피드를 읽을 수 없습니다: 네트워크에 연결되어 있지 않습니다.
+automation-couldn-t-read-the-feed = 피드를 읽지 못했습니다: 네트워크 연결이 없습니다.
 
-automation-a-module-it-needs-couldn = 필요한 모듈을 설치할 수 없습니다.
+automation-a-module-it-needs-couldn = 필요한 모듈을 설치하지 못했습니다.
 
 automation-dependencycontrol-doesn-t-trust-its = DependencyControl이 이 피드를 신뢰하지 않습니다.
 
@@ -479,11 +518,11 @@ automation-the-install-was-cancelled = 설치가 취소되었습니다.
 
 automation-dependencycontrol-blocks-its-feed = DependencyControl이 이 피드를 차단합니다.
 
-automation-a-downloaded-file-didn-t = 내려받은 파일이 피드와 일치하지 않습니다.
+automation-a-downloaded-file-didn-t = 다운로드한 파일이 피드와 일치하지 않습니다.
 
-automation-a-file-couldn-t-be-40b159f8 = 파일을 쓸 수 없습니다. 파일을 사용하는 프로그램을 닫고 다시 시도하십시오.
+automation-a-file-couldn-t-be-40b159f8 = 파일을 쓰지 못했습니다. 파일을 사용하는 프로그램을 닫고 다시 시도하십시오.
 
-automation-a-file-couldn-t-be-6246cae1 = 파일을 내려받을 수 없습니다.
+automation-a-file-couldn-t-be-6246cae1 = 파일을 다운로드하지 못했습니다.
 
 automation-dependencycontrol-couldn-t-install-it = DependencyControl이 설치하지 못했습니다(상태 { $arg1 }).
 
@@ -515,7 +554,7 @@ automation-install-6948a562 = { $arg1 } 설치
 
 automation-uninstall-9ed0f73a = { $arg1 } 설치 제거
 
-automation-the-user-folder-can-t = 사용자 폴더에 쓸 수 없습니다.
+automation-the-user-folder-can-t = 사용자 폴더에 쓰지 못했습니다.
 
 automation-the-uninstall-was-cancelled = 설치 제거가 취소되었습니다.
 
@@ -523,10 +562,34 @@ automation-is-uninstalled = { $arg1 }의 설치가 제거되었습니다.
 
 automation-is-installed = { $arg1 } 설치가 완료되었습니다.
 
-automation-the-run-ended-before-it = 실행이 완료되기 전에 끝났습니다.
+automation-the-run-ended-before-it = 실행이 완료되기 전에 중지되었습니다.
 
 automation-dependencycontrol-has-no-record-of = DependencyControl에 이 스크립트의 기록이 없습니다.
 
-automation-some-of-its-files-couldn = 일부 파일을 삭제할 수 없습니다. 파일을 사용하는 프로그램을 닫고 다시 시도하십시오.
+automation-some-of-its-files-couldn = 일부 파일을 삭제하지 못했습니다. 파일을 사용하는 프로그램을 닫고 다시 시도하십시오.
+
+automation-automation-folder-reset = 자동화 폴더 재설정됨
+
+automation-automation-folder-not-reset = 자동화 폴더 재설정 안 됨
+
+automation-the-karaoke-templater-and-several = 노래방 템플릿 실행기와 여러 스크립트가 이제 HikariSub에 기본 제공됩니다. 이전 사본이 이를 덮어쓰거나 충돌할 수 있어 자동화 폴더를 재설정했습니다.
+
+automation-your-automation-folder-wasn-t = 자동화 폴더를 재설정하지 못했습니다: { $arg1 }. 아무것도 이동하거나 삭제하지 않았으며, HikariSub이 다음에 시작할 때 다시 시도합니다.
+
+automation-moved = 이동됨
+
+automation-backup = 백업
+
+automation-now-built-in = 이제 기본 제공됨
+
+automation-use = { $arg1 }: { $arg2 } 사용
+
+automation-text-5b9e02a8 = { $arg1 }: { $arg2 }
+
+automation-scripts-you-copied-in-by = 직접 복사해 둔 스크립트는 다시 설치되지 않습니다. 백업 폴더에 그대로 남아 있습니다.
+
+automation-reinstall-script-s = 스크립트 { $count }개 다시 설치
+
+automation-open-backup-folder = 백업 폴더 열기
 
 automation-run-the-last-macro-again = 마지막 매크로 다시 실행
