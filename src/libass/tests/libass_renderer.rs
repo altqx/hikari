@@ -875,8 +875,24 @@ fn overlapping_lines_stack_as_when_played_from_the_start() {
     atlas_seeker
         .render_atlas_into(7_000, 256, 1, 2, &mut atlas_b)
         .expect("seek atlas");
+    let atlas_quad_pixels = |atlas: &SubtitleAtlas| -> Vec<_> {
+        let stride = atlas.width as usize;
+        atlas
+            .quads
+            .iter()
+            .map(|q| {
+                let mut patch = Vec::with_capacity(q.width as usize * q.height as usize);
+                for row in 0..q.height as usize {
+                    let start = (q.src_y as usize + row) * stride + q.src_x as usize;
+                    patch.extend_from_slice(&atlas.r8_coverage[start..start + q.width as usize]);
+                }
+                (q.dst_x, q.dst_y, q.width, q.height, q.rgba, patch)
+            })
+            .collect()
+    };
     assert_eq!(
-        atlas_b.quads, atlas_a.quads,
+        atlas_quad_pixels(&atlas_b),
+        atlas_quad_pixels(&atlas_a),
         "render_atlas_into seek matches playback"
     );
 
@@ -1920,4 +1936,117 @@ fn render_into_per_slot_drawn_boxes_match_fresh_render_across_shrink_move_empty_
         .render_into(200, None, &mut ref_resized)
         .expect("fresh resized");
     assert_eq!(resized, expected_resized, "resized render_into mismatch");
+}
+
+#[test]
+fn atlas_dirty_bands_patch_incrementally_and_match_full_pack() {
+    let script = concat!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, ",
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, ",
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: D,sans-serif,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,",
+        "0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\an7\\pos(8,8)\\p1}m 0 0 l 96 0 96 48 0 48{\\p0}\n",
+        "Dialogue: 0,0:00:00.00,0:00:01.00,D,,0,0,0,,{\\an7\\pos(120,8)\\p1}m 0 0 l 16 0 16 12 0 12{\\p0}\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,{\\an7\\pos(120,24)\\p1}m 0 0 l 24 0 24 14 0 14{\\p0}\n",
+        "Dialogue: 0,0:00:02.00,0:00:03.00,D,,0,0,0,,{\\an7\\pos(120,44)\\p1}m 0 0 l 12 0 12 10 0 10{\\p0}\n",
+    );
+    let cfg = SubtitleRenderConfig {
+        frame_width: 320,
+        frame_height: 180,
+        storage_width: 320,
+        storage_height: 180,
+        system_fonts: false,
+        ..SubtitleRenderConfig::default()
+    };
+
+    let mut incremental = LibassRenderer::new();
+    incremental.configure(&cfg).expect("cfg");
+    incremental.set_script(script.as_bytes()).expect("script");
+
+    let mut view_renderer = LibassRenderer::new();
+    view_renderer.configure(&cfg).expect("cfg");
+    view_renderer.set_script(script.as_bytes()).expect("script");
+
+    let mut atlas = SubtitleAtlas::default();
+    let mut gpu_shadow = Vec::<u8>::new();
+    let mut gpu_dims = (0u32, 0u32, 0u32);
+    let mut saw_partial_dirty_band = false;
+
+    for &pts in &[500i64, 500, 1500, 2500] {
+        let status = incremental
+            .render_atlas_into(pts, 512, 1, 4, &mut atlas)
+            .expect("render_atlas_into");
+        let mut queried_bands = Vec::new();
+        incremental.atlas_dirty_bands(&mut queried_bands);
+
+        let full_pixels = view_renderer
+            .with_packed_atlas_view(pts, 512, 1, 4, |view| {
+                if !view.pixels_changed {
+                    assert!(
+                        view.dirty_bands.is_empty(),
+                        "unchanged frame must report no dirty bands"
+                    );
+                } else {
+                    assert!(!view.dirty_bands.is_empty());
+                    if gpu_dims == (view.width, view.height, view.pages) {
+                        let row_bytes = view.width as usize;
+                        let page_bytes = row_bytes * view.height as usize;
+                        for band in view.dirty_bands {
+                            assert!(band.page < view.pages);
+                            assert!(band.y + band.height <= view.height);
+                            if band.y > 0 || band.height < view.height {
+                                saw_partial_dirty_band = true;
+                            }
+                            let start =
+                                band.page as usize * page_bytes + band.y as usize * row_bytes;
+                            let len = band.height as usize * row_bytes;
+                            gpu_shadow[start..start + len]
+                                .copy_from_slice(&view.pixels[start..start + len]);
+                        }
+                    } else {
+                        gpu_shadow.clear();
+                        gpu_shadow.extend_from_slice(view.pixels);
+                        gpu_dims = (view.width, view.height, view.pages);
+                    }
+                    assert_eq!(
+                        gpu_shadow, view.pixels,
+                        "dirty-band GPU shadow diverged at pts={pts}"
+                    );
+                }
+                (view.width, view.height * view.pages, view.pixels.to_vec())
+            })
+            .expect("with_packed_atlas_view");
+
+        if matches!(status, SubtitleAtlasStatus::Packed { .. }) {
+            assert_eq!(atlas.width, full_pixels.0);
+            assert_eq!(atlas.height, full_pixels.1);
+            assert_eq!(
+                atlas.r8_coverage, full_pixels.2,
+                "render_atlas_into incremental patch diverged at pts={pts}"
+            );
+            assert!(
+                queried_bands
+                    .iter()
+                    .all(|b| b.height > 0 && b.y + b.height <= full_pixels.1)
+            );
+        }
+    }
+    assert!(
+        saw_partial_dirty_band,
+        "expected at least one partial incremental dirty band when static shape stays pinned"
+    );
+
+    incremental.reset_atlas();
+    let mut after_reset = Vec::new();
+    incremental.atlas_dirty_bands(&mut after_reset);
+    assert!(after_reset.is_empty());
+
+    let probe = hikari_libass::probe_fork_dependency_load().expect("fork probe");
+    assert!(probe.library_version >= 0x0170_5050);
+    assert_eq!(probe.atlas_pages, 1);
+    assert!(probe.atlas_instances >= 1);
 }

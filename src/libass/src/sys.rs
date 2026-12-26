@@ -127,7 +127,7 @@ pub struct ASS_FontDiagnostics {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ASS_AtlasInstance {
     pub dst_x: i32,
     pub dst_y: i32,
@@ -137,6 +137,14 @@ pub struct ASS_AtlasInstance {
     pub atlas_y: i32,
     pub page: i32,
     pub color: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ASS_AtlasDirtyBand {
+    pub page: c_int,
+    pub y: c_int,
+    pub height: c_int,
 }
 
 #[repr(C)]
@@ -216,5 +224,10 @@ unsafe extern "C" {
         max_pages: c_int,
     ) -> *const ASS_Atlas;
     pub fn ass_frame_atlas_reset(priv_: *mut ASS_Renderer);
+    pub fn ass_frame_atlas_dirty_bands(
+        priv_: *mut ASS_Renderer,
+        out: *mut ASS_AtlasDirtyBand,
+        cap: c_int,
+    ) -> c_int;
     pub fn hikari_libass_silence_logs(library: *mut ASS_Library);
 }

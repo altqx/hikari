@@ -737,6 +737,79 @@ impl Drop for Engine {
     }
 }
 
+/// Modified horizontal row band `[y, y + height)` on a single page of a packed R8 subtitle atlas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtlasDirtyBand {
+    pub page: u32,
+    pub y: u32,
+    pub height: u32,
+}
+
+/// Zero-copy view of the R8 coverage atlas, quads, and incremental dirty bands packed by
+/// `ass_frame_pack_atlas` and `ass_frame_atlas_dirty_bands`.
+#[derive(Clone, Copy, Debug)]
+pub struct PackedAtlasView<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pages: u32,
+    pub pixels: &'a [u8],
+    pub instances: &'a [sys::ASS_AtlasInstance],
+    pub pixels_changed: bool,
+    pub instances_changed: bool,
+    pub dirty_bands: &'a [AtlasDirtyBand],
+}
+
+fn read_dirty_bands(renderer: *mut ASS_Renderer, out: &mut Vec<AtlasDirtyBand>) {
+    out.clear();
+    let mut stack = [sys::ASS_AtlasDirtyBand {
+        page: 0,
+        y: 0,
+        height: 0,
+    }; 8];
+    // SAFETY: `renderer` is valid under lock and `stack` holds 8 writable entries.
+    let total = unsafe {
+        sys::ass_frame_atlas_dirty_bands(renderer, stack.as_mut_ptr(), stack.len() as c_int)
+    };
+    if total <= 0 {
+        return;
+    }
+    let total_usize = total as usize;
+    let push_valid = |bands: &[sys::ASS_AtlasDirtyBand], dst: &mut Vec<AtlasDirtyBand>| {
+        dst.reserve(bands.len());
+        for band in bands {
+            if band.page >= 0 && band.y >= 0 && band.height > 0 {
+                dst.push(AtlasDirtyBand {
+                    page: band.page as u32,
+                    y: band.y as u32,
+                    height: band.height as u32,
+                });
+            }
+        }
+    };
+    if total_usize <= stack.len() {
+        push_valid(&stack[..total_usize], out);
+        return;
+    }
+    let mut heap = vec![
+        sys::ASS_AtlasDirtyBand {
+            page: 0,
+            y: 0,
+            height: 0,
+        };
+        total_usize
+    ];
+    // SAFETY: `renderer` is valid under lock and `heap` has `total_usize` writable entries.
+    let written = unsafe {
+        sys::ass_frame_atlas_dirty_bands(
+            renderer,
+            heap.as_mut_ptr(),
+            c_int::try_from(total_usize).unwrap_or(c_int::MAX),
+        )
+    };
+    let count = written.max(0).min(total) as usize;
+    push_valid(&heap[..count], out);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SurfaceSlotKey {
     ptr: usize,
@@ -766,6 +839,8 @@ struct SharedState {
     surface_slots: Vec<SurfaceSlot>,
     clipped_images: Vec<ClippedBitmap>,
     previous_images: Vec<ClippedBitmap>,
+    atlas_dirty_bands: Vec<AtlasDirtyBand>,
+    last_atlas_target: Option<(usize, u32, u32)>,
     last_render_pooled: bool,
 }
 
@@ -801,6 +876,8 @@ impl LibassRenderer {
                 surface_slots: Vec::new(),
                 clipped_images: Vec::new(),
                 previous_images: Vec::new(),
+                atlas_dirty_bands: Vec::new(),
+                last_atlas_target: None,
                 last_render_pooled: false,
             }),
             count_cost: AtomicBool::new(false),
@@ -912,6 +989,7 @@ impl LibassRenderer {
                 let gone = fresh.show(new_track);
                 let old = guard.engine.replace(fresh);
                 guard.surface_slots.clear();
+                guard.last_atlas_target = None;
                 (gone, old)
             } else {
                 let engine = guard.engine.as_mut().expect("existing engine");
@@ -1489,40 +1567,67 @@ impl LibassRenderer {
         };
         guard.redraw = false;
 
-        let engine = guard.engine.as_mut().expect("engine present");
-        // SAFETY: `engine.renderer` and `images` are valid under lock.
+        let state = &mut *guard;
+        let renderer_ptr = state
+            .engine
+            .as_mut()
+            .expect("engine present")
+            .renderer
+            .as_ptr();
+        // SAFETY: `renderer_ptr` and `images` are valid under lock.
         let packed = unsafe {
-            sys::ass_frame_pack_atlas(
-                engine.renderer.as_ptr(),
-                images,
-                max_size,
-                padding,
-                max_pages,
-            )
+            sys::ass_frame_pack_atlas(renderer_ptr, images, max_size, padding, max_pages)
         };
         if packed.is_null() {
+            state.last_atlas_target = None;
+            state.atlas_dirty_bands.clear();
             return Err(RenderError::BackendFailure);
         }
-        // SAFETY: `packed` is non-null and owned by `engine.renderer` until next atlas/renderer call.
+        // SAFETY: `packed` is non-null and owned by `renderer_ptr` until next atlas/renderer call.
         let packed = unsafe { &*packed };
         let n_instances = packed.n_instances.max(0) as usize;
         if n_instances == 0 || packed.n_pages <= 0 {
             atlas.clear();
+            state.last_atlas_target = None;
+            state.atlas_dirty_bands.clear();
             return Ok(SubtitleAtlasStatus::Empty);
         }
         let pixels_changed = packed.pixels_changed != 0;
         let instances_changed = packed.instances_changed != 0;
         let page_w = packed.width as u32;
         let page_h = packed.height as u32;
-        let total_h = page_h.saturating_mul(packed.n_pages as u32);
+        let n_pages = packed.n_pages as u32;
+        let total_h = page_h.saturating_mul(n_pages);
+        let total = (page_w as usize).saturating_mul(total_h as usize);
+        let target_matches = atlas.r8_coverage.len() == total
+            && state.last_atlas_target
+                == Some((atlas.r8_coverage.as_ptr() as usize, page_w, total_h));
         atlas.width = page_w;
         atlas.height = total_h;
-        if pixels_changed || atlas.r8_coverage.is_empty() {
-            let total = (page_w as usize) * (total_h as usize);
+        read_dirty_bands(renderer_ptr, &mut state.atlas_dirty_bands);
+        if (pixels_changed || !target_matches) && total > 0 && !packed.buffer.is_null() {
             // SAFETY: libass guarantees `buffer` holds `n_pages * width * height` bytes.
             let src = unsafe { std::slice::from_raw_parts(packed.buffer, total) };
-            atlas.r8_coverage.clear();
-            atlas.r8_coverage.extend_from_slice(src);
+            let can_patch = pixels_changed
+                && target_matches
+                && !state.atlas_dirty_bands.is_empty()
+                && state
+                    .atlas_dirty_bands
+                    .iter()
+                    .all(|b| b.page < n_pages && b.y.saturating_add(b.height) <= page_h);
+            if can_patch {
+                let row_bytes = page_w as usize;
+                let page_bytes = row_bytes * page_h as usize;
+                for band in &state.atlas_dirty_bands {
+                    let start = band.page as usize * page_bytes + band.y as usize * row_bytes;
+                    let len = band.height as usize * row_bytes;
+                    atlas.r8_coverage[start..start + len].copy_from_slice(&src[start..start + len]);
+                }
+            } else {
+                atlas.r8_coverage.clear();
+                atlas.r8_coverage.extend_from_slice(src);
+            }
+            state.last_atlas_target = Some((atlas.r8_coverage.as_ptr() as usize, page_w, total_h));
         }
         if instances_changed || atlas.quads.len() != n_instances {
             // SAFETY: libass guarantees `instances` holds `n_instances` valid records.
@@ -1559,21 +1664,33 @@ impl LibassRenderer {
 
     pub fn reset_atlas(&mut self) {
         let mut guard = self.state.lock().expect("libass state lock");
+        guard.last_atlas_target = None;
+        guard.atlas_dirty_bands.clear();
         if let Some(engine) = guard.engine.as_mut() {
             // SAFETY: `engine.renderer` is valid under lock.
             unsafe { sys::ass_frame_atlas_reset(engine.renderer.as_ptr()) };
         }
     }
 
-    /// Packs the active frame into libass's internal R8 atlas and borrows the pages and quads
-    /// directly without copying the R8 volume.
-    pub fn with_packed_atlas<R>(
+    /// Queries the modified horizontal row bands from the most recent packed atlas frame.
+    pub fn atlas_dirty_bands(&self, out: &mut Vec<AtlasDirtyBand>) {
+        let guard = self.state.lock().expect("libass state lock");
+        if let Some(engine) = &guard.engine {
+            read_dirty_bands(engine.renderer.as_ptr(), out);
+        } else {
+            out.clear();
+        }
+    }
+
+    /// Packs the active frame into libass's internal R8 atlas and borrows pages, quads,
+    /// change flags, and dirty row bands directly without copying the R8 volume.
+    pub fn with_packed_atlas_view<R>(
         &mut self,
         pts_ms: i64,
         max_size: i32,
         padding: i32,
         max_pages: i32,
-        f: impl FnOnce(u32, u32, u32, &[u8], &[sys::ASS_AtlasInstance]) -> R,
+        f: impl FnOnce(&PackedAtlasView<'_>) -> R,
     ) -> Result<R, RenderError> {
         let mut guard = self.state.lock().expect("libass state lock");
         let cfg_w = guard.config.frame_width as i32;
@@ -1598,22 +1715,21 @@ impl LibassRenderer {
         let par = guard.config.par;
         let mut change: c_int = 0;
         guard.last_render_pooled = false;
-        let engine = guard.engine.as_mut().expect("engine present");
+        guard.last_atlas_target = None;
+        let state = &mut *guard;
+        let engine = state.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h, par);
         let (images, _replayed, _allow_parallel) = engine.draw(pts_ms, &mut change);
-        // SAFETY: `engine.renderer` and `images` are valid under lock.
+        let renderer_ptr = engine.renderer.as_ptr();
+        // SAFETY: `renderer_ptr` and `images` are valid under lock.
         let packed = unsafe {
-            sys::ass_frame_pack_atlas(
-                engine.renderer.as_ptr(),
-                images,
-                max_size,
-                padding,
-                max_pages,
-            )
+            sys::ass_frame_pack_atlas(renderer_ptr, images, max_size, padding, max_pages)
         };
         if packed.is_null() {
+            state.atlas_dirty_bands.clear();
             return Err(RenderError::BackendFailure);
         }
+        read_dirty_bands(renderer_ptr, &mut state.atlas_dirty_bands);
         // SAFETY: `packed` and its slices remain valid until the next atlas/renderer call.
         let packed = unsafe { &*packed };
         let n_instances = packed.n_instances.max(0) as usize;
@@ -1632,7 +1748,38 @@ impl LibassRenderer {
         } else {
             &[]
         };
-        Ok(f(w as u32, h as u32, n_pages as u32, buf, quads))
+        let view = PackedAtlasView {
+            width: w as u32,
+            height: h as u32,
+            pages: n_pages as u32,
+            pixels: buf,
+            instances: quads,
+            pixels_changed: packed.pixels_changed != 0,
+            instances_changed: packed.instances_changed != 0,
+            dirty_bands: &state.atlas_dirty_bands,
+        };
+        Ok(f(&view))
+    }
+
+    /// Packs the active frame into libass's internal R8 atlas and borrows the pages and quads
+    /// directly without copying the R8 volume.
+    pub fn with_packed_atlas<R>(
+        &mut self,
+        pts_ms: i64,
+        max_size: i32,
+        padding: i32,
+        max_pages: i32,
+        f: impl FnOnce(u32, u32, u32, &[u8], &[sys::ASS_AtlasInstance]) -> R,
+    ) -> Result<R, RenderError> {
+        self.with_packed_atlas_view(pts_ms, max_size, padding, max_pages, |view| {
+            f(
+                view.width,
+                view.height,
+                view.pages,
+                view.pixels,
+                view.instances,
+            )
+        })
     }
 }
 
