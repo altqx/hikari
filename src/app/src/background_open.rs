@@ -1508,7 +1508,7 @@ pub(crate) mod tests {
             panic!("{logged:?}");
         };
         assert_eq!(notice.severity, LogSeverity::Error);
-        let problem = "Could not import bad.srv3 as YouTube timed text.";
+        let problem = "Couldn’t import bad.srv3 as YouTube timed text.";
         assert!(notice.text.contains(problem), "{notice:?}");
     }
 

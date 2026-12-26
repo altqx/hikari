@@ -34,7 +34,7 @@ discord-in-the-karaoke-layout = In the Karaoke layout
 
 discord-while-simple-mode-is-open = While Simple mode is open
 
-discord-while-the-node-effects-mode = While node effects mode or the Template editor is open
+discord-while-the-node-effects-mode = While Node effects mode or the Template editor is open
 
 discord-while-the-style-manager-is = While the Style manager is open
 

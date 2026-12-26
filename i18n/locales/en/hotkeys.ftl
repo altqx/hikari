@@ -142,7 +142,7 @@ hotkeys-underline = Underline
 
 hotkeys-apply-changes = Apply changes
 
-hotkeys-apply-the-changes-and-go = Apply changes and go to next line
+hotkeys-apply-the-changes-and-go = Apply the changes and go to the next line
 
 hotkeys-next-unconfirmed-line = Next unconfirmed line
 
@@ -158,7 +158,7 @@ hotkeys-paste-all = Paste all
 
 hotkeys-insert-difference-to-the-end = Insert difference to the end
 
-hotkeys-mark-as-unconfirmed-and-go = Mark unconfirmed and go to next line
+hotkeys-mark-as-unconfirmed-and-go = Mark as unconfirmed and go to the next line
 
 hotkeys-add-line-wrap = Add line wrap
 
@@ -226,7 +226,7 @@ hotkeys-filter = Filter
 
 hotkeys-filter-after-loading-subtitles = Filter after loading subtitles
 
-hotkeys-do-not-reset-previous-filtering = Keep previous filtering
+hotkeys-do-not-reset-previous-filtering = Do not reset previous filtering
 
 hotkeys-ignore-filtering-in-some-actions = Ignore filtering in some actions
 
@@ -380,7 +380,7 @@ hotkeys-previous-tab = Previous tab
 
 hotkeys-redo = Redo
 
-hotkeys-full-screen-bar-when-the = Cycle full-screen bar visibility
+hotkeys-full-screen-bar-when-the = Full screen bar: when the pointer moves / always / never
 
 hotkeys-delete-line = Delete line
 
@@ -396,11 +396,11 @@ hotkeys-set-audio-position-to-video = Set audio position to video time
 
 hotkeys-settings = Settings
 
-hotkeys-paste-the-selected-text = Paste selected text
+hotkeys-paste-the-selected-text = Paste the selected text
 
-hotkeys-make-times-continuous-with-the-0fe9aca7 = Make continuous with next line
+hotkeys-make-times-continuous-with-the-0fe9aca7 = Make times continuous with the next line
 
-hotkeys-make-times-continuous-with-the-a544fecd = Make continuous with previous line
+hotkeys-make-times-continuous-with-the-a544fecd = Make times continuous with the previous line
 
 hotkeys-filter-hides-selected-lines = Filter hides selected lines
 
@@ -976,7 +976,7 @@ hotkeys-mux-all-episodes = Mux all episodes
 hotkeys-mux-changed-episodes = Mux changed episodes
 hotkeys-import-mkvtoolnix-settings = Import MKVToolNix settings…
 
-hotkeys-apply-the-audio-selection-and = Apply audio selection and end previous line there
+hotkeys-apply-the-audio-selection-and = Apply the audio selection and end the previous line there
 
 hotkeys-open-timecodes = Open timecodes…
 
@@ -1006,7 +1006,7 @@ hotkeys-run-the-last-macro-again = Run the last macro again
 
 hotkeys-save-audio-of-selected-lines = Save audio of selected lines…
 
-hotkeys-commit-and-use-the-default = Apply changes and use default timing for next line
+hotkeys-commit-and-use-the-default = Commit and use the default timing for the next line
 
 hotkeys-snap-to-the-scene = Snap to the scene
 

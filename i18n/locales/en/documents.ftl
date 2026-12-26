@@ -202,7 +202,7 @@ documents-not-closed-because-not-autosaved = Kept { $file } open because it coul
 
 documents-save-as-waits = Can’t save { $file } to the new location yet because the previous save is still running. The drive may not be responding.
 
-documents-save-as-without-the-last-save = If you save now, HikariSub cancels the previous save and writes all your changes to the new file.
+documents-save-as-without-the-last-save = If you save now, HikariSub stops waiting for the previous save and writes all your changes to the new file.
 
 documents-save-now = Save now
 
