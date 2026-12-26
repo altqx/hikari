@@ -14,11 +14,11 @@ qc-notes-qc-notes = QC குறிப்புகள்
 
 qc-notes-no-more-notes = மேலும் குறிப்புகள் இல்லை
 
-qc-notes-quick-fix = விரைவாகச் சரிசெய்
+qc-notes-quick-fix = விரைவுத் திருத்தம்
 
-qc-notes-the-chosen-row-has-no = தேர்ந்தெடுத்த வரிசையில் விரைவுத் திருத்தங்கள் இல்லை.
+qc-notes-the-chosen-row-has-no = இந்த வரிசைக்கு விரைவுத் திருத்தங்கள் இல்லை.
 
-qc-notes-no-problem-at-the-caret = கர்சரில் உள்ள எந்தச் சிக்கலுக்கும் விரைவுத் திருத்தம் இல்லை.
+qc-notes-no-problem-at-the-caret = கர்சரில் விரைவுத் திருத்தம் எதுவும் இல்லை.
 
 qc-notes-import-notes-file-8c5135f4 = குறிப்புக் கோப்பை இறக்குமதி செய்…
 
@@ -45,11 +45,11 @@ qc-notes-info-7e9ae60d = தகவல்
 
 qc-notes-hint = குறிப்பு
 
-qc-notes-the-fix-could-not-be = திருத்தத்தைப் பயன்படுத்த முடியவில்லை. சிக்கல் கண்டறியப்பட்டதிலிருந்து அதன் வரி மாறியுள்ளது.
+qc-notes-the-fix-could-not-be = சிக்கல் கண்டறியப்பட்ட பிறகு வரி மாறியதால் திருத்தத்தைப் பயன்படுத்த முடியவில்லை.
 
-qc-notes-has-no-notes-a-note = { $arg1 } இல் குறிப்புகள் இல்லை. குறிப்பு என்பது 3:24 அல்லது 0:03:24 போன்ற நேரத்துடன் தொடங்கும் வரி.
+qc-notes-has-no-notes-a-note = { $arg1 }-இல் குறிப்புகள் எதுவும் இல்லை. குறிப்புகள் 3:24 அல்லது 0:03:24 போன்ற நேரக்குறியீட்டுடன் தொடங்க வேண்டும்.
 
-qc-notes-the-clipboard-has-no-notes = இடைநிலைப்பலகையில் குறிப்புகள் இல்லை. குறிப்பு என்பது 3:24 அல்லது 0:03:24 போன்ற நேரத்துடன் தொடங்கும் வரி.
+qc-notes-the-clipboard-has-no-notes = இடைநிலைப்பலகையில் குறிப்புகள் எதுவும் இல்லை. குறிப்புகள் 3:24 அல்லது 0:03:24 போன்ற நேரக்குறியீட்டுடன் தொடங்க வேண்டும்.
 
 qc-notes-imported-note-s =
     { $count ->
@@ -75,8 +75,8 @@ qc-notes-import-qc-notes = QC குறிப்புகளை இறக்க�
 
 qc-notes-has-note-s =
     { $count ->
-        [one] { $arg1 } இல் { $count } குறிப்பு உள்ளது
-       *[other] { $arg1 } இல் { $count } குறிப்புகள் உள்ளன
+        [one] { $arg1 }-இல் { $count } குறிப்பு உள்ளது
+       *[other] { $arg1 }-இல் { $count } குறிப்புகள் உள்ளன
     }
 
 qc-notes-in-section-s =
@@ -93,8 +93,8 @@ qc-notes-this-file-already-has-note =
 
 qc-notes-adding-skips-note-s-that =
     { $count ->
-        [one] சேர்க்கும்போது ஏற்கெனவே உள்ள { $count } குறிப்பு தவிர்க்கப்படும்.
-       *[other] சேர்க்கும்போது ஏற்கெனவே உள்ள { $count } குறிப்புகள் தவிர்க்கப்படும்.
+        [one] சேர்க்கும்போது { $count } நகல் குறிப்பு தவிர்க்கப்படும்.
+       *[other] சேர்க்கும்போது { $count } நகல் குறிப்புகள் தவிர்க்கப்படும்.
     }
 
 qc-notes-add-note-s =
@@ -103,11 +103,11 @@ qc-notes-add-note-s =
        *[other] { $count } குறிப்புகளைச் சேர்
     }
 
-qc-notes-replace-the-notes-in-this = இந்தக் கோப்பின் குறிப்புகளை மாற்றிவை
+qc-notes-replace-the-notes-in-this = உள்ள குறிப்புகளை மாற்று
 
 qc-notes-cancel = ரத்துசெய்
 
-qc-notes-could-not-be-read = { $arg1 } ஐப் படிக்க முடியவில்லை: { $arg2 }
+qc-notes-could-not-be-read = { $arg1 }-ஐப் படிக்க முடியவில்லை: { $arg2 }
 
 qc-notes-delete-all-notes-72d7184f = எல்லாக் குறிப்புகளையும் நீக்கு
 
@@ -117,7 +117,7 @@ qc-notes-delete-all-qc-note-s =
        *[other] இந்தக் கோப்பிலிருந்து எல்லா { $count } QC குறிப்புகளையும் நீக்கவா?
     }
 
-qc-notes-undo-brings-them-back = செயல்தவிர்த்தால் அவை திரும்பும்.
+qc-notes-undo-brings-them-back = இதைச் செயல்தவிர்க்கலாம்.
 
 qc-notes-delete-all = அனைத்தையும் நீக்கு
 
@@ -127,7 +127,7 @@ qc-notes-import-notes-file-f0b2023f = குறிப்புக் கோப�
 
 qc-notes-qc-notes-txt = QC குறிப்புகள் (*.txt)
 
-qc-notes-all-files = அனைத்துக் கோப்புகளும் (*)
+qc-notes-all-files = எல்லாக் கோப்புகளும் (*)
 
 qc-notes-export-qc-notes = QC குறிப்புகளை ஏற்றுமதி செய்
 
@@ -171,7 +171,7 @@ qc-notes-all = அனைத்தும்
 
 qc-notes-all-sources = அனைத்து மூலங்களும்
 
-qc-notes-of = { $arg2 } இல் { $arg1 }
+qc-notes-of = { $arg2 }-இல் { $arg1 }
 
 qc-notes-line-4b03238c = வரி { $arg1 }
 
@@ -193,9 +193,9 @@ qc-notes-no-line-cd85d67e = வரி இல்லை
 
 qc-notes-drop-a-notes-file-here = குறிப்புக் கோப்பை இங்கே விடவும்
 
-qc-notes-open-a-subtitle-file-to = QC குறிப்புகளை வைக்க ஒரு வசனக் கோப்பைத் திறக்கவும்.
+qc-notes-open-a-subtitle-file-to = QC குறிப்புகளைச் சேமிக்க ஒரு வசனக் கோப்பைத் திறக்கவும்.
 
-qc-notes-only-ass-and-ssa-files = ASS மற்றும் SSA கோப்புகள் மட்டுமே QC குறிப்புகளை வைத்திருக்க முடியும். குறிப்புகளைச் சேர்க்க இந்தக் கோப்பை ASS ஆகச் சேமிக்கவும்.
+qc-notes-only-ass-and-ssa-files = .hss, ASS மற்றும் SSA கோப்புகள் மட்டுமே QC குறிப்புகளைச் சேமிக்கும். குறிப்புகளைச் சேர்க்க இந்தக் கோப்பை ASS ஆகச் சேமிக்கவும்.
 
 qc-notes-import-from-the-clipboard = இடைநிலைப்பலகையிலிருந்து இறக்குமதி செய்
 
@@ -213,7 +213,7 @@ qc-notes-time = நேரம்
 
 qc-notes-video-time = வீடியோ நேரம்
 
-qc-notes-line-start = வரியின் தொடக்கம்
+qc-notes-line-start = வரித் தொடக்கம்
 
 qc-notes-section = பிரிவு
 
@@ -233,14 +233,50 @@ qc-notes-add-note-ctrl-enter = குறிப்பைச் சேர் (Ctrl
 
 qc-notes-save-ctrl-enter = சேமி (Ctrl+Enter)
 
-qc-notes-reads-at-cps-the-limit = { $arg1 } CPS இல் வாசிக்கப்படுகிறது; வரம்பு { $arg2 }.
+qc-notes-reads-at-cps-the-limit = { $arg1 } CPS (வரம்பு: { $arg2 }).
 
-qc-notes-line-has-characters-the-limit = உரை வரி { $arg1 } இல் { $arg2 } எழுத்துகள் உள்ளன; வரம்பு { $arg3 }.
+qc-notes-line-has-characters-the-limit = வரி { $arg1 }-இல் { $arg2 } எழுத்துகள் உள்ளன (வரம்பு: { $arg3 }).
 
 qc-notes-line-s-the-limit-is =
     { $count ->
-        [one] { $count } உரை வரி; வரம்பு { $arg1 }.
-       *[other] { $count } உரை வரிகள்; வரம்பு { $arg1 }.
+        [one] { $count } வரி (வரம்பு: { $arg1 }).
+       *[other] { $count } வரிகள் (வரம்பு: { $arg1 }).
     }
 
 qc-notes-reading = வாசிப்பு
+
+qc-notes-menu-item-disabled = { $arg1 } (முடக்கம்)
+
+qc-notes-notes-and-problems = குறிப்புகளும் சிக்கல்களும்
+
+qc-notes-notes = குறிப்புகள்
+
+qc-notes-no-problems = இந்தக் கோப்பில் சிக்கல்கள் இல்லை
+
+qc-notes-the-file = கோப்பு
+
+qc-notes-whole-file = முழுக் கோப்பு
+
+qc-notes-open-in-text-editor = உரைத் திருத்தியில் திற
+
+qc-notes-no-text-editor = கணினி உரைத் திருத்தியைத் திறக்க முடியவில்லை.
+
+qc-notes-kind = வகை
+
+qc-notes-kind-note = குறிப்பு
+
+qc-notes-kind-qc = QC
+
+qc-notes-kind-review = மதிப்பாய்வு
+
+qc-notes-for = தொடர்புடையது
+
+qc-notes-for-line = வரி { $line }
+
+qc-notes-for-no-line = வரி
+
+qc-notes-for-a-time = ஒரு நேரம்
+
+qc-notes-add-a-note = குறிப்பைச் சேர்…
+
+qc-notes-turn-into-a-note = குறிப்பாக மாற்று

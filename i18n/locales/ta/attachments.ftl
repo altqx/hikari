@@ -1,16 +1,16 @@
-attachments-is-mb-over-10-mb = “{ $arg1 }” { $arg2 } MB அளவு, 10 MB-ஐ விட அதிகம்.
+attachments-is-mb-over-10-mb = “{ $arg1 }” { $arg2 } MB அளவுள்ளது; 10 MB-ஐ விட அதிகம்.
 
 attachments-the-licence-of-restricts-embedding = “{ $arg1 }”-இன் உரிமம் அதைப் பிற கோப்புகளில் உட்பொதிப்பதைக் கட்டுப்படுத்துகிறது.
 
-attachments-the-attachments-would-total-mb = இணைப்புகளின் மொத்த அளவு { $arg1 } MB ஆகும், 50 MB-ஐ விட அதிகம்.
+attachments-the-attachments-would-total-mb = இணைப்புகளின் மொத்த அளவு { $arg1 } MB ஆகும்; 50 MB-ஐ விட அதிகம்.
 
 attachments-attachments-67eef1e3 = இணைப்புகள்
 
-attachments-could-not-read-nothing-was = “{ $arg1 }”-ஐப் படிக்க முடியவில்லை; எதுவும் இணைக்கப்படவில்லை.
+attachments-could-not-read-nothing-was = “{ $arg1 }”-ஐப் படிக்க முடியவில்லை. எதுவும் இணைக்கப்படவில்லை.
 
 attachments-attachments-22ca1048 = இணைப்புகள்…
 
-attachments-lists-the-fonts-and-graphics = வசனங்களுடன் இணைக்கப்பட்ட எழுத்துருக்களையும் படங்களையும் பட்டியலிடுகிறது
+attachments-lists-the-fonts-and-graphics = வசன வரிகளுடன் இணைக்கப்பட்ட எழுத்துருக்களையும் படங்களையும் பட்டியலிடுகிறது
 
 attachments-attach-fonts = எழுத்துருக்களை இணை
 
@@ -36,15 +36,15 @@ attachments-type = வகை
 
 attachments-size = அளவு
 
-attachments-these-subtitles-have-no-attachments = இந்த வசனங்களில் இணைப்புகள் இல்லை.
+attachments-these-subtitles-have-no-attachments = இந்த வசன வரிகளில் இணைப்புகள் இல்லை.
 
-attachments-only-ass-subtitles-hold-attachments = ASS வசனங்கள் மட்டுமே இணைப்புகளைக் கொண்டிருக்கும்.
+attachments-only-ass-subtitles-hold-attachments = ASS வசன வரிகள் மட்டுமே இணைப்புகளைக் கொண்டிருக்கும்.
 
 attachments-font = எழுத்துரு
 
 attachments-graphic = படம்
 
-attachments-attached-fonts-are-used-to = இணைக்கப்பட்ட எழுத்துருக்கள் இந்த வசனங்களை வரையப் பயன்படுகின்றன, கோப்புடனே செல்கின்றன. பிரித்தெடுத்தல் ஒரு நகலை எழுதும்; வசனங்கள் மாறாது.
+attachments-attached-fonts-are-used-to = இணைக்கப்பட்ட எழுத்துருக்கள் கோப்புடனே சென்று அதன் வசன வரிகளை வரையப் பயன்படுகின்றன. பிரித்தெடுத்தால் வசன வரிகளை மாற்றாமல் ஒரு நகல் எழுதப்படும்.
 
 attachments-attach-font = எழுத்துருவை இணை…
 

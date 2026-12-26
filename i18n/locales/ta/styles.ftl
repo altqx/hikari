@@ -30,12 +30,12 @@ styles-encoding = குறியாக்கம்
 
 styles-copy-styles = பாணிகளை நகலெடு
 
-styles-of-styles-already-exist-in = { $arg2 } பாணிகளில் { $arg1 } ஏற்கனவே { $arg3 } உள்ளன.
+styles-of-styles-already-exist-in = { $arg2 } பாணிகளில் { $arg1 } ஏற்கெனவே { $arg3 } உள்ளன.
 
 styles-more-are-the-same-as =
     { $count ->
-        [one] மேலும் { $count } பாணி அங்குள்ளதைப் போலவே இருப்பதால் அப்படியே விடப்பட்டது.
-       *[other] மேலும் { $count } பாணிகள் அங்குள்ளவற்றைப் போலவே இருப்பதால் அப்படியே விடப்பட்டன.
+        [one] மேலும் { $count } பாணி ஒரே மாதிரி உள்ளதால் மாற்றப்படாமல் விடப்பட்டது.
+       *[other] மேலும் { $count } பாணிகள் ஒரே மாதிரி உள்ளதால் மாற்றப்படாமல் விடப்பட்டன.
     }
 
 styles-copy-style-s =
@@ -80,13 +80,13 @@ styles-edit-style-c247fa55 = பாணியைத் திருத்து
 
 styles-this-file-has-no-style = இந்தக் கோப்பில் “{ $arg1 }” என்ற பாணி இல்லை.
 
-styles-create-it-from-default-and = Default இலிருந்து அதை உருவாக்கித் திருத்தவா?
+styles-create-it-from-default-and = Default-இலிருந்து அதை உருவாக்கித் திருத்தவா?
 
 styles-the-style-is-gone = அந்தப் பாணி இப்போது இல்லை.
 
-styles-apply-the-changes-to = மாற்றங்களை “{ $arg1 }” க்குப் பயன்படுத்தவா?
+styles-apply-the-changes-to = மாற்றங்களை “{ $arg1 }”-க்குப் பயன்படுத்தவா?
 
-styles-the-catalogue-is-shown-now = இப்போது “{ $arg1 }” பட்டியல் காட்டப்படுகிறது; மாற்றங்கள் “{ $arg2 }” க்குச் செல்லும்.
+styles-the-catalogue-is-shown-now = “{ $arg1 }” பட்டியல் காட்டப்படுகிறது; மாற்றங்கள் “{ $arg2 }”-க்குப் பயன்படுத்தப்படும்.
 
 styles-discard = கைவிடு
 
@@ -106,53 +106,65 @@ styles-deleted-unused-styles =
        *[other] பயன்படுத்தப்படாத { $count } பாணிகள் நீக்கப்பட்டன
     }
 
-styles-every-style-is-used-by = ஒவ்வொரு பாணியும் ஏதேனும் ஒரு வரியால் பயன்படுத்தப்படுகிறது.
+styles-every-style-is-used-by = ஒவ்வொரு பாணியும் பயன்பாட்டில் உள்ளது.
 
-styles-undo-puts-them-back = செயல்தவிர் அவற்றைத் திரும்பக் கொண்டுவரும்.
+styles-undo-puts-them-back = இதைச் செயல்தவிர்க்கலாம்.
 
 styles-border-618eff31 = எல்லை
 
-styles-the-styles-changed-while-this = இது திறந்திருந்தபோது பாணிகள் மாறிவிட்டன. எதுவும் நகலெடுக்கப்படவில்லை.
+styles-the-styles-changed-while-this = இந்த உரையாடல் திறந்திருந்தபோது பாணிகள் மாறிவிட்டன. எதுவும் நகலெடுக்கப்படவில்லை.
 
 styles-this-file-4b17f007 = இந்தக் கோப்பில்
 
 styles-the-catalogue = பட்டியலில்
 
+styles-move-catalogue = பட்டியலை நகர்த்து
+
+styles-copy-catalogue = பட்டியலை நகலெடு
+
+styles-the-project-already-has-a = திட்டப்பணியில் “{ $arg1 }” என்ற பட்டியல் ஏற்கெனவே உள்ளது.
+
+styles-you-already-have-a-catalogue = உங்களிடம் “{ $arg1 }” என்ற பட்டியல் ஏற்கெனவே உள்ளது.
+
+styles-move = நகர்த்து
+
+styles-copy = நகலெடு
+
 styles-delete-catalogue = பட்டியலை நீக்கு
 
 styles-delete-the-catalogue = “{ $arg1 }” பட்டியலை நீக்கவா?
 
-styles-it-has-no-styles = அதில் பாணிகள் இல்லை.
+styles-it-has-no-styles = இதில் பாணிகள் இல்லை.
 
-styles-its-one-style-goes-with = அதிலுள்ள ஒரே பாணியும் அதனுடன் நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+styles-its-one-style-goes-with = இதிலுள்ள பாணியும் நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
 
 styles-its-styles-go-with-it =
     { $count ->
-        [one] அதிலுள்ள { $count } பாணியும் அதனுடன் நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
-       *[other] அதிலுள்ள { $count } பாணிகளும் அதனுடன் நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+        [one] இதிலுள்ள { $count } பாணியும் நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+       *[other] இதிலுள்ள { $count } பாணிகளும் நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
     }
 
-styles-a-style-needs-a-name = பாணிக்கு ஒரு பெயர் தேவை.
+styles-a-style-needs-a-name = பாணிப் பெயரை உள்ளிடவும்.
 
-styles-the-catalogue-already-has-a = பட்டியலில் ஏற்கனவே “{ $arg1 }” என்ற பாணி உள்ளது.
+styles-the-catalogue-already-has-a = பட்டியலில் “{ $arg1 }” என்ற பாணி ஏற்கெனவே உள்ளது.
 
-styles-this-file-already-has-a = இந்தக் கோப்பில் ஏற்கனவே “{ $arg1 }” என்ற பாணி உள்ளது.
+styles-this-file-already-has-a = இந்தக் கோப்பில் “{ $arg1 }” என்ற பாணி ஏற்கெனவே உள்ளது.
 
 styles-its-file-was-closed = அதன் கோப்பு மூடப்பட்டது.
 
 styles-style-not-renamed = பாணி மறுபெயரிடப்படவில்லை
 
-styles-keeps-its-name-the-other = “{ $arg1 }” அதன் பெயரையே வைத்திருக்கிறது; மற்ற மாற்றங்கள் பயன்படுத்தப்பட்டன. { $arg2 }
+styles-keeps-its-name-the-other = “{ $arg1 }” பெயர் தக்கவைக்கப்பட்டது; பிற மாற்றங்கள் பயன்படுத்தப்பட்டன. { $arg2 }
 
-styles-changes-to-not-applied = “{ $arg1 }” க்கான மாற்றங்கள் பயன்படுத்தப்படவில்லை
+styles-changes-to-not-applied = “{ $arg1 }”-க்கான மாற்றங்கள் பயன்படுத்தப்படவில்லை
 
 styles-the-file-shown-now-uses = இப்போது காட்டப்படும் கோப்பு “{ $arg1 }” பட்டியலைப் பயன்படுத்துகிறது.
 
-styles-you-edited-it-in-the = முன்பு காட்டப்பட்ட கோப்பில் நீங்கள் அதைத் திருத்தினீர்கள்.
+styles-you-edited-it-in-the = முன்பு காட்டப்பட்ட கோப்பில் திருத்தப்பட்டது.
 
-styles-reset = { $arg1 } ஐ மீட்டமை
+styles-reset = { $arg1 }-ஐ மீட்டமை
 
-styles-put-back-the-value-it = அதற்கு முன்பிருந்த மதிப்பை மீண்டும் வை
+styles-put-back-the-value-it = முந்தைய மதிப்பை மீட்டமை
 
 styles-multiple-values-7270da83 = பல மதிப்புகள்
 
@@ -174,7 +186,7 @@ styles-move-up = மேலே நகர்த்து
 
 styles-move-down = கீழே நகர்த்து
 
-styles-load-from-a-file = ஒரு கோப்பிலிருந்து ஏற்று…
+styles-load-from-a-file = கோப்பிலிருந்து ஏற்று…
 
 styles-more-options = மேலும் விருப்பங்கள்
 
@@ -187,6 +199,24 @@ styles-sort-by-name = பெயர்படி வரிசைப்படுத
 styles-filter-styles = பாணிகளை வடிகட்டு
 
 styles-catalogue = பட்டியல்
+
+styles-hidden-by-the-project-s-145959e1 = { $arg1 }, திட்டப்பணியின் நகலால் மறைக்கப்பட்டது
+
+styles-hidden-by-the-project-s-3d969639 = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது
+
+styles-this-project = இந்தத் திட்டப்பணி
+
+styles-from-plugins = செருகுநிரல்களிலிருந்து
+
+styles-copy-to-project = திட்டப்பணிக்கு நகலெடு
+
+styles-move-to-project = திட்டப்பணிக்கு நகர்த்து
+
+styles-hidden-by-the-project-s-3e498633 = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது. அங்கே பயன்படுத்த அதைத் திட்டப்பணிக்கு நகலெடுக்கவும்.
+
+styles-this-catalogue-comes-with-a = செருகுநிரல் வழங்கியது; படிக்க மட்டும்.
+
+styles-copy-to-my-catalogues = என் பட்டியல்களுக்கு நகலெடு
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = தேர்ந்தெடுத்த பட்டியல் பாணிகளை இந்தக் கோப்பில் நகலெடு
 
@@ -202,8 +232,8 @@ styles-this-document-has-no-ass = இந்த ஆவணத்தில் ASS �
 
 styles-styles-the-preview-shows =
     { $count ->
-        [one] { $count } பாணி: முன்னோட்டம் { $arg1 } ஐக் காட்டுகிறது
-       *[other] { $count } பாணிகள்: முன்னோட்டம் { $arg1 } ஐக் காட்டுகிறது
+        [one] { $count } பாணி: முன்னோட்டம் { $arg1 }-ஐக் காட்டுகிறது
+       *[other] { $count } பாணிகள்: முன்னோட்டம் { $arg1 }-ஐக் காட்டுகிறது
     }
 
 styles-name = பெயர்
@@ -218,7 +248,7 @@ styles-rename-it-in-the-lines =
 
 styles-family = குடும்பம்
 
-styles-font-catalogue = எழுத்துரு பட்டியல்
+styles-font-catalogue = எழுத்துருப் பட்டியல்
 
 styles-emphasis = அழுத்தம்
 
@@ -230,11 +260,11 @@ styles-0-ansi = 0 - ANSI
 
 styles-1-default = 1 - இயல்புநிலை
 
-styles-2-symbol = 2 - அடையாளம்
+styles-2-symbol = 2 - குறியீடு
 
 styles-77-mac = 77 - Mac
 
-styles-128-japanese = 128 - சப்பானிய
+styles-128-japanese = 128 - ஜப்பானிய
 
 styles-129-hangul = 129 - ஹங்குல்
 
@@ -266,7 +296,7 @@ styles-255-oem = 255 - OEM
 
 styles-apply = பயன்படுத்து
 
-styles-no-styles-in-this-file = இந்தக் கோப்பில் பாணிகள் இல்லை. + மூலம் ஒன்றை உருவாக்கவும் அல்லது பட்டியலிலிருந்து நகலெடுக்கவும்.
+styles-no-styles-in-this-file = இந்தக் கோப்பில் பாணிகள் இல்லை. + மூலம் ஒன்றைச் சேர்க்கவும் அல்லது பட்டியலிலிருந்து நகலெடுக்கவும்.
 
 styles-copy-to-catalogue = பட்டியலுக்கு நகலெடு
 
@@ -310,15 +340,15 @@ styles-text-sample = உரை மாதிரி
 
 styles-font-not-installed = எழுத்துரு நிறுவப்படவில்லை
 
-styles-font-not-installed-shown-in = எழுத்துரு நிறுவப்படவில்லை: { $arg1 } இல் காட்டப்படுகிறது
+styles-font-not-installed-shown-in = எழுத்துரு நிறுவப்படவில்லை: { $arg1 }-இல் காட்டப்படுகிறது
 
-styles-colours-and-transparency = வண்ணங்கள் மற்றும் வெளிப்படைத்தன்மை
+styles-colours-and-transparency = வண்ணங்களும் வெளிப்படைத்தன்மையும்
 
 styles-primary = முதன்மை
 
 styles-secondary = இரண்டாம் நிலை
 
-styles-shape-and-position = வடிவம் மற்றும் நிலை
+styles-shape-and-position = வடிவமும் நிலையும்
 
 styles-scale-x = அளவீடு X
 
@@ -350,11 +380,11 @@ styles-middle = நடு
 
 styles-right = வலது
 
-styles-bottom-left = கீழே இடது
+styles-bottom-left = கீழ் இடது
 
-styles-bottom = கீழே
+styles-bottom = கீழ்
 
-styles-bottom-right = கீழே வலது
+styles-bottom-right = கீழ் வலது
 
 styles-left-margin = இடது விளிம்பு
 
@@ -362,19 +392,28 @@ styles-right-margin = வலது விளிம்பு
 
 styles-vertical-margin = செங்குத்து விளிம்பு
 
-styles-a-catalogue-named-already-exists = “{ $arg1 }” என்ற பட்டியல் ஏற்கனவே உள்ளது.
+styles-a-catalogue-named-already-exists = “{ $arg1 }” என்ற பட்டியல் ஏற்கெனவே உள்ளது.
 
 styles-catalogue-name = பட்டியல் பெயர்
 
-styles-choose-ass-file = ASS கோப்பைத் தேர்வுசெய்க
+styles-choose-ass-file = ASS கோப்பைத் தேர்ந்தெடு
 
-styles-copy-of = நகல் { $arg1 }
+# A plugin's style catalogue in the Style manager: the catalogue's title, then the plugin's name.
+styles-text = { $arg1 } ({ $arg2 })
+
+styles-copy-of = { $arg1 }-இன் நகல்
 
 styles-the-document-has-no-styles = இந்த ஆவணத்தில் திருத்துவதற்குப் பாணிகள் இல்லை.
 
 styles-the-catalogue-no-longer-exists = “{ $arg1 }” பட்டியல் இப்போது இல்லை.
 
-styles-style-named-already-exists = “{ $arg1 }” என்று பெயரிடப்பட்ட பாணி ஏற்கனவே உள்ளது.
+styles-could-not-save-the-catalogue = “{ $arg1 }” பட்டியலைச் சேமிக்க முடியவில்லை.
+
+styles-could-not-delete-the-catalogue = “{ $arg1 }” பட்டியலை நீக்க முடியவில்லை.
+
+styles-the-project-s-copy-hides = திட்டப்பணியின் நகலால் மறைக்கப்பட்டது. திருத்த அதை நகலெடுக்கவும்.
+
+styles-style-named-already-exists = “{ $arg1 }” என்ற பாணி ஏற்கெனவே உள்ளது.
 
 styles-none = எதுவுமில்லை
 
@@ -412,7 +451,7 @@ styles-the-current-line-s-style = தற்போதைய வரியின்
 
 styles-apply-to-the-selected-lines-7ee10d8f = தேர்ந்தெடுத்த வரிகளுக்குப் பயன்படுத்து
 
-styles-apply-to-the-selected-lines-a39d6fd1 = தேர்ந்தெடுத்த வரிகளுக்குப் பயன்படுத்து: அவற்றின் பாணியை அமைக்கும் (Enter, அல்லது ஒரு பாணியை இருமுறை சொடுக்கவும்)
+styles-apply-to-the-selected-lines-a39d6fd1 = தேர்ந்தெடுத்த வரிகளுக்குப் பாணியைப் பயன்படுத்து (Enter அல்லது இருமுறை சொடுக்கு)
 
 styles-new-style-83e5cf73 = புதிய பாணி…
 
@@ -423,9 +462,77 @@ styles-select-lines-with-this-style = இந்தப் பாணியுள�
 styles-copy-to-the-catalogue = பட்டியலுக்கு நகலெடு…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
-styles-enter-applies-to-line-and = Enter “{ $arg1 }” ஐ வரி { $arg2 } க்குப் பயன்படுத்தி வரி { $arg3 } க்குச் செல்லும்.
+styles-enter-applies-to-line-and = Enter “{ $arg1 }”-ஐ வரி { $arg2 }-க்குப் பயன்படுத்தி வரி { $arg3 }-க்குச் செல்லும்.
 
 # The style step's foot line at the last Line: %1 the highlighted style, %2 the active Line's number
-styles-enter-applies-to-line = Enter “{ $arg1 }” ஐ வரி { $arg2 } க்குப் பயன்படுத்தும்.
+styles-enter-applies-to-line = Enter “{ $arg1 }”-ஐ வரி { $arg2 }-க்குப் பயன்படுத்தும்.
 
 styles-choose-a-style = ஒரு பாணியைத் தேர்ந்தெடு
+
+styles-styles = பாணிகள்
+
+styles-text-direction = உரை திசை
+
+styles-direction-automatic = தானாக
+
+styles-direction-left-to-right = இடமிருந்து வலம்
+
+styles-direction-right-to-left = வலமிருந்து இடம்
+
+styles-vertical-text = செங்குத்து உரை
+
+styles-change-included-style = { $file }-ஐப் பயன்படுத்தும் எல்லாக் கோப்புகளிலும் மாற்றவா, அல்லது இந்தக் கோப்பில் மட்டுமா?
+
+styles-only-in-this-file = இந்தக் கோப்பில் மட்டும்
+
+styles-in-included-file = { $file }-இல்
+
+styles-included-file-has-unsaved-changes = { $file } வேறொரு தாவலில் சேமிக்காத மாற்றங்களைக் கொண்டுள்ளது. முதலில் அதைச் சேமிக்கவும் அல்லது மூடவும்.
+
+styles-included-file-not-editable = { $file }-ஐ இப்போது திருத்த முடியாது.
+
+styles-cloud = மேகம்
+
+styles-cloud-quota = { $count } / { $limit }
+
+styles-cloud-offline = இணையமற்ற நிலை
+
+styles-cloud-offline-note = இணையமற்ற நிலை: தற்காலிகச் சேமிப்பில் உள்ள மேகப் பாணிகள் காட்டப்படுகின்றன (படிக்க மட்டும்).
+
+styles-cloud-save-to-cloud = மேகத்தில் சேமி
+
+styles-cloud-save-selected-to-cloud = தேர்ந்தெடுத்த பாணிகளை மேகத்தில் சேமி
+
+styles-cloud-save-catalogue-to-cloud = தேர்ந்தெடுத்த பட்டியல் பாணிகளை மேகத்தில் சேமி
+
+styles-cloud-copy-to-catalogue = பட்டியலுக்கு நகலெடு
+
+styles-cloud-copy-to-catalogue-tip = தேர்ந்தெடுத்த மேகப் பாணிகளைச் செயலில் உள்ள உள்ளூர் பட்டியலுக்கு நகலெடு
+
+styles-cloud-limit-reached = மேகப் பாணி வரம்பு எட்டப்பட்டது ({ $limit }-இல் { $count })
+
+styles-cloud-limit-reached-note = மேகப் பாணி வரம்பு எட்டப்பட்டது ({ $limit }-இல் { $count }). மேலும் சேமிக்க ஒரு மேகப் பாணியை நீக்கவும்.
+
+styles-cloud-not-enough-room = { $limit } மேகப் பாணி இடங்களில் { $remaining } மட்டுமே மீதமுள்ளன.
+
+styles-cloud-refresh = மேகப் பாணிகளைப் புதுப்பி
+
+styles-cloud-empty = மேகப் பாணிகள் எதுவும் இல்லை. பாணிகளை இங்கே நகலெடுக்கவும் அல்லது + மூலம் ஒன்றைச் சேர்க்கவும்.
+
+styles-cloud-referenced-fonts = எழுத்துருக்கள்: { $fonts }
+
+styles-cloud-fonts-hint = எழுத்துருப் பெயர்கள் மேகப் பாணிகளுடன் சேமிக்கப்படும்; எழுத்துருக் கோப்புகள் ஒருபோதும் பதிவேற்றப்படாது.
+
+styles-cloud-sign-in-hint = மேகப் பாணிகளைப் பயன்படுத்த உங்கள் HikariSub கணக்கில் உள்நுழையவும்.
+
+styles-cloud-save-failed = மேகப் பாணியைச் சேமிக்க முடியவில்லை
+
+styles-cloud-delete-failed = மேகப் பாணியை நீக்க முடியவில்லை
+
+styles-cloud-conflict = வேறொரு கணினியில் புதுப்பிக்கப்பட்டது. மேகத்திலிருந்து மீண்டும் ஏற்றப்பட்டது.
+
+styles-cloud-pending = மேகச் சேமிப்பு நடைபெறுகிறது. சிறிது நேரத்தில் மீண்டும் முயலவும்.
+
+styles-cloud-missing-extra-font = குறிப்பிடப்பட்ட “{ $font }” எழுத்துரு நிறுவப்படவில்லை
+
+styles-cloud-tier-tooltip = மேகப் பாணிகளைக் காட்டு ({ $count } / { $limit })

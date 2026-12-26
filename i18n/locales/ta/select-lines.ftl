@@ -2,7 +2,7 @@ select-lines-select = தேர்ந்தெடு
 
 select-lines-find = கண்டுபிடி
 
-select-lines-select-lines = வரிகளைத் தேர்ந்தெடுக்கவும்
+select-lines-select-lines = வரிகளைத் தேர்ந்தெடு
 
 select-lines-with = உடன்
 
@@ -10,7 +10,7 @@ select-lines-without = இல்லாமல்
 
 select-lines-search-text = தேடல் உரை
 
-select-lines-choose-styles = பாணிகளைத் தேர்வுசெய்க
+select-lines-choose-styles = பாணிகளைத் தேர்ந்தெடு
 
 select-lines-match-case = பெரிய/சிறிய எழுத்தைப் பொருத்து
 
@@ -36,7 +36,7 @@ select-lines-comments = கருத்துகள்
 
 select-lines-selection = தேர்வு
 
-select-lines-add-to-selection = தேர்வில் சேர்க்கவும்
+select-lines-add-to-selection = தேர்வில் சேர்
 
 select-lines-deselect = தேர்வுநீக்கு
 
@@ -58,19 +58,19 @@ select-lines-cut = வெட்டு
 
 select-lines-move-to-beginning = தொடக்கத்திற்கு நகர்த்து
 
-select-lines-move-to-end = முடிவுக்கு நகர்த்தவும்
+select-lines-move-to-end = முடிவுக்கு நகர்த்து
 
 select-lines-set-as-comment = கருத்தாக அமை
 
 select-lines-delete = நீக்கு
 
-select-lines-select-in-all-tabs = எல்லா தாவல்களிலும் தேர்ந்தெடுக்கவும்
+select-lines-select-in-all-tabs = எல்லாத் தாவல்களிலும் தேர்ந்தெடு
 
 select-lines-close = மூடு
 
 select-lines-invalid-regular-expression = தவறான வழக்கமான வெளிப்பாடு “{ $arg1 }”: { $arg2 }
 
-select-lines-failed-to-find-match-for = வழக்கமான வெளிப்பாட்டுக்குப் பொருத்தம் கிடைக்கவில்லை: { $arg1 }
+select-lines-failed-to-find-match-for = வழக்கமான வெளிப்பாட்டுக்குப் பொருத்தம் காண முடியவில்லை: { $arg1 }
 
 select-lines-lines-selected = { $arg1 } வரிகள் தேர்ந்தெடுக்கப்பட்டன.
 

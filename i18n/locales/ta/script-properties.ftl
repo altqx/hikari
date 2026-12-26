@@ -1,4 +1,4 @@
-script-properties-script-properties = ஸ்கிரிப்ட் பண்புகள்
+script-properties-script-properties = ச்கிரிப்ட் பண்புகள்
 
 script-properties-credits = நன்றியுரை
 
@@ -24,7 +24,7 @@ script-properties-cancel = ரத்துசெய்
 
 script-properties-title = தலைப்பு
 
-script-properties-author = நூலாசிரியர்
+script-properties-author = ஆசிரியர்
 
 script-properties-translator = மொழிபெயர்ப்பாளர்
 
@@ -74,10 +74,64 @@ script-properties-normal = சாதாரண
 
 script-properties-reversed = தலைகீழ்
 
-script-properties-scale-border-and-shadow = எல்லையையும் நிழலையும் அளவிடு
+script-properties-scale-border-and-shadow = எல்லையையும் நிழலையும் அளவீடு செய்
 
-script-properties-saving-changes-these-script-properties = “{ $arg1 }” ஐச் சேமித்தால் இந்த ஸ்கிரிப்ட் பண்புகள் மாறும்.
+script-properties-saving-changes-these-script-properties = “{ $arg1 }”-ஐச் சேமித்தால் இந்த ச்கிரிப்ட் பண்புகள் மாறும்.
 
 script-properties-ok = சரி
 
 script-properties-skip = தவிர்
+
+script-properties-episode-and-languages = அத்தியாயமும் மொழிகளும்
+
+script-properties-episode = அத்தியாயம்
+
+script-properties-language = மொழி
+
+script-properties-source-language = மூல மொழி
+
+script-properties-included-files = சேர்க்கப்பட்ட கோப்புகள்
+
+script-properties-no-included-files = சேர்க்கப்பட்ட கோப்புகள் இல்லை.
+
+script-properties-save-before-including = பிற கோப்புகளைச் சேர்க்கும் முன் இந்தக் கோப்பைச் சேமிக்கவும்.
+
+script-properties-start-later-by = தாமதமாகத் தொடங்கும் அளவு
+
+script-properties-add-file = கோப்பைச் சேர்…
+
+script-properties-add-file-title = கோப்பைச் சேர்
+
+script-properties-remove = நீக்கு
+
+script-properties-move-up = மேலே நகர்த்து
+
+script-properties-move-down = கீழே நகர்த்து
+
+script-properties-open-file = { $file }-ஐத் திற
+
+script-properties-included-in-project-folder = சேர்க்கப்படும் கோப்புகள் திட்டப்பணி கோப்புறையில் இருக்க வேண்டும்.
+
+script-properties-copy-it-here = இங்கே நகலெடு
+
+script-properties-not-copied = { $file }-ஐ நகலெடுக்க முடியவில்லை: { $reason }
+
+script-properties-lines-in-file =
+    { $count ->
+        [one] { $count } வரி
+       *[other] { $count } வரிகள்
+    }
+
+script-properties-styles-in-file =
+    { $count ->
+        [one] { $count } பாணி
+       *[other] { $count } பாணிகள்
+    }
+
+script-properties-generated-lines = உருவாக்கப்பட்ட வரிகள்
+
+script-properties-rules-version = HikariSub { $version } விதிகளைப் பயன்படுத்துகிறது. நீங்கள் புதுப்பிக்கும் வரை புதிய பதிப்புகள் இந்த விதிகளையே வைத்திருக்கும்.
+
+script-properties-rules-level = விதிகள் நிலை { $level }-ஐப் பயன்படுத்துகிறது. நீங்கள் புதுப்பிக்கும் வரை புதிய பதிப்புகள் இந்த விதிகளையே வைத்திருக்கும்.
+
+script-properties-update-rules = விதிகளைப் புதுப்பி…
