@@ -964,15 +964,11 @@ impl FontCatalogWindowView {
             .id("font-catalog-catalogues")
             .track_focus(&self.catalogues_focus)
             .flex_1()
-            .min_h(px(120.0))
+            .min_h_0()
             .flex()
             .flex_col()
             .track_scroll(&self.catalogues_scroll)
-            .overflow_y_scroll()
-            .p(px(1.0))
-            .bg(rgba(c.field))
-            .border_1()
-            .border_color(rgba(c.line));
+            .overflow_y_scroll();
         if rows.is_empty() {
             list = list.child(
                 div()
@@ -1023,6 +1019,10 @@ impl FontCatalogWindowView {
                     .min_h(px(120.0))
                     .flex()
                     .flex_col()
+                    .p(px(1.0))
+                    .bg(rgba(c.field))
+                    .border_1()
+                    .border_color(rgba(c.line))
                     .child(list)
                     .child(
                         ScrollBar::vertical("font-catalog-catalogues-bar", &self.catalogues_scroll)

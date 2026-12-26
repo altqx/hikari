@@ -639,11 +639,13 @@ impl Render for AssociationOfferView {
             };
             banner = banner.child(
                 div()
-                    .when(!layout.stacked, |d| d.flex_1())
+                    .when(!layout.stacked, |d| {
+                        d.flex_1()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                    })
                     .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
                     .child(SharedString::from(self.controller.offer_text())),
             );
 

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use gpui::{AnyElement, FontWeight, KeyDownEvent, Keystroke};
-use hikari_shell::controls::{Button, RADIUS};
+use hikari_shell::controls::{Button, RADIUS, push_button_focused};
 use hikari_shell::{
     HotkeyCapture, HotkeyWindow, KeymapHandle, RECORDS_KEYS_CONTEXT, capture_hotkey,
     capture_refusal_text, display_shortcut,
@@ -415,7 +415,7 @@ impl AutomationPanelView {
                         cx.stop_propagation();
                         this.stop_recording(window, cx);
                     }
-                    "enter" => {
+                    "enter" if !push_button_focused(window, cx) => {
                         cx.stop_propagation();
                         this.assign(true, window, cx);
                     }
