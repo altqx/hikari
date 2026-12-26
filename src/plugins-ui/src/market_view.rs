@@ -37,6 +37,7 @@ pub(crate) struct Colours {
     pub(crate) muted: Rgba,
     pub(crate) line: Rgba,
     pub(crate) field: Rgba,
+    pub(crate) hover: Rgba,
     pub(crate) select: Rgba,
     pub(crate) accent: Rgba,
     pub(crate) warning: Rgba,
@@ -51,6 +52,7 @@ impl Colours {
             muted: colour_to_rgba(roles.muted()),
             line: colour_to_rgba(roles.line()),
             field: colour_to_rgba(roles.field()),
+            hover: colour_to_rgba(roles.hover()),
             select: colour_to_rgba(roles.select()),
             accent: colour_to_rgba(roles.accent()),
             warning: colour_to_rgba(roles.warning()),
@@ -309,7 +311,9 @@ impl MarketView {
             .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
+            .cursor_pointer()
             .when(chosen, |row| row.bg(c.select).child(chosen_mark(c, dir)))
+            .when(!chosen, |row| row.hover(move |s| s.bg(c.hover)))
             .child(self.picture(listing, 32.0, window, cx))
             .child(
                 div().flex_1().min_w_0().child(title).child(
@@ -433,7 +437,9 @@ impl MarketView {
         if listing.screenshots.is_empty() {
             return None;
         }
+        let c = Colours::active(cx);
         let dir = program_direction(cx);
+        let radius = px(ThemeMetrics::RADIUS);
         let mut shots = div().flex().flex_row_for(dir).flex_wrap().gap(px(8.0));
         for (index, shot) in listing.screenshots.iter().enumerate() {
             let picture = self.market.update(cx, |market, cx| {
@@ -445,9 +451,17 @@ impl MarketView {
                 .aria_label(shot.caption.clone())
                 .w(px(200.0))
                 .h(px(112.0))
-                .children(
-                    picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)),
-                );
+                .rounded(radius)
+                .overflow_hidden()
+                .bg(c.field)
+                .border_1()
+                .border_color(c.line)
+                .children(picture.map(|picture| {
+                    img(picture)
+                        .size_full()
+                        .rounded(radius)
+                        .object_fit(ObjectFit::Contain)
+                }));
             shots = shots.child(frame);
         }
         Some(shots.into_any_element())

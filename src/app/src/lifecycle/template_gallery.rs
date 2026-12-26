@@ -732,6 +732,7 @@ impl Gallery {
             LinePicture::Still(image) | LinePicture::Moving(image) => img(image)
                 .id(("template-gallery-picture", key))
                 .size_full()
+                .rounded(px(3.0))
                 .object_fit(ObjectFit::Fill)
                 .into_any_element(),
             LinePicture::Failed(failure) => div()

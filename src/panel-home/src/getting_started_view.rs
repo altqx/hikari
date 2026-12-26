@@ -854,7 +854,7 @@ fn toggled(on: bool) -> Toggled {
 }
 
 impl GettingStartedView {
-    fn render_steps(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_steps(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let total = self.pages.len();
         let rows = self
@@ -919,11 +919,10 @@ impl GettingStartedView {
                             .text_size(dialog_text_size(10.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colour_to_rgba(circle_ink))
-                            .child(if done {
-                                "✓".to_owned()
-                            } else {
-                                (index + 1).to_string()
-                            }),
+                            .when(done, |d| {
+                                d.children(icon("commit", 12.0, circle_ink, circle_ink, window, cx))
+                            })
+                            .when(!done, |d| d.child((index + 1).to_string())),
                     )
                     .child(
                         div()
@@ -967,11 +966,6 @@ impl GettingStartedView {
                     .flex_1()
                     .children(rows),
             )
-            .child(muted_text(
-                tr("getting-started-skip-setup-keeps-hikarisub-s", cx),
-                11.0,
-                cx,
-            ))
             .into_any_element()
     }
 
@@ -1567,12 +1561,6 @@ impl GettingStartedView {
                 .border_color(colour_to_rgba(roles.line()))
                 .children(rows)
                 .into_any_element(),
-            muted_text(
-                tr("getting-started-this-window-switches-to-the", cx),
-                12.0,
-                cx,
-            )
-            .into_any_element(),
         ]
     }
 
@@ -1846,16 +1834,19 @@ impl GettingStartedView {
             .w(px(SAMPLE_FRAME_WIDTH))
             .when(direction(cx).is_rtl(), |d| d.self_end())
             .h(px(SAMPLE_FRAME_HEIGHT))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .overflow_hidden()
             .when_some(
                 self.sample_frames
                     .get(self.int("video.subtitleProvider").max(0) as usize)
                     .cloned()
                     .flatten(),
                 |d, frame| {
-                    d.child(img(frame).size_full()).tooltip(text_tooltip(tr(
-                        "getting-started-a-sample-frame-with-a",
-                        cx,
-                    )))
+                    d.child(img(frame).size_full().rounded(px(ThemeMetrics::RADIUS)))
+                        .tooltip(text_tooltip(tr(
+                            "getting-started-a-sample-frame-with-a",
+                            cx,
+                        )))
                 },
             )
             .into_any_element()
@@ -2231,6 +2222,7 @@ impl GettingStartedView {
             cx,
         );
         let folder = self.user_folder.to_string_lossy().into_owned();
+        let folder_path = self.user_folder.clone();
         let files_row = div()
             .id("summary-files")
             .flex()
@@ -2269,7 +2261,7 @@ impl GettingStartedView {
             .child(
                 Button::new("open-folder", tr("getting-started-open-folder", cx))
                     .flat()
-                    .on_click(move |_, _, cx| cx.open_url(&format!("file://{folder}"))),
+                    .on_click(move |_, _, cx| cx.open_with_system(&folder_path)),
             );
         vec![
             div()
@@ -2338,51 +2330,41 @@ impl GettingStartedView {
         ]
     }
 
-    fn page_heading(&self, cx: &App) -> (String, String) {
+    fn page_heading(&self, cx: &App) -> (String, Option<String>) {
         let (title, explanation) = match self.page_id() {
             Page::Language => (
                 "getting-started-welcome-to-hikarisub",
-                "getting-started-let-s-get-started-by",
+                Some("getting-started-let-s-get-started-by"),
             ),
             Page::Import if self.importing => (
                 "getting-started-choose-what-to-bring-over",
-                "getting-started-the-next-pages-start-from",
+                Some("getting-started-the-next-pages-start-from"),
             ),
-            Page::Import => ("getting-started-bring-over-your-old-settings", ""),
-            Page::Look => (
-                "getting-started-look",
-                "getting-started-this-window-changes-as-you",
-            ),
+            Page::Import => ("getting-started-bring-over-your-old-settings", Some("")),
+            Page::Look => ("getting-started-look", None),
             Page::Layout => (
                 "getting-started-how-do-you-mostly-work",
-                "getting-started-this-sets-the-layout-your",
+                Some("getting-started-this-sets-the-layout-your"),
             ),
-            Page::Media => (
-                "getting-started-video-and-audio",
-                "getting-started-how-subtitles-are-drawn-on",
-            ),
-            Page::Editing => (
-                "getting-started-editing",
-                "getting-started-backups-while-you-work-and",
-            ),
+            Page::Media => ("getting-started-video-and-audio", None),
+            Page::Editing => ("getting-started-editing", None),
             Page::Ai => (
                 "getting-started-ai",
-                "getting-started-hikarisub-can-help-with-translation",
+                Some("getting-started-hikarisub-can-help-with-translation"),
             ),
-            Page::Updates => (
-                "getting-started-updates-and-privacy",
-                "getting-started-which-versions-hikarisub-offers-you",
-            ),
+            Page::Updates => ("getting-started-updates-and-privacy", None),
             Page::Ready => (
                 "getting-started-you-re-set",
-                "getting-started-finish-saves-these-choices-everything",
+                Some("getting-started-finish-saves-these-choices-everything"),
             ),
         };
-        let explanation = if explanation.is_empty() {
-            self.found_text(cx)
-        } else {
-            tr(explanation, cx)
-        };
+        let explanation = explanation.map(|id| {
+            if id.is_empty() {
+                self.found_text(cx)
+            } else {
+                tr(id, cx)
+            }
+        });
         (tr(title, cx), explanation)
     }
 
@@ -2710,7 +2692,7 @@ impl Render for GettingStartedView {
             .text_size(dialog_text_size(13.0, cx))
             .text_align_for(direction(cx))
             .line_height(gpui::relative(ui.line_height / ui.size))
-            .child(self.render_steps(cx))
+            .child(self.render_steps(window, cx))
             .child(
                 div()
                     .flex()
@@ -2728,15 +2710,18 @@ impl Render for GettingStartedView {
                             .aria_label(title.clone())
                             .text_size(dialog_text_size(19.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .when(explanation.is_none(), |d| d.mb(px(16.0)))
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .mt(px(4.0))
-                            .mb(px(16.0))
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(explanation),
-                    )
+                    .when_some(explanation, |d, explanation| {
+                        d.child(
+                            div()
+                                .mt(px(4.0))
+                                .mb(px(16.0))
+                                .text_color(colour_to_rgba(roles.muted()))
+                                .child(explanation),
+                        )
+                    })
                     .child(
                         div()
                             .relative()

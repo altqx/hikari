@@ -68,7 +68,6 @@ pub(crate) fn render_continue_card(
     let crash = card.shows == ContinueShows::Crash;
     let explains = crash || card.shows == ContinueShows::Copies;
     let dir = cx.global::<I18nHandle>().0.read(cx).direction();
-    let rtl = dir.is_rtl();
     let tint = if crash {
         roles.warning()
     } else {
@@ -138,19 +137,6 @@ pub(crate) fn render_continue_card(
         } else {
             roles.line()
         }))
-        .when(crash, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .when(rtl, |d| d.right_0())
-                    .when(!rtl, |d| d.left_0())
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.0))
-                    .rounded(radius)
-                    .bg(colour_to_rgba(roles.warning())),
-            )
-        })
         .child(
             div()
                 .flex()

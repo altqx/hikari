@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontWeight, Global, MouseButton,
-    MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window, accesskit, canvas,
-    div, prelude::*, px,
+    App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FontFeatures, FontWeight, Global,
+    MouseButton, MouseDownEvent, Pixels, Render, SharedString, Subscription, Task, Window,
+    accesskit, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
@@ -108,6 +108,10 @@ impl ProgressSlot {
         self.cancelled = handle.is_cancelled();
         Some(prog.phase)
     }
+}
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
 }
 
 fn progress_fraction(progress: LoadProgress) -> Option<f32> {
@@ -783,7 +787,11 @@ impl StatusBarHost {
                 cx.notify();
             }))
             .children(icon)
-            .child(self.working.len().to_string());
+            .child(
+                div()
+                    .font_features(tabular_figures())
+                    .child(self.working.len().to_string()),
+            );
         div()
             .relative()
             .h_full()
@@ -1529,7 +1537,10 @@ impl Render for StatusBarHost {
                 div()
                     .id(("hikari-status-seg", idx))
                     .a11y_static_text(seg.text.clone())
-                    .when(selection, |d| d.font_weight(FontWeight::MEDIUM))
+                    .when(selection, |d| {
+                        d.font_weight(FontWeight::MEDIUM)
+                            .font_features(tabular_figures())
+                    })
                     .text_color(if seg.warning {
                         warning
                     } else if selection {
@@ -1560,6 +1571,7 @@ impl Render for StatusBarHost {
         right_segments.sort_by_key(|(idx, seg)| (right_rank(&seg.id), *idx));
         for (idx, seg) in right_segments {
             let colour = if seg.warning { warning } else { muted };
+            let is_video_name = seg.id == "video_name";
             let mut item = div()
                 .id(("hikari-status-seg", idx))
                 .a11y_static_text(seg.text.clone())
@@ -1578,15 +1590,24 @@ impl Render for StatusBarHost {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
+                            .font_features(tabular_figures())
                             .text_color(if seg.warning { warning } else { text })
                             .child(value),
                     )
                     .when(!suffix.is_empty(), |d| {
                         d.child(div().text_color(colour).child(suffix))
                     }),
+                None if is_video_name => item.text_color(colour).child(
+                    div()
+                        .max_w(px(260.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(seg.text.clone()),
+                ),
                 None => item.text_color(colour).child(seg.text.clone()),
             };
-            right = right.child(item);
+            right = right.child(with_tooltip(item, seg.tooltip.clone()));
         }
         let visible_plugins: Vec<&PluginStatusItem> = self
             .plugin_items

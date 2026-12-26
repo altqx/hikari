@@ -12,8 +12,9 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
     App, AppContext as _, AsyncApp, BorrowAppContext as _, ClipboardItem, Context, Div, Entity,
-    FocusHandle, FontWeight, Global, IntoElement, KeyDownEvent, ParentElement, Render,
-    ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
+    FocusHandle, FontFeatures, FontWeight, Global, IntoElement, KeyDownEvent, ParentElement,
+    Render, ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*,
+    px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
 use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
@@ -49,6 +50,10 @@ const MIRRORED: [&str; 5] = [
     "updater.skippedVersion",
 ];
 const NOTICE_TTL: Duration = Duration::from_secs(8);
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
 
 enum Request {
     StartUp { expect_health: bool },
@@ -1072,11 +1077,16 @@ impl Render for UpdateAvailableDialog {
                     .items_center()
                     .gap(px(12.0))
                     .child(progress_bar(progress, cx))
-                    .child(div().text_color(p.muted).child(tr_args(
-                        cx,
-                        "main-window-downloading",
-                        &[("arg1", format!("{}", (progress * 100.0).round() as i64))],
-                    )))
+                    .child(
+                        div()
+                            .font_features(tabular_figures())
+                            .text_color(p.muted)
+                            .child(tr_args(
+                                cx,
+                                "main-window-downloading",
+                                &[("arg1", format!("{}", (progress * 100.0).round() as i64))],
+                            )),
+                    )
                     .into_any_element(),
             );
         }
@@ -1144,10 +1154,7 @@ impl Render for UpdateAvailableDialog {
                 .into_any_element(),
             );
         }
-        if offers {
-            // MUST KILL: Qt's DialogButtonBox kept the hidden Close button's 80 px slot.
-            buttons.push(div().w(px(80.0)).into_any_element());
-        } else {
+        if !offers {
             buttons.push(
                 default_button(
                     "updateClose",
@@ -1705,6 +1712,7 @@ fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> S
                 div()
                     .mt(px(1.0))
                     .text_size(small)
+                    .font_features(tabular_figures())
                     .text_color(p.muted)
                     .child(SharedString::from(short_date(&release.date))),
             );

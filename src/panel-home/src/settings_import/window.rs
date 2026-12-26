@@ -379,7 +379,10 @@ impl SettingsImportWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
+        let dir = direction(cx);
+        let rtl = dir.is_rtl();
         let accent = colour_to_rgba(roles.accent());
+        let hover = colour_to_rgba(roles.hover());
         let chosen = self.root == Some(index);
         div()
             .id(("settings-import-root", index))
@@ -393,22 +396,25 @@ impl SettingsImportWindow {
             .relative()
             .flex()
             .flex_none()
-            .flex_row_for(direction(cx))
+            .flex_row_for(dir)
             .items_center()
             .gap(px(10.0))
             .h(px(ROOT_HEIGHT))
             .px(px(10.0))
+            .cursor_pointer()
             .when(chosen, |d| {
                 d.bg(colour_to_rgba(roles.select())).child(
                     div()
                         .absolute()
-                        .left_0()
+                        .when(rtl, |s| s.right_0())
+                        .when(!rtl, |s| s.left_0())
                         .top_0()
                         .bottom_0()
                         .w(px(3.0))
                         .bg(accent),
                 )
             })
+            .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.roots_focus, cx);
                 this.choose_root(index, cx);

@@ -138,10 +138,24 @@ pub fn tool_button_frame(
             d.bg(colour_to_rgba(roles.select()))
         })
         .when(high_contrast && state.enabled && state.checked, |d| {
-            d.border_1().border_color(colour_to_rgba(roles.accent()))
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.accent())),
+            )
         })
         .when(state.keyboard_current, |d| {
-            d.border_1().border_color(colour_to_rgba(roles.focus()))
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.focus())),
+            )
         })
         .when(state.enabled, |d| {
             d.child(state_overlay(

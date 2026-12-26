@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollStrategy,
-    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
-    div, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontFeatures,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    ScrollStrategy, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{MemoryStorage, Settings};
@@ -30,6 +30,10 @@ const ROW_HEIGHT: f32 = 28.0;
 const VALUE_COLUMN: f32 = 160.0;
 const STATUS_COLUMN: f32 = 84.0;
 const DETAIL_LINES: f32 = 3.0;
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
 
 pub(crate) type Importer = SettingsImportController<Settings<MemoryStorage>>;
 
@@ -275,6 +279,8 @@ impl Render for ImportReview {
             .child(div().flex_1())
             .child(
                 div()
+                    .whitespace_nowrap()
+                    .font_features(tabular_figures())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(summary),
             );
@@ -430,6 +436,9 @@ impl ImportReview {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let roles = active_theme(cx).roles;
+        let dir = direction(cx);
+        let rtl = dir.is_rtl();
+        let hover = colour_to_rgba(roles.hover());
         let shown = self.shown_rows();
         let chosen = self.importer.chosen().clone();
         let current = self.current;
@@ -481,18 +490,21 @@ impl ImportReview {
                     .gap(px(10.0))
                     .h(px(ROW_HEIGHT))
                     .px(px(10.0))
+                    .cursor_pointer()
                     .text_color(colour_to_rgba(ink))
                     .when(highlighted, |d| {
                         d.bg(colour_to_rgba(roles.select())).child(
                             div()
                                 .absolute()
-                                .left_0()
+                                .when(rtl, |s| s.right_0())
+                                .when(!rtl, |s| s.left_0())
                                 .top_0()
                                 .bottom_0()
                                 .w(px(3.0))
                                 .bg(colour_to_rgba(roles.accent())),
                         )
                     })
+                    .when(!highlighted, |d| d.hover(move |s| s.bg(hover)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.current = Some(index);
                         window.focus(&this.list_focus, cx);

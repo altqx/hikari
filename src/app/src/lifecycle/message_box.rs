@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_shell::controls::FooterRole;
@@ -11,7 +12,7 @@ use hikari_shell::{DialogContent, DialogWindowSpec, Modality, dialog_text_size};
 
 use super::dialog_window::{
     accept, body_text, close, danger_button, default_button, footer, icon, open_hosted, palette,
-    plain_button,
+    plain_button, row,
 };
 use super::saving::{Answered, Then};
 
@@ -156,12 +157,12 @@ pub(super) fn message_body(
         Severity::Warning => ("notice-warning", p.raw_warning, p.raw_warning),
         Severity::Error => ("notice-error", p.raw_danger, p.raw_danger),
     };
-    let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
+    let mut layout = row(cx).gap(px(16.0)).w(px(420.0)).mt(px(8.0));
     if let Some(glyph) = icon(role, 32.0, colour, accent, window, cx) {
-        row = row.child(div().flex_none().child(glyph));
+        layout = layout.child(div().flex_none().child(glyph));
     }
     body_text(
-        row.child(
+        layout.child(
             div()
                 .id("message-text")
                 .a11y_static_text(spoken)
@@ -177,13 +178,15 @@ pub(super) fn message_body(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(text),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .text_color(p.muted)
-                        .children(detail.into_iter().map(|line| div().child(line))),
-                ),
+                .when(!detail.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .text_color(p.muted)
+                            .children(detail.into_iter().map(|line| div().child(line))),
+                    )
+                }),
         ),
     )
 }

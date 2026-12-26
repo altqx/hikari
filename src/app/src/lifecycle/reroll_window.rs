@@ -261,6 +261,7 @@ impl RerollWindow {
                 img(image)
                     .id(("reroll-picture", at))
                     .size_full()
+                    .rounded(px(3.0))
                     .object_fit(ObjectFit::Fill)
                     .into_any_element(),
             ),

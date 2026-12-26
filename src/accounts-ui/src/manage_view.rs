@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div, img,
-    prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ObjectFit,
+    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Subscription, Task,
+    Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_accounts::{AccountStatus, DeleteTokenResponse};
@@ -380,6 +380,7 @@ impl ManageAccountView {
                     div()
                         .flex()
                         .flex_row_for(dir)
+                        .flex_wrap()
                         .gap(px(8.0))
                         .child(
                             Button::new(
@@ -413,14 +414,19 @@ impl ManageAccountView {
                 let avatar = if let Some(image) = avatar_image {
                     div()
                         .size(px(AVATAR_LARGE_PX))
-                        .rounded(px(AVATAR_LARGE_PX / 2.0))
+                        .rounded_full()
                         .overflow_hidden()
                         .flex_none()
-                        .child(img(image).size(px(AVATAR_LARGE_PX)))
+                        .child(
+                            img(image)
+                                .size(px(AVATAR_LARGE_PX))
+                                .rounded_full()
+                                .object_fit(ObjectFit::Cover),
+                        )
                 } else {
                     div()
                         .size(px(AVATAR_LARGE_PX))
-                        .rounded(px(AVATAR_LARGE_PX / 2.0))
+                        .rounded_full()
                         .flex_none()
                         .bg(colour_to_rgba(roles.accent()))
                         .text_color(colour_to_rgba(roles.on_accent()))
@@ -446,8 +452,22 @@ impl ManageAccountView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(name_text))
-                                .child(div().text_color(rgba(c.muted)).child(handle_text)),
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(name_text),
+                                )
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_color(rgba(c.muted))
+                                        .child(handle_text),
+                                ),
                         )
                         .child(
                             Button::new("account-page-sign-out", tr(cx, "accounts-menu-sign-out"))
@@ -525,6 +545,7 @@ impl ManageAccountView {
             let actions = div()
                 .flex()
                 .flex_row_for(dir)
+                .flex_wrap()
                 .gap(px(8.0))
                 .child(
                     Button::new("account-download-data", download_label)

@@ -9,9 +9,10 @@ use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, FontWeight, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, FontFeatures,
+    FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_accounts::sync::{
     ConflictChoice, ConflictResolution, HistoryList, HistorySnapshot, KindSyncOutcome,
@@ -48,6 +49,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const CARD_PAD: f32 = 12.0;
 const GAP: f32 = 10.0;
 const MAX_HISTORY_PREVIEW_ENTRIES: usize = 50;
+
+fn tabular_figures() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+}
 
 struct OneShotState<T> {
     value: Option<T>,
@@ -1140,7 +1145,8 @@ impl Render for SyncOptInDialog {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .w(px(440.0))
+            .w_full()
+            .min_w(px(440.0))
             .text_color(rgba(c.text))
             .child(
                 div()
@@ -1236,6 +1242,7 @@ impl Render for SyncSettingsSection {
         let actions = div()
             .flex()
             .flex_row_for(dir)
+            .flex_wrap()
             .gap(px(8.0))
             .child(
                 Button::new("sync-settings-sync-now", tr(cx, "accounts-sync-now"))
@@ -1404,6 +1411,7 @@ impl Render for SyncConflictCompareDialog {
         let quick_actions = div()
             .flex()
             .flex_row_for(dir)
+            .flex_wrap()
             .gap(px(8.0))
             .child(
                 Button::new(
@@ -1536,8 +1544,7 @@ impl Render for SyncConflictCompareDialog {
         let rows_container = div()
             .relative()
             .flex_1()
-            .min_h(px(180.0))
-            .max_h(px(360.0))
+            .min_h(px(220.0))
             .child(
                 div()
                     .id("sync-compare-rows-scroll")
@@ -1552,8 +1559,11 @@ impl Render for SyncConflictCompareDialog {
         div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap(px(10.0))
-            .w(px(640.0))
+            .w_full()
+            .min_w(px(640.0))
             .text_color(rgba(c.text))
             .child(div().text_color(rgba(c.muted)).child(subtitle))
             .child(quick_actions)
@@ -1792,12 +1802,16 @@ impl Render for SyncHistoryDialog {
                                 .rounded(px(ThemeMetrics::RADIUS))
                                 .bg(row_bg)
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
+                                .when(!selected, |row| row.hover(move |s| s.bg(hover_bg)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_version(vid.clone(), cx);
                                 }))
                                 .child(
                                     div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .font_features(tabular_figures())
                                         .font_weight(if selected {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -1805,7 +1819,15 @@ impl Render for SyncHistoryDialog {
                                         })
                                         .child(SharedString::from(timestamp)),
                                 )
-                                .child(div().text_color(rgba(c.muted)).child(meta_line)),
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .font_features(tabular_figures())
+                                        .text_color(rgba(c.muted))
+                                        .child(meta_line),
+                                ),
                         );
                     }
                 }
@@ -1813,8 +1835,10 @@ impl Render for SyncHistoryDialog {
 
             div()
                 .relative()
+                .flex_none()
                 .w(px(240.0))
-                .h(px(300.0))
+                .min_h(px(300.0))
+                .h_full()
                 .rounded(px(ThemeMetrics::RADIUS))
                 .border_1()
                 .border_color(rgba(c.line))
@@ -1898,7 +1922,8 @@ impl Render for SyncHistoryDialog {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .h(px(300.0))
+                .min_h(px(300.0))
+                .h_full()
                 .rounded(px(ThemeMetrics::RADIUS))
                 .border_1()
                 .border_color(rgba(c.line))
@@ -1921,8 +1946,11 @@ impl Render for SyncHistoryDialog {
         let mut root = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap(px(10.0))
-            .w(px(640.0))
+            .w_full()
+            .min_w(px(640.0))
             .text_color(rgba(c.text))
             .child(
                 div()
@@ -1934,6 +1962,8 @@ impl Render for SyncHistoryDialog {
                 div()
                     .flex()
                     .flex_row_for(dir)
+                    .flex_1()
+                    .min_h(px(300.0))
                     .gap(px(10.0))
                     .child(left_col)
                     .child(right_col),
