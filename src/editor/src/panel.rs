@@ -4439,6 +4439,9 @@ impl EditorPanel {
     }
 
     pub fn build_quick_action_context(&self, cx: &App) -> QuickActionContext {
+        const MAX_PREVIEW_LINES: usize = 64;
+        const MAX_PREVIEW_BYTES: usize = 512;
+
         let document_id = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).active_in(self.settings_window));
@@ -4453,11 +4456,24 @@ impl EditorPanel {
             if active_line_id.is_none() {
                 active_line_id = sel.active;
             }
+            let selected_set: std::collections::HashSet<LineId> =
+                sel.selected.iter().copied().collect();
             for line in doc.lines() {
-                if sel.selected.contains(&line.id) {
+                if selected_set.contains(&line.id) {
                     selected_line_ids.push(line.id);
-                    selected_lines_preview
-                        .push((line.id, String::from_utf8_lossy(&line.text).into_owned()));
+                    if selected_lines_preview.len() < MAX_PREVIEW_LINES {
+                        let raw = String::from_utf8_lossy(&line.text);
+                        let preview = if raw.len() > MAX_PREVIEW_BYTES {
+                            let mut end = MAX_PREVIEW_BYTES;
+                            while end > 0 && !raw.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            raw[..end].to_owned()
+                        } else {
+                            raw.into_owned()
+                        };
+                        selected_lines_preview.push((line.id, preview));
+                    }
                 }
             }
             if selected_line_ids.is_empty()
@@ -4465,8 +4481,17 @@ impl EditorPanel {
                 && let Some(line) = doc.line(active)
             {
                 selected_line_ids.push(active);
-                selected_lines_preview
-                    .push((active, String::from_utf8_lossy(&line.text).into_owned()));
+                let raw = String::from_utf8_lossy(&line.text);
+                let preview = if raw.len() > MAX_PREVIEW_BYTES {
+                    let mut end = MAX_PREVIEW_BYTES;
+                    while end > 0 && !raw.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    raw[..end].to_owned()
+                } else {
+                    raw.into_owned()
+                };
+                selected_lines_preview.push((active, preview));
             }
         }
         let playhead_ms = cx.try_global::<MediaSessionHandle>().and_then(|media| {

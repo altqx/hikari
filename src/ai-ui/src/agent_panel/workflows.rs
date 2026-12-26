@@ -81,6 +81,7 @@ pub fn scope_label_id(scope: WorkflowScope) -> &'static str {
 
 pub(super) struct WorkflowManagerState {
     pub editing_id: Option<String>,
+    pub editing_scope: Option<WorkflowScope>,
     pub editing_form_open: bool,
     pub scope: WorkflowScope,
     pub mode: WorkflowMode,
@@ -104,6 +105,7 @@ impl WorkflowManagerState {
 
         Self {
             editing_id: None,
+            editing_scope: None,
             editing_form_open: false,
             scope: default_scope,
             mode: WorkflowMode::Edit,
@@ -124,6 +126,7 @@ impl WorkflowManagerState {
         cx: &mut App,
     ) {
         self.editing_id = None;
+        self.editing_scope = None;
         self.editing_form_open = true;
         self.scope = default_scope;
         self.mode = WorkflowMode::Edit;
@@ -144,20 +147,27 @@ impl WorkflowManagerState {
 
     pub(super) fn begin_edit(&mut self, tpl: &WorkflowTemplate, window: &mut Window, cx: &mut App) {
         self.editing_id = Some(tpl.id.clone());
-        self.editing_form_open = true;
-        self.scope = if tpl.scope == WorkflowScope::BuiltIn {
+        let resolved_scope = if tpl.scope == WorkflowScope::BuiltIn {
             WorkflowScope::User
         } else {
             tpl.scope
         };
+        self.editing_scope = Some(resolved_scope);
+        self.editing_form_open = true;
+        self.scope = resolved_scope;
         self.mode = tpl.workflow_mode;
         self.error = None;
         self.name_input
             .update(cx, |i, cx| i.set_value(tpl.name.clone(), window, cx));
         self.desc_input
             .update(cx, |i, cx| i.set_value(tpl.description.clone(), window, cx));
+        let display_model = tpl
+            .preferred_model
+            .as_deref()
+            .map(|m| m.replace('\t', "/"))
+            .unwrap_or_default();
         self.model_input.update(cx, |i, cx| {
-            i.set_value(tpl.preferred_model.clone().unwrap_or_default(), window, cx);
+            i.set_value(display_model, window, cx);
         });
         self.skills_input.update(cx, |i, cx| {
             i.set_value(tpl.skill_refs.join(", "), window, cx);
@@ -213,13 +223,14 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let attachments = self
-            .composer_view
-            .update(cx, |composer, cx| composer.take_attachments(cx));
+        let attachments = self.composer_view.read(cx).attachments().to_vec();
         let res = self
             .controller
             .launch_workflow_template(id, attachments, false);
         if res.is_ok() {
+            let _ = self
+                .composer_view
+                .update(cx, |composer, cx| composer.take_attachments(cx));
             self.workflow_manager = None;
             self.focus_composer(window, cx);
             cx.notify();
@@ -263,6 +274,7 @@ impl AgentPanelView {
             let v = mgr.swarm_input.read(cx).value().trim().to_owned();
             (!v.is_empty()).then_some(v)
         };
+        let editing_old = mgr.editing_id.clone().zip(mgr.editing_scope);
         let id = mgr
             .editing_id
             .clone()
@@ -282,11 +294,18 @@ impl AgentPanelView {
             built_in: false,
             scope,
         };
-        match self.controller.save_workflow_template(scope, tpl) {
+        let save_result = match editing_old {
+            Some((old_id, old_scope)) => self
+                .controller
+                .update_workflow_template(old_scope, &old_id, scope, tpl),
+            None => self.controller.create_workflow_template(scope, tpl),
+        };
+        match save_result {
             Ok(saved) => {
                 if let Some(mgr) = self.workflow_manager.as_mut() {
                     mgr.editing_form_open = false;
                     mgr.editing_id = None;
+                    mgr.editing_scope = None;
                     mgr.error = None;
                 }
                 push_toast("agent-workflows-saved-toast", cx);

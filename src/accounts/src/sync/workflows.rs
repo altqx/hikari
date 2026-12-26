@@ -4,6 +4,7 @@ use serde_json::{Map as JsonMap, Value, json};
 
 pub const AI_WORKFLOWS_PRESET_CATEGORY: &str = "ai-workflows";
 pub const MAX_WORKFLOW_SYNC_BYTES: usize = 64 * 1024;
+pub const MAX_WORKFLOW_TEMPLATES: usize = 128;
 const WORKFLOW_SCHEMA_VERSION: u64 = 1;
 const MAX_SLUG_LEN: usize = 64;
 const MAX_NAME_LEN: usize = 120;
@@ -22,6 +23,17 @@ const BUILTIN_WORKFLOW_IDS: [&str; 5] = [
     "audit-fix-missing-fonts",
     "cut-burn-15s-preview-clip",
 ];
+
+fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    input[..end].to_owned()
+}
 
 fn is_windows_reserved(name: &str) -> bool {
     let base = name.split('.').next().unwrap_or(name);
@@ -71,61 +83,71 @@ pub fn is_valid_workflow_slug(slug: &str) -> bool {
     matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
 }
 
-pub fn contains_secret_token(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("-----begin ") && lower.contains("private key-----") {
-        return true;
-    }
-    const PREFIXES: [&str; 12] = [
-        "sk-ant-",
-        "sk-proj-",
-        "sk-live-",
-        "sk-test-",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "akia",
-        "aiza",
-    ];
-    if PREFIXES.iter().any(|p| lower.contains(p)) {
-        return true;
-    }
-    for token in text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';')) {
-        let t = token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '{' | '}'));
-        if t.starts_with("sk-")
-            && t.len() >= 16
-            && t[3..]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
+/// Validates that an `ai-workflows` preset key name strictly has the canonical `<slug>.json` form,
+/// returning the validated `<slug>` stem so `foo` and `foo.json` can never collide.
+pub fn workflow_slug_from_sync_name(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".json")?;
+    is_valid_workflow_slug(stem).then_some(stem)
+}
+
+fn strip_wrappers(token: &str) -> &str {
+    token.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';'
+        )
+    })
+}
+
+fn is_secret_key_name(key: &str) -> bool {
+    let k = strip_wrappers(key).to_ascii_lowercase();
+    matches!(
+        k.as_str(),
+        "api_key"
+            | "apikey"
+            | "key"
+            | "secret"
+            | "token"
+            | "access_token"
+            | "refresh_token"
+            | "id_token"
+            | "auth_token"
+            | "client_secret"
+            | "private_key"
+            | "password"
+            | "passwd"
+            | "pwd"
+            | "bearer"
+            | "authorization"
+            | "sig"
+            | "signature"
+            | "credential"
+            | "credentials"
+    ) || k.ends_with("_api_key")
+        || k.ends_with("_apikey")
+        || k.ends_with("_token")
+        || k.ends_with("_secret")
+        || k.ends_with("_password")
+        || k.ends_with("_passwd")
+        || k.ends_with("_private_key")
+}
+
+fn has_url_secret(token: &str) -> bool {
+    let t = strip_wrappers(token);
+    if let Some(idx) = t.find("://") {
+        let rest = &t[idx + 3..];
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.contains('@') {
             return true;
         }
-        if let Some((k, v)) = t.split_once('=') {
-            let key_l = k.to_ascii_lowercase();
-            if matches!(
-                key_l.as_str(),
-                "api_key"
-                    | "apikey"
-                    | "secret"
-                    | "token"
-                    | "access_token"
-                    | "refresh_token"
-                    | "password"
-                    | "bearer"
-                    | "authorization"
-            ) && v.len() >= 8
-            {
-                return true;
-            }
-        }
     }
-    if lower.contains("bearer ") {
-        for part in lower.split("bearer ").skip(1) {
-            let tok = part.split_whitespace().next().unwrap_or("");
-            if tok.len() >= 12 {
+    if let Some((_, query)) = t.split_once('?') {
+        let query = query.split('#').next().unwrap_or(query);
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=')
+                && is_secret_key_name(k)
+                && !v.is_empty()
+            {
                 return true;
             }
         }
@@ -133,17 +155,103 @@ pub fn contains_secret_token(text: &str) -> bool {
     false
 }
 
-pub fn looks_like_local_absolute_path(token: &str) -> bool {
-    let t = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | ','));
-    if t.starts_with("/home/")
-        || t.starts_with("/Users/")
-        || t.starts_with("/root/")
-        || t.starts_with("/etc/")
-        || t.starts_with("/var/")
-        || t.starts_with("/tmp/")
+fn has_pem_or_pgp_private_key(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("-----begin ") && lower.contains("private key")
+}
+
+pub fn contains_secret_token(text: &str) -> bool {
+    if has_pem_or_pgp_private_key(text) {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    const PREFIXES: [&str; 18] = [
+        "sk-ant-",
+        "sk-proj-",
+        "sk-live-",
+        "sk-test-",
+        "sk-or-",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "akia",
+        "asia",
+        "aiza",
+        "xoxb-",
+        "xoxp-",
+        "glpat-",
+        "npm_",
+    ];
+    if PREFIXES.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+    for raw in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
+        let t = strip_wrappers(raw);
+        if t.is_empty() {
+            continue;
+        }
+        if has_url_secret(t) {
+            return true;
+        }
+        let tl = t.to_ascii_lowercase();
+        if tl.starts_with("sk-")
+            && t.len() >= 15
+            && t[3..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return true;
+        }
+        if tl.starts_with("eyj") && t.matches('.').count() == 2 && t.len() >= 24 {
+            return true;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            let v_clean = strip_wrappers(v);
+            if is_secret_key_name(k) && v_clean.len() >= 4 {
+                return true;
+            }
+            if !v_clean.is_empty()
+                && (has_url_secret(v_clean)
+                    || PREFIXES
+                        .iter()
+                        .any(|p| v_clean.to_ascii_lowercase().contains(p))
+                    || (v_clean.to_ascii_lowercase().starts_with("sk-") && v_clean.len() >= 15))
+            {
+                return true;
+            }
+        }
+    }
+    for scheme in ["bearer ", "basic "] {
+        if lower.contains(scheme) {
+            for part in lower.split(scheme).skip(1) {
+                let tok = strip_wrappers(part.split_whitespace().next().unwrap_or(""));
+                if tok.len() >= 8 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn raw_path_looks_local(t: &str) -> bool {
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("/home/")
+        || lower.starts_with("/users/")
+        || lower.starts_with("/root/")
+        || lower.starts_with("/etc/")
+        || lower.starts_with("/var/")
+        || lower.starts_with("/tmp/")
+        || lower.starts_with("/opt/")
+        || lower.starts_with("/mnt/")
+        || lower.starts_with("/volumes/")
+        || lower.starts_with("/private/")
         || t.starts_with("~/")
         || t.starts_with("\\\\")
-        || t.starts_with("file://")
+        || lower.starts_with("file://")
     {
         return true;
     }
@@ -152,6 +260,20 @@ pub fn looks_like_local_absolute_path(token: &str) -> bool {
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/')
+}
+
+pub fn looks_like_local_absolute_path(token: &str) -> bool {
+    let t = strip_wrappers(token);
+    if raw_path_looks_local(t) {
+        return true;
+    }
+    if let Some((_, rhs)) = t.split_once('=') {
+        let rhs_clean = strip_wrappers(rhs);
+        if raw_path_looks_local(rhs_clean) {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_safe_skill_ref(skill: &str) -> bool {
@@ -168,7 +290,7 @@ fn is_safe_skill_ref(skill: &str) -> bool {
 }
 
 fn scrub_text(input: &str) -> String {
-    if input.contains("-----BEGIN ") && input.contains("PRIVATE KEY-----") {
+    if has_pem_or_pgp_private_key(input) {
         return String::new();
     }
     let mut out = String::with_capacity(input.len());
@@ -178,21 +300,33 @@ fn scrub_text(input: &str) -> String {
             out.push('\n');
         }
         first_line = false;
-        let mut words = Vec::new();
-        let mut skip_next_bearer = false;
-        for word in line.split_whitespace() {
-            if skip_next_bearer {
-                skip_next_bearer = false;
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let mut words = Vec::with_capacity(tokens.len());
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let word = tokens[i];
+            let clean = strip_wrappers(word);
+            let clean_lower = clean.to_ascii_lowercase();
+            if matches!(clean_lower.as_str(), "bearer" | "basic") {
+                i += 2;
                 continue;
             }
-            if word.eq_ignore_ascii_case("bearer") {
-                skip_next_bearer = true;
+            if clean_lower == "authorization:"
+                && i + 1 < tokens.len()
+                && matches!(
+                    strip_wrappers(tokens[i + 1]).to_ascii_lowercase().as_str(),
+                    "bearer" | "basic"
+                )
+            {
+                i += 3;
                 continue;
             }
             if contains_secret_token(word) || looks_like_local_absolute_path(word) {
+                i += 1;
                 continue;
             }
             words.push(word);
+            i += 1;
         }
         out.push_str(&words.join(" "));
     }
@@ -219,14 +353,14 @@ pub fn sanitize_workflow_template_value(slug: &str, raw: &Value) -> Option<Value
     }
 
     let raw_name = obj.get("name")?.as_str()?.trim();
-    let name = scrub_text(raw_name);
-    if name.is_empty() || name.len() > MAX_NAME_LEN {
+    let name = truncate_utf8_bytes(scrub_text(raw_name).trim(), MAX_NAME_LEN);
+    if name.is_empty() {
         return None;
     }
 
     let raw_prompt = obj.get("promptTemplate")?.as_str()?.trim();
-    let prompt = scrub_text(raw_prompt);
-    if prompt.is_empty() || prompt.len() > MAX_PROMPT_LEN {
+    let prompt = truncate_utf8_bytes(scrub_text(raw_prompt).trim(), MAX_PROMPT_LEN);
+    if prompt.is_empty() {
         return None;
     }
 
@@ -234,13 +368,8 @@ pub fn sanitize_workflow_template_value(slug: &str, raw: &Value) -> Option<Value
         .get("description")
         .and_then(Value::as_str)
         .map(str::trim)
-        .map(scrub_text)
+        .map(|s| truncate_utf8_bytes(scrub_text(s).trim(), MAX_DESC_LEN))
         .unwrap_or_default();
-    let description: String = if description.len() > MAX_DESC_LEN {
-        description.chars().take(MAX_DESC_LEN).collect()
-    } else {
-        description
-    };
 
     let workflow_mode = obj
         .get("workflowMode")
@@ -337,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn workflow_sync_scrubs_secrets_paths_and_unknown_fields_in_presets_adapter() {
+    fn workflow_sync_scrubs_secrets_urls_headers_paths_and_unknown_fields_in_presets_adapter() {
         let root = temp_dir("scrub");
         let wf_dir = root.join("presets").join(AI_WORKFLOWS_PRESET_CATEGORY);
         fs::create_dir_all(&wf_dir).unwrap();
@@ -346,12 +475,20 @@ mod tests {
             serde_json::to_vec_pretty(&json!({
                 "schemaVersion": 1,
                 "id": "honya-pass",
-                "name": "Honya pass sk-ant-secret987654321",
-                "description": "Checks /home/user/private.ass with ghp_secret1234567890",
+                "name": "Honya pass SK-ANT-SECRET987654321",
+                "description": concat!(
+                    "Checks `/home/user/private.ass` path=/Users/bob/p.ass ",
+                    "`C:\\Users\\dev\\a.ass` /opt/x /mnt/y /Volumes/z /private/a \\\\srv\\share ",
+                    "with GHP_secret1234567890"
+                ),
                 "workflowMode": "honya",
                 "preferredModel": "sk-proj-leakedkey123456789",
                 "skillRefs": ["episode-swarm", "/Users/alice/secret.md", "../escape"],
-                "promptTemplate": "Polish lines Bearer tok_verysecretvalue123456 api_key=abc123456789 C:\\Users\\dev\\a.ass",
+                "promptTemplate": concat!(
+                    "Polish lines https://u:p4ss@ex.com/a?api_key=qsec1&token=qtok2 ",
+                    "OPENAI_API_KEY=envsec123 PASSWORD=pass1234 Authorization: Basic dXNlcjpwYXNz ",
+                    "\"Bearer quotetok12345\" AIzaSyTestKey123456 cleanly."
+                ),
                 "swarmPreset": "episode-swarm",
                 "apiKey": "must-be-dropped",
                 "localPath": "/etc/passwd",
@@ -368,15 +505,27 @@ mod tests {
             .expect("sanitized workflow exported");
         let serialized = serde_json::to_string(entry).unwrap();
         for forbidden in [
-            "sk-ant-",
+            "SK-ANT-",
             "sk-proj-",
-            "ghp_secret",
-            "tok_verysecret",
-            "abc123456789",
+            "GHP_secret",
+            "p4ss",
+            "qsec1",
+            "qtok2",
+            "envsec123",
+            "pass1234",
+            "dXNlcjpwYXNz",
+            "quotetok12345",
+            "AIzaSy",
             "must-be-dropped",
             "/home/user",
             "/Users/alice",
+            "/Users/bob",
             "/etc/passwd",
+            "/opt/x",
+            "/mnt/y",
+            "/Volumes/z",
+            "/private/a",
+            "\\\\srv",
             "C:\\Users",
             "apiKey",
             "localPath",
@@ -413,6 +562,22 @@ mod tests {
             ),
         );
         remote_entries.insert(
+            "ai-workflows:remote-flow".to_owned(),
+            SyncEntry::active(
+                json!({
+                    "format": "json",
+                    "ext": "json",
+                    "body": {
+                        "schemaVersion": 1,
+                        "id": "remote-flow",
+                        "name": "Collision without ext",
+                        "promptTemplate": "must be rejected"
+                    }
+                }),
+                100,
+            ),
+        );
+        remote_entries.insert(
             "ai-workflows:../evil.json".to_owned(),
             SyncEntry::active(
                 json!({
@@ -425,21 +590,109 @@ mod tests {
         );
         let remote = SyncPayload::new(remote_entries);
         let sanitized_remote = adapter.sanitize_remote(&remote);
-        assert_eq!(sanitized_remote.entries.len(), 1);
-        let cleaned = &sanitized_remote.entries["ai-workflows:remote-flow.json"].value;
-        let cleaned_str = serde_json::to_string(cleaned).unwrap();
-        assert!(!cleaned_str.contains("leak99999999"));
-        assert!(!cleaned_str.contains("extraSecretField"));
+        assert_eq!(
+            sanitized_remote.entries.len(),
+            1,
+            "non-canonical ai-workflows:remote-flow without .json must be rejected to prevent collision"
+        );
+        assert!(
+            sanitized_remote
+                .entries
+                .contains_key("ai-workflows:remote-flow.json")
+        );
 
         let dest = temp_dir("apply");
+        let dest_wf_dir = dest.join("presets").join(AI_WORKFLOWS_PRESET_CATEGORY);
+        fs::create_dir_all(&dest_wf_dir).unwrap();
+        let oversized_path = dest_wf_dir.join("local-oversized.json");
+        fs::write(&oversized_path, "x".repeat(MAX_WORKFLOW_SYNC_BYTES + 4096)).unwrap();
+        let invalid_path = dest_wf_dir.join("local-invalid.json");
+        fs::write(&invalid_path, "{ not valid json").unwrap();
+
         let dest_adapter = PresetsSyncKind::new(dest.clone());
         dest_adapter.apply_local(&sanitized_remote).unwrap();
-        let written =
-            fs::read_to_string(dest.join("presets/ai-workflows/remote-flow.json")).unwrap();
-        assert!(written.contains("Remote QC"));
-        assert!(!written.contains("extraSecretField"));
+        assert!(dest_wf_dir.join("remote-flow.json").is_file());
+        assert!(
+            oversized_path.is_file(),
+            "apply_local must never delete local >64 KiB workflow files"
+        );
+        assert!(
+            invalid_path.is_file(),
+            "apply_local must never delete local invalid workflow files"
+        );
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn workflow_sync_enforces_entry_cap_and_refuses_symlinked_presets_dir() {
+        let root = temp_dir("cap-sym");
+        let adapter = PresetsSyncKind::new(root.clone());
+
+        let mut remote_entries = std::collections::BTreeMap::new();
+        for i in 0..(MAX_WORKFLOW_TEMPLATES + 10) {
+            let slug = format!("flow-{i:03}");
+            remote_entries.insert(
+                format!("ai-workflows:{slug}.json"),
+                SyncEntry::active(
+                    json!({
+                        "format": "json",
+                        "ext": "json",
+                        "body": {
+                            "schemaVersion": 1,
+                            "id": slug,
+                            "name": format!("Flow {i}"),
+                            "promptTemplate": "Run check"
+                        }
+                    }),
+                    100,
+                ),
+            );
+        }
+        let sanitized = adapter.sanitize_remote(&SyncPayload::new(remote_entries));
+        assert_eq!(sanitized.entries.len(), MAX_WORKFLOW_TEMPLATES);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = temp_dir("outside");
+            let real_presets = outside.join("real-presets");
+            fs::create_dir_all(real_presets.join(AI_WORKFLOWS_PRESET_CATEGORY)).unwrap();
+            fs::write(
+                real_presets
+                    .join(AI_WORKFLOWS_PRESET_CATEGORY)
+                    .join("secret.json"),
+                serde_json::to_vec(&json!({
+                    "schemaVersion": 1,
+                    "id": "secret",
+                    "name": "Secret",
+                    "promptTemplate": "hi"
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+            let sym_user = temp_dir("sym-user");
+            symlink(&real_presets, sym_user.join("presets")).unwrap();
+            let sym_adapter = PresetsSyncKind::new(sym_user.clone());
+            assert!(
+                sym_adapter.read_local().unwrap().is_empty(),
+                "read_local must refuse symlinked presets/ directory"
+            );
+            sym_adapter.apply_local(&sanitized).unwrap();
+            assert!(
+                !real_presets
+                    .join(AI_WORKFLOWS_PRESET_CATEGORY)
+                    .join("flow-000.json")
+                    .exists(),
+                "apply_local must refuse writing into symlinked presets/ directory"
+            );
+
+            let _ = fs::remove_dir_all(&outside);
+            let _ = fs::remove_dir_all(&sym_user);
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

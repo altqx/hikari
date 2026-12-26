@@ -88,22 +88,8 @@ impl QuickActionPopoverView {
             &custom_input,
             window,
             |this, _, event: &InputEvent, window, cx| {
-                if matches!(
-                    event,
-                    InputEvent::PressEnter {
-                        secondary: false,
-                        ..
-                    }
-                ) {
-                    let _ = this.dispatch_selected(false, window, cx);
-                } else if matches!(
-                    event,
-                    InputEvent::PressEnter {
-                        secondary: true,
-                        ..
-                    }
-                ) {
-                    let _ = this.dispatch_selected(true, window, cx);
+                if let InputEvent::PressEnter { shift, .. } = event {
+                    let _ = this.dispatch_selected(*shift, window, cx);
                 }
             },
         );
@@ -255,9 +241,21 @@ impl QuickActionPopoverView {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_inner(true, window, cx);
+    }
+
+    pub fn dismiss_without_focus_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_inner(false, window, cx);
+    }
+
+    fn dismiss_inner(&mut self, restore_focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay_only(cx);
-        if let Some(prev) = self.previous_focus.take() {
-            window.focus(&prev, cx);
+        if restore_focus {
+            if let Some(prev) = self.previous_focus.take() {
+                window.focus(&prev, cx);
+            }
+        } else {
+            self.previous_focus = None;
         }
         if let Some(cb) = &self.on_dismiss {
             cb(window, cx);
@@ -317,10 +315,13 @@ impl Render for QuickActionPopoverView {
         let accent = colour_to_rgba(roles.accent());
         let selected_bg = colour_to_rgba(roles.accent().with_alpha(36));
 
-        let line_count = self.context.selected_line_ids.len().max(1);
-        let mut sel_args = FluentArgs::new();
-        sel_args.set("count", line_count as i64);
-        let sel_badge = tr_fmt_cx(cx, "agent-quick-actions-selection", &sel_args);
+        let sel_badge = if self.context.selected_line_ids.is_empty() {
+            tr_cx(cx, "agent-quick-actions-no-selection")
+        } else {
+            let mut sel_args = FluentArgs::new();
+            sel_args.set("count", self.context.selected_line_ids.len() as i64);
+            tr_fmt_cx(cx, "agent-quick-actions-selection", &sel_args)
+        };
 
         let playhead_badge = self.context.playhead_ms.map(|ms| {
             let mut args = FluentArgs::new();
@@ -485,7 +486,7 @@ impl Render for QuickActionPopoverView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                this.dismiss(window, cx);
+                this.dismiss_without_focus_restore(window, cx);
             }))
             .w_full()
             .flex()

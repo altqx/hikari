@@ -1185,6 +1185,8 @@ agent-quick-actions-selection =
        *[other] { $count } lines selected
     }
 
+agent-quick-actions-no-selection = No lines selected
+
 agent-quick-actions-playhead = Playhead { $timecode }
 
 agent-quick-actions-translate = Translate selection

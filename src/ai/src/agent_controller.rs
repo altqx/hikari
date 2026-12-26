@@ -1612,6 +1612,21 @@ impl AgentController {
         self.emit_workflows_changed();
     }
 
+    pub fn create_workflow_template(
+        &self,
+        scope: WorkflowScope,
+        template: WorkflowTemplate,
+    ) -> Result<WorkflowTemplate, WorkflowStoreError> {
+        let saved = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .create(scope, template)?;
+        self.emit_workflows_changed();
+        Ok(saved)
+    }
+
     pub fn save_workflow_template(
         &self,
         scope: WorkflowScope,
@@ -1625,6 +1640,66 @@ impl AgentController {
             .save(scope, template)?;
         self.emit_workflows_changed();
         Ok(saved)
+    }
+
+    pub fn update_workflow_template(
+        &self,
+        old_scope: WorkflowScope,
+        old_id: &str,
+        new_scope: WorkflowScope,
+        template: WorkflowTemplate,
+    ) -> Result<WorkflowTemplate, WorkflowStoreError> {
+        let saved = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .workflows
+            .update(old_scope, old_id, new_scope, template)?;
+        self.emit_workflows_changed();
+        Ok(saved)
+    }
+
+    pub fn resolve_model_value(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some((p, m)) = trimmed.split_once('\t') {
+            if !p.is_empty() && !m.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+            return None;
+        }
+        let providers = self.ai.providers()?;
+        let guard = providers.lock().ok()?;
+        let cfg = guard.config();
+        if let Some((prefix, model_part)) =
+            trimmed.split_once('/').or_else(|| trimmed.split_once(':'))
+            && !prefix.is_empty()
+            && !model_part.is_empty()
+        {
+            for provider in &cfg.providers {
+                if provider.id.eq_ignore_ascii_case(prefix)
+                    || provider.name.eq_ignore_ascii_case(prefix)
+                {
+                    if let Some(found) = provider.models.iter().find(|m| {
+                        m.id.eq_ignore_ascii_case(model_part)
+                            || m.name.eq_ignore_ascii_case(model_part)
+                    }) {
+                        return Some(model_value(&ModelRef::new(&provider.id, &found.id)));
+                    }
+                    return Some(model_value(&ModelRef::new(&provider.id, model_part)));
+                }
+            }
+        }
+        for provider in &cfg.providers {
+            if let Some(found) = provider.models.iter().find(|m| {
+                m.id.eq_ignore_ascii_case(trimmed) || m.name.eq_ignore_ascii_case(trimmed)
+            }) {
+                return Some(model_value(&ModelRef::new(&provider.id, &found.id)));
+            }
+        }
+        None
     }
 
     pub fn duplicate_workflow_template(
@@ -1665,17 +1740,21 @@ impl AgentController {
         let template = self
             .workflow_template(id)
             .ok_or_else(|| format!("workflow template not found: {id}"))?;
-        let thread_id = if new_thread || self.current().is_empty() {
+        let threads = self
+            .engine()
+            .ok_or_else(|| "agent engine unavailable".to_owned())?;
+        let current = self.current();
+        let thread_id = if new_thread || current.is_empty() || threads.thread(&current).is_none() {
             self.new_thread()
                 .ok_or_else(|| "agent engine unavailable".to_owned())?
         } else {
-            self.current()
+            current
         };
         self.set_workflow_mode(&thread_id, template.workflow_mode);
         if let Some(model) = template.preferred_model.as_deref()
-            && !model.is_empty()
+            && let Some(resolved) = self.resolve_model_value(model)
         {
-            self.set_model(model);
+            self.set_model(&resolved);
         }
 
         let mut next_att_id = extra_attachments
@@ -1727,12 +1806,17 @@ impl AgentController {
             return Err("empty quick action instruction".to_owned());
         }
 
-        let thread_id = if req.new_side_thread || self.current().is_empty() {
-            self.new_thread()
-                .ok_or_else(|| "agent engine unavailable".to_owned())?
-        } else {
-            self.current()
-        };
+        let threads = self
+            .engine()
+            .ok_or_else(|| "agent engine unavailable".to_owned())?;
+        let current = self.current();
+        let thread_id =
+            if req.new_side_thread || current.is_empty() || threads.thread(&current).is_none() {
+                self.new_thread()
+                    .ok_or_else(|| "agent engine unavailable".to_owned())?
+            } else {
+                current
+            };
         if let Some(mode) = req.preset.workflow_mode() {
             self.set_workflow_mode(&thread_id, mode);
         }

@@ -4991,7 +4991,6 @@ mod tests {
             "closed quick-action overlay must cause zero idle redraws"
         );
 
-        // Dispatch to active thread (stream active so QueuedMessage preserves full attachments)
         let engine = controller.engine().expect("engine");
         assert!(engine.begin_session_stream(&initial_thread));
 
@@ -5000,7 +4999,6 @@ mod tests {
             qa.open(quick_ctx.clone(), window, cx);
         });
         settle(vcx);
-        // Move from TranslateSelection (0) -> PolishWithHonya (1), then Enter -> active thread
         vcx.simulate_keystrokes("down");
         settle(vcx);
         vcx.simulate_keystrokes("enter");
@@ -5043,31 +5041,80 @@ mod tests {
             queued[0].attachments
         );
 
-        // Shift+Enter dispatches into a brand-new side thread
         vcx.update(|window, cx| {
             let qa = QuickActionsHandle::when_on(cx).expect("quick actions installed");
-            qa.open(quick_ctx, window, cx);
+            qa.open(quick_ctx.clone(), window, cx);
         });
         settle(vcx);
         vcx.simulate_keystrokes("down");
         settle(vcx);
         vcx.simulate_keystrokes("shift-enter");
         settle(vcx);
+        let side_thread_1 = controller.current();
         assert_ne!(
-            controller.current(),
-            initial_thread,
+            side_thread_1, initial_thread,
             "Shift+Enter must dispatch into a new side thread"
         );
         assert_eq!(
             controller.thread().expect("side thread").workflow_mode,
             WorkflowMode::Honya
         );
+
+        let custom_popover = vcx.update(|window, cx| {
+            let prev = Some(sibling_focus.clone());
+            let pop = cx.new(|cx| {
+                crate::QuickActionPopoverView::new(
+                    controller.clone(),
+                    quick_ctx.clone(),
+                    prev,
+                    window,
+                    cx,
+                )
+            });
+            pop.update(cx, |p, cx| {
+                p.set_custom_instruction("Tighten honourifics", window, cx);
+            });
+            pop
+        });
+        let side_before_custom = controller.current();
+        vcx.update(|window, cx| {
+            custom_popover.update(cx, |p, cx| {
+                p.dismiss_without_focus_restore(window, cx);
+            });
+        });
+        let stole_focus = vcx.update(|window, _cx| sibling_focus.is_focused(window));
+        assert!(
+            !stole_focus,
+            "click-outside dismiss must not steal focus back to previous panel"
+        );
+
+        let custom_for_shift = vcx.update(|window, cx| {
+            let pop = cx.new(|cx| {
+                crate::QuickActionPopoverView::new(controller.clone(), quick_ctx, None, window, cx)
+            });
+            pop.update(cx, |p, cx| {
+                p.set_custom_instruction("Rewrite sign phrasing", window, cx);
+            });
+            pop
+        });
+        vcx.update(|window, cx| {
+            custom_for_shift.update(cx, |p, cx| {
+                let dispatched = p
+                    .dispatch_selected(true, window, cx)
+                    .expect("Shift+Enter custom instruction dispatch");
+                assert_ne!(
+                    dispatched, side_before_custom,
+                    "Shift+Enter in custom instruction must create a new side thread"
+                );
+            });
+        });
     }
 
     #[gpui::test]
     fn empty_state_workflows_slash_launch_and_manager_crud_persist_atomically(
         cx: &mut TestAppContext,
     ) {
+        use hikari_ai::mentions::{ContextPayload, MentionKind};
         use hikari_ai::workflows::{BUILTIN_FULL_EPISODE_SWARM_ID, WorkflowScope};
 
         cx.update(|cx| {
@@ -5092,7 +5139,35 @@ mod tests {
 
         assert_eq!(controller.workflow_templates().len(), 5);
 
-        // Launch built-in episode-swarm workflow via `/` slash command
+        let preserved_att = ContextAttachment {
+            id: 1,
+            kind: MentionKind::Selection,
+            label: "@selection (1)".to_owned(),
+            estimated_tokens: 10,
+            payload: ContextPayload::Selection {
+                document_id: Some(1),
+                line_ids: vec![7],
+                serialized: "#7: keep me".to_owned(),
+            },
+        };
+        vcx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel
+                    .composer_sub_view()
+                    .update(cx, |c, cx| c.set_attachments(vec![preserved_att], cx));
+                assert!(
+                    panel
+                        .launch_workflow_template("does-not-exist", window, cx)
+                        .is_err()
+                );
+                assert_eq!(
+                    panel.composer_sub_view().read(cx).attachments().len(),
+                    1,
+                    "failed workflow dispatch must preserve composer attachments"
+                );
+            });
+        });
+
         let active = controller.new_thread().expect("thread");
         let engine = controller.engine().expect("engine");
         assert!(engine.begin_session_stream(&active));
@@ -5107,6 +5182,16 @@ mod tests {
         });
         assert!(launched);
         settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| panel
+                .read(cx)
+                .composer_sub_view()
+                .read(cx)
+                .attachments()
+                .len()),
+            0,
+            "successful workflow dispatch drains composer attachments"
+        );
 
         let thread = controller.thread().expect("workflow thread");
         assert_eq!(thread.workflow_mode, WorkflowMode::Swarm);
@@ -5122,7 +5207,6 @@ mod tests {
             queued[0].attachments
         );
 
-        // Open Workflow Manager via `/workflows`, create, edit, duplicate built-in, and delete
         let opened = vcx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 panel.run_slash_command("/workflows", window, cx)
@@ -5147,6 +5231,9 @@ mod tests {
                 mgr.desc_input.update(cx, |i, cx| {
                     i.set_value("Honya polish pass".to_owned(), window, cx)
                 });
+                mgr.model_input.update(cx, |i, cx| {
+                    i.set_value("openai/gpt-test".to_owned(), window, cx)
+                });
                 mgr.skills_input.update(cx, |i, cx| {
                     i.set_value("episode-swarm".to_owned(), window, cx)
                 });
@@ -5161,6 +5248,19 @@ mod tests {
                     .save_workflow_manager_form(cx)
                     .expect("save custom project workflow");
                 assert_eq!(saved.id, "episode-dialogue-polish");
+
+                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+                mgr.begin_create(WorkflowScope::Project, window, cx);
+                mgr.name_input.update(cx, |i, cx| {
+                    i.set_value("Episode dialogue polish".to_owned(), window, cx)
+                });
+                mgr.prompt_input.update(cx, |i, cx| {
+                    i.set_value("Colliding slug must fail.".to_owned(), window, cx)
+                });
+                assert!(
+                    panel.save_workflow_manager_form(cx).is_err(),
+                    "create must not silently overwrite an existing workflow slug"
+                );
             });
         });
         settle(vcx);
@@ -5169,8 +5269,15 @@ mod tests {
                 .join(".hikari/workflows/episode-dialogue-polish.json")
                 .is_file()
         );
+        assert_eq!(
+            controller.resolve_model_value("openai/gpt-test").as_deref(),
+            Some("openai\tgpt-test")
+        );
+        assert_eq!(
+            controller.resolve_model_value("gpt-test").as_deref(),
+            Some("openai\tgpt-test")
+        );
 
-        // Duplicate built-in into user synced scope, verify built-in cannot be deleted
         let dup = vcx.update(|_, cx| {
             panel.update(cx, |panel, cx| {
                 assert!(
@@ -5194,7 +5301,6 @@ mod tests {
                 .is_file()
         );
 
-        // Edit and then delete the project workflow
         vcx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 let existing = controller
@@ -5202,21 +5308,34 @@ mod tests {
                     .expect("saved template");
                 let mgr = panel.workflow_manager.as_mut().expect("manager open");
                 mgr.begin_edit(&existing, window, cx);
+                mgr.scope = WorkflowScope::User;
                 mgr.name_input.update(cx, |i, cx| {
                     i.set_value("Episode dialogue polish v2".to_owned(), window, cx)
                 });
                 let updated = panel
                     .save_workflow_manager_form(cx)
-                    .expect("edit custom workflow");
+                    .expect("edit custom workflow across scopes");
                 assert_eq!(updated.name, "Episode dialogue polish v2");
+                assert_eq!(updated.scope, WorkflowScope::User);
+                assert!(
+                    !project_dir
+                        .join(".hikari/workflows/episode-dialogue-polish.json")
+                        .exists(),
+                    "scope change during edit must remove old project file"
+                );
+                assert!(
+                    user_dir
+                        .join("presets/ai-workflows/episode-dialogue-polish.json")
+                        .is_file()
+                );
                 panel
-                    .delete_workflow_from_ui(WorkflowScope::Project, "episode-dialogue-polish", cx)
+                    .delete_workflow_from_ui(WorkflowScope::User, "episode-dialogue-polish", cx)
                     .expect("delete custom workflow");
             });
         });
         assert!(
-            !project_dir
-                .join(".hikari/workflows/episode-dialogue-polish.json")
+            !user_dir
+                .join("presets/ai-workflows/episode-dialogue-polish.json")
                 .exists()
         );
         assert!(
@@ -5225,12 +5344,42 @@ mod tests {
                 .is_none()
         );
 
-        // Esc closes Workflow Manager cleanly
         vcx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 assert!(panel.handle_escape(window, cx));
             });
         });
         assert!(!vcx.read(|cx| panel.read(cx).is_workflow_manager_open()));
+
+        let off_settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let off_store = cx.read(|cx| new_ai_settings_store(off_settings.read(cx)));
+        off_store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, true)
+            .expect("ai off");
+        let off_features = AiFeatures::new(Arc::clone(&off_store), AiFeaturePorts::default());
+        let off_ctrl =
+            AgentController::new(off_features, off_store, Arc::new(TestHost::new(None)), None);
+        assert!(
+            off_ctrl
+                .launch_workflow_template(BUILTIN_FULL_EPISODE_SWARM_ID, Vec::new(), false)
+                .is_err(),
+            "launch_workflow_template must return Err when engine is unavailable"
+        );
+        assert!(
+            off_ctrl
+                .dispatch_quick_action(hikari_ai::workflows::QuickActionDispatch {
+                    preset: hikari_ai::workflows::QuickActionPresetId::TranslateSelection,
+                    custom_instruction: String::new(),
+                    document_id: None,
+                    selected_line_ids: vec![1],
+                    selected_lines_preview: Vec::new(),
+                    playhead_ms: None,
+                    new_side_thread: false,
+                })
+                .is_err(),
+            "dispatch_quick_action must return Err when engine is unavailable"
+        );
     }
 }

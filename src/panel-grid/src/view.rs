@@ -2375,34 +2375,46 @@ impl GridView {
     }
 
     pub fn build_quick_action_context(&self, cx: &App) -> QuickActionContext {
+        const MAX_PREVIEW_LINES: usize = 64;
+        const MAX_PREVIEW_BYTES: usize = 512;
+
         let selection = self.model.selection();
-        let mut selected_line_ids: Vec<LineId> = selection.selected.iter().copied().collect();
-        if selected_line_ids.is_empty()
+        let mut selected_set: HashSet<LineId> = selection.selected.iter().copied().collect();
+        if selected_set.is_empty()
             && let Some(active) = selection.active
         {
-            selected_line_ids.push(active);
+            selected_set.insert(active);
         }
         let document_id = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).active_in(self.window));
-        let mut selected_lines_preview = Vec::new();
+        let mut selected_line_ids = Vec::with_capacity(selected_set.len());
+        let mut selected_lines_preview =
+            Vec::with_capacity(selected_set.len().min(MAX_PREVIEW_LINES));
         if let Some(session_entity) = self.own_session(cx) {
             let session_ref = session_entity.read(cx);
             let doc = session_ref.session().document();
-            let ordered: Vec<LineId> = doc
-                .lines()
-                .filter(|line| selected_line_ids.contains(&line.id))
-                .map(|line| line.id)
-                .collect();
-            if !ordered.is_empty() {
-                selected_line_ids = ordered;
-            }
-            for &id in &selected_line_ids {
-                if let Some(line) = doc.line(id) {
-                    selected_lines_preview
-                        .push((id, String::from_utf8_lossy(&line.text).into_owned()));
+            for line in doc.lines() {
+                if selected_set.contains(&line.id) {
+                    selected_line_ids.push(line.id);
+                    if selected_lines_preview.len() < MAX_PREVIEW_LINES {
+                        let raw = String::from_utf8_lossy(&line.text);
+                        let preview = if raw.len() > MAX_PREVIEW_BYTES {
+                            let mut end = MAX_PREVIEW_BYTES;
+                            while end > 0 && !raw.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            raw[..end].to_owned()
+                        } else {
+                            raw.into_owned()
+                        };
+                        selected_lines_preview.push((line.id, preview));
+                    }
                 }
             }
+        }
+        if selected_line_ids.is_empty() {
+            selected_line_ids.extend(selected_set);
         }
         let playhead_ms = cx.try_global::<MediaSessionHandle>().and_then(|media| {
             let timeline = media.0.read(cx).timeline();
@@ -5389,13 +5401,16 @@ impl GridPanelView {
         #[cfg(not(target_os = "macos"))]
         let is_quick_action_key = m.control && !m.platform && !m.shift && !m.alt && ks.key == "k";
         if is_quick_action_key && let Some(host) = QuickActionsHandle::when_on(cx) {
-            let user_claimed = cx.try_global::<KeymapHandle>().is_some_and(|h| {
+            let allow_numpad = cx
+                .try_global::<ShellPreferences>()
+                .is_some_and(|p| p.allow_numpad_hotkeys);
+            let claimed = cx.try_global::<KeymapHandle>().is_some_and(|h| {
                 h.0.read(cx)
                     .keymap()
-                    .own_shortcut(HotkeyWindow::Grid, ks)
+                    .resolve_keystroke(HotkeyWindow::Grid, ks, false, allow_numpad)
                     .is_some()
             });
-            if !user_claimed {
+            if !claimed {
                 let context = self.grid.read(cx).build_quick_action_context(cx);
                 host.open(context, window, cx);
                 cx.stop_propagation();
@@ -6392,5 +6407,21 @@ mod prefix_shaping_tests {
             item,
             hikari_shell::MenuItem::Command { command_id, .. } if command_id == GRID_AI_QUICK_ACTIONS
         )));
+
+        let mut custom_keymap = hikari_shell::Keymap::with_defaults();
+        custom_keymap.set_binding(HotkeyWindow::Global, "GLOBAL_HELP", "Ctrl-K");
+        let ctrl_k = gpui::Keystroke::parse("ctrl-k").expect("ctrl-k");
+        assert_eq!(
+            custom_keymap.resolve_keystroke(HotkeyWindow::Grid, &ctrl_k, false, false),
+            Some("GLOBAL_HELP"),
+            "Global Ctrl-K binding must resolve under Grid scope so GridPanelView does not hijack it"
+        );
+        custom_keymap.clear_binding(HotkeyWindow::Global, "GLOBAL_HELP");
+        custom_keymap.set_binding(HotkeyWindow::Video, "VIDEO_PLAY_PAUSE", "Ctrl-K");
+        assert_eq!(
+            custom_keymap.resolve_keystroke(HotkeyWindow::Grid, &ctrl_k, false, false),
+            Some("VIDEO_PLAY_PAUSE"),
+            "Shared Video Ctrl-K binding must resolve under Grid scope so GridPanelView does not hijack it"
+        );
     }
 }
