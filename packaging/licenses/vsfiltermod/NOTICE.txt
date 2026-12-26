@@ -1,5 +1,5 @@
 Csri/vsfiltermod.so (Linux) and Csri/VSFiltermod.dll (Windows) are VSFilterMod
-1.4.0-hikari.1 from https://github.com/altqx/VSFilterMod, based on VSFilter by
+1.4.0-hikari.2 from https://github.com/altqx/VSFilterMod, based on VSFilter by
 Gabest and cgyihai's cross-platform VSFilterMod.
 
 VSFilterMod is licensed under the GNU General Public License, version 2 or (at
