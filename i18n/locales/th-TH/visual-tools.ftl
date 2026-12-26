@@ -69,13 +69,13 @@ visual-tools-this-line = บรรทัดนี้
 # Apply to: the lines picked for the visual tools; %1 how many
 visual-tools-picked-lines-5480c1d5 = บรรทัดที่ตรึงไว้ ({ $arg1 })
 
-visual-tools-picks-the-selected-lines-the = ตรึงบรรทัดที่เลือก: เครื่องมือจะแก้ไขบรรทัดเหล่านั้น ไม่ใช่บรรทัดปัจจุบัน
+visual-tools-picks-the-selected-lines-the = ตรึงบรรทัดที่เลือกเพื่อให้เครื่องมือภาพแก้ไขบรรทัดเหล่านั้นแทนบรรทัดปัจจุบัน
 
 visual-tools-more-options = ตัวเลือกเพิ่มเติม
 
-visual-tools-pick-selected-lines-1-line = ตรึงบรรทัดที่เลือก (ตรึงไว้ 1 บรรทัด: เครื่องมือจะแก้ไขบรรทัดนั้น ไม่ใช่บรรทัดปัจจุบัน)
+visual-tools-pick-selected-lines-1-line = ตรึงบรรทัดที่เลือก (ตรึงไว้ 1 บรรทัด)
 
-visual-tools-pick-selected-lines-lines-picked = ตรึงบรรทัดที่เลือก (ตรึงไว้ { $count } บรรทัด: เครื่องมือจะแก้ไขบรรทัดเหล่านั้น ไม่ใช่บรรทัดปัจจุบัน)
+visual-tools-pick-selected-lines-lines-picked = ตรึงบรรทัดที่เลือก (ตรึงไว้ { $count } บรรทัด)
 
 visual-tools-1-line-picked = ตรึงไว้ 1 บรรทัด
 
@@ -99,7 +99,7 @@ visual-tools-edit-decimal-places = แก้ไขจำนวนตำแหน
 
 visual-tools-change-count = เปลี่ยนจำนวนค่า
 
-visual-tools-edit-starting-value = แก้ไขค่าเริ่ม
+visual-tools-edit-starting-value = แก้ไขค่าเริ่มต้น
 
 visual-tools-change-change-option = เปลี่ยนตัวเลือกการเปลี่ยนค่า
 
@@ -115,21 +115,29 @@ visual-tools-replace-tag = แทนที่แท็ก
 
 visual-tools-restore-default-tags-f59101a1 = คืนค่าแท็กเริ่มต้น
 
-visual-tools-type-the-tag-without-the = พิมพ์แท็กโดยไม่ต้องมีแบ็กสแลช
+visual-tools-copy-tag = คัดลอกแท็ก
+
+visual-tools-move-tag = ย้ายแท็ก
+
+visual-tools-the-project-already-has-a-987af792 = โปรเจกต์มีแท็กชื่อ “{ $arg1 }” อยู่แล้ว
+
+visual-tools-you-already-have-a-tag = คุณมีแท็กชื่อ “{ $arg1 }” อยู่แล้ว
+
+visual-tools-type-the-tag-without-the = ป้อนชื่อแท็กโดยไม่ต้องมีแบ็กสแลช
 
 visual-tools-another-tag-is-named-press = มีแท็กอื่นชื่อ “{ $arg1 }” อยู่แล้ว กด Enter เพื่อแทนที่
 
-visual-tools-another-tag-is-named-fill = มีแท็กอื่นชื่อ “{ $arg1 }” อยู่แล้ว กรอกช่อง “แท็ก” ก่อนเพื่อแทนที่
+visual-tools-another-tag-is-named-fill = มีแท็กอื่นชื่อ “{ $arg1 }” อยู่แล้ว กรอกช่องแท็กก่อนเพื่อแทนที่
 
 visual-tools-a-tag-can-t-contain = แท็กต้องไม่มี “,”
 
 visual-tools-a-name-can-t-contain-7a7ed758 = ชื่อต้องไม่มี “,”
 
-visual-tools-type-a-number = พิมพ์ตัวเลข
+visual-tools-type-a-number = ป้อนตัวเลข
 
-visual-tools-type-a-whole-number-from = พิมพ์จำนวนเต็มตั้งแต่ 0 ถึง 6
+visual-tools-type-a-whole-number-from = ป้อนจำนวนเต็มตั้งแต่ 0 ถึง 6
 
-visual-tools-type-a-number-from-10000 = พิมพ์ตัวเลขตั้งแต่ -10000 ถึง 10000
+visual-tools-type-a-number-from-10000 = ป้อนตัวเลขตั้งแต่ -10000 ถึง 10000
 
 visual-tools-the-maximum-must-be-greater = ค่าสูงสุดต้องมากกว่าค่าต่ำสุด ({ $arg1 })
 
@@ -143,11 +151,11 @@ visual-tools-replace-the-tag = แทนที่แท็ก “{ $arg1 }” �
 
 visual-tools-restore-the-default-tags = คืนค่าแท็กเริ่มต้นหรือไม่?
 
-visual-tools-your-tag-s-are-removed = แท็กของคุณ { $count } รายการจะถูกลบ และแท็กเริ่มต้น 22 รายการจะกลับมาพร้อมช่วงค่าและขั้น
+visual-tools-your-tag-s-are-removed = ลบแท็กของคุณ { $count } รายการ และคืนค่าแท็กเริ่มต้น 22 รายการพร้อมช่วงค่าและขั้น
 
-visual-tools-the-22-default-tags-come = แท็กเริ่มต้น 22 รายการจะกลับมาพร้อมช่วงค่าและขั้น
+visual-tools-the-22-default-tags-come = คืนค่าแท็กเริ่มต้น 22 รายการพร้อมช่วงค่าและขั้น
 
-visual-tools-the-list-keeps-at-least-b760863c = รายการต้องมีแท็กอย่างน้อยหนึ่งรายการ
+visual-tools-the-list-keeps-at-least-b760863c = ต้องเหลือแท็กไว้อย่างน้อยหนึ่งรายการ
 
 visual-tools-default = ค่าเริ่มต้น
 
@@ -175,7 +183,7 @@ visual-tools-what-the-gradient-runs-across = การไล่ระดับ�
 
 visual-tools-in-the-inspector-bar = ในแถบตัวตรวจสอบ
 
-visual-tools-set-writes-on-the-active = สิ่งที่ “กำหนดค่า” เขียนลงในบรรทัดปัจจุบัน
+visual-tools-set-writes-on-the-active = “กำหนดค่า” เขียนลงบนบรรทัดปัจจุบัน
 
 visual-tools-restore-default-tags-8c46aaa2 = คืนค่าแท็กเริ่มต้น…
 
@@ -199,7 +207,17 @@ visual-tools-restore-default-shapes-e33a3bc2 = คืนค่ารูปร่
 
 visual-tools-undo-all-changes = เลิกทำการเปลี่ยนแปลงทั้งหมด
 
-visual-tools-type-a-name = พิมพ์ชื่อ
+visual-tools-copy-shape = คัดลอกรูปร่าง
+
+visual-tools-move-shape = ย้ายรูปร่าง
+
+visual-tools-the-project-already-has-a-411b24b9 = โปรเจกต์มีรูปร่างชื่อ “{ $arg1 }” อยู่แล้ว
+
+visual-tools-you-already-have-a-shape = คุณมีรูปร่างชื่อ “{ $arg1 }” อยู่แล้ว
+
+visual-tools-copy = คัดลอก
+
+visual-tools-type-a-name = ป้อนชื่อ
 
 visual-tools-a-name-can-t-contain-5cb8a0e7 = ชื่อต้องไม่มี “;”
 
@@ -207,19 +225,23 @@ visual-tools-another-shape-is-named-press = มีรูปร่างอื่
 
 visual-tools-replace-the-shape = แทนที่รูปร่าง “{ $arg1 }” หรือไม่?
 
-visual-tools-takes-its-name-and-its = “{ $arg1 }” จะได้ชื่อและตำแหน่งในรายการของรูปร่างนั้น ส่วนรูปร่างเดิมจะถูกลบ เลิกทำจะนำกลับมาได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
+visual-tools-takes-its-name-and-its = แทนที่รูปร่างเดิมด้วย “{ $arg1 }” คุณเลิกทำได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
 
 visual-tools-keep-editing = แก้ไขต่อ
 
 visual-tools-restore-the-default-shapes = คืนค่ารูปร่างเริ่มต้นหรือไม่?
 
-visual-tools-your-shape-s-are-removed = รูปร่างของคุณ { $count } รายการจะถูกลบ และรูปร่างเริ่มต้นห้ารายการจะกลับมา
+visual-tools-your-shape-s-are-removed = ลบรูปร่างของคุณ { $count } รายการ และคืนค่ารูปร่างเริ่มต้น 5 รายการ
 
-visual-tools-the-five-default-shapes-come = รูปร่างเริ่มต้นห้ารายการจะกลับมาเหมือนเดิม
+visual-tools-the-five-default-shapes-come = คืนค่ารูปร่างเริ่มต้น 5 รายการ
 
-visual-tools-undo-brings-yours-back-while = เลิกทำจะนำของคุณกลับมาได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
+visual-tools-undo-brings-yours-back-while = คุณเลิกทำได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
 
 visual-tools-restore-defaults = คืนค่าเริ่มต้น
+
+visual-tools-hidden-by-the-project-s-d69aeb14 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
+
+visual-tools-this-project = โปรเจกต์นี้
 
 visual-tools-yours-b3df9224 = ของคุณ
 
@@ -233,7 +255,9 @@ visual-tools-duplicate = ทำสำเนา
 
 visual-tools-delete = ลบ
 
-visual-tools-the-list-keeps-at-least-193c045a = รายการต้องมีรูปร่างอย่างน้อยหนึ่งรายการ
+visual-tools-the-list-keeps-at-least-193c045a = ต้องเหลือรูปร่างไว้อย่างน้อยหนึ่งรายการ
+
+visual-tools-hidden-by-the-project-s-f9cf3edb = ถูกซ่อนโดยสำเนาของโปรเจกต์ คัดลอกไปยังโปรเจกต์เพื่อใช้ที่นั่น
 
 visual-tools-name = ชื่อ
 
@@ -254,13 +278,13 @@ visual-tools-a-shape-needs-a-drawing = รูปร่างต้องมี�
 
 visual-tools-take-from-the-active-line = นำจากบรรทัดปัจจุบัน
 
-visual-tools-put-the-active-line-s = ใส่ภาพวาดของบรรทัดปัจจุบันลงในรูปร่างนี้
+visual-tools-put-the-active-line-s = คัดลอกภาพวาดจากบรรทัดปัจจุบัน
 
 visual-tools-the-active-line-has-no = บรรทัดปัจจุบันไม่มีภาพวาด
 
 visual-tools-preview = ตัวอย่าง
 
-visual-tools-the-shape-keeps-its-last = รูปร่างจะใช้ภาพวาดล่าสุดไปจนกว่าภาพวาดนี้จะใช้ได้
+visual-tools-the-shape-keeps-its-last = คงภาพวาดเดิมไว้จนกว่าภาพวาดนี้จะถูกต้อง
 
 visual-tools-text-171f7429 = { $arg1 } × { $arg2 }
 
@@ -271,6 +295,10 @@ visual-tools-undo-b8788a30 = เลิกทำ “{ $arg1 }”
 visual-tools-redo-f18ba330 = ทำซ้ำ
 
 visual-tools-redo-35cf688a = ทำซ้ำ “{ $arg1 }”
+
+visual-tools-copy-to-project = คัดลอกไปยังโปรเจกต์
+
+visual-tools-move-to-project = ย้ายไปยังโปรเจกต์
 
 visual-tools-restore-default-shapes-e0f0ed90 = คืนค่ารูปร่างเริ่มต้น…
 
@@ -328,7 +356,7 @@ visual-tools-not-available-yet = { $arg1 } (ยังไม่พร้อมใ
 
 visual-tools-pick-selected-lines = ตรึงบรรทัดที่เลือก
 
-visual-tools-pick-selected-lines-the-tools = ตรึงบรรทัดที่เลือก (เครื่องมือจะแก้ไขบรรทัดเหล่านั้น ไม่ใช่บรรทัดปัจจุบัน)
+visual-tools-pick-selected-lines-the-tools = ตรึงบรรทัดที่เลือก (แก้ไขบรรทัดที่ตรึงไว้แทนบรรทัดปัจจุบัน)
 
 visual-tools-clear-picked-lines = ล้างบรรทัดที่ตรึงไว้
 
@@ -355,7 +383,7 @@ visual-tools-last-change = การเปลี่ยนแปลงล่า�
 
 visual-tools-close = ปิด
 
-visual-tools-change-a-value-to-redo = เปลี่ยนค่าเพื่อทำขั้นตอนนั้นใหม่แทนที่ขั้นตอนเดิม
+visual-tools-change-a-value-to-redo = แก้ไขค่าเพื่อทำขั้นตอนนั้นซ้ำแทนที่เดิม
 
 visual-tools-position-pointer = ตัวบ่งชี้ตำแหน่ง
 
@@ -416,13 +444,13 @@ visual-tools-drag-a-box-to-place = ลากสร้างกรอบเพื
 
 visual-tools-click-a-point-the-line = คลิกจุดที่บรรทัดจะเคลื่อนตาม เลื่อนวิดีโอไปข้างหน้า แล้วคลิกจุดเดิมอีกครั้ง ลากจุดใดก็ได้เพื่อปรับ
 
-visual-tools-drag-a-box-the-text-80de2e86 = ลากสร้างกรอบที่ข้อความต้องพอดี ลากด้วยปุ่มขวาเพื่อสร้างกรอบรอบข้อความตามที่เป็นอยู่ ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
+visual-tools-drag-a-box-the-text-80de2e86 = ลากสร้างกรอบสำหรับขนาดเป้าหมาย ลากด้วยปุ่มขวาสร้างกรอบรอบข้อความปัจจุบัน ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
 
-visual-tools-drag-a-box-the-text-8a917056 = ลากสร้างกรอบที่ข้อความต้องพอดี ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
+visual-tools-drag-a-box-the-text-8a917056 = ลากสร้างกรอบให้ข้อความพอดี ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
 
 visual-tools-click-two-points-along-an = คลิกสองจุดตามแนวขอบในภาพ ข้อความจะหมุนให้ตรงกัน ลากจุดใดก็ได้เพื่อปรับ
 
-visual-tools-drag-a-box-to-draw = ลากสร้างกรอบเพื่อวาดรูปทรง ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
+visual-tools-drag-a-box-to-draw = ลากสร้างกรอบเพื่อวาดรูปร่าง ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
 
 visual-tools-point-at-the-picture-to = ชี้ที่ภาพเพื่ออ่านตำแหน่ง Ctrl+คลิกเพื่อวางบรรทัดที่นั่น
 
@@ -432,13 +460,13 @@ visual-tools-drag-the-start-or-end = ลากจุดเริ่มต้น�
 
 visual-tools-drag-to-stretch-across-right = ลากเพื่อยืดแนวนอน ลากด้วยปุ่มขวาเพื่อยืดแนวตั้ง Shift+ลากเพื่อปรับขนาดทั้งสองแนว
 
-visual-tools-drag-round-the-origin-to = ลากรอบจุดศูนย์กลางเพื่อหมุนข้อความ ลากจุดศูนย์กลางเพื่อย้ายจุดนั้น
+visual-tools-drag-round-the-origin-to = ลากรอบจุดศูนย์กลางเพื่อหมุนข้อความ ลากจุดศูนย์กลางเพื่อย้าย
 
-visual-tools-drag-sideways-to-turn-round = ลากไปด้านข้างเพื่อหมุนตามแกน Y ลากด้วยปุ่มขวาขึ้นหรือลงเพื่อหมุนตามแกน X ลากจุดศูนย์กลางเพื่อย้ายจุดนั้น
+visual-tools-drag-sideways-to-turn-round = ลากแนวนอนเพื่อหมุนรอบแกน Y ลากด้วยปุ่มขวาแนวตั้งเพื่อหมุนรอบแกน X ลากจุดศูนย์กลางเพื่อย้าย
 
-visual-tools-drag-a-box-only-what = ลากสร้างกรอบ จะแสดงเฉพาะส่วนที่อยู่ข้างใน ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
+visual-tools-drag-a-box-only-what = ลากสร้างกรอบเพื่อคลิปบรรทัด ลากขอบเพื่อปรับขนาด ลากด้านในเพื่อย้าย
 
-visual-tools-click-to-add-points-drag-931533f2 = คลิกเพื่อเพิ่มจุด ลากจุดเพื่อปรับรูปร่าง จะแสดงเฉพาะส่วนที่อยู่ข้างใน
+visual-tools-click-to-add-points-drag-931533f2 = คลิกเพื่อเพิ่มจุดคลิป ลากเพื่อปรับรูปร่าง
 
 visual-tools-click-to-add-points-drag-62de5f4a = คลิกเพื่อเพิ่มจุด ลากจุดเพื่อปรับรูปร่าง หรือเลือกรูปร่างแล้วลากสร้างกรอบ
 
@@ -453,7 +481,7 @@ visual-tools-drag-across-the-text-to = ลากผ่านข้อควา�
 visual-tools-click-to-add-path-points = คลิกเพื่อเพิ่มจุดเส้นทาง ลากจุดเพื่อปรับรูปเส้นทาง ข้อความจะไปตามเส้นทาง กด Enter เพื่อนำไปใช้
 
 # The visual tool guide: what the Position pointer writes
-visual-tools-ctrl-click-writes-it = เฉพาะเมื่อคุณ Ctrl+คลิก
+visual-tools-ctrl-click-writes-it = Ctrl+คลิกเพื่อเขียนค่า
 
 # The visual tool guide: what the Position shifter writes
 visual-tools-moves-the-positions-move-points = ย้ายตำแหน่ง จุดการเคลื่อนตำแหน่ง คลิป ภาพวาด และจุดศูนย์กลางที่มีอยู่แล้วในบรรทัด
@@ -474,7 +502,7 @@ visual-tools-a-cross-follows-the-pointer = กากบาทจะตามต�
 
 visual-tools-ctrl-click-or-middle-click = Ctrl+คลิกหรือคลิกปุ่มกลางเพื่อวางบรรทัดที่นั่น
 
-visual-tools-drag-anywhere-on-the-picture = ลากที่ใดก็ได้บนภาพเพื่อย้ายบรรทัด โดยไม่ต้องจับที่บรรทัด
+visual-tools-drag-anywhere-on-the-picture = ลากที่ใดก็ได้บนวิดีโอเพื่อย้ายบรรทัด
 
 visual-tools-shift-locks-the-drag-to = กด Shift เพื่อล็อกการลากไว้ที่แกนเดียว
 
@@ -500,7 +528,7 @@ visual-tools-drag-the-cross-itself-to = ลากตัวกากบาทเ�
 
 visual-tools-set-angle-from-2-points-a4d29775 = “กำหนดมุมจาก 2 จุด” จะหามุมจากสองจุดที่คุณคลิกตามแนวของสิ่งใดสิ่งหนึ่งในภาพ
 
-visual-tools-left-drag-turns-the-text = ลากด้วยปุ่มซ้ายเพื่อหมุนข้อความรอบแกนแนวตั้ง
+visual-tools-left-drag-turns-the-text = ลากด้วยปุ่มซ้ายเพื่อหมุนรอบแกนแนวตั้ง
 
 visual-tools-right-drag-turns-it-round = ลากด้วยปุ่มขวาเพื่อหมุนรอบแกนแนวนอน ลากด้วยปุ่มกลางเพื่อหมุนทั้งสองแกน
 
@@ -522,9 +550,9 @@ visual-tools-in-freehand-hold-the-button = ในโหมด “วาดมื
 
 visual-tools-or-pick-a-shape-and = หรือเลือกรูปร่างแล้วลากสร้างกรอบเพื่อวาด “แก้ไขรูปร่าง…” ใช้เพิ่มรูปร่างของคุณเอง
 
-visual-tools-drag-to-move-everything-the = ลากเพื่อย้ายทุกอย่างที่ปุ่มสลับ “ย้าย” เลือกไว้ ไปเท่ากันในทุกบรรทัดที่ตรึงไว้
+visual-tools-drag-to-move-everything-the = ลากเพื่อเลื่อนองค์ประกอบที่เปิดไว้ทั้งหมดในทุกบรรทัดที่ตรึงไว้
 
-visual-tools-or-type-an-amount-in = หรือพิมพ์ระยะในช่อง X และ Y: กด Enter แต่ละครั้งจะเลื่อนบรรทัดไปตามระยะนั้น
+visual-tools-or-type-an-amount-in = หรือป้อนระยะเลื่อน X และ Y แล้วกด Enter เพื่อเลื่อน
 
 visual-tools-choose-a-tag-in-the = เลือกแท็กในตัวตรวจสอบ
 
@@ -536,7 +564,7 @@ visual-tools-drag-a-square-corner-to = ลากมุมสี่เหลี�
 
 visual-tools-drag-inside-the-text-to = ลากด้านในข้อความเพื่อย้าย
 
-visual-tools-while-dragging-a-corner-shift = ขณะลากมุม กด Shift เพื่อให้มุมอยู่บนขอบ กด Ctrl เพื่อจัดให้ตรงตำแหน่ง และกด Alt เพื่อปรับขนาดรอบจุดกึ่งกลาง
+visual-tools-while-dragging-a-corner-shift = ขณะลากมุม กด Shift เพื่อล็อกไว้บนขอบ กด Ctrl เพื่อจัดให้ตรงตำแหน่ง และกด Alt เพื่อปรับขนาดจากจุดกึ่งกลาง
 
 visual-tools-a-double-click-brings-the = ดับเบิลคลิกเพื่อดึงมุมที่ใกล้ที่สุดมาที่ตัวชี้
 
@@ -550,7 +578,7 @@ visual-tools-give-the-line-a-vector = ใส่คลิปเวกเตอร
 
 visual-tools-drag-the-points-to-shape = ลากจุดเพื่อปรับรูปเส้นทาง ข้อความจะไปตามเส้นทาง
 
-visual-tools-enter-applies-each-letter-becomes = กด Enter เพื่อนำไปใช้: ตัวอักษรแต่ละตัวจะกลายเป็นบรรทัดของตัวเอง และบรรทัดต้นฉบับจะเก็บไว้เป็นความคิดเห็น
+visual-tools-enter-applies-each-letter-becomes = กด Enter เพื่อนำไปใช้: แยกตัวอักษรแต่ละตัวเป็นบรรทัดของตัวเองและเปลี่ยนต้นฉบับเป็นความคิดเห็น
 
 # The visual tool guide's keys: what the tool's own key does
 visual-tools-chooses-this-tool = เลือกเครื่องมือนี้
@@ -558,7 +586,7 @@ visual-tools-chooses-this-tool = เลือกเครื่องมือ�
 # The visual tool guide's keys; the arrows work while the pointer is over the picture
 visual-tools-arrow-keys = ปุ่มลูกศร
 
-visual-tools-change-the-scale-by-1 = เปลี่ยนขนาดทีละ 1%
+visual-tools-change-the-scale-by-1 = เปลี่ยนขนาดทีละ 1 %
 
 visual-tools-move-the-selected-points-by = ย้ายจุดที่เลือกทีละหนึ่งพิกเซล
 
@@ -581,6 +609,11 @@ visual-tools-changes-the-value = เปลี่ยนค่า
 visual-tools-applies = นำไปใช้
 
 visual-tools-drops-the-preview = ละทิ้งตัวอย่าง
+
+# Fixed keys, as Qt's NativeText names them
+visual-tools-key-enter = Enter
+
+visual-tools-key-esc = Esc
 
 # The shape a visual tool draws for a handle on the frame
 visual-tools-square-cf0c5e13 = สี่เหลี่ยมจัตุรัส
@@ -690,7 +723,11 @@ visual-tools-bottom-left = ล่างซ้าย
 
 visual-tools-bottom-right = ล่างขวา
 
-visual-tools-cannot-read-clip-rectangle-values = ไม่สามารถอ่านค่าคลิปสี่เหลี่ยมได้
+visual-tools-cannot-read-clip-rectangle-values = อ่านค่าคลิปสี่เหลี่ยมไม่ได้
+
+visual-tools-cannot-measure-text = วัดขนาดข้อความไม่ได้: { $text }
+
+visual-tools-cannot-assign-style-to-tag = กำหนดสไตล์ให้แท็กไม่ได้: { $tag } ด้วยค่า: { $value }
 
 visual-tools-centre = กลาง
 
@@ -719,19 +756,15 @@ visual-tools-a-double-m-was-blocked = ป้องกันการใช้ �
 visual-tools-list-of-ass-drawings-with =
     รายการภาพวาด ASS พร้อมตัวเลือกแก้ไข
     หลังจากเลือกภาพวาดจากรายการแล้ว ให้วางเคอร์เซอร์
-    ที่จุดที่ภาพวาดควรเริ่มต้น แล้วกดเมาส์ซ้ายค้างไว้และลาก
+    ที่จุดที่ภาพวาดควรเริ่มต้น แล้วกดปุ่มเมาส์ซ้ายค้างไว้และลาก
 
 visual-tools-list-of-tags-the-visual = รายการแท็กที่เครื่องมือภาพแก้ไขได้
 
 visual-tools-tag-change-options-set-inserts =
-    ตัวเลือกการเปลี่ยนแท็ก:
-    กำหนดค่า - แทรกแท็กที่ตำแหน่งเคอร์เซอร์เมื่อมีบรรทัดเดียว
-    หรือที่ต้นบรรทัดเมื่อมีหลายบรรทัด
-    เพิ่ม - เปลี่ยนแท็กทั้งหมดโดยบวกค่าจากแถบเลื่อน
-    คูณ - คูณค่าจากแถบเลื่อนด้วยหมายเลขบรรทัดที่เลือก
-    โดยไม่เปลี่ยนบรรทัดแรก
-    ไล่ระดับ - แทรกแท็กที่แต่ละอักขระหรือในแต่ละบรรทัดที่เลือก
-    โดยเพิ่มหรือลดค่า
+    กำหนดค่า: แทรกแท็กที่เคอร์เซอร์สำหรับบรรทัดเดียว หรือที่ต้นบรรทัดสำหรับหลายบรรทัด
+    เพิ่ม: บวกค่าจากแถบเลื่อนเข้ากับแท็กที่ตรงกันทั้งหมด
+    คูณ: คูณค่าจากแถบเลื่อนด้วยลำดับการเลือกของบรรทัด (บรรทัดแรกไม่เปลี่ยน)
+    ไล่ระดับ: ประมาณค่าแท็กไล่ตามอักขระหรือบรรทัดที่เลือก
 
 visual-tools-text-alignment-works-the-same = การจัดแนวข้อความทำงานเหมือนในสไตล์
 
@@ -777,7 +810,7 @@ visual-tools-vignette = ขอบมืด
 
 visual-tools-values = ค่า
 
-visual-tools-picked-lines-7844888a = บรรทัดที่เลือก
+visual-tools-picked-lines-7844888a = บรรทัดที่ตรึงไว้
 
 visual-tools-rgb = RGB
 
@@ -803,7 +836,7 @@ visual-tools-spikes = แฉก
 
 visual-tools-hole = รู
 
-visual-tools-accel = เร่ง
+visual-tools-accel = ความเร่ง
 
 visual-tools-strip = แถบ
 
@@ -815,11 +848,11 @@ visual-tools-px = px
 
 visual-tools-choose-a-tag-for-the = เลือกแท็กสำหรับการไล่ระดับ
 
-visual-tools-pick-two-or-more-lines = เลือกบรรทัดอย่างน้อยสองบรรทัดเป็นจุดหยุด
+visual-tools-pick-two-or-more-lines = ตรึงบรรทัดอย่างน้อยสองบรรทัดเป็นจุดหยุด
 
-visual-tools-the-picked-lines-must-have = บรรทัดที่เลือกต้องมีข้อความและบล็อกแท็กเหมือนกัน
+visual-tools-the-picked-lines-must-have = บรรทัดที่ตรึงไว้ต้องมีข้อความและบล็อกแท็กเหมือนกัน
 
-visual-tools-no-tag-differs-between-the = ไม่มีแท็กที่ต่างกันระหว่างบรรทัดที่เลือก
+visual-tools-no-tag-differs-between-the = ไม่มีแท็กที่ต่างกันระหว่างบรรทัดที่ตรึงไว้
 
 visual-tools-drag-from-where-the-gradient = ลากจากจุดเริ่มต้นถึงจุดสิ้นสุดของการไล่ระดับ
 
@@ -828,6 +861,12 @@ visual-tools-the-line-has-no-text = บรรทัดไม่มีข้อ�
 visual-tools-strips-along-the-clip-need = แถบตามคลิปต้องมีคลิปในบรรทัด
 
 visual-tools-gradients-do-not-work-on = การไล่ระดับใช้กับคลิปกลับด้านไม่ได้
+
+visual-tools-line-has-another-tools-lines = บรรทัดมีชั้น เฟรม การเคลื่อนไหว หรือกราฟอยู่แล้ว ตรึงหรือนำออกก่อน
+
+visual-tools-line-cant-have-a-gradient = บรรทัดคาราโอเกะและบรรทัดจากไฟล์ที่รวมเข้ามาไม่สามารถใช้การไล่ระดับได้
+
+visual-tools-gradient-was-not-saved = บันทึกการไล่ระดับในไฟล์นี้ไม่ได้
 
 visual-tools-no-characters-on-the-line = บรรทัดไม่มีตัวอักษร
 
@@ -854,7 +893,7 @@ visual-tools-text-can-t-be-measured = วัดขนาดข้อความ
 
 visual-tools-no-text-to-place = ไม่มีข้อความให้วาง
 
-visual-tools-the-text-is-longer-than = ข้อความยาวกว่าเส้นทาง ตัวอักษรท้าย ๆ จะต่อออกไปตามปลายเส้นทาง
+visual-tools-the-text-is-longer-than = ข้อความยาวกว่าเส้นทาง ตัวอักษรที่เหลือจะต่อออกไปเกินปลายเส้นทาง
 
 visual-tools-edit = แก้ไข
 
@@ -866,9 +905,7 @@ visual-tools-left-above = ด้านซ้ายบน
 
 visual-tools-left-below = ด้านซ้ายล่าง
 
-visual-tools-line-is-not-visible-on =
-    บรรทัดไม่ปรากฏในวิดีโอ
-    หรือมีระยะเวลาเป็นศูนย์
+visual-tools-line-is-not-visible-on = บรรทัดไม่ปรากฏในวิดีโอหรือมีระยะเวลาเป็นศูนย์
 
 visual-tools-lock-outer-quad-off-the =
     ล็อกสี่เหลี่ยมด้านนอก
@@ -882,11 +919,7 @@ visual-tools-move-org-points = ย้ายจุด \org
 
 visual-tools-move-clips = ย้ายคลิป
 
-visual-tools-move-drawings-use-only-when =
-    ย้ายภาพวาด
-    ใช้เฉพาะเมื่อต้องการ
-    ย้ายจุดของภาพวาด
-    อย่าใช้ร่วมกับสามตัวเลือกแรก
+visual-tools-move-drawings-use-only-when = ย้ายภาพวาดเวกเตอร์ ใช้แยกจากสามตัวเลือกแรก
 
 visual-tools-move-points = ย้ายจุด
 
@@ -900,13 +933,9 @@ visual-tools-positioning-in-x-axis = จัดตำแหน่งตามแ�
 
 visual-tools-positioning-in-y-axis = จัดตำแหน่งตามแกน Y
 
-visual-tools-preserve-proportions-so-that-vector-6da040d4 =
-    รักษาสัดส่วนเพื่อให้ภาพวาดเวกเตอร์และข้อความ
-    คงตำแหน่งเดิมหลังการหมุน
+visual-tools-preserve-proportions-so-that-vector-6da040d4 = จัดให้ภาพวาดเวกเตอร์และข้อความตรงกันหลังการหมุน
 
-visual-tools-preserve-proportions-so-that-vector-618508ad =
-    รักษาสัดส่วนเพื่อให้ภาพวาดเวกเตอร์และข้อความ
-    คงตำแหน่งเดิมหลังการปรับขนาด
+visual-tools-preserve-proportions-so-that-vector-618508ad = จัดให้ภาพวาดเวกเตอร์และข้อความตรงกันหลังการปรับขนาด
 
 visual-tools-right-above = ด้านขวาบน
 
@@ -916,34 +945,15 @@ visual-tools-scale-height = ปรับขนาดความสูง
 
 visual-tools-scale-width = ปรับขนาดความกว้าง
 
-visual-tools-set-a-custom-rectangle-for =
-    กำหนดกรอบสี่เหลี่ยมเองสำหรับขนาดปัจจุบัน
-    หากการคำนวณขนาดอัตโนมัติทำงานไม่ถูกต้อง
-    คุณสามารถกำหนดกรอบสี่เหลี่ยมสำหรับขนาดต้นฉบับได้
+visual-tools-set-a-custom-rectangle-for = กำหนดกรอบสี่เหลี่ยมอ้างอิงเองหากการคำนวณขนาดอัตโนมัติไม่แม่นยำ
 
-visual-tools-set-angle-from-2-points-d03b7719 =
-    กำหนดมุมจาก 2 จุด
-    หลังจากกำหนด 2 จุดใต้ข้อความบนวิดีโอแล้ว
-    ระบบจะคำนวณมุมจากจุดเหล่านั้น
+visual-tools-set-angle-from-2-points-d03b7719 = กำหนดมุมจาก 2 จุด: คลิกสองจุดตามแนวขอบในวิดีโอเพื่อคำนวณมุม
 
-visual-tools-set-movement-using-2-points-0998a2d4 =
-    กำหนดการเคลื่อนที่ด้วย 2 จุดและตำแหน่งวิดีโอ
-    หลังจากวางจุดแรกไว้หน้าข้อความที่เคลื่อนที่แล้ว
-    ให้เลื่อนวิดีโอไปข้างหน้าหลายเฟรมพอ
-    โดยที่องค์ประกอบเดียวกันในวิดีโอ
-    ที่ใช้กำหนดจุดเริ่มต้นยังคงมองเห็นได้
-    การเคลื่อนที่จะถูกสร้างขึ้นเมื่อวางจุดที่สอง
+visual-tools-set-movement-using-2-points-0998a2d4 = กำหนดการเคลื่อนที่จาก 2 จุด: คลิกตำแหน่งบนหนึ่งเฟรม เลื่อนวิดีโอไปข้างหน้า แล้วคลิกตำแหน่งเดิมอีกครั้ง
 
-visual-tools-set-position-by-rectangle-after =
-    กำหนดตำแหน่งด้วยสี่เหลี่ยม
-    หลังจากวาดสี่เหลี่ยมแล้ว บรรทัดจะถูก
-    จัดตำแหน่งตามแกนเดียวหรือทั้งสองแกน
-    ตามการจัดแนวที่เลือก
+visual-tools-set-position-by-rectangle-after = กำหนดตำแหน่งด้วยสี่เหลี่ยม: ลากสร้างสี่เหลี่ยมเพื่อจัดตำแหน่งบรรทัดตามแกนเดียวหรือทั้งสองแกน
 
-visual-tools-set-scale-by-rectangle-after =
-    กำหนดขนาดด้วยสี่เหลี่ยม
-    หลังจากวาดสี่เหลี่ยมแล้ว ข้อความจะถูกปรับขนาด
-    ตามแกนเดียวหรือทั้งสองแกน
+visual-tools-set-scale-by-rectangle-after = กำหนดขนาดด้วยสี่เหลี่ยม: ลากสร้างสี่เหลี่ยมเพื่อปรับขนาดข้อความตามแกนเดียวหรือทั้งสองแกน
 
 visual-tools-shear = ความเอียง
 
@@ -964,6 +974,28 @@ visual-tools-video-must-be-set-at = วิดีโอต้องอยู่�
 visual-tools-visual-editing-tools-do-not =
     เครื่องมือภาพ
     ใช้กับความคิดเห็นไม่ได้
+
+visual-tools-pathfinder-combine-the-drawing-with = ตัวรวมรูปทรง: รวมภาพวาดกับคลิปของบรรทัด หรือกับบรรทัดที่ตรึงไว้อื่น ๆ ตามลำดับในตาราง
+
+visual-tools-unite = รวม
+
+visual-tools-subtract = ลบออก
+
+visual-tools-intersect = ตัดกัน
+
+visual-tools-exclude = แยกส่วนซ้อน
+
+visual-tools-offset-corners = มุมระยะเลื่อน
+
+visual-tools-miter = แหลม
+
+visual-tools-round = โค้งมน
+
+visual-tools-square-17137400 = ตัดตรง
+
+visual-tools-apply-offset = ใช้ระยะเลื่อน
+
+visual-tools-nothing-would-be-left-of = จะไม่เหลือส่วนใดของภาพวาด
 
 visual-tools-writes = สิ่งที่เขียน
 

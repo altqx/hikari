@@ -14,13 +14,13 @@ text-menu-select-all = เลือกทั้งหมด
 
 text-menu-undoes-the-last-change-to = เลิกทำการเปลี่ยนแปลงข้อความครั้งล่าสุด
 
-text-menu-redoes-the-last-change-you = ทำการเปลี่ยนแปลงล่าสุดที่เลิกทำไปแล้วซ้ำ
+text-menu-redoes-the-last-change-you = ทำซ้ำการเปลี่ยนแปลงล่าสุดที่เลิกทำไป
 
-text-menu-moves-the-selected-text-to = ย้ายข้อความที่เลือกไปยังคลิปบอร์ด
+text-menu-moves-the-selected-text-to = ตัดข้อความที่เลือกไปยังคลิปบอร์ด
 
 text-menu-copies-the-selected-text-to = คัดลอกข้อความที่เลือกไปยังคลิปบอร์ด
 
-text-menu-inserts-the-text-from-the = แทรกข้อความจากคลิปบอร์ด
+text-menu-inserts-the-text-from-the = วางข้อความจากคลิปบอร์ด
 
 text-menu-deletes-the-selected-text = ลบข้อความที่เลือก
 

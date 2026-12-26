@@ -4,17 +4,17 @@ interpolate-the-first-and-last-lines-edee4f77 = บรรทัดแรกแ�
 
 interpolate-the-clips-have-different-shapes = คลิปมีรูปร่างต่างกัน
 
-interpolate-one-clip-is-a-rectangle = คลิปหนึ่งเป็นสี่เหลี่ยม อีกคลิปเป็นภาพวาด
+interpolate-one-clip-is-a-rectangle = คลิปหนึ่งเป็นสี่เหลี่ยม ส่วนอีกคลิปเป็นภาพวาด
 
 interpolate-only-one-of-the-two = มีเพียงบรรทัดเดียวจากสองบรรทัดที่มีคลิปนี้
 
-interpolate-the-transforms-have-different-shapes = การแปลงมีโครงสร้างต่างกัน
+interpolate-the-transforms-have-different-shapes = การแปลงมีรูปร่างต่างกัน
 
-interpolate-nothing-would-change-with-these = แท็กเหล่านี้จะไม่ทำให้มีอะไรเปลี่ยน
+interpolate-nothing-would-change-with-these = ไม่มีอะไรเปลี่ยนแปลงด้วยแท็กเหล่านี้
 
 interpolate-interpolate-across-lines = ประมาณค่าระหว่างบรรทัด
 
-interpolate-line-s-from-line-to = { $count } บรรทัด จากบรรทัด { $arg1 } ถึงบรรทัด { $arg2 } วิดีโอจะแสดงผลลัพธ์ขณะที่หน้าต่างนี้เปิดอยู่
+interpolate-line-s-from-line-to = { $count } บรรทัด (บรรทัด { $arg1 }–{ $arg2 }) วิดีโอจะแสดงตัวอย่างผลลัพธ์ขณะที่กล่องโต้ตอบนี้เปิดอยู่
 
 interpolate-the-first-and-last-lines-1b1aa7e3 = บรรทัดแรกและบรรทัดสุดท้ายมีข้อความต่างกัน จึงประมาณค่าเฉพาะแท็กต้นบรรทัด
 
@@ -38,7 +38,7 @@ interpolate-rotate-the-shortest-way = หมุนทางที่สั้น
 
 interpolate-cascade-transforms = ต่อการแปลงเป็นลำดับ
 
-interpolate-each-line-s-tags-run = แท็ก { $arg1 } ของแต่ละบรรทัดทำงานต่อกันตลอดบรรทัด
+interpolate-each-line-s-tags-run = เรียกใช้แท็ก { $arg1 } ของแต่ละบรรทัดต่อกันตลอดบรรทัด
 
 interpolate-result = ผลลัพธ์
 

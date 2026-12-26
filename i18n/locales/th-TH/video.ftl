@@ -42,7 +42,7 @@ video-play-or-pause = เล่นหรือหยุดชั่วครา�
 
 video-full-screen-typesetting = ไทป์เซ็ตเต็มหน้าจอ
 
-video-opens-the-video-full-screen = เปิดวิดีโอแบบเต็มหน้าจอ โดยมีเครื่องมือภาพ บรรทัดปัจจุบัน และเครื่องมือของบรรทัดอยู่ด้านข้าง
+video-opens-the-video-full-screen = เปิดวิดีโอแบบเต็มหน้าจอพร้อมเครื่องมือภาพและตัวแก้ไขบรรทัดที่ใช้งาน
 
 video-video-86a80ffa = วิดีโอ
 
@@ -80,7 +80,7 @@ video-video-f9356318 = วิดีโอ ({ $arg1 })
 
 video-keyframes-file-txt-pass-stats = ไฟล์คีย์เฟรม (*.txt *.pass *.stats *.log)
 
-video-the-file-could-not-be = ไม่สามารถอ่านไฟล์ได้
+video-the-file-could-not-be = อ่านไฟล์ไม่ได้
 
 video-the-file-has-no-usable = ไฟล์ไม่มีแทร็กวิดีโอที่ใช้งานได้
 
@@ -88,7 +88,7 @@ video-the-media-helper-ended = ตัวช่วยจัดการสื่�
 
 video-a-media-component-is-missing = คอมโพเนนต์สื่อบางส่วนขาดหายไป
 
-video-the-video-could-not-be = ไม่สามารถเปิดวิดีโอได้
+video-the-video-could-not-be = เปิดวิดีโอไม่ได้
 
 video-chapters = บท
 
@@ -133,6 +133,14 @@ video-change-aspect-ratio-95545b04 = เปลี่ยนอัตราส่�
 
 video-full-screen = เต็มหน้าจอ
 
+video-show-generated-lines = แสดงบรรทัดที่สร้างขึ้น
+
+# A button beside “Show generated lines”: while it is held, the picture shows the lines the generated ones are made from, or the other way round
+video-hold-to-compare = กดค้างเพื่อเปรียบเทียบ
+
+# In a corner of the picture while it shows the lines that generated ones are made from
+video-source-lines = บรรทัดต้นทาง
+
 video-open-editor = เปิดตัวแก้ไข
 
 video-open-video-2904ad10 = เปิดวิดีโอ
@@ -167,20 +175,23 @@ video-editing = แก้ไข
 
 video-nothing = ไม่มี
 
-video-audio-to-the-line-end = เลื่อนเสียงไปยังเวลาสิ้นสุดของบรรทัด
+video-audio-to-the-line-end = เสียงจนถึงเวลาสิ้นสุดของบรรทัด
 
-video-video-and-audio-to-the-a2e07c81 = เลื่อนวิดีโอและเสียงไปยังเวลาสิ้นสุดของบรรทัด
+video-video-and-audio-to-the-a2e07c81 = วิดีโอและเสียงจนถึงเวลาสิ้นสุดของบรรทัด
 
-video-video-and-audio-to-the-b85d6599 = เลื่อนวิดีโอและเสียงไปยังเวลาเริ่มต้นของบรรทัดถัดไป
+video-video-and-audio-to-the-b85d6599 = วิดีโอและเสียงจนถึงเวลาเริ่มต้นของบรรทัดถัดไป
 
 video-full-screen-video = วิดีโอเต็มหน้าจอ
 
 video-seeking = กำลังค้นหาตำแหน่ง…
 
+# The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
+video-plays-without-graphics-card = การ์ดจอถอดรหัสวิดีโอนี้ไม่ได้ จึงใช้ CPU ถอดรหัสแทน: { $arg1 }
+
 # Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
 video-can-t-decode-frame-of = ถอดรหัสเฟรม { $arg1 } ของ { $arg2 } ไม่ได้ หยุดการเล่นแล้ว
 
-video-seek-to-another-time-or = ค้นหาตำแหน่งไปยังเวลาอื่น หรือกด Esc เพื่อออกจากโหมดเต็มหน้าจอ
+video-seek-to-another-time-or = เลื่อนไปยังเวลาอื่น หรือกด Esc เพื่อออกจากโหมดเต็มหน้าจอ
 
 # Shown for two seconds on entering full screen video
 video-press-esc-to-exit-full = กด Esc เพื่อออกจากโหมดเต็มหน้าจอ
@@ -190,9 +201,12 @@ video-seek-bar = แถบค้นหาตำแหน่ง
 # The full screen strip when no Line is at the current time
 video-no-line-at-this-time = ไม่มีบรรทัดในเวลานี้
 
-video-video-time = เวลาวิดีโอ { $arg1 }
+video-video-time = เวลาวิดีโอ, { $arg1 }
 
 video-leave-full-screen = ออกจากโหมดเต็มหน้าจอ
+
+# The Escape key's name in menus and tips
+video-esc = Esc
 
 video-simple = แบบง่าย
 
@@ -218,9 +232,9 @@ video-line-text = ข้อความบรรทัด { $arg1 }
 
 video-typeset = ไทป์เซ็ต
 
-video-simple-switch-to-full-screen = แบบง่าย: สลับไปดูแบบเต็มหน้าจอ · เฟรมคงตำแหน่งเดิม
+video-simple-switch-to-full-screen = แบบง่าย: เล่นเต็มหน้าจอ · คงเฟรมปัจจุบันไว้
 
-video-typeset-switch-to-full-screen = ไทป์เซ็ต: สลับไปไทป์เซ็ตแบบเต็มหน้าจอ · เฟรมคงตำแหน่งเดิม
+video-typeset-switch-to-full-screen = ไทป์เซ็ต: ไทป์เซ็ตเต็มหน้าจอ · คงเฟรมปัจจุบันไว้
 
 video-unmute = เปิดเสียง
 
@@ -245,7 +259,7 @@ video-over-the-picture = ทับภาพ
 
 video-show-bar = แสดงแถบ
 
-video-show-it-when-the-pointer = แสดงเมื่อขยับตัวชี้หรือกดปุ่ม และซ่อนหลังจากนั้น 2 วินาทีขณะเล่น
+video-show-it-when-the-pointer = แสดงเมื่อขยับตัวชี้หรือกดปุ่ม และซ่อนหลัง 2 วินาทีขณะเล่น
 
 video-picture-only = ภาพเท่านั้น
 
@@ -253,21 +267,21 @@ video-keep-the-bar-shown = แสดงแถบไว้ตลอด
 
 video-full-screen-settings = การตั้งค่าเต็มหน้าจอ…
 
-video-indexing-video = กำลังสร้างดัชนีไฟล์วิดีโอ
+video-indexing-video = กำลังสร้างดัชนีวิดีโอ
 
 video-cancel = ยกเลิก
 
 video-volume = ระดับเสียง
 
-video-cannot-change-ycbcr-matrix = ไม่สามารถเปลี่ยนเมทริกซ์ YCbCr ได้
+video-cannot-change-ycbcr-matrix = เปลี่ยนเมทริกซ์ YCbCr ไม่ได้
 
 video-invalid-keyframes-format = รูปแบบคีย์เฟรมไม่ถูกต้อง
 
-video-indexing-error-occurred = เกิดข้อผิดพลาดขณะสร้างดัชนี: { $arg1 }
+video-indexing-error-occurred = ข้อผิดพลาดในการสร้างดัชนี: { $arg1 }
 
-video-cannot-create-videosource = ไม่สามารถสร้าง VideoSource ได้
+video-cannot-create-videosource = สร้าง VideoSource ไม่ได้
 
-video-cannot-convert-video-to-rgba = ไม่สามารถแปลงวิดีโอเป็น RGBA ได้
+video-cannot-convert-video-to-rgba = แปลงวิดีโอเป็น RGBA ไม่ได้
 
 # Title of the notice shown when Play cannot play the video
 video-play-video = เล่นวิดีโอ
@@ -319,19 +333,19 @@ video-yuv-bit-18df449a = YUV, { $arg1 } บิต
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 } บิต
 
-video-not-tagged-guessed-from-the = { $arg1 } (ไฟล์ไม่ได้ระบุ คาดเดาจากขนาด)
+video-not-tagged-guessed-from-the = { $arg1 } (ไม่ได้ระบุ คาดเดาจากขนาด)
 
 video-aspect-ratio-017109bc = อัตราส่วนภาพ: { $arg1 }
 
 video-no-subtitles-on-this-frame = ไม่มีคำบรรยายในเฟรมนี้
 
 # Over the video: how long drawing the frame's subtitles took
-video-subtitles-drawn-in-ms = ใช้เวลาวาดคำบรรยาย { $arg1 } มิลลิวินาที
+video-subtitles-drawn-in-ms = วาดคำบรรยายใน { $arg1 } มิลลิวินาที
 
 # Over the video: %1 events shown, %2 bitmaps libass drew, %3 their area in megapixels
-video-event-s-bitmap-s-mpx = { $arg1 } อีเวนต์, { $arg2 } บิตแมป, { $arg3 } เมกะพิกเซล
+video-event-s-bitmap-s-mpx = { $arg1 } อีเวนต์, { $arg2 } บิตแมป, { $arg3 } Mpx
 
-# Over the video: of the shown events, %1 use lur or e and %2 a drawing clip or iclip
+# Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = มีเบลอ { $arg1 } รายการ, มีคลิปเวกเตอร์ { $arg2 } รายการ
 
 video-open-the-next-video-in = เปิดวิดีโอถัดไปในโฟลเดอร์นี้หรือไม่?
@@ -350,7 +364,7 @@ video-a-frame-of-the-video = อ่านเฟรมของวิดีโอ
 
 video-the-subtitles-are-read-only = คำบรรยายเป็นแบบอ่านอย่างเดียว
 
-video-click-a-point-that-keeps = คลิกจุดที่ยังคงสีเดิมตลอดช่วงที่บรรทัดควรแสดง บรรทัดจะถูกตั้งเวลาให้ครอบคลุมทุกเฟรมรอบเฟรมนี้ที่จุดนั้นยังคงสีเดิม
+video-click-a-point-that-keeps = คลิกจุดที่ยังคงสีเดิมตลอดช่วงที่บรรทัดควรแสดง บรรทัดจะถูกจัดเวลาให้ตรงกับเฟรมข้างเคียงที่สีตรงกัน
 
 video-video-frame = เฟรมวิดีโอ
 
@@ -364,7 +378,7 @@ video-colour-9778b73e = สี { $arg1 }
 
 video-tolerance = ค่าความคลาดเคลื่อน
 
-video-how-far-a-colour-may = สีเปลี่ยนไปได้มากเท่าใดแล้วยังนับว่าเป็นสีเดิม ตั้งแต่ 0 ถึง 255
+video-how-far-a-colour-may = ค่าความคลาดเคลื่อนสีที่ยอมรับได้ (0–255)
 
 video-searching-frames-checked = กำลังค้นหา… ตรวจแล้ว { $count } เฟรม
 
@@ -376,21 +390,21 @@ video-unknown-timecodes-format = รูปแบบไทม์โค้ดท�
 
 video-malformed-timecodes-line = บรรทัดไทม์โค้ดไม่ถูกต้อง
 
-video-must-have-at-least-two = ต้องมีไทม์โค้ดอย่างน้อยสองค่า
+video-must-have-at-least-two = ไฟล์ไทม์โค้ดต้องมีอย่างน้อยสองรายการ
 
-video-timecode-file-exceeds-the-10000000 = ไฟล์ไทม์โค้ดเกินขีดจำกัด 10000000 รายการ
+video-timecode-file-exceeds-the-10000000 = ไฟล์ไทม์โค้ดเกินขีดจำกัด 10,000,000 รายการ
 
 video-timecodes-are-out-of-order = ไทม์โค้ดเรียงลำดับไม่ถูกต้อง
 
 video-timecodes-are-all-identical = ไทม์โค้ดเหมือนกันทั้งหมด
 
-video-cannot-specify-frame-rate-for = ไม่สามารถกำหนดอัตราเฟรมให้เฟรมติดลบได้
+video-cannot-specify-frame-rate-for = กำหนดอัตราเฟรมให้เฟรมติดลบไม่ได้
 
-video-end-frame-must-be-greater = เฟรมสิ้นสุดต้องมากกว่าหรือเท่ากับเฟรมเริ่มต้น
+video-end-frame-must-be-greater = เฟรมสิ้นสุดต้องไม่มาก่อนเฟรมเริ่มต้น
 
-video-v1-timecode-range-exceeds-the = ช่วงไทม์โค้ด V1 เกินขีดจำกัด 10000000 เฟรม
+video-v1-timecode-range-exceeds-the = ช่วงไทม์โค้ด V1 เกินขีดจำกัด 10,000,000 เฟรม
 
-video-fps-must-be-greater-than = FPS ต้องมากกว่าศูนย์
+video-fps-must-be-greater-than = FPS ต้องมากกว่า 0
 
 video-fps-must-not-be-greater = FPS ต้องไม่เกิน 1000
 
@@ -401,15 +415,15 @@ video-timecode-exceeds-the-supported-timestamp = ไทม์โค้ดเก�
 # The full screen strip's current line: %1 its number, %2 its text
 video-line = บรรทัด { $arg1 }: { $arg2 }
 
-video-failed-to-parse-timecodes-file = แยกวิเคราะห์ไฟล์ไทม์โค้ดไม่สำเร็จ: { $arg1 }
+video-failed-to-parse-timecodes-file = แยกวิเคราะห์ไฟล์ไทม์โค้ดไม่ได้: { $arg1 }
 
-video-could-not-open-the-timecodes = ไม่สามารถเปิดไฟล์ไทม์โค้ด { $arg1 }
+video-could-not-open-the-timecodes = เปิดไฟล์ไทม์โค้ด { $arg1 } ไม่ได้
 
-video-the-timecodes-file-ends-before = ไฟล์ไทม์โค้ดจบก่อนวิดีโอ (เฟรม { $arg1 } จาก { $arg2 }) เฟรมถัดไปจะใช้อัตราเฟรมเฉลี่ยของไฟล์
+video-the-timecodes-file-ends-before = ไฟล์ไทม์โค้ดจบก่อนวิดีโอ (เฟรม { $arg1 } จาก { $arg2 }) เฟรมที่เหลือจะใช้อัตราเฟรมเฉลี่ยของไฟล์
 
 video-there-are-no-frame-times = ไม่มีเวลาเฟรมให้บันทึก
 
-video-could-not-save-the-timecodes = ไม่สามารถบันทึกไฟล์ไทม์โค้ด { $arg1 }
+video-could-not-save-the-timecodes = บันทึกไฟล์ไทม์โค้ด { $arg1 } ไม่ได้
 
 video-video-details = รายละเอียดวิดีโอ
 
@@ -429,7 +443,7 @@ video-colour-space = ปริภูมิสี
 
 video-colour-matrix = เมทริกซ์สี
 
-video-used-for-the-subtitles = ที่ใช้กับซับไตเติล
+video-used-for-the-subtitles = ที่ใช้กับคำบรรยาย
 
 video-close = ปิด
 
@@ -439,21 +453,21 @@ video-select-the-lines-to-track = เลือกบรรทัดที่จ�
 
 video-the-clipboard-holds-no-after = คลิปบอร์ดไม่มีข้อมูลการติดตาม After Effects
 
-video-the-tracking-data-doesn-t-0a083b2b = ข้อมูลการติดตามไม่ได้มีหนึ่งแถวต่อหนึ่งเฟรมของบรรทัดที่ใช้งาน
+video-the-tracking-data-doesn-t-0a083b2b = ข้อมูลการติดตามไม่ตรงกับจำนวนเฟรมของบรรทัดที่ใช้งาน
 
-video-selected-lines-to-frames-frames = บรรทัดที่เลือก { $count } บรรทัด ตั้งแต่ { $arg1 } ถึง { $arg2 } จำนวน { $arg3 } เฟรม อ่านเฟรมโดยไม่มีคำบรรยาย
+video-selected-lines-to-frames-frames = บรรทัดที่เลือก { $count } บรรทัด, { $arg1 } ถึง { $arg2 }, { $arg3 } เฟรม อ่านเฟรมโดยไม่มีคำบรรยาย
 
 video-follow-tracking-data = ตามข้อมูลการติดตาม
 
 video-moves-the-point-with-after-7ff38584 = ย้ายจุดตามข้อมูลการติดตาม After Effects จากคลิปบอร์ด หนึ่งแถวต่อหนึ่งเฟรมของบรรทัดที่ใช้งาน
 
-video-after-effects-data-frames-from = ข้อมูล After Effects จากคลิปบอร์ด { $count } เฟรม
+video-after-effects-data-frames-from = ข้อมูล After Effects, { $count } เฟรม จากคลิปบอร์ด
 
 video-alpha = อัลฟา
 
 video-skip-repeated-colours = ข้ามสีที่ซ้ำ
 
-video-a-frame-whose-value-is = เฟรมที่ค่าเท่ากับเฟรมก่อนหน้าจะไม่เขียน { $arg1 }
+video-a-frame-whose-value-is = ข้ามการเขียน { $arg1 } เมื่อเฟรมตรงกับเฟรมก่อนหน้า
 
 video-sign-colour = สีป้าย
 
@@ -475,15 +489,15 @@ video-find-fade = หาการจาง
 
 video-select-a-line-first = เลือกบรรทัดก่อน
 
-video-move-the-video-to-a = เลื่อนวิดีโอไปยังเฟรมของบรรทัดที่ป้ายแสดงเต็มที่
+video-move-the-video-to-a = เลื่อนไปยังเฟรมที่ป้ายแสดงเต็มที่
 
-video-the-tracking-data-doesn-t-cb65e4d0 = ข้อมูลการติดตามไม่ได้มีหนึ่งแถวต่อหนึ่งเฟรมของบรรทัด
+video-the-tracking-data-doesn-t-cb65e4d0 = ข้อมูลการติดตามไม่ตรงกับจำนวนเฟรมของบรรทัด
 
-video-no-frame-up-to-this = ไม่มีเฟรมใดจนถึงเฟรมนี้ที่มีสีของจุด จึงหาการจางเข้าไม่ได้
+video-no-frame-up-to-this = ไม่มีเฟรมใดจนถึงเฟรมนี้ที่มีสีตรงกับจุด จึงหาการจางเข้าไม่ได้
 
-video-the-point-keeps-its-colour = จุดคงสีไว้จนจบบรรทัด จึงหาการจางออกไม่ได้
+video-the-point-keeps-its-colour = จุดคงสีเดิมไว้จนจบบรรทัด จึงหาการจางออกไม่ได้
 
-video-line-to-frames-the-point = บรรทัด { $arg1 } ตั้งแต่ { $arg2 } ถึง { $arg3 } จำนวน { $count } เฟรม สีของจุดในเฟรมนี้คือสีตอนแสดงเต็มที่
+video-line-to-frames-the-point = บรรทัด { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } เฟรม) สีของจุดในเฟรมนี้จะถือว่าแสดงเต็มที่
 
 video-point = จุด
 
@@ -495,7 +509,7 @@ video-fade-in = จางเข้า
 
 video-fade-out = จางออก
 
-video-how-far-in-rgb-a = สีของเฟรมห่างจากสีของจุดได้แค่ไหนใน RGB แล้วยังนับว่าแสดงอยู่
+video-how-far-in-rgb-a = ระยะห่างสี RGB สูงสุดจากจุดที่จะนับว่ายังแสดงอยู่
 
 video-distance-from-the-colour-on = ระยะห่างจากสีในแต่ละเฟรม
 
@@ -505,10 +519,18 @@ video-fade-out-starts-frame = จางออกเริ่ม เฟรม { $
 
 video-arrow-keys-move-the-point-5956a9e4 = ปุ่มลูกศรย้ายจุด กด Enter เพื่อนำไปใช้
 
+video-save-keyframes-file = บันทึกไฟล์คีย์เฟรม
+
+video-keyframes-file-txt = ไฟล์คีย์เฟรม (*.txt)
+
+video-there-are-no-keyframes-to = ไม่มีคีย์เฟรมให้บันทึก
+
+video-could-not-save-the-keyframes = บันทึกไฟล์คีย์เฟรม { $arg1 } ไม่ได้
+
 # Jump to's bad input: %1 what was typed, %2 the time shown now
 video-not-a-time-or-frame = ไม่ใช่เวลาหรือเฟรม: { $arg1 } ลอง { $arg2 } หรือหมายเลขเฟรม
 
-video-video-time-editable = เวลาวิดีโอ { $arg1 } แก้ไขได้
+video-video-time-editable = เวลาวิดีโอ, { $arg1 }, แก้ไขได้
 
 # The video zoom readout while the whole frame fits the panel
 video-fit = พอดี
@@ -516,7 +538,7 @@ video-fit = พอดี
 # The video zoom readout: %1 the zoom as a whole percentage, as in "200 %"
 video-text-19116db0 = { $arg1 } %
 
-video-video-zoom-2fde3857 = การซูมวิดีโอ { $arg1 }
+video-video-zoom-2fde3857 = การซูมวิดีโอ, { $arg1 }
 
 video-video-zoom-dbfbb2a3 = การซูมวิดีโอ
 
@@ -528,3 +550,15 @@ video-100 = 100 %
 
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitles-drawn-by = วาดคำบรรยายด้วย { $name }
+
+# Why “Next subtitle renderer” is off; libass is the renderer HikariSub always has
+video-only-libass-is-installed = มีเพียง libass เท่านั้นที่ติดตั้งเป็นตัวแสดงผลคำบรรยาย
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-installed = ไม่ได้ติดตั้งตัวแสดงผลคำบรรยาย { $name } จึงใช้ libass แทน
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-loaded = โหลดตัวแสดงผลคำบรรยาย { $name } ไม่ได้ จึงใช้ libass แทน

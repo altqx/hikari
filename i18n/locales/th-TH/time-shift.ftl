@@ -68,13 +68,13 @@ time-shift-changes-line-s = เปลี่ยน { $count } บรรทัด
 
 time-shift-changes-of-line-s = เปลี่ยน { $arg1 } จาก { $count } บรรทัด
 
-time-shift-lead-in-994970a5 = ช่วงนำ { $count }
+time-shift-lead-in-994970a5 = ช่วงนำ { $count } รายการ
 
-time-shift-lead-out-fc941e93 = ช่วงต่อท้าย { $count }
+time-shift-lead-out-fc941e93 = ช่วงต่อท้าย { $count } รายการ
 
 time-shift-gap-s-closed = ปิดช่องว่าง { $count } ช่อง
 
-time-shift-snapped = ปรับให้ตรง { $count }
+time-shift-snapped = ปรับให้ตรง { $count } รายการ
 
 time-shift-lead-in-fc718cc5 = ช่วงนำ
 
@@ -122,7 +122,7 @@ time-shift-ms = { $arg1 } มิลลิวินาที
 
 time-shift-back = ย้อนกลับ
 
-time-shift-the-rules-need-a-video = กฎต้องมีวิดีโอ
+time-shift-the-rules-need-a-video = กฎเหล่านี้ต้องมีวิดีโอ
 
 time-shift-lead-in-9ffdea16 = ช่วงนำ
 
@@ -134,7 +134,7 @@ time-shift-end-later-by = สิ้นสุดช้าลง
 
 time-shift-close-small-gaps = ปิดช่องว่างเล็ก ๆ
 
-time-shift-start-back-to-the-previous = เลื่อนเวลาเริ่มกลับไปที่จุดสิ้นสุดก่อนหน้าถ้าห่างไม่เกิน
+time-shift-start-back-to-the-previous = ดึงเวลาเริ่มกลับไปที่จุดสิ้นสุดก่อนหน้าถ้าห่างไม่เกิน
 
 time-shift-end-on-to-the-next = ขยายเวลาสิ้นสุดไปถึงจุดเริ่มถัดไปถ้าห่างไม่เกิน
 
@@ -184,7 +184,17 @@ time-shift-video-was-not-loaded-using = วิดีโอไม่ได้โ�
 
 time-shift-the-times-could-not-be = เลื่อนเวลาไม่ได้
 
-time-shift-timing-default = { $arg1 } (ค่าเริ่มต้นของการจัดเวลา)
+time-shift-timing-default = { $arg1 } (ค่าเริ่มต้นการจัดเวลา)
+
+time-shift-move-preset = ย้ายพรีเซ็ต
+
+time-shift-copy-preset = คัดลอกพรีเซ็ต
+
+time-shift-the-project-already-has-a = โปรเจกต์มีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
+
+time-shift-you-already-have-a-preset = คุณมีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
+
+time-shift-copy = คัดลอก
 
 time-shift-delete-preset-949189bf = ลบพรีเซ็ต
 
@@ -200,6 +210,12 @@ time-shift-preset-a24d0f5e = พรีเซ็ต: { $arg1 }
 
 time-shift-last-used = ใช้ล่าสุด
 
+time-shift-hidden-by-the-project-s-ac978967 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
+
+time-shift-hidden-by-the-project-s-e3b6cf8d = ถูกซ่อนโดยสำเนาของโปรเจกต์
+
+time-shift-this-project = โปรเจกต์นี้
+
 time-shift-yours = ของคุณ
 
 time-shift-save-as-preset-d1ad494a = บันทึกเป็นพรีเซ็ต…
@@ -212,7 +228,11 @@ time-shift-move-to-yours = ย้ายไปยังของคุณ
 
 time-shift-delete-preset-224b8dc3 = ลบพรีเซ็ต…
 
-time-shift-use-in-the-timing-layout = ใช้ในเลย์เอาต์การจัดเวลา
+time-shift-copy-to-project = คัดลอกไปยังโปรเจกต์
+
+time-shift-move-to-project = ย้ายไปยังโปรเจกต์
+
+time-shift-use-in-the-timing-layout = ใช้ในเค้าโครงจัดเวลา
 
 time-shift-rename-preset-605ff22e = เปลี่ยนชื่อพรีเซ็ต
 
@@ -230,4 +250,62 @@ time-shift-save = บันทึก
 
 time-shift-centre-times-within-frames = จัดเวลาให้อยู่กลางเฟรม
 
-time-shift-times-were-not-centred-within = ไม่ได้จัดเวลาให้อยู่กลางเฟรม: ไม่มีวิดีโอที่เปิดอยู่
+time-shift-times-were-not-centred-within = จัดเวลาให้อยู่กลางเฟรมไม่ได้: ไม่มีวิดีโอที่เปิดอยู่
+
+time-shift-already-on-a-keyframe = อยู่บนคีย์เฟรมแล้ว
+
+time-shift-snapped-to-the-keyframe-frame-10666a16 = ปรับให้ตรงกับคีย์เฟรมที่เร็วกว่า { $count } เฟรม
+
+time-shift-snapped-to-the-keyframe-frame-9faeaa2d = ปรับให้ตรงกับคีย์เฟรมที่ช้ากว่า { $count } เฟรม
+
+time-shift-lead-in-of-ms-linked = ช่วงนำ { $arg1 } มิลลิวินาที เชื่อมกับบรรทัดก่อนหน้า
+
+time-shift-lead-in-of-ms = ช่วงนำ { $arg1 } มิลลิวินาที
+
+time-shift-lead-out-of-ms = ช่วงต่อท้าย { $arg1 } มิลลิวินาที
+
+time-shift-no-rule-applies = ไม่มีกฎที่ตรงกัน
+
+time-shift-linked-it-ended-ms-before = เชื่อมแล้ว: บรรทัดก่อนหน้าจบเร็วกว่า { $arg1 } มิลลิวินาที
+
+time-shift-linked-it-overlapped-this-line = เชื่อมแล้ว: บรรทัดก่อนหน้าทับซ้อน { $arg1 } มิลลิวินาที
+
+time-shift-no-more-lines-accepted-skipped = ไม่มีบรรทัดเพิ่มเติม ยอมรับแล้ว { $arg1 } ข้ามไป { $arg2 }
+
+time-shift-select-a-line-to-time = เลือกบรรทัดที่จะจัดเวลา
+
+time-shift-line-of = บรรทัด { $arg1 } จาก { $arg2 }
+
+time-shift-now = ปัจจุบัน
+
+time-shift-suggested = ที่แนะนำ
+
+time-shift-why = เหตุผล
+
+time-shift-suggested-start = เวลาเริ่มที่แนะนำ
+
+time-shift-suggested-end = เวลาสิ้นสุดที่แนะนำ
+
+time-shift-previous-end = เวลาสิ้นสุดก่อนหน้า
+
+time-shift-accept = ยอมรับ
+
+time-shift-accept-enter = ยอมรับ (Enter)
+
+time-shift-done = เสร็จสิ้น
+
+time-shift-change = เปลี่ยน
+
+time-shift-change-the-suggested-times-alt = เปลี่ยนเวลาที่แนะนำ (Alt+C)
+
+time-shift-skip = ข้าม
+
+time-shift-skip-this-line-alt-s = ข้ามบรรทัดนี้ (Alt+S)
+
+time-shift-accepted-skipped-each-accepted-line = ยอมรับแล้ว { $arg1 } ข้ามไป { $arg2 } แต่ละบรรทัดที่ยอมรับนับเป็นการเลิกทำหนึ่งขั้น
+
+time-shift-join-lines-that-overlap-by = เชื่อมบรรทัดที่ทับซ้อนกันไม่เกิน
+
+time-shift-overlap-closed = ปิดส่วนทับซ้อน
+
+time-shift-overlap-s-closed = ปิดส่วนทับซ้อน { $count } จุด

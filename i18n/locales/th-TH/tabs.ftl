@@ -46,7 +46,7 @@ tabs-compare-by-times = เปรียบเทียบตามเวลา
 
 tabs-compare-by-visible-lines = เปรียบเทียบตามบรรทัดที่มองเห็น
 
-tabs-compare-by-selections = เปรียบเทียบตามที่เลือก
+tabs-compare-by-selections = เปรียบเทียบตามส่วนที่เลือก
 
 tabs-compare-by-styles = เปรียบเทียบตามสไตล์
 
@@ -58,9 +58,13 @@ tabs-turn-off-comparison = ปิดการเปรียบเทียบ
 
 tabs-close-the-tab = ปิดแท็บหรือไม่?
 
-tabs-close-all-tabs-6e2e37c9 = ปิดแท็บทั้ง { $count } แท็บหรือไม่?
+tabs-close-all-tabs-6e2e37c9 =
+    { $count ->
+        [1] ปิด { $count } แท็บหรือไม่?
+       *[other] ปิดทั้ง { $count } แท็บหรือไม่?
+    }
 
-tabs-you-are-asked-about-unsaved = ขั้นต่อไปจะถามคุณเกี่ยวกับการเปลี่ยนแปลงที่ยังไม่ได้บันทึก
+tabs-you-are-asked-about-unsaved = ระบบจะถามให้บันทึกการเปลี่ยนแปลงที่ยังไม่ได้บันทึก
 
 tabs-cancel = ยกเลิก
 
@@ -68,7 +72,7 @@ tabs-open-video = เปิดวิดีโอ
 
 tabs-open-with-the-video = เปิด “{ $arg1 }” พร้อมวิดีโอหรือไม่?
 
-tabs-it-is-next-to-and = ไฟล์นี้อยู่ถัดจาก { $arg1 } และมีชื่อเดียวกัน
+tabs-it-is-next-to-and = พบอยู่ถัดจาก { $arg1 } โดยมีชื่อตรงกัน
 
 tabs-open-both = เปิดทั้งสอง
 

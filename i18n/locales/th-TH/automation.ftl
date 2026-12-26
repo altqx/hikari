@@ -4,6 +4,16 @@ automation-load-at-start-8685c71c = โหลด { $arg1 } เมื่อเร
 
 automation-changed-from-the-script-s-1d6d641a = เปลี่ยนจากค่าของสคริปต์ ({ $arg1 })
 
+automation-move-preset = ย้ายพรีเซ็ต
+
+automation-copy-preset = คัดลอกพรีเซ็ต
+
+automation-the-project-already-has-a = โปรเจกต์มีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
+
+automation-you-already-have-a-preset = คุณมีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
+
+automation-move = ย้าย
+
 automation-delete-preset = ลบพรีเซ็ต
 
 automation-delete-the-preset = ลบพรีเซ็ต “{ $arg1 }” หรือไม่?
@@ -16,11 +26,15 @@ automation-last-used = ใช้ล่าสุด
 
 automation-presets = พรีเซ็ต
 
+automation-project = โปรเจกต์
+
 automation-yours = ของคุณ
 
 automation-copy-to-yours = คัดลอกไปยังของคุณ
 
 automation-move-to-yours = ย้ายไปยังของคุณ
+
+automation-hidden-by-the-project-s = ถูกซ่อนโดยสำเนาของโปรเจกต์
 
 automation-save-as-preset-e82aa9c7 = บันทึกเป็นพรีเซ็ต…
 
@@ -36,9 +50,13 @@ automation-replace = แทนที่
 
 automation-save-59776579 = บันทึก
 
+automation-copy-to-project = คัดลอกไปยังโปรเจกต์
+
+automation-move-to-project = ย้ายไปยังโปรเจกต์
+
 automation-changed-from-the-script-s-32244b20 = เปลี่ยนจากค่าของสคริปต์ ({ $arg1 }) คลิกแถบเพื่อคืนค่าเดิม
 
-automation-to-in-steps-of = { $arg1 } ถึง { $arg2 } ทีละ { $arg3 }
+automation-to-in-steps-of = { $arg1 } ถึง { $arg2 }, ทีละ { $arg3 }
 
 automation-to = { $arg1 } ถึง { $arg2 }
 
@@ -96,7 +114,7 @@ automation-applied-the-templates-have-problems = นำไปใช้แล้�
 
 automation-cancelling = กำลังยกเลิก…
 
-automation-the-script-has-not-stopped = สคริปต์ยังไม่หยุด การบังคับหยุดจะปิดตัวช่วยของสคริปต์ และไม่มีการเปลี่ยนแปลงใด ๆ
+automation-the-script-has-not-stopped = สคริปต์ยังไม่หยุด การบังคับหยุดจะปิดตัวช่วยของสคริปต์โดยไม่เปลี่ยนเอกสาร
 
 automation-log-1-line = ล็อก · 1 บรรทัด
 
@@ -108,7 +126,7 @@ automation-show-the-log = แสดงล็อก
 
 automation-open-in-panel = เปิดในแผง
 
-automation-its-validation-did-not-let = การตรวจสอบของแมโครไม่อนุญาตให้เรียกใช้ จึงไม่มีการเปลี่ยนแปลงใด ๆ
+automation-its-validation-did-not-let = การตรวจสอบของสคริปต์ไม่อนุญาตให้เรียกใช้ จึงไม่มีการเปลี่ยนแปลงใด ๆ
 
 automation-progress = ความคืบหน้า
 
@@ -134,15 +152,17 @@ automation-not-installed = ยังไม่ได้ติดตั้ง
 
 automation-uninstall-script = ถอนการติดตั้งสคริปต์
 
-automation-uninstall-ef25ddde = ถอนการติดตั้ง { $arg1 } หรือไม่
+automation-uninstall-ef25ddde = ถอนการติดตั้ง { $arg1 } หรือไม่?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl จะลบไฟล์ของสคริปต์นี้ออกจากโฟลเดอร์ผู้ใช้ของคุณ ส่วนโมดูลที่ติดตั้งมาด้วยจะยังคงอยู่เพื่อให้สคริปต์อื่นใช้
+automation-dependencycontrol-deletes-its-files-from = DependencyControl จะลบไฟล์ของสคริปต์นี้ออกจากโฟลเดอร์ผู้ใช้ของคุณ ส่วนโมดูลที่ใช้ร่วมกันจะยังคงอยู่สำหรับสคริปต์อื่น
 
 automation-uninstall-4641d045 = ถอนการติดตั้ง
 
 automation-its-macros-are-in-automation = แมโครของสคริปต์นี้อยู่ใน สคริปต์อัตโนมัติ › { $arg1 }
 
 automation-show = แสดง
+
+automation-this-project = โปรเจกต์นี้
 
 automation-scripts = สคริปต์
 
@@ -234,7 +254,7 @@ automation-unfolded = ขยายอยู่
 
 automation-stopped = หยุดแล้ว
 
-automation-the-script-s-process-ended = โปรเซสของสคริปต์สิ้นสุดแล้ว โหลดใหม่เพื่อเริ่มอีกครั้ง โดยจะไม่เรียกใช้แมโครซ้ำ
+automation-the-script-s-process-ended = โปรเซสของสคริปต์สิ้นสุดแล้ว โหลดใหม่เพื่อเริ่มอีกครั้ง แมโครจะไม่ทำงานซ้ำอัตโนมัติ
 
 automation-show-less = แสดงน้อยลง
 
@@ -252,9 +272,11 @@ automation-press-a-shortcut = กดปุ่มลัด
 
 automation-clear-shortcut = ล้างปุ่มลัด
 
-automation-already-assigned-to = กำหนดให้กับ { $arg1 } อยู่แล้ว
+automation-already-assigned-to = กำหนดไว้ให้: { $arg1 } แล้ว
 
-automation-also-uses-and-takes-it = { $arg1 } ใช้ { $arg2 } ด้วยและจะได้ปุ่มลัดนี้ไป
+automation-also-uses-and-takes-it = { $arg1 } ใช้ { $arg2 } ด้วยและจะทำงานแทน
+
+automation-trust-this-folder-to-use = เชื่อถือโฟลเดอร์นี้เพื่อใช้งาน
 
 automation-remove-shortcut = นำปุ่มลัดออก
 
@@ -274,7 +296,7 @@ automation-installed-3be73273 = ติดตั้งแล้ว
 
 automation-details = รายละเอียด
 
-automation-show-in-scripts = แสดงในมุมมองสคริปต์
+automation-show-in-scripts = แสดงในสคริปต์
 
 automation-open-project-page = เปิดหน้าโปรเจกต์
 
@@ -292,7 +314,7 @@ automation-set-shortcut = กำหนดปุ่มลัด…
 
 automation-reassign-shortcut = กำหนดปุ่มลัดใหม่
 
-automation-is-assigned-to-assign-it = { $arg1 } กำหนดให้กับ { $arg2 } แล้ว กำหนดให้กับ { $arg3 } แทนหรือไม่
+automation-is-assigned-to-assign-it = { $arg1 } กำหนดให้กับ { $arg2 } อยู่แล้ว กำหนดให้กับ { $arg3 } แทนหรือไม่?
 
 automation-reassign = กำหนดใหม่
 
@@ -302,7 +324,19 @@ automation-this-subtitle-file-wants-to = ไฟล์คำบรรยายน
 
 automation-scripts-can-read-change-and = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ของคุณได้ โหลดเฉพาะเมื่อคุณเชื่อถือแหล่งที่มาของไฟล์คำบรรยายนี้
 
+automation-always-load-this-script = โหลดสคริปต์นี้เสมอ
+
+automation-always-load-these-scripts = โหลดสคริปต์เหล่านี้เสมอ
+
+automation-this-project-wants-to-run = โปรเจกต์นี้ต้องการเรียกใช้สคริปต์ใหม่หรือที่เปลี่ยนแปลง { $count } รายการบนคอมพิวเตอร์ของคุณ
+
+automation-load-project-scripts-only-if = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ของคุณได้ โหลดเฉพาะเมื่อคุณเชื่อถือแหล่งที่มาของโปรเจกต์นี้
+
 automation-don-t-load = ไม่โหลด
+
+automation-needs-a-file-that-is-new = “{ $arg1 }” ต้องใช้ไฟล์ใหม่หรือไฟล์ที่มีการเปลี่ยนแปลง
+
+automation-show-the-file = แสดงไฟล์
 
 automation-select-a-script-editor = เลือกตัวแก้ไขสคริปต์
 
@@ -330,37 +364,42 @@ automation-the-protected-reference-can-t = เอกสารอ้างอิ�
 
 automation-the-macro-s-changes-could = นำการเปลี่ยนแปลงของแมโครไปใช้ไม่ได้ จึงไม่มีการเปลี่ยนแปลงใด ๆ
 
-automation-this-subtitle-file-does-not = คำบรรยายนี้ไม่ได้เพิ่มสคริปต์ใด ๆ
+automation-this-subtitle-file-does-not = ไฟล์คำบรรยายนี้ยังไม่ได้เพิ่มสคริปต์ใด ๆ
 
 automation-has-no-macros-to-run = { $arg1 } ไม่มีแมโครให้เรียกใช้
 
-automation-did-not-load-its-error = โหลด { $arg1 } ไม่ได้ ข้อผิดพลาดอยู่ในรายละเอียด
+automation-did-not-load-its-error = โหลด { $arg1 } ไม่ได้ ดูข้อผิดพลาดในรายละเอียด
 
-automation-cannot-start-editor = ไม่สามารถเรียกใช้ตัวแก้ไขได้
+automation-cannot-start-editor = เปิดตัวแก้ไขไม่ได้
 
-automation-not-loaded-its-macros-are = ไม่ได้โหลด: แมโคร { $arg1 } ของสคริปต์นี้เป็นของ Karaoke Templater ในตัว ซึ่งจะทำงานแทน
+automation-not-loaded-its-macros-are = ไม่ได้โหลด: แมโคร ({ $arg1 }) มีอยู่ในตัวประมวลผลเทมเพลตคาราโอเกะของ HikariSub ซึ่งจะทำงานแทน
 
 automation-built-in = ในตัว
 
-automation-the-macro-was-cancelled-nothing = แมโครถูกยกเลิก จึงไม่มีการเปลี่ยนแปลงใด ๆ
+automation-the-macro-was-cancelled-nothing = ยกเลิกแมโครแล้ว จึงไม่มีการเปลี่ยนแปลงใด ๆ
 
-automation-can-t-run-on-this-44f0c9a8 = เรียกใช้ “{ $arg1 }” กับเอกสารนี้ไม่ได้ ต้องใช้ { $arg2 } MB แต่แมโครใช้ได้สูงสุด { $arg3 } MB
+automation-can-t-run-on-this-44f0c9a8 = เรียกใช้ “{ $arg1 }” กับเอกสารนี้ไม่ได้ ต้องใช้ { $arg2 } MB ซึ่งเกินขีดจำกัด { $arg3 } MB
 
-automation-run-the-macro-on-a = เรียกใช้แมโครกับไฟล์ที่เล็กลง เช่น สำเนาที่มีเฉพาะบรรทัดที่ต้องใช้
+automation-run-the-macro-on-a = ลองเรียกใช้แมโครกับสำเนาที่เล็กลงซึ่งมีเฉพาะบรรทัดที่ต้องใช้
 
 automation-validation-lua-script-failed = การตรวจสอบสคริปต์ Lua “{ $arg1 }” ไม่ผ่าน
 
 automation-the-script-s-helper-ended = ตัวช่วยของสคริปต์สิ้นสุดการทำงานแล้ว โหลดสคริปต์ใหม่เพื่อใช้อีกครั้ง
 
-automation-the-document-changed-while-the = เอกสารเปลี่ยนแปลงระหว่างที่แมโครทำงาน จึงไม่มีการเปลี่ยนแปลงใด ๆ
+automation-the-document-changed-while-the = เอกสารเปลี่ยนแปลงระหว่างที่แมโครทำงาน จึงไม่ได้นำการเปลี่ยนแปลงไปใช้
 
 automation-checking = กำลังตรวจสอบ…
 
+# Why a macro is greyed out in the Automation menu; %1 and %2 are sizes in megabytes.
+automation-can-t-run-on-this-b614b0d4 = เรียกใช้กับเอกสารนี้ไม่ได้: ต้องใช้ { $arg1 } MB (ขีดจำกัด { $arg2 } MB)
+
 automation-can-t-run-on-this-538ef0eb = เรียกใช้กับส่วนที่เลือกนี้ไม่ได้
 
-automation-its-validation-function-stopped-with = ฟังก์ชันตรวจสอบของแมโครหยุดทำงานเพราะเกิดข้อผิดพลาด
+automation-its-validation-function-stopped-with = การตรวจสอบล้มเหลวเนื่องจากเกิดข้อผิดพลาด
 
-automation-the-last-run-s-macro = แมโครของการเรียกใช้ครั้งล่าสุดไม่ได้โหลดอยู่แล้ว จึงเรียกใช้ซ้ำไม่ได้
+automation-the-last-run-s-macro = แมโครล่าสุดไม่ได้โหลดอยู่แล้ว จึงเรียกใช้ซ้ำไม่ได้
+
+automation-new-or-changed-scripts-not-loaded = ข้ามสคริปต์ใหม่หรือที่เปลี่ยนแปลง: { $arg1 } รีเฟรชสคริปต์ที่โหลดอัตโนมัติเพื่อโหลด
 
 automation-repeated-with-the-last-answers = เรียกใช้ซ้ำด้วยคำตอบล่าสุด
 
@@ -368,27 +407,27 @@ automation-repeat-last-run-329cb4df = เรียกใช้ครั้งล
 
 automation-repeat-last-run-46d98250 = เรียกใช้ครั้งล่าสุดซ้ำ: { $arg1 }
 
-automation-repeat-last-run-as-with = เรียกใช้ครั้งล่าสุดซ้ำ: { $arg1 } โดยกด { $arg2 } ด้วยคำตอบเดิม
+automation-repeat-last-run-as-with = เรียกใช้ครั้งล่าสุดซ้ำ: { $arg1 }, เป็น { $arg2 } ด้วยคำตอบเดิม
 
-automation-this-dialog-has-changed-since-b36a51dc = กล่องโต้ตอบนี้เปลี่ยนไปหลังจากที่ปลั๊กอินบันทึกไว้ จึงแสดงพร้อมคำตอบที่กรอกไว้แล้ว
+automation-this-dialog-has-changed-since-b36a51dc = กล่องโต้ตอบนี้เปลี่ยนไปตั้งแต่ที่ปลั๊กอินบันทึกไว้ จึงกรอกคำตอบที่บันทึกไว้ให้ตรวจสอบ
 
-automation-repeat-last-run-asks-questions = “เรียกใช้ครั้งล่าสุดซ้ำ” จะถามคำถามอีกครั้งแทนที่จะตอบให้คุณ
+automation-repeat-last-run-asks-questions = “เรียกใช้ครั้งล่าสุดซ้ำ” จะแสดงกล่องถามอีกครั้งแทนการตอบอัตโนมัติ
 
-automation-an-earlier-dialog-of-this = กล่องโต้ตอบก่อนหน้าในการเรียกใช้นี้เปลี่ยนไป กล่องโต้ตอบนี้จึงแสดงพร้อมกรอกคำตอบล่าสุดของคุณไว้
+automation-an-earlier-dialog-of-this = กล่องโต้ตอบก่อนหน้าในการเรียกใช้นี้เปลี่ยนไป กล่องโต้ตอบนี้จึงแสดงพร้อมคำตอบล่าสุดของคุณ
 
-automation-this-dialog-has-changed-since-1433fe59 = กล่องโต้ตอบนี้เปลี่ยนไปตั้งแต่การเรียกใช้ครั้งล่าสุด จึงแสดงพร้อมกรอกคำตอบล่าสุดของคุณไว้
+automation-this-dialog-has-changed-since-1433fe59 = กล่องโต้ตอบนี้เปลี่ยนไปตั้งแต่การเรียกใช้ครั้งล่าสุด จึงแสดงพร้อมคำตอบล่าสุดของคุณ
 
-automation-the-last-run-did-not = การเรียกใช้ครั้งล่าสุดไม่ได้แสดงกล่องโต้ตอบนี้ จึงแสดงพร้อมกรอกคำตอบล่าสุดของคุณไว้
+automation-the-last-run-did-not = การเรียกใช้ครั้งล่าสุดไม่ได้แสดงกล่องโต้ตอบนี้ จึงแสดงพร้อมคำตอบล่าสุดของคุณ
 
-automation-this-window-s-project-doesn = โปรเจกต์ของหน้าต่างนี้ไม่แสดงสคริปต์นี้
+automation-this-window-s-project-doesn = สคริปต์นี้ไม่ได้อยู่ในโปรเจกต์ปัจจุบัน
 
-automation-open-a-document-to-run = เปิดเอกสารเพื่อเรียกใช้แมโคร
+automation-open-a-document-to-run = เปิดเอกสารก่อนเรียกใช้แมโคร
 
-automation-the-line-being-edited-can = ยืนยันการแก้ไขบรรทัดที่กำลังแก้ไขไม่ได้ จึงเริ่มแมโครไม่ได้
+automation-the-line-being-edited-can = นำการแก้ไขบรรทัดปัจจุบันไปใช้ไม่ได้ จึงเริ่มแมโครไม่ได้
 
-automation-the-subtitles-were-reloaded-while = คำบรรยายถูกโหลดใหม่ระหว่างที่แมโครทำงาน จึงไม่มีการเปลี่ยนแปลงใด
+automation-the-subtitles-were-reloaded-while = คำบรรยายถูกโหลดใหม่ระหว่างที่แมโครทำงาน จึงไม่ได้นำการเปลี่ยนแปลงไปใช้
 
-automation-its-document-was-closed-while = เอกสารถูกปิดระหว่างที่แมโครทำงาน จึงไม่มีการเปลี่ยนแปลงใด ๆ
+automation-its-document-was-closed-while = เอกสารถูกปิดระหว่างที่แมโครทำงาน จึงไม่ได้นำการเปลี่ยนแปลงไปใช้
 
 automation-the-macro-was-force-stopped = แมโครถูกบังคับหยุด โหลดสคริปต์ใหม่เพื่อใช้อีกครั้ง
 
@@ -402,7 +441,7 @@ automation-height = ความสูง
 
 automation-use-video-resolution = ใช้ความละเอียดวิดีโอ
 
-automation-always-set-it-from-the = กำหนดจากวิดีโอทุกครั้งโดยไม่ถาม
+automation-always-set-it-from-the = กำหนดจากวิดีโอเสมอโดยไม่ถาม
 
 automation-set = กำหนดค่า
 
@@ -412,11 +451,11 @@ automation-several-loaded-scripts-have-this-0670bcf4 = สคริปต์ท�
 
 automation-the-script-has-no-such = สคริปต์ไม่มีแมโครนี้
 
-automation-the-script-or-its-macro = สคริปต์หรือแมโครของสคริปต์เปลี่ยนไป
+automation-the-script-or-its-macro = สคริปต์หรือแมโครเปลี่ยนไป
 
 automation-not-a-macro-shortcut = ไม่ใช่ปุ่มลัดของแมโคร
 
-automation-several-loaded-scripts-have-this-954b2f58 = สคริปต์ที่โหลดไว้หลายตัวมีชื่อไฟล์นี้ ปุ่มลัดจึงแยกแมโครของสคริปต์เหล่านั้นไม่ได้
+automation-several-loaded-scripts-have-this-954b2f58 = สคริปต์ที่โหลดไว้หลายตัวใช้ชื่อไฟล์เดียวกัน ปุ่มลัดจึงแยกแมโครออกจากกันไม่ได้
 
 # A short duration in milliseconds
 automation-ms = { $arg1 } มิลลิวินาที
@@ -434,14 +473,14 @@ automation-measuring-the-karaoke-lines = วัดบรรทัดคารา
 automation-code-line = บรรทัดโค้ด { $arg1 } ({ $arg2 }, { $arg3 }): { $arg4 }
 
 # In the karaoke template report: a template Line's number, its effect and style, the time it took and %n the number of Lines it generated
-automation-template-line-line-s-generated = บรรทัดเทมเพลต { $arg1 } ({ $arg2 }, { $arg3 }): { $arg4 } สร้าง { $count } บรรทัด
+automation-template-line-line-s-generated = บรรทัดเทมเพลต { $arg1 } ({ $arg2 }, { $arg3 }): { $arg4 }, สร้าง { $count } บรรทัด
 
 # After the karaoke template status; %n is the number of template problems the log lists
 automation-template-problem-s-see-the = ปัญหาเทมเพลต { $count } รายการ: ดูในล็อก
 
-automation-the-script-wrote-more-than = สคริปต์เขียนเกินกว่าที่ล็อกนี้เก็บได้ ส่วนที่เหลือจะไม่ถูกเก็บไว้
+automation-the-script-wrote-more-than = สคริปต์เขียนเกินกว่าที่ล็อกนี้เก็บได้ ส่วนที่เหลือจึงถูกตัดออก
 
-automation-the-rest-of-this-message = ส่วนที่เหลือของข้อความนี้ไม่ถูกเก็บไว้
+automation-the-rest-of-this-message = ส่วนที่เหลือของข้อความนี้ถูกตัดออก
 
 automation-fatal = ร้ายแรง
 
@@ -455,7 +494,7 @@ automation-debug = ดีบัก
 
 automation-trace = ติดตาม
 
-automation-the-run-is-no-longer = ไม่ได้เก็บการเรียกใช้นี้ไว้แล้ว
+automation-the-run-is-no-longer = การเรียกใช้นี้ไม่อยู่ในประวัติแล้ว
 
 automation-empty-value = ค่าว่าง
 
@@ -467,7 +506,7 @@ automation-dependencycontrol-s-updater-is-turned = ตัวอัปเดต�
 
 automation-dependencycontrol-is-busy-with-another = DependencyControl กำลังทำการอัปเดตอื่นอยู่ ลองอีกครั้งในภายหลัง
 
-automation-its-feed-has-no-release = ฟีดของสคริปต์นี้ไม่มีรุ่นที่เหมาะกับระบบนี้
+automation-its-feed-has-no-release = ไม่มีรุ่นในฟีดนี้ที่ตรงกับระบบของคุณ
 
 automation-couldn-t-read-the-feed = อ่านฟีดไม่ได้: ไม่มีการเชื่อมต่อเครือข่าย
 
@@ -481,7 +520,7 @@ automation-dependencycontrol-blocks-its-feed = DependencyControl บล็อก
 
 automation-a-downloaded-file-didn-t = ไฟล์ที่ดาวน์โหลดไม่ตรงกับฟีด
 
-automation-a-file-couldn-t-be-40b159f8 = เขียนไฟล์ไม่ได้ ปิดสิ่งที่ใช้ไฟล์นั้นอยู่แล้วลองอีกครั้ง
+automation-a-file-couldn-t-be-40b159f8 = เขียนไฟล์ไม่ได้ ปิดโปรแกรมที่ใช้งานไฟล์นั้นอยู่แล้วลองอีกครั้ง
 
 automation-a-file-couldn-t-be-6246cae1 = ดาวน์โหลดไฟล์ไม่ได้
 
@@ -523,10 +562,34 @@ automation-is-uninstalled = ถอนการติดตั้ง { $arg1 } �
 
 automation-is-installed = ติดตั้ง { $arg1 } แล้ว
 
-automation-the-run-ended-before-it = การเรียกใช้สิ้นสุดก่อนทำงานเสร็จ
+automation-the-run-ended-before-it = การเรียกใช้หยุดลงก่อนทำงานเสร็จ
 
 automation-dependencycontrol-has-no-record-of = DependencyControl ไม่มีบันทึกของสคริปต์นี้
 
-automation-some-of-its-files-couldn = ลบไฟล์บางไฟล์ไม่ได้ ปิดสิ่งที่ใช้ไฟล์เหล่านั้นอยู่แล้วลองอีกครั้ง
+automation-some-of-its-files-couldn = ลบไฟล์บางไฟล์ไม่ได้ ปิดโปรแกรมที่ใช้งานไฟล์เหล่านั้นอยู่แล้วลองอีกครั้ง
+
+automation-automation-folder-reset = รีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติแล้ว
+
+automation-automation-folder-not-reset = ไม่ได้รีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติ
+
+automation-the-karaoke-templater-and-several = ตัวประมวลผลเทมเพลตคาราโอเกะและสคริปต์หลายตัวมีอยู่ในตัว HikariSub แล้ว สำเนาเก่าอาจแทนที่หรือทำให้ทำงานผิดพลาด จึงรีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติของคุณแล้ว
+
+automation-your-automation-folder-wasn-t = รีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติของคุณไม่ได้: { $arg1 } ไม่มีการย้ายหรือลบใด ๆ HikariSub จะลองอีกครั้งเมื่อเริ่มโปรแกรมคราวหน้า
+
+automation-moved = ย้ายแล้ว
+
+automation-backup = ไฟล์สำรอง
+
+automation-now-built-in = มีมาในตัวแล้ว
+
+automation-use = { $arg1 }: ใช้ { $arg2 }
+
+automation-text-5b9e02a8 = { $arg1 }: { $arg2 }
+
+automation-scripts-you-copied-in-by = สคริปต์ที่คุณคัดลอกมาวางเองจะไม่ถูกติดตั้งใหม่ แต่ยังคงอยู่ในโฟลเดอร์สำรอง
+
+automation-reinstall-script-s = ติดตั้งสคริปต์ใหม่ { $count } รายการ
+
+automation-open-backup-folder = เปิดโฟลเดอร์สำรอง
 
 automation-run-the-last-macro-again = เรียกใช้แมโครล่าสุดอีกครั้ง

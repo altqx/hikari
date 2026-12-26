@@ -1,8 +1,8 @@
-reports-as-a-zip-to-drag = { $arg1 } เป็นไฟล์ .zip สำหรับลากไปใส่ในรายงานปัญหา
+reports-as-a-zip-to-drag = { $arg1 } เป็นไฟล์บีบอัดสำหรับลากไปใส่ในปัญหา
 
 reports-a-crash-report-was-sent = ส่งรายงานการขัดข้องแล้ว
 
-reports-a-report-helps-find-the = รายงานช่วยหาสาเหตุ คุณอ่านได้ทั้งหมดก่อนส่ง
+reports-a-report-helps-find-the = รายงานช่วยให้เราหาสาเหตุได้ คุณตรวจสอบข้อมูลทั้งหมดก่อนส่งได้
 
 reports-a-short-summary = สรุปสั้น ๆ
 
@@ -14,15 +14,15 @@ reports-always-included = แนบเสมอ
 
 reports-always-send-crash-reports = ส่งรายงานการขัดข้องเสมอ
 
-reports-ask-away-name-the-panel = ถามได้เลย ระบุแผงหรือคำสั่งที่เกี่ยวข้อง
+reports-ask-away-name-the-panel = ระบุแผงหรือคำสั่งที่เกี่ยวกับคำถามของคุณ
 
-reports-attached = แนบมา
+reports-attached = แนบแล้ว
 
 reports-bug = ข้อบกพร่อง
 
 reports-cancel = ยกเลิก
 
-reports-check-it-there-and-press = ตรวจสอบที่นั่นแล้วกด Create คุณต้องมีบัญชี GitHub
+reports-check-it-there-and-press = ตรวจสอบบน GitHub แล้วกด Create ต้องมีบัญชี GitHub
 
 reports-close = ปิด
 
@@ -46,11 +46,11 @@ reports-done = เสร็จสิ้น
 
 reports-drag-it-into-the-description = ลากไปใส่ในคำอธิบาย หรือคัดลอกแล้ววางที่นั่น
 
-reports-drag-the-zip-into-the = ลากไฟล์ .zip ไปใส่ในคำอธิบาย คุณเป็นผู้เลือกว่าจะแชร์หรือไม่
+reports-drag-the-zip-into-the = ลากไฟล์บีบอัดไปใส่ในคำอธิบายหากต้องการแชร์
 
 reports-feature-request = ขอฟีเจอร์
 
-reports-file-names-become-file1-file2 = ชื่อไฟล์จะกลายเป็น file1, file2… ไฟล์คำบรรยาย ข้อความในไฟล์ และโฟลเดอร์ของคุณจะไม่อยู่ในรายงานเลย
+reports-file-names-become-file1-file2 = ชื่อไฟล์จะถูกแทนที่ด้วย file1, file2… ไฟล์คำบรรยาย ข้อความในไฟล์ และเส้นทางโฟลเดอร์ของคุณจะไม่ถูกรวมไปด้วยเด็ดขาด
 
 reports-finish-on-github = ทำต่อให้เสร็จบน GitHub
 
@@ -72,13 +72,13 @@ reports-hikarisub-stopped-responding-for-seconds-ba12549f = HikariSub หยุ�
 
 reports-hikarisub-stopped-responding-a-freeze = HikariSub หยุดตอบสนอง ส่งรายงานการค้างแล้ว
 
-reports-it-froze-for-10-seconds = ค้างนาน 10 วินาทีขึ้นไป รายงานจะแสดงว่าค้างอยู่ที่ใด
+reports-it-froze-for-10-seconds = ค้างนาน 10 วินาทีขึ้นไป รายงานจะแสดงตำแหน่งที่ค้างอยู่
 
-reports-the-crash-report-could-not-6a1c14a3 = ส่งรายงานการขัดข้องไม่ได้ จะเก็บไว้จนถึงการเริ่มครั้งถัดไป
+reports-the-crash-report-could-not-6a1c14a3 = ส่งรายงานการขัดข้องไม่ได้ HikariSub จะลองใหม่อีกครั้งเมื่อเริ่มโปรแกรมคราวหน้า
 
-reports-it-works-again-a-report = กลับมาทำงานแล้ว รายงานจะแสดงว่าค้างอยู่ที่ใด
+reports-it-works-again-a-report = กลับมาทำงานแล้ว รายงานจะแสดงตำแหน่งที่ค้างอยู่
 
-reports-it-works-again-send-a = กลับมาทำงานแล้ว ส่งรายงานว่าค้างอยู่ที่ใดไหม
+reports-it-works-again-send-a = กลับมาทำงานแล้ว ส่งรายงานตำแหน่งที่ค้างอยู่หรือไม่?
 
 reports-kind = ประเภท
 
@@ -88,7 +88,7 @@ reports-note = หมายเหตุ
 
 reports-nothing-is-sent-until-you = จะไม่มีการส่งสิ่งใดจนกว่าคุณจะกดส่งรายงาน
 
-reports-open-github-issue = เปิดรายงานปัญหาบน GitHub
+reports-open-github-issue = เปิดปัญหาบน GitHub
 
 reports-open-on-github = เปิดบน GitHub
 
@@ -120,15 +120,15 @@ reports-subtitle-file = ไฟล์คำบรรยาย
 
 reports-system-and-settings = ระบบและการตั้งค่า
 
-reports-the-form-opened-in-your = แบบฟอร์ม { $arg1 } เปิดในเบราว์เซอร์ของคุณพร้อมกรอกข้อมูลแล้ว
+reports-the-form-opened-in-your = เปิดแบบฟอร์ม { $arg1 } ที่กรอกไว้ล่วงหน้าในเบราว์เซอร์ของคุณแล้ว
 
 reports-the-crash-report-could-not-042f03f0 = ส่งรายงานการขัดข้องไม่ได้
 
-reports-the-report-is-too-long-d0943502 = รายงานยาวเกินกว่าจะใส่ในลิงก์ จึงอยู่ในคลิปบอร์ด
+reports-the-report-is-too-long-d0943502 = รายงานยาวเกินกว่าจะใส่ใน URL จึงคัดลอกไปยังคลิปบอร์ดแล้ว
 
-reports-the-report-is-too-long-238713f8 = รายงานยาวเกินกว่าจะใส่ในลิงก์ จึงอยู่ในคลิปบอร์ด วางลงในแบบฟอร์ม
+reports-the-report-is-too-long-238713f8 = รายงานยาวเกินกว่าจะใส่ใน URL จึงคัดลอกไปยังคลิปบอร์ดแล้ว วางลงในแบบฟอร์ม
 
-reports-the-browser-did-not-open = เบราว์เซอร์ไม่เปิด รายงานปัญหาอยู่ในคลิปบอร์ดแล้ว วางลงในปัญหาใหม่บน GitHub
+reports-the-browser-did-not-open = เปิดเบราว์เซอร์ไม่ได้ คัดลอกรายงานไปยังคลิปบอร์ดแล้วเพื่อวางลงในปัญหาใหม่บน GitHub
 
 reports-report-text = ข้อความรายงาน
 
@@ -136,7 +136,7 @@ reports-title = หัวข้อ
 
 reports-try-again = ลองอีกครั้ง
 
-reports-what-are-you-trying-to = คุณกำลังพยายามทำอะไร
+reports-what-are-you-trying-to = คุณกำลังพยายามทำอะไร?
 
 reports-what-happened = เกิดอะไรขึ้น
 
@@ -144,9 +144,9 @@ reports-what-it-would-help-with = จะช่วยในเรื่องใ�
 
 reports-what-the-report-contains = สิ่งที่อยู่ในรายงาน
 
-reports-what-were-you-doing-when-fd8d0970 = คุณกำลังทำอะไรอยู่ตอนที่โปรแกรมปิด (ไม่บังคับ)
+reports-what-were-you-doing-when-fd8d0970 = คุณกำลังทำอะไรอยู่ตอนที่โปรแกรมปิด? (ไม่บังคับ)
 
-reports-what-were-you-doing-when-0eeebbe4 = คุณกำลังทำอะไรอยู่ตอนที่โปรแกรมค้าง (ไม่บังคับ)
+reports-what-were-you-doing-when-0eeebbe4 = คุณกำลังทำอะไรอยู่ตอนที่โปรแกรมค้าง? (ไม่บังคับ)
 
 reports-what-you-expected = สิ่งที่คุณคาดหวัง
 
@@ -171,3 +171,7 @@ reports-yesterday-at = เมื่อวานเวลา { $arg1 }
 reports-always-send-crash-reports-is-ed07951a = “ส่งรายงานการขัดข้องเสมอ” เปิดอยู่
 
 reports-always-send-crash-reports-is-4d175a72 = “ส่งรายงานการขัดข้องเสมอ” เปิดอยู่ นี่คือสิ่งที่ส่งไป
+
+reports-just-now = เมื่อสักครู่
+
+reports-crash-monitor-did-not-start = เริ่มตัวเฝ้าดูการขัดข้องไม่ได้: { $reason } หาก HikariSub ขัดข้องในเซสชันนี้ อาจไม่มีการบันทึกรายงานการขัดข้อง
