@@ -1006,6 +1006,7 @@ impl TimelineView {
         &self,
         index: usize,
         item: &Value,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
@@ -1016,21 +1017,58 @@ impl TimelineView {
         );
         for entry in arr(item, "entries") {
             let status = s(entry, "status");
-            let mark = match status {
-                "completed" => "☑  ",
-                "in_progress" => "▶  ",
-                _ => "☐  ",
+            let indicator: AnyElement = match status {
+                "completed" => tinted_icon(
+                    "check-passed",
+                    12.0,
+                    roles.success(),
+                    roles.success(),
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+                "in_progress" => tinted_icon(
+                    "media-play",
+                    12.0,
+                    roles.accent(),
+                    roles.accent(),
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+                _ => div()
+                    .size(px(12.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(px(8.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(colour_to_rgba(roles.muted())),
+                    )
+                    .into_any_element(),
             };
             plan = plan.child(
-                div()
+                flow_row(cx)
                     .w_full()
-                    .when(status == "completed", |d| {
-                        d.line_through().text_color(colour_to_rgba(roles.muted()))
-                    })
-                    .when(status == "in_progress", |d| {
-                        d.font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .child(SharedString::from(format!("{mark}{}", s(entry, "content")))),
+                    .items_start()
+                    .gap(px(6.0))
+                    .child(div().pt(px(2.0)).flex_none().child(indicator))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .when(status == "completed", |d| {
+                                d.line_through().text_color(colour_to_rgba(roles.muted()))
+                            })
+                            .when(status == "in_progress", |d| {
+                                d.font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .child(SharedString::from(s(entry, "content").to_owned())),
+                    ),
             );
         }
         plan.into_any_element()

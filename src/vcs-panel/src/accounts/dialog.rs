@@ -20,7 +20,7 @@ use hikari_vcs::hosts::{HostInstance, HostKind, SignInMethod};
 use hikari_vcs::{VcsFailure, VcsProblem};
 
 use super::{Accounts, accounts};
-use crate::source_control::{close_dialog, direction, reason_of, tr, tr_args, tr_name};
+use crate::source_control::{close_dialog, direction, reason_of, tnum, tr, tr_args, tr_name};
 
 const DIALOG: &str = "hostSignIn";
 const WIDTH: f32 = 360.0;
@@ -333,11 +333,16 @@ impl SignInBody {
                     .child(copy),
             )
             .child(row(cx).child(open))
-            .child(div().text_color(rgba(c.muted)).child(tr_args(
-                cx,
-                "source-control-code-ends-in",
-                [("time", left.into())],
-            )))
+            .child(
+                div()
+                    .font_features(tnum())
+                    .text_color(rgba(c.muted))
+                    .child(tr_args(
+                        cx,
+                        "source-control-code-ends-in",
+                        [("time", left.into())],
+                    )),
+            )
     }
 
     fn token_field(&self, cx: &mut Context<Self>) -> Div {

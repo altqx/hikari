@@ -9,6 +9,7 @@ use hikari_shell::{
     LocaleDirectionExt as _, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
     SettingsPageState, SettingsSectionMeta,
 };
+use hikari_theme::ThemeMetrics;
 use hikari_vcs::hosts::SignInMethod;
 use hikari_vcs::hosts::shared::AccountState;
 
@@ -125,10 +126,20 @@ impl AccountsPage {
             .gap(px(2.0))
             .child(
                 div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("{host} · {}", kind_name(site.instance.kind))),
             )
-            .child(div().text_color(rgba(c.muted)).child(state))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(rgba(c.muted))
+                    .child(state),
+            )
             .children(details.map(|text| div().text_color(rgba(c.muted)).child(text)));
         div()
             .flex()
@@ -136,6 +147,7 @@ impl AccountsPage {
             .items_center()
             .gap(px(GAP))
             .p(px(GAP))
+            .rounded(px(ThemeMetrics::RADIUS))
             .border_1()
             .border_color(rgba(c.line))
             .bg(rgba(c.raised))

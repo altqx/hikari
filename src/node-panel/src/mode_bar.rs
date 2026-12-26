@@ -19,8 +19,8 @@ use crate::library_dialog::message_host;
 use crate::state::{COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, Menu, MenuEntry, MenuItem, MenuKey, POPUP_RADIUS, Pal, alpha,
-    button, icon, label, menu_popup, on_press, popup_frame, primary_button, tab_stop, tool_button,
+    CONTROL_HEIGHT, Menu, MenuEntry, MenuItem, MenuKey, POPUP_RADIUS, Pal, alpha, button, icon,
+    label, menu_popup, on_press, popup_frame, primary_button, tab_stop, tnum, tool_button,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1170,11 +1170,16 @@ impl Render for NodeModeBarView {
                 .gap(px(5.0))
                 .rounded(px(CONTROL_HEIGHT / 2.0))
                 .bg(if down { pal.pressed } else { pal.raised })
-                .when(count > 0, |d| d.border_px(px(1.0)).border_color(colour))
+                .border_1()
+                .border_color(if count > 0 {
+                    colour
+                } else {
+                    alpha(colour, 0.0)
+                })
                 .when(count > 0, |d| {
                     d.child(icon(role, 14.0, colour, colour, window, cx))
                 })
-                .child(label(text, if count > 0 { colour } else { pal.text }))
+                .child(label(text, if count > 0 { colour } else { pal.text }).font_features(tnum()))
                 .child(self.anchor_probe("problems", Anchor::BottomRight, cx));
             if count > 0 {
                 pill = on_press(

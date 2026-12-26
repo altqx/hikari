@@ -3,22 +3,23 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    UniformListScrollHandle, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    FocusHandle, Focusable, FontFeatures, FontWeight, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, Window, accesskit, canvas, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, ScrollBar, TextArea,
-    ToolButton, button_height, icon_element, rgba, with_tooltip,
+    ToolButton, button_height, icon_element, push_button_focused, rgba, with_tooltip,
 };
 use hikari_shell::{
     EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
@@ -286,11 +287,20 @@ impl SourceControlPanelView {
             ("end", _) => self.select(last, cx),
             ("left" | "right", Some(at)) => {
                 if let Some(&Row::Heading { section, .. }) = self.rows.get(at) {
-                    self.set_folded(section, key == "left", cx);
+                    let fold_key = if direction(cx).is_rtl() {
+                        "right"
+                    } else {
+                        "left"
+                    };
+                    self.set_folded(section, key == fold_key, cx);
                 }
             }
-            ("enter", Some(at)) => self.activate(at, window, cx),
-            ("space", Some(at)) => self.toggle_staged(at, window, cx),
+            ("enter", Some(at)) if !push_button_focused(window, cx) => {
+                self.activate(at, window, cx)
+            }
+            ("space", Some(at)) if !push_button_focused(window, cx) => {
+                self.toggle_staged(at, window, cx)
+            }
             ("delete", Some(at)) => {
                 if let Some(Row::File {
                     section: Section::Changes,
@@ -895,14 +905,7 @@ impl SourceControlPanelView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(measured(&self.list_bounds))
             .child(list)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical("source-control-scroll", &scrolled)),
-            )
+            .child(ScrollBar::vertical("source-control-scroll", &scrolled).at_edge())
     }
 
     fn is_selected(&self, index: usize) -> bool {
@@ -1043,7 +1046,12 @@ impl SourceControlPanelView {
             .aria_expanded(!is_folded)
             .children(icon_element(chevron, ICON, c.muted, false, window, cx))
             .child(one_line(title).font_weight(FontWeight::SEMIBOLD))
-            .child(div().text_color(rgba(c.muted)).child(count.to_string()))
+            .child(
+                div()
+                    .font_features(tnum())
+                    .text_color(rgba(c.muted))
+                    .child(count.to_string()),
+            )
             .child(actions)
             .into_any_element()
     }
@@ -1151,6 +1159,10 @@ impl SourceControlPanelView {
 
 pub(crate) fn filling(empty: EmptyStateView) -> Div {
     div().flex_1().min_h_0().child(empty)
+}
+
+pub(crate) fn tnum() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 fn empty_state(title: SharedString) -> EmptyStateView {
@@ -1286,7 +1298,13 @@ fn branch_row(base: Stateful<Div>, branch: &LocalBranch, window: &Window, cx: &A
         } else {
             name
         })
-        .children(distance.map(|text| div().flex_shrink_0().text_color(rgba(c.muted)).child(text)))
+        .children(distance.map(|text| {
+            div()
+                .flex_shrink_0()
+                .font_features(tnum())
+                .text_color(rgba(c.muted))
+                .child(text)
+        }))
         .into_any_element()
 }
 

@@ -41,6 +41,7 @@ use super::{
 };
 use crate::direction::{flow_row, padded};
 use crate::model_picker::reasoning_effort_label_id;
+use crate::widgets::tnum;
 use crate::{tr_cx, tr_fmt_cx};
 
 const MENTION_ROW_HEIGHT: f32 = 28.0;
@@ -478,6 +479,7 @@ impl ComposerView {
                 let mut row = padded(flow_row(cx), 6.0, 6.0, cx)
                     .id(("agentMentionRow", idx))
                     .role(accesskit::Role::ListItem)
+                    .relative()
                     .h(px(MENTION_ROW_HEIGHT))
                     .w_full()
                     .items_center()
@@ -497,16 +499,19 @@ impl ComposerView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .text_color(rgba(c.muted))
                             .child(detail),
                     )
-                    .child(div().flex_none().text_color(rgba(c.muted)).child(tr_fmt_cx(
-                        cx,
-                        "agent-mention-token-est",
-                        &token_args,
-                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_features(tnum())
+                            .text_color(rgba(c.muted))
+                            .child(tr_fmt_cx(cx, "agent-mention-token-est", &token_args)),
+                    )
                     .on_click(move |_: &ClickEvent, window, cx| {
                         let _ = panel_click.update(cx, |panel, cx| {
                             panel.accept_mention_at(idx, window, cx);
@@ -518,7 +523,14 @@ impl ComposerView {
                     row.hover(move |s| s.bg(hover))
                 };
                 if selected && c.high_contrast {
-                    row = row.border_1().border_color(rgba(c.accent));
+                    row = row.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .border_1()
+                            .border_color(rgba(c.accent)),
+                    );
                 }
                 list = list.child(row);
             }
@@ -753,6 +765,7 @@ impl ComposerView {
                 div()
                     .id("agentBudgetLabel")
                     .flex_none()
+                    .font_features(tnum())
                     .whitespace_nowrap()
                     .text_color(colour_to_rgba(text_colour))
                     .child(summary),

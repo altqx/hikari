@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, Global, Render, ScrollHandle, SharedString, Subscription, Window,
-    accesskit, div, prelude::*, px,
+    Focusable, FontFeatures, FontWeight, Global, Render, ScrollHandle, SharedString, Subscription,
+    Window, accesskit, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_matroska::mux::queue::{MuxJob, MuxJobState, MuxQueue};
@@ -25,6 +26,10 @@ pub const MUX_CHANGED_COMMAND: &str = "GLOBAL_MUX_CHANGED";
 
 const LONGEST_LOG: f32 = 240.0;
 const MOST_LOG_LINES: usize = 500;
+
+fn tnum() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MuxQueueAction {
@@ -233,7 +238,11 @@ impl MuxQueuePanelView {
         });
         let muted = colour_to_rgba(active_theme(cx).roles.muted());
         let news = (!batch.text.is_empty()).then(|| {
-            let text = div().flex_1().min_w_0().text_color(muted);
+            let text = div()
+                .flex_1()
+                .min_w_0()
+                .font_features(tnum())
+                .text_color(muted);
             row().child(text.child(batch.text.clone())).children(stop)
         });
         div()
@@ -308,13 +317,26 @@ impl MuxQueuePanelView {
                     .child(
                         div()
                             .flex_none()
+                            .font_features(tnum())
                             .text_color(colour_to_rgba(colour))
                             .child(state),
                     ),
             )
-            .child(div().truncate().text_color(muted).child(source))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(muted)
+                    .child(source),
+            )
             .children(bar)
-            .children(job.notes.first().cloned().map(|note| div().child(note)))
+            .children(
+                job.notes
+                    .first()
+                    .cloned()
+                    .map(|note| div().w_full().min_w_0().child(note)),
+            )
             .child(
                 row()
                     .flex_wrap()
@@ -368,11 +390,13 @@ impl Panel for MuxQueuePanelView {
 impl Render for MuxQueuePanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
         let jobs = self.queue.read(cx).jobs.clone();
         let body = if jobs.is_empty() {
             let empty = EmptyStateView::new(self.t("matroska-mux-queue-empty", cx));
             div()
                 .flex_1()
+                .min_h_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -403,6 +427,7 @@ impl Render for MuxQueuePanelView {
             .track_focus(&self.focus_handle)
             .size_full()
             .p(panel_padding_px())
+            .text_align_for(dir)
             .type_role(TypeRole::BODY, cx)
             .text_color(colour_to_rgba(roles.text()))
             .flex()

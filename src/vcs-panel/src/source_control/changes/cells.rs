@@ -12,7 +12,7 @@ use hikari_vcs::{
     PropertyDiff, StyleDiff, TextDiffKind, TextDiffSpan, diff_ass_text,
 };
 
-use super::super::panel::direction;
+use super::super::panel::{direction, tnum};
 use super::super::text::{tr, tr_args};
 use super::rows::TextRow;
 
@@ -273,7 +273,12 @@ pub(in super::super) fn line(
     let values = columns.iter().map(|&column| {
         let value = column.value(current);
         let old = was.map(|was| column.value(was)).filter(|old| *old != value);
+        let numeric = matches!(
+            column,
+            Column::Start | Column::End | Column::Layer | Column::Margins
+        );
         cell(column.width(), cx)
+            .when(numeric, |d| d.font_features(tnum()))
             .children(old_value(&old, cx))
             .child(div().overflow_hidden().text_ellipsis().child(value))
     });
@@ -289,6 +294,7 @@ pub(in super::super) fn line(
     base.child(sign)
         .child(
             cell(NUMBER_WIDTH, cx)
+                .font_features(tnum())
                 .text_color(rgba(c.muted))
                 .child(number),
         )
@@ -408,6 +414,7 @@ pub(in super::super) fn text(
     let number = |side: Option<usize>| {
         let number = side.map(|line| (line + 1).to_string());
         cell(TEXT_NUMBER_WIDTH, cx)
+            .font_features(tnum())
             .text_color(rgba(c.muted))
             .children(number)
     };
@@ -444,15 +451,13 @@ pub(in super::super) fn fold(
     cx: &App,
 ) -> Stateful<Div> {
     let c = ControlColours::active(cx);
+    let chevron = if direction(cx).is_rtl() {
+        "chevron-left"
+    } else {
+        "chevron-right"
+    };
     base.items_center()
         .text_color(rgba(c.muted))
-        .children(icon_element(
-            "chevron-right",
-            ICON,
-            c.muted,
-            false,
-            window,
-            cx,
-        ))
+        .children(icon_element(chevron, ICON, c.muted, false, window, cx))
         .child(tr_args(cx, text, [("count", hidden.len().into())]))
 }

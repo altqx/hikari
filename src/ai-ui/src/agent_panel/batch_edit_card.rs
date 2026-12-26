@@ -485,6 +485,7 @@ impl TimelineView {
             view = view.child(
                 div()
                     .type_role(TypeRole::SMALL, cx)
+                    .font_features(crate::widgets::tnum())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(SharedString::from(stats.join(" · "))),
             );

@@ -19,7 +19,8 @@ use hikari_shell::controls::{
     rgba, with_opacity,
 };
 use hikari_shell::{
-    LocaleDirectionExt as _, TextMenu, active_theme, menu_is_open, program_direction,
+    I18nHandle, LocaleChanged, LocaleDirectionExt as _, TextMenu, active_theme, menu_is_open,
+    program_direction,
 };
 use hikari_theme::Colour;
 use hikari_workspace::quick_pick::{
@@ -118,7 +119,7 @@ impl Focusable for ModelPickerView {
 impl ModelPickerView {
     pub fn new(items_for: ModelPickerItems, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| InputState::new(window, cx));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(&field, window, |this, _, event, _, cx| {
                 if this.open && matches!(event, InputEvent::Change) {
                     this.refresh(cx);
@@ -130,6 +131,21 @@ impl ModelPickerView {
                 }
             }),
         ];
+        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.subscribe_in(
+                &i18n,
+                window,
+                |this, _, _: &LocaleChanged, window, cx| {
+                    if this.open {
+                        let placeholder = tr_cx(cx, "agent-search-models");
+                        this.field.update(cx, |field, cx| {
+                            field.set_placeholder(placeholder, window, cx);
+                        });
+                        this.refresh(cx);
+                    }
+                },
+            ));
+        }
         let mut model = QuickPickModel::new();
         model.set_keep_order(true);
         model.set_match_on(vec![QuickPickMatchField::Description]);
@@ -577,7 +593,7 @@ impl ModelPickerView {
 
     fn render_effort_bar(&self, c: &ControlColours, cx: &mut Context<Self>) -> AnyElement {
         let hover = rgba(c.raised);
-        let mut choices = flow_row(cx).items_center().gap(px(4.0));
+        let mut choices = flow_row(cx).flex_none().items_center().gap(px(4.0));
         for (idx, level) in ReasoningEffort::ALL.into_iter().enumerate() {
             let active = self.effort == level;
             let btn = div()
@@ -609,10 +625,15 @@ impl ModelPickerView {
             .h(px(EFFORT_BAR))
             .items_center()
             .justify_between()
+            .gap(px(6.0))
             .border_t_1()
             .border_color(rgba(c.line))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
                     .text_size(px(SMALL_TEXT))
                     .text_color(rgba(c.muted))
                     .child(tr_cx(cx, "agent-reasoning-effort")),
@@ -971,5 +992,81 @@ mod tests {
             *events.borrow(),
             [ModelPickerEvent::Chosen("p\tclaude-haiku".to_owned())]
         );
+    }
+
+    #[gpui::test]
+    fn locale_change_refreshes_open_picker_items_and_skips_when_closed(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+
+        let i18n = cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+            let entity = cx.new(|_| hikari_shell::I18nEntity::new(hikari_i18n::I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+        let calls = Rc::new(Cell::new(0usize));
+        let calls_for = Rc::clone(&calls);
+        let (picker, cx) = cx.add_window_view(|window, cx| {
+            ModelPickerView::new(
+                Rc::new(move |filter, cx| {
+                    calls_for.set(calls_for.get() + 1);
+                    model_picker_items(&ModelPickerRequest {
+                        texts: model_picker_texts(cx),
+                        filter: filter.to_owned(),
+                        settings_row: true,
+                        ..ModelPickerRequest::default()
+                    })
+                }),
+                window,
+                cx,
+            )
+        });
+
+        cx.update(|_, cx| {
+            assert!(i18n.update(cx, |e, cx| e.set_language("pl", cx)));
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            calls.get(),
+            0,
+            "closed picker must not refresh on locale switch"
+        );
+
+        picker.update_in(cx, |picker, window, cx| {
+            let within = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(600.0)));
+            picker.open_at(Bounds::default(), within, window, cx);
+        });
+        cx.run_until_parked();
+        let pl_settings = cx.read(|cx| {
+            picker
+                .read(cx)
+                .items
+                .iter()
+                .find(|item| item.action.as_deref() == Some("settings"))
+                .expect("settings row")
+                .label
+                .clone()
+        });
+        let pl_expected = cx.read(|cx| model_picker_texts(cx).settings);
+        assert_eq!(pl_settings, pl_expected);
+
+        cx.update(|_, cx| {
+            assert!(i18n.update(cx, |e, cx| e.set_language("en", cx)));
+        });
+        cx.run_until_parked();
+        let en_settings = cx.read(|cx| {
+            picker
+                .read(cx)
+                .items
+                .iter()
+                .find(|item| item.action.as_deref() == Some("settings"))
+                .expect("settings row")
+                .label
+                .clone()
+        });
+        let en_expected = cx.read(|cx| model_picker_texts(cx).settings);
+        assert_eq!(en_settings, en_expected);
+        assert_ne!(pl_settings, en_settings);
     }
 }

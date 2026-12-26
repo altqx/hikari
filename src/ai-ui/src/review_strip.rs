@@ -7,14 +7,15 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, ToolButton, control_scope};
-use hikari_shell::{I18nHandle, LocaleChanged, active_theme, colour_to_rgba};
+use hikari_shell::{I18nHandle, LocaleChanged, active_theme, colour_to_rgba, program_direction};
 use hikari_theme::{Colour, ThemeMetrics};
 
 use crate::agent_panel::compute_word_diff_runs;
+use crate::direction::{flow_row, padded};
 use crate::review::{
     AiReviewHub, ReviewCurrent, ReviewCurrentChanged, ReviewHubAsk, ReviewHubChanged,
 };
-use crate::widgets::{ICON_PX, icon, themed_icon};
+use crate::widgets::{ICON_PX, icon, themed_icon, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,10 +142,14 @@ impl ReviewStripView {
         let hub_prev = hub.clone();
         let hub_next = hub.clone();
         let hub_keep = hub.clone();
-        let head = div()
+        let rtl = program_direction(cx).is_rtl();
+        let (prev_icon, next_icon) = if rtl {
+            ("chevron-right", "chevron-left")
+        } else {
+            ("chevron-left", "chevron-right")
+        };
+        let head = flow_row(cx)
             .w_full()
-            .flex()
-            .flex_row()
             .items_center()
             .gap(px(8.0))
             .child(themed_icon("ai-assistant", ICON_PX, window, cx))
@@ -183,7 +188,7 @@ impl ReviewStripView {
             .child(
                 ToolButton::new(
                     "reviewStripPrevious",
-                    "chevron-left",
+                    prev_icon,
                     tr_cx(cx, "review-previous-ai-change"),
                 )
                 .on_click(move |_, _, cx| {
@@ -196,13 +201,14 @@ impl ReviewStripView {
                 div()
                     .id("reviewStripPosition")
                     .flex_shrink_0()
+                    .font_features(tnum())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(tr_fmt_cx(cx, "review-of", &of_args)),
             )
             .child(
                 ToolButton::new(
                     "reviewStripNext",
-                    "chevron-right",
+                    next_icon,
                     tr_cx(cx, "review-next-ai-change"),
                 )
                 .on_click(move |_, _, cx| {
@@ -211,7 +217,7 @@ impl ReviewStripView {
                     }
                 }),
             );
-        let mut strip = control_scope(div().id("reviewStrip"))
+        let mut strip = padded(control_scope(div().id("reviewStrip")), 10.0, 6.0, cx)
             .role(gpui::accesskit::Role::Group)
             .aria_label(tr_fmt_cx(cx, "review-changed-by", &title_args))
             .w_full()
@@ -220,8 +226,6 @@ impl ReviewStripView {
             .gap(px(6.0))
             .pt(px(6.0))
             .pb(px(6.0))
-            .pl(px(10.0))
-            .pr(px(6.0))
             .rounded(px(ThemeMetrics::RADIUS))
             .border_1()
             .border_color(colour_to_rgba(success.with_alpha(115)))
@@ -247,11 +251,9 @@ impl ReviewStripView {
             let warning = roles.warning();
             let hub_force = hub.clone();
             strip = strip.child(
-                div()
+                flow_row(cx)
                     .id("reviewStripConfirm")
                     .w_full()
-                    .flex()
-                    .flex_row()
                     .items_center()
                     .gap(px(8.0))
                     .child(icon(

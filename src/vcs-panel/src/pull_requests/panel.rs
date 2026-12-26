@@ -15,7 +15,7 @@ use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, FieldError, ICON, ScrollBar, TextField, ToolButton,
-    icon_element, rgba, with_tooltip,
+    icon_element, push_button_focused, rgba, with_tooltip,
 };
 use hikari_shell::{
     ContextMenuSpec, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
@@ -34,7 +34,7 @@ use super::tab::open_pull_request;
 use crate::accounts::{connect_host, sign_in_to};
 use crate::source_control::{
     Actions, GitState, ListFocus, SourceControl, age, buttons, column, direction, filling,
-    measured, needs_git, one_line, reason_of, tr, tr_args, tr_name,
+    measured, needs_git, one_line, reason_of, tnum, tr, tr_args, tr_name,
 };
 
 pub const PANEL_PULL_REQUESTS: &str = "PullRequests";
@@ -193,10 +193,17 @@ impl PullRequestsPanelView {
             ("end", _) => self.select(last, cx),
             ("left" | "right", Some(at)) => {
                 if let Some(&Row::Heading { section, .. }) = self.rows.get(at) {
-                    self.set_folded(section, key == "left", cx);
+                    let fold_key = if direction(cx).is_rtl() {
+                        "right"
+                    } else {
+                        "left"
+                    };
+                    self.set_folded(section, key == fold_key, cx);
                 }
             }
-            ("enter", Some(at)) => self.activate(at, window, cx),
+            ("enter", Some(at)) if !push_button_focused(window, cx) => {
+                self.activate(at, window, cx)
+            }
             ("menu", Some(at)) => self.open_menu_at_row(at, window, cx),
             ("f10", Some(at)) if modifiers.shift => self.open_menu_at_row(at, window, cx),
             _ => return,
@@ -476,14 +483,7 @@ impl PullRequestsPanelView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(measured(&self.list_bounds))
             .child(list)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical("pull-request-scroll", &self.scroll)),
-            )
+            .child(ScrollBar::vertical("pull-request-scroll", &self.scroll).at_edge())
     }
 
     fn row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -540,7 +540,12 @@ impl PullRequestsPanelView {
                     .aria_expanded(!is_folded)
                     .children(icon_element(chevron, ICON, c.muted, false, window, cx))
                     .child(one_line(title).font_weight(FontWeight::SEMIBOLD))
-                    .child(div().text_color(rgba(c.muted)).child(count.to_string()))
+                    .child(
+                        div()
+                            .font_features(tnum())
+                            .text_color(rgba(c.muted))
+                            .child(count.to_string()),
+                    )
                     .into_any_element()
             }
             Row::PullRequest(_, number) => match self.request(number, cx) {
@@ -713,6 +718,7 @@ fn request_row(
         .child(
             div()
                 .flex_shrink_0()
+                .font_features(tnum())
                 .text_color(rgba(c.muted))
                 .child(format!("#{number}")),
         );

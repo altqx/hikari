@@ -15,7 +15,7 @@ use hikari_vcs::hosts::{GitHostClient as _, MergeMethod, PullRequestState};
 use super::super::state_glyph;
 use super::view::PullRequestView;
 use crate::source_control::{
-    Actions, GO, ask, button, buttons, column, danger, direction, one_line, tr, tr_args,
+    Actions, GO, ask, button, buttons, column, danger, direction, one_line, tnum, tr, tr_args,
 };
 
 const GAP: f32 = 8.0;
@@ -111,6 +111,7 @@ impl PullRequestView {
             .child(
                 div()
                     .flex_shrink_0()
+                    .font_features(tnum())
                     .text_color(rgba(c.muted))
                     .child(format!("#{}", request.number)),
             );

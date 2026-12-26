@@ -691,6 +691,7 @@ impl TimelineView {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -857,7 +858,12 @@ impl TimelineView {
             )
             .map(|d| match state.mode {
                 VisualCompareMode::Before => match before_img {
-                    Some(frame) => d.child(img(frame).size_full().object_fit(ObjectFit::Contain)),
+                    Some(frame) => d.child(
+                        img(frame)
+                            .size_full()
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .object_fit(ObjectFit::Contain),
+                    ),
                     None => d.child(
                         div()
                             .size_full()
@@ -869,7 +875,12 @@ impl TimelineView {
                     ),
                 },
                 VisualCompareMode::After => match after_img {
-                    Some(frame) => d.child(img(frame).size_full().object_fit(ObjectFit::Contain)),
+                    Some(frame) => d.child(
+                        img(frame)
+                            .size_full()
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .object_fit(ObjectFit::Contain),
+                    ),
                     None => d.child(
                         div()
                             .size_full()
@@ -909,7 +920,12 @@ impl TimelineView {
                                 .left_0()
                                 .w(full_viewport_width)
                                 .h(px(PREVIEW_VIEWPORT_HEIGHT_PX))
-                                .child(img(frame).size_full().object_fit(ObjectFit::Contain)),
+                                .child(
+                                    img(frame)
+                                        .size_full()
+                                        .rounded(px(ThemeMetrics::RADIUS))
+                                        .object_fit(ObjectFit::Contain),
+                                ),
                         )
                     })
                     .when_some(before_img, |d, frame| {
@@ -926,7 +942,10 @@ impl TimelineView {
                                         .w(full_viewport_width)
                                         .h(px(PREVIEW_VIEWPORT_HEIGHT_PX))
                                         .child(
-                                            img(frame).size_full().object_fit(ObjectFit::Contain),
+                                            img(frame)
+                                                .size_full()
+                                                .rounded(px(ThemeMetrics::RADIUS))
+                                                .object_fit(ObjectFit::Contain),
                                         ),
                                 ),
                         )
@@ -1035,6 +1054,7 @@ impl TimelineView {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1056,7 +1076,12 @@ impl TimelineView {
             .items_center()
             .justify_center()
             .map(|d| match poster_img {
-                Some(frame) => d.child(img(frame).size_full().object_fit(ObjectFit::Contain)),
+                Some(frame) => d.child(
+                    img(frame)
+                        .size_full()
+                        .rounded(px(ThemeMetrics::RADIUS))
+                        .object_fit(ObjectFit::Contain),
+                ),
                 None => d.child(
                     div()
                         .type_role(TypeRole::SMALL, cx)
@@ -1141,6 +1166,7 @@ impl TimelineView {
             view = view.child(
                 div()
                     .type_role(TypeRole::SMALL, cx)
+                    .font_features(crate::widgets::tnum())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(SharedString::from(meta_parts.join(" · "))),
             );

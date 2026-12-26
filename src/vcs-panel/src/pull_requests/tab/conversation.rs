@@ -66,14 +66,7 @@ impl PullRequestView {
             .flex_1()
             .min_h_0()
             .child(rows.size_full())
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .child(ScrollBar::vertical("conversation-scroll", &self.events)),
-            )
+            .child(ScrollBar::vertical("conversation-scroll", &self.events).at_edge())
             .into_any_element()
     }
 

@@ -20,13 +20,14 @@ use hikari_shell::{
 use hikari_theme::{Colour, ThemeMetrics, UiFontStyled as _};
 
 use crate::commands::CMD_SHOW_AI_REVIEW;
+use crate::direction::{flow_row, padded};
 use crate::review::{
     AiReviewHub, FileDiffLineKind, KeptFile, PANEL_REVIEW, ReviewChangeRow, ReviewElsewhereRow,
     ReviewFileDetail, ReviewFileDiff, ReviewFileRow, ReviewHubAsk, ReviewHubChanged,
     ReviewItemDetail, ReviewItemRow, ReviewItemTitle, ReviewRows, ReviewTurnRow,
     formatted_data_size,
 };
-use crate::widgets::{ICON_PX, hairline, item_row, question, themed_icon};
+use crate::widgets::{ICON_PX, hairline, item_row, question, themed_icon, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub struct ReviewPanelRegistration;
@@ -354,9 +355,7 @@ impl ReviewPanelView {
         keep: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
-            .flex()
-            .flex_row()
+        flow_row(cx)
             .gap(px(2.0))
             .flex_shrink_0()
             .child(
@@ -404,10 +403,8 @@ impl ReviewPanelView {
             cx,
         );
         self.reveal_when_tabbed_to(RowKey::Item(change, item_id), &focus, window, cx);
-        let row = row
+        let row = padded(row, 10.0, 8.0, cx)
             .gap(px(8.0))
-            .pl(px(10.0))
-            .pr(px(8.0))
             .py(px(2.0))
             .on_click(cx.listener(move |_, _, _, cx| {
                 if let Some(hub) = review_hub(cx) {
@@ -484,10 +481,8 @@ impl ReviewPanelView {
         let id = change.change;
         let mut caller = FluentArgs::new();
         caller.set("arg1", change.caller.as_str());
-        let head = div()
+        let head = flow_row(cx)
             .w_full()
-            .flex()
-            .flex_row()
             .items_center()
             .gap(px(6.0))
             .min_h(px(24.0))
@@ -572,10 +567,8 @@ impl ReviewPanelView {
         } else {
             (roles.accent(), roles.muted())
         };
-        let row = row
+        let row = padded(row, 10.0, 8.0, cx)
             .gap(px(8.0))
-            .pl(px(10.0))
-            .pr(px(8.0))
             .py(px(2.0))
             .when(open, |row| row.bg(colour_to_rgba(roles.select())))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(file_id, cx)))
@@ -645,16 +638,15 @@ impl ReviewPanelView {
         let turn_id = turn.turn;
         let mut args = FluentArgs::new();
         args.set("arg1", turn.number as i64);
-        div()
+        flow_row(cx)
             .w_full()
-            .flex()
-            .flex_row()
             .items_center()
             .gap(px(6.0))
             .child(themed_icon("checkpoint", ICON_PX, window, cx))
             .child(
                 div()
                     .flex_shrink_0()
+                    .font_features(tnum())
                     .font_weight(FontWeight::BOLD)
                     .child(tr_fmt_cx(cx, "review-turn", &args)),
             )
@@ -874,14 +866,13 @@ impl ReviewPanelView {
             .child(
                 div()
                     .truncate()
+                    .font_features(tnum())
                     .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
                     .child(waiting_text),
             )
             .child(
-                div()
+                flow_row(cx)
                     .mt(px(6.0))
-                    .flex()
-                    .flex_row()
                     .justify_end()
                     .gap(px(8.0))
                     .child(undo_all)
@@ -909,9 +900,7 @@ fn elsewhere_row(row: &ReviewElsewhereRow, cx: &App) -> Div {
     let document: DocumentId = row.document;
     let mut args = FluentArgs::new();
     args.set("count", row.waiting as i64);
-    div()
-        .flex()
-        .flex_row()
+    flow_row(cx)
         .items_center()
         .gap(px(6.0))
         .child(
@@ -924,6 +913,7 @@ fn elsewhere_row(row: &ReviewElsewhereRow, cx: &App) -> Div {
         .child(
             div()
                 .flex_1()
+                .font_features(tnum())
                 .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
                 .child(tr_fmt_cx(cx, "review-change-s", &args)),
         )

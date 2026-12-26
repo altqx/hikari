@@ -7,7 +7,7 @@ use gpui::{
 use std::rc::Rc;
 
 use gpui_component::input::InputEvent;
-use hikari_shell::controls::TextField;
+use hikari_shell::controls::{ScrollBar, TextField, scroll_area};
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nEntity, I18nHandle,
     LocaleDirectionExt as _, MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost,
@@ -389,8 +389,7 @@ impl Render for NodeLibraryDialog {
                 .flex_row_for(pal.dir)
                 .items_center()
                 .gap(px(4.0))
-                // MUST KILL: qt-final pins a highlighted row's 24 px buttons or field to the top padding, 2 px below centre.
-                .when(lit, |d| d.pt(px(4.0)).bg(pal.select))
+                .when(lit, |d| d.bg(pal.select))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -405,7 +404,8 @@ impl Render for NodeLibraryDialog {
                 row = row.child(
                     div()
                         .absolute()
-                        .left_0()
+                        .when(!pal.dir.is_rtl(), |d| d.left_0())
+                        .when(pal.dir.is_rtl(), |d| d.right_0())
                         .top_0()
                         .w(px(3.0))
                         .h_full()
@@ -515,15 +515,16 @@ impl Render for NodeLibraryDialog {
             .flex_col()
             .gap(px(12.0))
             .text_align_for(pal.dir)
-            .child(
+            .child(scroll_area(
                 div()
                     .w(px(360.0))
                     .h(px(240.0))
                     .bg(pal.field)
                     .border_1()
-                    .border_color(pal.line)
-                    .child(list),
-            );
+                    .border_color(pal.line),
+                list,
+                ScrollBar::vertical("node-library-scroll-bar", &self.scroll),
+            ));
         if !problem.is_empty() {
             let mut r = div()
                 .w(px(360.0))

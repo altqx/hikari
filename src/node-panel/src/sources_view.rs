@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::input::InputEvent;
 use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_shell::controls::{
-    CheckBox, ComboBox, Segment, SegmentedButtons, TextField, control_scope,
+    CheckBox, ComboBox, ScrollBar, Segment, SegmentedButtons, TextField, control_scope, scroll_area,
 };
 use hikari_shell::{
     EmptyStateView, HeaderTool, HeaderTools, LineLoop, LocaleDirectionExt as _,
@@ -24,7 +24,7 @@ use crate::controller::SourceLineRow;
 use crate::field_inputs::{FieldInputs, FieldText};
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
-use crate::widgets::{Pal, alpha, button, icon};
+use crate::widgets::{Pal, alpha, button, icon, tnum};
 
 const ROW_HEIGHT: f32 = 32.0;
 
@@ -437,7 +437,8 @@ impl NodeSourcesView {
             row = row.child(
                 div()
                     .absolute()
-                    .left_0()
+                    .when(!pal.dir.is_rtl(), |d| d.left_0())
+                    .when(pal.dir.is_rtl(), |d| d.right_0())
                     .top_0()
                     .w(px(3.0))
                     .h_full()
@@ -614,15 +615,13 @@ impl NodeSourcesView {
             } else {
                 format!("{}", preview_ms.round())
             };
-            head = head.child(
-                div()
-                    .text_color(pal.muted)
-                    .child(SharedString::from(format!(
-                        "{} · {}",
-                        line_count(preview_count),
-                        tr_args(cx, "node-effects-ms-128e54c8", &[&ms])
-                    ))),
-            );
+            head = head.child(div().font_features(tnum()).text_color(pal.muted).child(
+                SharedString::from(format!(
+                    "{} · {}",
+                    line_count(preview_count),
+                    tr_args(cx, "node-effects-ms-128e54c8", &[&ms])
+                )),
+            ));
         }
         let mut preview = div()
             .w_full()
@@ -665,7 +664,8 @@ impl NodeSourcesView {
             let row = f32::from(UiFont::label_height(cx));
             let height = |rows: usize| (rows as f32 * row).min(120.0) + 2.0;
             let least = px(height(preview_count.min(2)));
-            preview = preview.min_h(least + px(row + 26.0)).child(
+            let preview_handle = self.preview_scroll.0.borrow().base_handle.clone();
+            preview = preview.min_h(least + px(row + 26.0)).child(scroll_area(
                 div()
                     .w_full()
                     .h(px(height(preview_count)))
@@ -673,9 +673,10 @@ impl NodeSourcesView {
                     .bg(pal.field)
                     .border_1()
                     .border_color(pal.line)
-                    .when(kept, |d| d.opacity(0.6))
-                    .child(list.size_full()),
-            );
+                    .when(kept, |d| d.opacity(0.6)),
+                list.size_full(),
+                ScrollBar::vertical("node-preview-scroll-bar", &preview_handle),
+            ));
         }
 
         let summary = if typesetting {
@@ -718,6 +719,7 @@ impl NodeSourcesView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .font_features(tnum())
                             .text_color(pal.muted)
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -881,10 +883,12 @@ impl NodeSourcesView {
         );
 
         let least_height = px(rows.len().min(3) as f32 * ROW_HEIGHT);
+        let list_handle = self.list_scroll.0.borrow().base_handle.clone();
         let list = div()
             .id("node-source-list")
             .role(accesskit::Role::List)
             .aria_label(tr(cx, "node-effects-source-lines"))
+            .relative()
             .w_full()
             .flex_1()
             .min_h(least_height)
@@ -900,7 +904,8 @@ impl NodeSourcesView {
                 )
                 .size_full()
                 .track_scroll(&self.list_scroll),
-            );
+            )
+            .child(ScrollBar::vertical("node-source-scroll-bar", &list_handle).at_edge());
 
         div()
             .size_full()

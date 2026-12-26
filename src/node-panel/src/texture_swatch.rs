@@ -46,6 +46,7 @@ impl TextureSwatch {
                     .flex_shrink_0()
                     .w(px(look.width as f32))
                     .h(px(look.height as f32))
+                    .rounded(px(RADIUS))
                     .object_fit(ObjectFit::Fill),
             );
         Some(row.into_any_element())

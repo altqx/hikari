@@ -249,6 +249,7 @@ pub struct TimelineView {
     pub(super) controller: AgentController,
     pub(super) anchors: Rc<PopupAnchors>,
     timeline_list: ListState,
+    empty_workflows_scroll: gpui::ScrollHandle,
     shown_rows: Vec<TimelineRow>,
     cached_items: Vec<Value>,
     pub(super) timeline_unfolds: bool,
@@ -305,6 +306,7 @@ impl TimelineView {
             controller,
             anchors,
             timeline_list: ListState::new(0, ListAlignment::Top, px(TIMELINE_OVERSCAN_PX)),
+            empty_workflows_scroll: gpui::ScrollHandle::new(),
             shown_rows: Vec::new(),
             cached_items: Vec::new(),
             timeline_unfolds: false,
@@ -575,6 +577,7 @@ impl TimelineView {
             return super::workflows::render_empty_state_workflows(
                 self.panel.clone(),
                 &templates,
+                &self.empty_workflows_scroll,
                 window,
                 cx,
             );
@@ -673,7 +676,7 @@ impl TimelineView {
                             div().into_any_element()
                         }
                     }
-                    "plan" => self.render_plan_item(index, &item, cx),
+                    "plan" => self.render_plan_item(index, &item, window, cx),
                     "ask" => self.render_ask_item(index, &item, window, cx),
                     "notice" => self.render_notice_item(index, &item, index == last, window, cx),
                     "search" => self.render_search_item(index, &item, window, cx),

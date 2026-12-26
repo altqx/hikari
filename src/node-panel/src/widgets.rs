@@ -1,9 +1,10 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Keystroke,
-    ParentElement as _, Pixels, Rgba, SharedString, Stateful, Styled as _, Window, accesskit, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontFeatures, FontWeight, Hsla,
+    IntoElement, Keystroke, ParentElement as _, Pixels, Rgba, SharedString, Stateful, Styled as _,
+    Window, accesskit, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use hikari_shell::controls::with_tooltip;
@@ -31,6 +32,10 @@ pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
 pub const POPUP_RADIUS: f32 = 6.0;
 const KEYCAP: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::BOLD);
+
+pub(crate) fn tnum() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
 
 /// The theme colours the node views paint with.
 #[derive(Clone, Copy)]

@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputState, Textarea, TextareaState};
@@ -13,7 +13,7 @@ use hikari_ai::workflows::{
     BUILTIN_QC_CPS_OVERLAPS_ID, BUILTIN_TYPESET_SIGNS_SCENE_ID, WorkflowScope, WorkflowTemplate,
     slugify_workflow_id,
 };
-use hikari_shell::controls::{Button, TextField, theme_icon};
+use hikari_shell::controls::{Button, ScrollBar, TextField, scroll_area, theme_icon};
 use hikari_shell::{ToastHandle, ToastLevel, active_theme, colour_to_rgba, panel_padding_px};
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -91,6 +91,7 @@ pub(super) struct WorkflowManagerState {
     pub skills_input: Entity<InputState>,
     pub swarm_input: Entity<InputState>,
     pub prompt_input: Entity<TextareaState>,
+    pub scroll: ScrollHandle,
     pub error: Option<SharedString>,
 }
 
@@ -115,6 +116,7 @@ impl WorkflowManagerState {
             skills_input: cx.new(|cx| InputState::new(window, cx).placeholder(skills_ph)),
             swarm_input: cx.new(|cx| InputState::new(window, cx).placeholder(swarm_ph)),
             prompt_input: cx.new(|cx| TextareaState::new(window, cx).placeholder(prompt_ph)),
+            scroll: ScrollHandle::new(),
             error: None,
         }
     }
@@ -705,21 +707,26 @@ impl AgentPanelView {
                 cards.push(card);
             }
 
-            div()
-                .id("agentWorkflowList")
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .max_h(px(420.0))
-                .overflow_y_scroll()
-                .children(mgr.error.clone().map(|err| {
-                    div()
-                        .type_role(TypeRole::SMALL, cx)
-                        .text_color(danger)
-                        .child(err)
-                }))
-                .children(cards)
-                .into_any_element()
+            scroll_area(
+                div().w_full().max_h(px(420.0)),
+                div()
+                    .id("agentWorkflowList")
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .max_h(px(420.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&mgr.scroll)
+                    .children(mgr.error.clone().map(|err| {
+                        div()
+                            .type_role(TypeRole::SMALL, cx)
+                            .text_color(danger)
+                            .child(err)
+                    }))
+                    .children(cards),
+                ScrollBar::vertical("agentWorkflowListScrollBar", &mgr.scroll),
+            )
+            .into_any_element()
         };
 
         let dialog = div()
@@ -756,6 +763,7 @@ impl AgentPanelView {
 pub(super) fn render_empty_state_workflows(
     panel: gpui::WeakEntity<AgentPanelView>,
     templates: &[WorkflowTemplate],
+    scroll: &ScrollHandle,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -825,6 +833,7 @@ pub(super) fn render_empty_state_workflows(
                                         div()
                                             .flex_1()
                                             .min_w_0()
+                                            .overflow_hidden()
                                             .type_role(TypeRole::BODY, cx)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(text_color)
@@ -858,11 +867,11 @@ pub(super) fn render_empty_state_workflows(
         cards.push(card);
     }
 
-    div()
+    let content = div()
         .id("agentEmptyWorkflows")
-        .flex_1()
-        .min_h(px(super::AGENT_TIMELINE_MIN_HEIGHT_PX))
+        .size_full()
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .p(pad)
         .flex()
         .flex_col()
@@ -874,22 +883,15 @@ pub(super) fn render_empty_state_workflows(
                 .gap(px(8.0))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .type_role(TypeRole::BODY, cx)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(text_color)
-                                .child(tr_cx(cx, "agent-workflows-title")),
-                        )
-                        .child(
-                            div()
-                                .type_role(TypeRole::SMALL, cx)
-                                .text_color(muted)
-                                .child(tr_cx(cx, "agent-workflows-subtitle")),
-                        ),
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .type_role(TypeRole::BODY, cx)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(text_color)
+                        .child(tr_cx(cx, "agent-workflows-title")),
                 )
                 .child(
                     Button::new(
@@ -903,6 +905,14 @@ pub(super) fn render_empty_state_workflows(
                     }),
                 ),
         )
-        .child(div().flex().flex_col().gap(px(6.0)).children(cards))
-        .into_any_element()
+        .child(div().flex().flex_col().gap(px(6.0)).children(cards));
+
+    scroll_area(
+        div()
+            .flex_1()
+            .min_h(px(super::AGENT_TIMELINE_MIN_HEIGHT_PX)),
+        content,
+        ScrollBar::vertical("agentEmptyWorkflowsScrollBar", scroll),
+    )
+    .into_any_element()
 }
