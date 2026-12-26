@@ -45,7 +45,7 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-beta.9`, rewritten in Ru
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/ai-review-light.webp">
         <img src="docs/readme/ai-review-dark.webp" alt="The Agent panel thread beside the Review panel, with one change kept, one undone and one still waiting">
       </picture>
-      <p>Hikari AI runs in threads and <code>$swarm</code> multi-agent runs on your own provider, Claude Code, Codex or an ACP agent. Every edit waits in the Review panel, with double-<code>Esc</code> checkpoint rewind and <code>Ctrl+K</code> quick actions.</p>
+      <p>Hikari AI works in threads and <code>$swarm</code> multi-agent runs on your own provider, Claude Code, Codex or an ACP agent. Every edit waits in the Review panel, with double-<code>Esc</code> checkpoint rewind and <code>Ctrl+K</code> quick actions.</p>
     </td>
     <td width="50%">
       <picture>
@@ -187,7 +187,7 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-beta.9`, rewritten in Ru
 
 ### Hikari AI
 
-- [AI panel](docs/ai-agent.md) with a collapsible thread list, `@` mentions for Attached Documents, a context budget bar and queued follow-up prompts. Runs on your own provider (OpenAI, Anthropic, Google Gemini, OpenRouter or custom OpenAI-compatible endpoints), Claude Code, Codex or an ACP agent.
+- [AI panel](docs/ai-agent.md) with a collapsible thread list, domain `@` mentions (Attached Documents, Lines, selection, Styles, `.hss`, frames, video, audio, glossary, Skills, threads, tabs and images), a context budget bar, and queued follow-up prompts with mid-turn steering. Runs on your own provider (OpenAI, Anthropic, Google Gemini, OpenRouter or custom OpenAI-compatible endpoints), Claude Code, Codex or an ACP agent.
 - [MCP server](docs/ai-mcp.md) (`2026-07-28`) over stdio (`hikarisub --mcp`) and Streamable HTTP. Covers 170 HA1 Operations (127 exposed via core AI tools and 15 searchable groups: `typeset`, `visual`, `fonts`, `qc`, `translate`, `karaoke`, `timing`, `automation`, `hss`, `effects`, `plugins`, `git`, `media`, `workspace`, `app`), live `hikari://` resources, `hikari://spec/*` reference docs, and MCP Tasks for async media operations (video/audio inspect, cut-and-mux and dual-renderer `media_burn_clip`).
 - 9 bundled SEP-2640 [Skills](docs/ai-skills.md) (`bulk-code-edit`, `episode-swarm`, `fonts-and-typography`, `hss-authoring`, `karaoke-templater`, `node-editor`, `translation`, `typesetting`, `video-cut-mux-burn`), plus user and Project Skills.
 - Sandboxed `document_script` (Code Mode, no filesystem or network I/O) for bulk JS/TS edits with `dry_run` preview, alongside structured `hss_patch` and `hss_check`.
@@ -257,7 +257,7 @@ Nothing is code-signed. Each release lists SHA-256 sums in `SHA256SUMS`, signed 
 
 ## Updates and privacy
 
-Release packages send anonymous usage data (which features and panels are used, errors and crashes, and how fast things open) to PostHog Cloud EU through our proxy at `i.hikarisub.org`, which forwards events without storing IP addresses or logs. It never sends your files, their names or paths, subtitle or script text, Style or font names, or anything you typed. Events use a random install id with no person profile or location lookup, and PostHog discards IP addresses. Turn it off in **Settings > Updates and privacy > Send anonymous usage data** or in Getting started, or set `DO_NOT_TRACK=1` for one run. [docs/analytics.md](docs/analytics.md) lists every event and property.
+Only release packages send anonymous usage data (which features and panels are used, errors and crashes, and how fast things open) to PostHog Cloud EU through our proxy at `i.hikarisub.org`, which forwards events without storing IP addresses or logs. It never sends your files, their names or paths, subtitle or script text, Style or font names, or anything you typed. Events use a random install id with no person profile or location lookup, and PostHog discards IP addresses. Turn it off in **Settings > Updates and privacy > Send anonymous usage data** or in Getting started, or set `DO_NOT_TRACK=1` for one run. [docs/analytics.md](docs/analytics.md) lists every event and property.
 
 After a crash or freeze, HikariSub shows the full report it built: what crashed, your system, a settings summary and the last Log lines, with file names replaced. It is sent only when you press **Send report** (with usage data off too) or taken to a GitHub issue with **Open GitHub issue**. **Settings > Updates and privacy > Always send crash reports** sends it without asking. **Help > Report an issue…** fills in a GitHub issue form for a bug, feature request or question. [docs/crash-reports.md](docs/crash-reports.md) has the details.
 
