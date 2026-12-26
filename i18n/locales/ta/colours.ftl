@@ -34,9 +34,9 @@ colours-recent-colours = சமீபத்திய வண்ணங்கள்
 
 colours-hex = ஹெக்ஸ்
 
-colours-0-is-opaque-255-fully = 0 ஒளிபுகாதது, 255 முழுமையாக ஒளிபுகும்
+colours-0-is-opaque-255-fully = 0 ஒளிபுகாதது, 255 ஒளிபுகும்
 
-colours-no-colour = நிறம் இல்லை
+colours-no-colour = வண்ணம் இல்லை
 
 colours-less = குறைவு
 
@@ -64,9 +64,9 @@ colours-ass = ASS
 
 colours-html = HTML
 
-colours-click-opens-the-picker-right = சொடுக்கு வண்ணத் தேர்வாளரைத் திறக்கும், வலது சொடுக்கு வண்ணத் தேர்வுச் சாளரத்தைத் திறக்கும்
+colours-click-opens-the-picker-right = சொடுக்கு வண்ணத் தேர்வாளரைத் திறக்கும்; வலது சொடுக்கு வண்ணச் சாளரத்தைத் திறக்கும்
 
-colours-off-click-opens-the-colour = அணைத்திருந்தால்: சொடுக்கு வண்ணத் தேர்வுச் சாளரத்தையும், வலது சொடுக்கு வண்ணத் தேர்வாளரையும் திறக்கும்.
+colours-off-click-opens-the-colour = முடக்கத்தில்: சொடுக்கு வண்ணச் சாளரத்தைத் திறக்கும்; வலது சொடுக்கு வண்ணத் தேர்வாளரைத் திறக்கும்.
 
 colours-red = சிவப்பு
 
@@ -92,12 +92,12 @@ colours-hsv-saturation = HSV செறிவு
 
 colours-value = மதிப்பு
 
-colours-pick-a-colour-from-the = திரையிலிருந்து ஒரு வண்ணத்தைத் தேர்ந்தெடு
+colours-pick-a-colour-from-the = திரையிலிருந்து வண்ணத்தைத் தேர்ந்தெடு
 
 colours-screen-pixels-around-the-pointer = சுட்டியைச் சுற்றியுள்ள திரைப் படப்புள்ளிகள்
 
-colours-picking-a-colour-from-the = திரையிலிருந்து வண்ணத்தைத் தேர்ந்தெடுக்க முடியாது: இந்த Wayland அமர்வில் திரைப்பிடிப்பு போர்ட்டல் இல்லை (PickColor உடன் xdg-desktop-portal).
+colours-picking-a-colour-from-the = திரை வண்ணத் தேர்வு கிடைக்கவில்லை: இந்த Wayland அமர்வில் திரைப்பிடிப்பு போர்ட்டல் இல்லை (PickColor உடன் xdg-desktop-portal).
 
-colours-the-desktop-s-screenshot-portal = டெஸ்க்டாப்பின் திரைப்பிடிப்பு போர்ட்டல் இங்கு பயன்பாட்டில் இல்லை.
+colours-the-desktop-s-screenshot-portal = டெஸ்க்டாப் திரைப்பிடிப்பு போர்ட்டல் செயலில் இல்லை.
 
-colours-the-desktop-could-not-pick = டெஸ்க்டாப்பால் திரையிலிருந்து வண்ணத்தைத் தேர்ந்தெடுக்க முடியவில்லை.
+colours-the-desktop-could-not-pick = திரையிலிருந்து வண்ணத்தைத் தேர்ந்தெடுக்க முடியவில்லை.

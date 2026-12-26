@@ -10,7 +10,7 @@ tags-remove-tags-d6876eb9 = குறிச்சொற்களை நீக்
 
 tags-remove-tags-a50d96fa = குறிச்சொற்களை நீக்கு
 
-tags-colour = நிறம்
+tags-colour = வண்ணம்
 
 tags-alpha = ஆல்ஃபா
 
@@ -28,9 +28,9 @@ tags-spacing = இடைவெளி
 
 tags-rotation = சுழற்சி
 
-tags-shear = சாய்வு
+tags-shear = சரிவு
 
-tags-bold-italic-underline-strikeout = தடிமன், சாய்வெழுத்து, அடிக்கோடு, குறுக்குக்கோடு
+tags-bold-italic-underline-strikeout = தடிமன், சாய்வு, அடிக்கோடு, அடித்தல்
 
 tags-position = நிலை
 
@@ -48,7 +48,7 @@ tags-karaoke = கரோக்கி
 
 tags-reset = மீட்டமை
 
-tags-wrap-style = மடிப்பு பாணி
+tags-wrap-style = மடக்கு பாணி
 
 tags-drawing = வரைபடம்
 
@@ -66,11 +66,11 @@ tags-becomes = { $arg1 } என்பது { $arg2 } ஆகும்
 
 tags-drop-overridden-tags = மேலெழுதப்பட்ட குறிச்சொற்களை நீக்கு
 
-tags-a-tag-a-later-one = அதே தொகுதியில் பின்வரும் குறிச்சொல் மாற்றும் குறிச்சொல், மற்றும் { $arg1 }, { $arg2 }, { $arg3 }, { $arg4 } இன் மறுநிகழ்வுகள்
+tags-a-tag-a-later-one = அதே தொகுதியில் பிந்தைய குறிச்சொல்லால் மாற்றப்படும் குறிச்சொற்கள், மற்றும் நகல் { $arg1 }, { $arg2 }, { $arg3 }, { $arg4 }
 
 tags-clean-tags-rules = Clean Tags விதிகள்
 
-tags-what-the-bundled-clean-tags = உள்ளிணைந்த Clean Tags ஸ்கிரிப்ட் செய்வது: தொகுதிகளை இணைக்கிறது, முழு வரிக் குறிச்சொற்களைத் தொடக்கத்திற்கு நகர்த்துகிறது, வெற்றுத் தொகுதிகளை நீக்குகிறது
+tags-what-the-bundled-clean-tags = உள்ளிணைந்த Clean Tags ச்கிரிப்டுடன் பொருந்தும்: தொகுதிகளை இணைக்கும், முழு வரிக் குறிச்சொற்களைத் தொடக்கத்திற்கு நகர்த்தும், வெற்றுத் தொகுதிகளை நீக்கும்
 
 tags-delete-lines-left-empty = வெறுமையான வரிகளை நீக்கு
 
@@ -78,7 +78,7 @@ tags-lines = வரிகள்
 
 tags-selected-lines = தேர்ந்தெடுத்த வரிகள்
 
-tags-whole-file-without-comment-lines = முழுக் கோப்பு, கருத்து வரிகள் தவிர
+tags-whole-file-without-comment-lines = முழுக் கோப்பு (கருத்துகள் தவிர)
 
 tags-blocks = தொகுதிகள்
 

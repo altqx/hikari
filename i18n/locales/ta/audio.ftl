@@ -16,7 +16,7 @@ audio-vertical-stretching = செங்குத்து நீட்சி
 
 audio-volume-0c6d3a0e = ஒலியளவு
 
-audio-linked-to-vertical-stretch = செங்குத்து நீட்டிப்புடன் இணைக்கப்பட்டது
+audio-linked-to-vertical-stretch = செங்குத்து நீட்சியுடன் இணைக்கப்பட்டது
 
 audio-pitch-is-kept = சுருதி மாறாது.
 
@@ -27,7 +27,7 @@ audio-output-device = வெளியீட்டுச் சாதனம்
 
 audio-audio-settings = ஆடியோ அமைப்புகள்
 
-audio-link-the-volume-and-stretch = ஒலியளவு மற்றும் நீட்சி ச்லைடர்களை இணைக்கவும்
+audio-link-the-volume-and-stretch = ஒலியளவு மற்றும் நீட்சி நழுவிகளை இணை
 
 audio-or = { $arg1 } அல்லது { $arg2 }
 
@@ -43,7 +43,7 @@ audio-next-line = அடுத்த வரி
 
 audio-play-the-next-line = அடுத்த வரியை இயக்கு
 
-audio-play-the-current-syllable-line = தற்போதைய அசை / வரியை இயக்கவும்
+audio-play-the-current-syllable-line = தற்போதைய அசை / வரியை இயக்கு
 
 audio-stop-playback = இயக்கத்தை நிறுத்து
 
@@ -51,15 +51,15 @@ audio-play-to-the-end = இறுதிவரை இயக்கு
 
 audio-in = இன்
 
-audio-add-lead-in-to-the = செயலில் உள்ள வரிக்கு லீட்-இன் சேர்க்கவும்
+audio-add-lead-in-to-the = செயலில் உள்ள வரிக்கு லீட்-இன் சேர்
 
 audio-out = அவுட்
 
-audio-add-lead-out-to-the = செயலில் உள்ள வரியில் லீட்-அவுட் சேர்க்கவும்
+audio-add-lead-out-to-the = செயலில் உள்ள வரிக்கு லீட்-அவுட் சேர்
 
-audio-apply-changes = மாற்றங்களைப் பயன்படுத்துங்கள்
+audio-apply-changes = மாற்றங்களைப் பயன்படுத்து
 
-audio-go-to-selection = தேர்வுக்குச் செல்லுங்கள்
+audio-go-to-selection = தேர்வுக்குச் செல்
 
 audio-karaoke = கரோக்கி
 
@@ -76,7 +76,7 @@ audio-back-to-line = வரிக்குத் திரும்பு
 
 audio-play-around = சுற்றி இயக்கு
 
-audio-play-500-ms-before-the = தொடக்கத்துக்கு 500 ms முன் இயக்கு
+audio-play-500-ms-before-the = தொடக்கத்திற்கு 500 ms முன் இயக்கு
 
 audio-play-the-first-500-ms = முதல் 500 ms ஐ இயக்கு
 
@@ -84,15 +84,15 @@ audio-play-the-last-500-ms = கடைசி 500 ms ஐ இயக்கு
 
 audio-play-500-ms-after-the = முடிவுக்கு 500 ms பின் இயக்கு
 
-audio-play-before-the-mark = குறிக்கு முன் இயக்கு
+audio-play-before-the-mark = குறிப்பானுக்கு முன் இயக்கு
 
-audio-play-after-the-mark = குறிக்குப் பின் இயக்கு
+audio-play-after-the-mark = குறிப்பானுக்குப் பின் இயக்கு
 
 audio-options-for-applying-changes = மாற்றங்களைப் பயன்படுத்துவதற்கான விருப்பங்கள்
 
-audio-apply-changes-automatically = தானியங்கு கமிட்
+audio-apply-changes-automatically = மாற்றங்களைத் தானாகப் பயன்படுத்து
 
-audio-go-to-the-next-line = கமிட்டுக்குப் பின் அடுத்தது
+audio-go-to-the-next-line = பயன்படுத்திய பின் அடுத்த வரிக்குச் செல்
 
 audio-line-e74a3be3 = வரி
 
@@ -111,6 +111,18 @@ audio-tap-options = தட்டல் விருப்பங்கள்
 audio-each-syllable = ஒவ்வொரு அசையும்
 
 audio-click-to-split-here = இங்கே பிரிக்கச் சொடுக்கவும்
+
+audio-edit-reading = வாசிப்பைத் திருத்து…
+
+audio-reading = வாசிப்பு
+
+audio-set-inline-fx = inline-fx அமை…
+
+audio-clear-inline-fx = inline-fx அழி
+
+audio-inline-fx = Inline-fx
+
+audio-set = அமை
 
 audio-hold-the-key-releasing-it = விசையைப் பிடித்திருக்கவும்: விடுவித்தால் இடைவெளி விடப்படும்
 
@@ -136,13 +148,13 @@ audio-sync-with-video = வீடியோவுடன் ஒத்திசை
 
 audio-speech = பேச்சு
 
-audio-go-to-selection-start = தேர்வின் தொடக்கத்துக்குச் செல்
+audio-go-to-selection-start = தேர்வின் தொடக்கத்திற்குச் செல்
 
 audio-go-to-selection-end = தேர்வின் முடிவுக்குச் செல்
 
 audio-zoom = பெரிதாக்கம்
 
-audio-zoom-horizontal-and-vertical-stretching = பெரிதாக்கம்: கிடைமட்ட மற்றும் செங்குத்து நீட்டிப்பு
+audio-zoom-horizontal-and-vertical-stretching = பெரிதாக்கம்: கிடைமட்ட மற்றும் செங்குத்து நீட்சி
 
 audio-horizontal = கிடைமட்டம்
 
@@ -180,11 +192,11 @@ audio-classic-arrangement = பாரம்பரிய அமைப்பு
 
 audio-default-arrangement = இயல்புநிலை அமைப்பு
 
-audio-choose-audio-file = ஆடியோ கோப்பைத் தேர்வுசெய்க
+audio-choose-audio-file = ஆடியோ கோப்பைத் தேர்வுசெய்
 
 audio-audio-and-video-files = ஆடியோ மற்றும் வீடியோ கோப்புகள்
 
-audio-all-files = அனைத்து கோப்புகள்
+audio-all-files = அனைத்துக் கோப்புகளும்
 
 audio-choose-the-audio-track = ஆடியோ தடத்தைத் தேர்வுசெய்
 
@@ -192,7 +204,9 @@ audio-no-audio-open = ஆடியோ எதுவும் திறக்க�
 
 audio-indexing-video = வீடியோவை அட்டவணைப்படுத்துகிறது { $arg1 }%
 
-audio-not-applied-the-line-cannot = பயன்படுத்தப்படவில்லை: வரி தற்போதுள்ளபடி இந்த நேரங்களை ஏற்க முடியாது.
+audio-loading-audio = ஆடியோவை ஏற்றுகிறது { $arg1 }%
+
+audio-not-applied-the-line-cannot = பயன்படுத்தப்படவில்லை: வரி இந்த நேரங்களை ஏற்க முடியாது.
 
 audio-every-line-is-tapped = எல்லா வரிகளும் தட்டப்பட்டன.
 
@@ -202,16 +216,30 @@ audio-of-tapped = { $arg2 } இல் { $arg1 } தட்டப்பட்ட�
 
 audio-undid = “{ $arg1 }” செயல்தவிர்க்கப்பட்டது
 
-# The output device chosen on the audio panel or in Settings > Audio was unplugged and no other is connected; %1 is its name
-audio-is-not-connected-no-output = { $arg1 } இணைக்கப்படவில்லை. வெளியீட்டுச் சாதனம் எதுவும் கிடைக்கவில்லை.
+audio-looking-for-devices = சாதனங்களைத் தேடுகிறது…
 
-# The output device chosen on the audio panel or in Settings > Audio was unplugged; %1 is its name, %2 the system default that plays instead
-audio-is-not-connected-audio-plays = { $arg1 } இணைக்கப்படவில்லை. ஆடியோ { $arg2 } வழியாக இயங்குகிறது.
+audio-is-not-connected-no-output = { $arg1 } இணைக்கப்படவில்லை; வேறு வெளியீட்டுச் சாதனமும் இல்லை.
 
-# Status bar while Snap to vocal onsets (the audio panel's Tap menu, Karaoke mode) reads the audio
+audio-cannot-open-output = ஆடியோ இயக்கச் சாதனத்தை உருவாக்க முடியவில்லை.
+
+audio-player-failed = ஆடியோ இயக்கி தோல்வியடைந்தது.
+
+audio-no-output-device = வெளியீட்டுச் சாதனம் எதுவும் கிடைக்கவில்லை.
+
+audio-output-refuses-format = இந்த ஆடியோவின் வடிவத்தை வெளியீட்டுச் சாதனம் ஆதரிக்கவில்லை.
+
+audio-output-not-available = வெளியீட்டுச் சாதனம் கிடைக்கவில்லை.
+
+audio-output-in-use = வெளியீட்டுச் சாதனத்தை வேறொரு நிரல் பயன்படுத்துகிறது.
+
+audio-output-stopped = வெளியீட்டுச் சாதனம் நின்றது.
+
+audio-try-again = மீண்டும் முயல்
+
+audio-is-not-connected-audio-plays = { $arg1 } இணைக்கப்படவில்லை. பதிலாக { $arg2 } வழியாக இயங்குகிறது.
+
 audio-finding-vocal-onsets = குரல் தொடக்கங்களைக் கண்டறிகிறது…
 
-# Status bar once Snap to vocal onsets has read the audio and boundaries snap
 audio-vocal-onsets-found = குரல் தொடக்கங்கள் கண்டறியப்பட்டன
 
 audio-tapping = தட்டுகிறது
@@ -220,7 +248,6 @@ audio-stopped = நிறுத்தப்பட்டது
 
 audio-ready = தயார்
 
-# The tap bar; %1 is the Line's row number
 audio-line-da3c10a5 = வரி { $arg1 }
 
 audio-this-line-is-one-syllable = இந்த வரி ஒரே அசை. முதலில் அதைப் பிரித்து, பின்னர் தட்டவும்.
@@ -239,19 +266,16 @@ audio-start = தொடங்கு
 
 audio-calibrate-tap-latency = தட்டல் தாமதத்தை அளவுதிருத்து
 
-# %1 the Space key
 audio-press-on-each-beep = ஒவ்வொரு பீப் ஒலிக்கும்போதும் { $arg1 } ஐ அழுத்தவும்.
 
 audio-16-beeps-at-100-bpm = 100 BPM இல் 16 பீப்கள்; முதல் நான்கு பயிற்சிக்கானவை.
 
-# The latency calibration's progress; %1 the beeps heard
 audio-of-16-beeps = 16 பீப்களில் { $arg1 }
 
 audio-your-presses-in-ms-after = உங்கள் அழுத்தங்கள், ஒவ்வொரு பீப்பிற்கும் பின் ms இல்
 
 audio-latency = தாமதம்
 
-# The latency calibration's result; %1 the spread in ms, %2 the presses counted (of 12)
 audio-spread-ms-of-12-counted-5f97acab = பரவல் ±{ $arg1 } ms · இதுவரை எண்ணப்பட்ட 12 பீப்களில் { $arg2 }
 
 audio-spread-ms-of-12-counted-6232e590 = பரவல் ±{ $arg1 } ms · எண்ணப்பட்ட 12 பீப்களில் { $arg2 }
@@ -261,3 +285,19 @@ audio-start-again = மீண்டும் தொடங்கு
 audio-cancel = ரத்துசெய்
 
 audio-apply = பயன்படுத்து
+
+audio-frequency-curve = அதிர்வெண் வளைவு
+
+audio-linear = நேரியல்
+
+audio-logarithmic = மடக்கை
+
+audio-save-audio-of-selected-lines = தேர்ந்தெடுத்த வரிகளின் ஆடியோவைச் சேமி
+
+audio-wav-audio-wav = WAV ஆடியோ (*.wav)
+
+audio-open-audio-and-select-lines = முதலில் ஆடியோவைத் திறந்து, கால அளவு கொண்ட வரிகளைத் தேர்ந்தெடுக்கவும்.
+
+audio-the-audio-is-still-loading = ஆடியோ இன்னும் ஏற்றப்படுகிறது.
+
+audio-the-audio-couldn-t-be = ஆடியோவை அங்கே சேமிக்க முடியவில்லை.

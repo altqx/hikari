@@ -4,21 +4,21 @@ karaoke-syllables = அசைகள் { $arg1 }
 
 karaoke-unclosed-syllable = மூடப்படாத அசை
 
-karaoke-a-karaoke-tag-has-no = ஒரு கரோக்கி குறிச்சொல்லுக்குக் கால அளவு இல்லை, அல்லது அதன் மேலெழுதல் தொகுதி ஒருபோதும் மூடப்படவில்லை
+karaoke-a-karaoke-tag-has-no = ஒரு கரோக்கி குறிச்சொல்லுக்குக் கால அளவு இல்லை, அல்லது அதன் மேலெழுதல் தொகுதி மூடப்படவில்லை
 
 karaoke-not-read-by-the-audio = ஆடியோ திருத்தியால் படிக்கப்படவில்லை
 
-karaoke-no-karaoke-tag-s-duration = \k50 போல எந்தக் கரோக்கி குறிச்சொல்லின் கால அளவும் இலக்கத்துடன் தொடங்கவில்லை, எனவே ஆடியோ திருத்தி வரியைப் புதிதாகப் பிரிக்கிறது
+karaoke-no-karaoke-tag-s-duration = எந்தக் கரோக்கி குறிச்சொல்லும் எண் கால அளவுடன் (\k50 போன்றவை) தொடங்கவில்லை, எனவே ஆடியோ திருத்தி வரியை மீண்டும் பிரிக்கிறது
 
 karaoke-other-syllables-in-the-audio = ஆடியோ திருத்தியில் வேறு அசைகள்
 
-karaoke-the-audio-editor-splits-at = ஆடியோ திருத்தி ஒவ்வொரு \k குறிச்சொல்லிலும் பிரித்து அதன் எண்ணைத் தன் வழியில் படிக்கிறது, எனவே \keep, \kfo50 அல்லது \k(50) போன்ற குறிச்சொல் இயக்கத்தில் உள்ளவற்றிலிருந்து வேறுபட்ட அசைகளைத் தருகிறது
+karaoke-the-audio-editor-splits-at = ஆடியோ திருத்தி ஒவ்வொரு \k குறிச்சொல்லிலும் பிரித்து அதன் கால அளவை வேறுவிதமாகப் படிக்கிறது; எனவே \keep, \kfo50 அல்லது \k(50) போன்ற குறிச்சொற்கள் இயக்கத்துடன் பொருந்தாது
 
 karaoke-syllables-don-t-match-the = அசைகள் வரியுடன் பொருந்தவில்லை
 
-karaoke-the-syllables-last-s-the = அசைகள் { $arg1 } s நீடிக்கின்றன; வரி { $arg2 } s நீடிக்கிறது
+karaoke-the-syllables-last-s-the = அசைகளின் மொத்தம் { $arg1 } s; வரி { $arg2 } s
 
-karaoke-zero-length-syllable = நீளம் பூஜ்ஜியமான அசை
+karaoke-zero-length-syllable = பூஜ்ஜிய நீள அசை
 
 karaoke-syllable-outside-the-line = வரிக்கு வெளியே உள்ள அசை
 
@@ -58,7 +58,7 @@ karaoke-apply-the-kanji-timing-of =
        *[other] { $count } வரிகளின் காஞ்சி நேரமிடலைப் பயன்படுத்தவா?
     }
 
-karaoke-they-are-done-but-not = அவை முடிந்துவிட்டன, ஆனால் இன்னும் வசன வரிகளில் இல்லை.
+karaoke-they-are-done-but-not = இந்த வரிகள் நேரமிடப்பட்டுவிட்டன, ஆனால் இன்னும் வசன வரிகளில் எழுதப்படவில்லை.
 
 karaoke-apply = பயன்படுத்து
 
@@ -92,13 +92,13 @@ karaoke-suggest-groupings = குழுக்களைப் பரிந்த
 
 karaoke-multi-highlight = பல-சிறப்பிப்பு (#)
 
-karaoke-write-each-further-syllable-of = வார்ப்புருவின் பல விளைவுகளுக்காக, ஒரு குழுவின் அடுத்தடுத்த ஒவ்வொரு அசையையும் # அசையாக எழுது
+karaoke-write-each-further-syllable-of = பல-சிறப்பிப்பு வார்ப்புருக்களுக்காக ஒரு குழுவின் கூடுதல் அசைகளை # அசைகளாக எழுது
 
 karaoke-furigana = ஃபுரிகானா
 
-karaoke-write-each-kanji-s-reading = ரோமாஜி பாடுவதைப் போல, ஒவ்வொரு காஞ்சியின் வாசிப்பையும் அதற்குப் பின் எழுது (漢|かん)
+karaoke-write-each-kanji-s-reading = ரோமாஜியிலிருந்து ஒவ்வொரு காஞ்சியின் வாசிப்பையும் சேர் (漢|かん)
 
-karaoke-no-reading-dictionary-readings-come = வாசிப்பு அகராதி இல்லை: வாசிப்புகள் ரோமாஜியிலிருந்து மட்டுமே வருகின்றன.
+karaoke-no-reading-dictionary-readings-come = வாசிப்பு அகராதி ஏற்றப்படவில்லை; வாசிப்புகள் ரோமாஜியிலிருந்து மட்டுமே வரும்.
 
 karaoke-dictionary = அகராதி: { $arg1 }
 
@@ -140,9 +140,9 @@ karaoke-groups = குழுக்கள்
 
 karaoke-up-and-down-syllables-right = மேல், கீழ்: அசைகள். வலது, இடது: காஞ்சி. Enter இணைக்கும், Backspace பிரிக்கும்.
 
-karaoke-has-no-kanji-left-enter = “{ $arg1 }” இல் காஞ்சி எதுவும் மீதமில்லை. Enter அதைத் தனியாக இணைக்கும் (வெற்றுக் குழு); Backspace முந்தைய குழுவை மீண்டும் திறக்கும், அங்கு ↑ அதை உள்ளே எடுக்கும்.
+karaoke-has-no-kanji-left-enter = “{ $arg1 }” க்குக் காஞ்சி எதுவும் மீதமில்லை. வெற்றுக் குழுவாக இணைக்க Enter அழுத்தவும், அல்லது முந்தைய குழுவை மீண்டும் திறந்து ↑ மூலம் சேர்க்க Backspace அழுத்தவும்.
 
-karaoke-click-a-kanji-the-current = ஒரு காஞ்சியைச் சொடுக்கவும்: நடப்புக் குழு அங்கே முடியும். ஒரு அசையைச் சொடுக்கவும்: அதன் ரோமாஜி அங்கே முடியும்.
+karaoke-click-a-kanji-the-current = தற்போதைய குழுவை அங்கே முடிக்க ஒரு காஞ்சியைச் சொடுக்கவும்; அதன் ரோமாஜியை அங்கே முடிக்க ஒரு அசையைச் சொடுக்கவும்.
 
 karaoke-blank-cs = வெற்று ← { $arg1 } · { $arg2 } cs
 
