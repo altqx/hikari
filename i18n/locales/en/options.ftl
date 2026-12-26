@@ -279,7 +279,7 @@ options-english-canada = English (Canada)
 
 options-english-australia = English (Australia)
 
-options-while-spelling-is-checked-harper = While spell checking is on, Harper leaves spelling to the dictionary above so words aren’t marked twice.
+options-while-spelling-is-checked-harper = While the spellchecker is on, Harper leaves spelling to the dictionary above so words aren’t marked twice.
 
 options-rule-groups = Rule groups
 

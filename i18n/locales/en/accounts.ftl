@@ -34,7 +34,7 @@ accounts-status-sync-conflict = Sync conflict
 
 accounts-status-offline = Offline
 
-accounts-status-session-expired = Session expired. Sign in again
+accounts-status-session-expired = Session expired · Sign in again
 
 accounts-settings-title = Account
 

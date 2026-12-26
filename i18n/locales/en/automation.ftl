@@ -174,7 +174,7 @@ automation-uninstall-script = Uninstall script
 
 automation-uninstall-ef25ddde = Uninstall { $arg1 }?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl removes this script’s files from your user folder. Shared modules stay for other scripts.
+automation-dependencycontrol-deletes-its-files-from = DependencyControl deletes this script’s files from your user folder. Shared modules stay for other scripts.
 
 automation-uninstall-4641d045 = Uninstall
 

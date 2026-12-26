@@ -270,7 +270,7 @@ source-control-unmerged-title = Mark it resolved?
 source-control-unmerged-question = { $name } still looks unmerged: it contains Git conflict markers or only one side’s changes.
 source-control-unmerged-anyway = Mark resolved anyway
 source-control-still-stashed = Couldn’t restore your changes on this branch. They’re safe in the newest stash.
-source-control-stash-message = HikariSub: stashed changes
+source-control-stash-message = HikariSub: changes put aside
 source-control-stash-left-behind = Your stashed changes are still in the newest stash. Pop it to restore them.
 
 source-control-discard-title = Discard changes
@@ -310,7 +310,7 @@ source-control-merge-title = Merge
 source-control-merge-question = Merge { $name } into { $into }?
 source-control-merge-now = Merge
 source-control-lock-title = Repository locked
-source-control-lock-question = Git left a lock file in { $name }, probably from an interrupted command. If Git is running in another app or terminal, let it finish. Otherwise, remove the lock to continue. Your files won’t be touched.
+source-control-lock-question = Git left a lock file in { $name }, probably from an interrupted command. HikariSub isn’t running Git there now. If Git is running in another app or terminal, let it finish. Otherwise, remove the lock to continue. Your files won’t be touched.
 source-control-lock-remove = Remove the lock
 source-control-lock-removed = Lock removed. Try again.
 source-control-lock-not-removed = The lock couldn’t be removed. Something may still be using it.

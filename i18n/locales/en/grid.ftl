@@ -157,7 +157,7 @@ grid-nothing-was-changed = Nothing was changed.
 
 grid-this-would-break-the-line = This would break the line group “{ $arg1 }”.
 
-grid-nothing-was-changed-remove-the = Nothing was changed. Remove the group to delete its description line and try again, or cancel.
+grid-nothing-was-changed-remove-the = Nothing was changed. Removing the group deletes its description line. Remove it and try again, or cancel.
 
 grid-cancel = Cancel
 
