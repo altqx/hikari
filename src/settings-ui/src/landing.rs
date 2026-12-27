@@ -149,6 +149,9 @@ impl SettingsPanelView {
         } else if self.external_page_of_section(setting, cx).is_some() {
             self.select_section(setting, cx);
             return true;
+        } else if let Some(section) = self.resolve_legacy_section_alias(setting, cx) {
+            self.select_section(section, cx);
+            return true;
         } else {
             return false;
         }

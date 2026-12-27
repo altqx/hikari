@@ -1,12 +1,14 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ObjectFit,
-    ParentElement as _, Render, SharedString, Styled as _, StyledImage as _, Subscription, Task,
-    Window, div, img, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Bounds, Context, Entity, FontWeight, IntoElement, ObjectFit,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, StyledImage as _, Subscription,
+    Task, Window, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_accounts::{AccountStatus, DeleteTokenResponse};
@@ -23,9 +25,13 @@ use crate::{
     tr, tr_args,
 };
 
-/// Settings page identifier for Settings › Account (distinct from Host accounts `"accounts"`).
+/// Settings page identifier for Settings › Account.
 pub const ACCOUNT_SETTINGS_PAGE_ID: &str = "account";
+pub const ACCOUNT_PROFILE_SECTION_ID: &str = "account.profile";
+pub const ACCOUNT_GIT_SITES_SECTION_ID: &str = "account.git_sites";
+pub const ACCOUNT_PRIVACY_SECTION_ID: &str = "account.privacy";
 const ACCOUNT_SETTINGS_ORDER: u16 = 1150;
+const SECTION_GAP: f32 = 20.0;
 const GAP: f32 = 12.0;
 const CARD_PAD: f32 = 12.0;
 const AVATAR_LARGE_PX: f32 = 40.0;
@@ -43,7 +49,7 @@ impl SettingsPageRegistration for AccountSettingsPageRegistration {
             supports_project_tab: false,
             sections: vec![
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("account.profile"),
+                    id: Cow::Borrowed(ACCOUNT_PROFILE_SECTION_ID),
                     title_ftl: Cow::Borrowed("accounts-settings-section-profile"),
                     literal_title: None,
                     keywords_ftl: Some(Cow::Borrowed("accounts-settings-keywords")),
@@ -51,7 +57,15 @@ impl SettingsPageRegistration for AccountSettingsPageRegistration {
                     setting_ids: Vec::new(),
                 },
                 SettingsSectionMeta {
-                    id: Cow::Borrowed("account.privacy"),
+                    id: Cow::Borrowed(ACCOUNT_GIT_SITES_SECTION_ID),
+                    title_ftl: Cow::Borrowed("source-control-accounts-sites"),
+                    literal_title: None,
+                    keywords_ftl: Some(Cow::Borrowed("source-control-accounts-keywords")),
+                    project: false,
+                    setting_ids: Vec::new(),
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed(ACCOUNT_PRIVACY_SECTION_ID),
                     title_ftl: Cow::Borrowed("accounts-settings-section-privacy"),
                     literal_title: None,
                     keywords_ftl: Some(Cow::Borrowed("accounts-settings-keywords")),
@@ -62,8 +76,14 @@ impl SettingsPageRegistration for AccountSettingsPageRegistration {
         }
     }
 
-    fn build(&self, _: Entity<SettingsPageState>, window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|cx| ManageAccountView::new(window, cx)).into()
+    fn build(
+        &self,
+        state: Entity<SettingsPageState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        cx.new(|cx| ManageAccountView::new(state, window, cx))
+            .into()
     }
 }
 
@@ -78,8 +98,10 @@ enum DeleteState {
     Deleting,
 }
 
-/// Settings › Account page displaying profile, extension slots, privacy disclosure, export, and delete.
+/// Settings › Account page displaying profile, Git sites, extension slots, privacy disclosure, export, and delete.
 pub struct ManageAccountView {
+    state: Entity<SettingsPageState>,
+    page_bounds: Rc<Cell<Bounds<Pixels>>>,
     controller: Option<Entity<AccountController>>,
     exporting: bool,
     export_notice: Option<SharedString>,
@@ -88,6 +110,7 @@ pub struct ManageAccountView {
     delete_error: Option<SharedString>,
     sync_section_view: Option<AnyView>,
     github_clone_section_view: Option<AnyView>,
+    git_sites_section_view: Option<AnyView>,
     _export_task: Option<Task<()>>,
     _delete_task: Option<Task<()>>,
     _input_sub: Option<Subscription>,
@@ -95,11 +118,16 @@ pub struct ManageAccountView {
 }
 
 impl ManageAccountView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<SettingsPageState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let controller = account_controller(cx);
         let mut subscriptions = Vec::new();
         let mut sync_section_view = None;
         let mut github_clone_section_view = None;
+        let mut git_sites_section_view = None;
 
         if let Some(ctrl) = &controller {
             subscriptions.push(cx.observe(ctrl, |this, entity, cx| {
@@ -120,9 +148,14 @@ impl ManageAccountView {
             if let Some(builder) = exts.github_clone_section_builder {
                 github_clone_section_view = Some(builder(window, cx));
             }
+            if let Some(builder) = exts.git_sites_section_builder {
+                git_sites_section_view = Some(builder(window, cx));
+            }
         }
 
         Self {
+            state,
+            page_bounds: Rc::new(Cell::new(Bounds::default())),
             controller,
             exporting: false,
             export_notice: None,
@@ -131,10 +164,33 @@ impl ManageAccountView {
             delete_error: None,
             sync_section_view,
             github_clone_section_view,
+            git_sites_section_view,
             _export_task: None,
             _delete_task: None,
             _input_sub: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn ensure_extension_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ctrl) = self.controller.clone() else {
+            return;
+        };
+        let exts = ctrl.read(cx).extensions().clone();
+        if self.sync_section_view.is_none()
+            && let Some(builder) = exts.sync_section_builder
+        {
+            self.sync_section_view = Some(builder(window, cx));
+        }
+        if self.github_clone_section_view.is_none()
+            && let Some(builder) = exts.github_clone_section_builder
+        {
+            self.github_clone_section_view = Some(builder(window, cx));
+        }
+        if self.git_sites_section_view.is_none()
+            && let Some(builder) = exts.git_sites_section_builder
+        {
+            self.git_sites_section_view = Some(builder(window, cx));
         }
     }
 
@@ -644,27 +700,150 @@ impl ManageAccountView {
 
         section
     }
-}
-
-impl Render for ManageAccountView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = ControlColours::active(cx);
+    fn render_profile_section(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .flex_col()
             .gap(px(GAP))
             .w_full()
-            .text_color(rgba(c.text))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr(cx, "accounts-settings-section-profile")),
+            )
             .child(self.render_account_card(cx))
             .when_some(self.sync_section_view.clone(), |col, view| col.child(view))
             .when_some(self.github_clone_section_view.clone(), |col, view| {
                 col.child(view)
             })
-            .child(self.render_privacy_and_data(cx))
+    }
+
+    fn render_git_sites_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .w_full()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr(cx, "source-control-accounts-sites")),
+            )
+            .when_some(self.git_sites_section_view.clone(), |col, view| {
+                col.child(view)
+            })
+    }
+}
+
+impl Render for ManageAccountView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_extension_views(window, cx);
+        let c = ControlColours::active(cx);
+        let page_bounds = Rc::clone(&self.page_bounds);
+        let section_tops = Rc::clone(&self.state.read(cx).section_tops);
+        let track_page = {
+            let bounds = Rc::clone(&page_bounds);
+            canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+                .absolute()
+                .size_full()
+        };
+        let track_section = |id: &'static str, section: gpui::Div| {
+            let page = Rc::clone(&page_bounds);
+            let tops = Rc::clone(&section_tops);
+            section.relative().child(
+                canvas(
+                    move |at, _, _| {
+                        let below = at.top() - page.get().top();
+                        tops.borrow_mut().insert(Cow::Borrowed(id), below);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+        };
+
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_GAP))
+            .w_full()
+            .text_color(rgba(c.text))
+            .child(track_page)
+            .child(track_section(
+                ACCOUNT_PROFILE_SECTION_ID,
+                self.render_profile_section(cx),
+            ))
+            .child(track_section(
+                ACCOUNT_GIT_SITES_SECTION_ID,
+                self.render_git_sites_section(cx),
+            ))
+            .child(track_section(
+                ACCOUNT_PRIVACY_SECTION_ID,
+                self.render_privacy_and_data(cx),
+            ))
     }
 }
 
 fn handle_matches(typed: &str, expected_login: &str) -> bool {
     let cleaned = typed.trim().strip_prefix('@').unwrap_or(typed.trim());
     !expected_login.is_empty() && cleaned == expected_login
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, size};
+    use hikari_shell::{I18nEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    #[gpui::test]
+    fn account_page_orders_three_sections_and_records_section_tops(cx: &mut TestAppContext) {
+        let meta = AccountSettingsPageRegistration.meta();
+        assert_eq!(meta.id.as_str(), ACCOUNT_SETTINGS_PAGE_ID);
+        let section_ids: Vec<&str> = meta.sections.iter().map(|s| s.id.as_ref()).collect();
+        assert_eq!(
+            section_ids,
+            [
+                ACCOUNT_PROFILE_SECTION_ID,
+                ACCOUNT_GIT_SITES_SECTION_ID,
+                ACCOUNT_PRIVACY_SECTION_ID,
+            ]
+        );
+        assert_eq!(
+            meta.sections[1].title_ftl.as_ref(),
+            "source-control-accounts-sites"
+        );
+        assert_eq!(
+            meta.sections[1].keywords_ftl.as_deref(),
+            Some("source-control-accounts-keywords")
+        );
+
+        let state = cx.update(|cx| {
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.new(|_| SettingsPageState::default())
+        });
+
+        let state_for_window = state.clone();
+        let (_, vcx) = cx.add_window_view(move |window, cx| {
+            ManageAccountView::new(state_for_window, window, cx)
+        });
+        vcx.simulate_resize(size(px(800.0), px(700.0)));
+        vcx.run_until_parked();
+
+        vcx.update(|_, cx| {
+            let tops = state.read(cx).section_tops.borrow();
+            let profile_top = *tops.get(ACCOUNT_PROFILE_SECTION_ID).expect("profile top");
+            let git_sites_top = *tops
+                .get(ACCOUNT_GIT_SITES_SECTION_ID)
+                .expect("git_sites top");
+            let privacy_top = *tops.get(ACCOUNT_PRIVACY_SECTION_ID).expect("privacy top");
+            assert_eq!(profile_top, px(0.0));
+            assert!(git_sites_top > profile_top);
+            assert!(privacy_top > git_sites_top);
+        });
+    }
 }

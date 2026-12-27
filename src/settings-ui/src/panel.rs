@@ -41,6 +41,9 @@ use crate::sync::install_settings_live_sync;
 pub const SETTINGS_PANEL_NAME: &str = "settings";
 pub const SETTINGS_COMMAND_ID: &str = "GLOBAL_SETTINGS";
 pub const SETTINGS_LINK_HOST: &str = "settings";
+const LEGACY_ACCOUNTS_PAGE_ID: &str = "accounts";
+const LEGACY_ACCOUNTS_SITES_SECTION_ID: &str = "accounts.sites";
+const ACCOUNT_GIT_SITES_SECTION_ID: &str = "account.git_sites";
 
 const TAG_BUTTON_SLOT_IDS: [&str; 20] = [
     ids::EDITOR_TAG_BUTTON1,
@@ -92,6 +95,23 @@ fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
                 .iter()
                 .any(|meta| meta.id.as_str() == page_id)
         })
+}
+
+fn legacy_section_alias(target: &str) -> Option<&'static str> {
+    match target {
+        LEGACY_ACCOUNTS_PAGE_ID | LEGACY_ACCOUNTS_SITES_SECTION_ID => {
+            Some(ACCOUNT_GIT_SITES_SECTION_ID)
+        }
+        _ => None,
+    }
+}
+
+fn has_external_section(section_id: &str, cx: &App) -> bool {
+    cx.try_global::<SettingsPageRegistry>().is_some_and(|reg| {
+        reg.list_live(cx)
+            .iter()
+            .any(|meta| meta.sections.iter().any(|sec| sec.id == section_id))
+    })
 }
 
 /// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
@@ -193,11 +213,22 @@ impl SettingsPanelView {
         let saved_page = settings
             .read(cx)
             .text(ids::WORKSPACE_SETTINGS_PAGE, WindowId(0));
-        let initial_page = if !saved_page.is_empty() && is_known_settings_page(&saved_page, cx) {
-            saved_page
-        } else {
-            "general".to_owned()
-        };
+        let (initial_page, initial_section) =
+            if !saved_page.is_empty() && is_known_settings_page(&saved_page, cx) {
+                (saved_page, None)
+            } else if let Some(section) = legacy_section_alias(&saved_page)
+                && has_external_section(section, cx)
+            {
+                (parent_page_of(section).to_owned(), Some(section.to_owned()))
+            } else {
+                ("general".to_owned(), None)
+            };
+
+        if let Some(section) = &initial_section {
+            page_state.update(cx, |state, _| {
+                state.focus_section = Some(section.clone());
+            });
+        }
 
         let messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let mut expanded_pages = BTreeSet::new();
@@ -214,7 +245,7 @@ impl SettingsPanelView {
             external_views: HashMap::new(),
             section_views: HashMap::new(),
             active_page: initial_page,
-            active_section: None,
+            active_section: initial_section,
             expanded_pages,
             hovered_row: None,
             inputs: HashMap::new(),
@@ -257,7 +288,10 @@ impl SettingsPanelView {
             }
         }
         if view.column.wanted_row().is_none() {
-            view.column.go_to(Anchor::Page(view.active_page.clone()));
+            view.column.go_to(match &view.active_section {
+                Some(section) => Anchor::Section(section.clone()),
+                None => Anchor::Page(view.active_page.clone()),
+            });
         }
         view
     }
@@ -382,7 +416,26 @@ impl SettingsPanelView {
         cx.notify();
     }
 
+    pub(crate) fn resolve_legacy_section_alias(
+        &self,
+        target: &str,
+        cx: &App,
+    ) -> Option<&'static str> {
+        let alias = legacy_section_alias(target)?;
+        self.external_page_of_section(alias, cx).map(|_| alias)
+    }
+
     pub fn select_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
+        if !is_known_settings_page(page_id, cx) {
+            if let Some(section_id) = self.resolve_legacy_section_alias(page_id, cx) {
+                self.select_section(section_id, cx);
+                return;
+            }
+            if self.external_page_of_section(page_id, cx).is_some() {
+                self.select_section(page_id, cx);
+                return;
+            }
+        }
         self.active_page = page_id.to_owned();
         self.active_section = None;
         self.expanded_pages.insert(page_id.to_owned());
@@ -397,19 +450,26 @@ impl SettingsPanelView {
     }
 
     pub fn select_section(&mut self, section_id: &str, cx: &mut Context<Self>) {
+        let resolved = if self.external_page_of_section(section_id, cx).is_none()
+            && let Some(alias) = self.resolve_legacy_section_alias(section_id, cx)
+        {
+            alias
+        } else {
+            section_id
+        };
         let page_id = self
-            .external_page_of_section(section_id, cx)
-            .unwrap_or_else(|| parent_page_of(section_id).to_owned());
+            .external_page_of_section(resolved, cx)
+            .unwrap_or_else(|| parent_page_of(resolved).to_owned());
         self.active_page = page_id.clone();
-        self.active_section = Some(section_id.to_owned());
+        self.active_section = Some(resolved.to_owned());
         self.expanded_pages.insert(page_id.clone());
         self.persist_active_page(&page_id, cx);
         self.page_state.update(cx, |state, cx| {
-            state.focus_section = Some(section_id.to_owned());
+            state.focus_section = Some(resolved.to_owned());
             state.focus_setting = None;
             cx.notify();
         });
-        self.column.go_to(Anchor::Section(section_id.to_owned()));
+        self.column.go_to(Anchor::Section(resolved.to_owned()));
         cx.notify();
     }
 

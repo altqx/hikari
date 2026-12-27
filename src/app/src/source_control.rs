@@ -20,17 +20,14 @@ use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
     LocaleChanged, LogNoticeRequest, LogSeverity, OpenFileRequest, PanelAction,
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingRowExtra, SettingsChanged,
-    SettingsHandle, SettingsPageRegistry, WorkspaceHandle, apply_unapplied_work, command_window,
-    commit_pending_edits, post_notice, register_setting_row_extra, request_panel_in,
-    show_line_in_grid, status_bar_in,
+    SettingsHandle, WorkspaceHandle, apply_unapplied_work, command_window, commit_pending_edits,
+    post_notice, register_setting_row_extra, request_panel_in, show_line_in_grid, status_bar_in,
 };
 use hikari_vcs::hosts::shared::Hosts;
 use hikari_vcs::hosts::sign_in::HostSignIns;
 use hikari_vcs::hosts::transport::HttpsTransport;
 use hikari_vcs::{GitEngine, GitPlace, GitVersion, MIN_GIT_VERSION};
-use hikari_vcs_panel::accounts::{
-    Accounts, AccountsHandle, AccountsPageRegistration, saved_instances,
-};
+use hikari_vcs_panel::accounts::{Accounts, AccountsHandle, AccountsPage, saved_instances};
 use hikari_vcs_panel::source_control::{AiQuestion, FolderChosen, KeptFromAi, Trash};
 use hikari_vcs_panel::{
     GitHubCloneSettingsSection, GitState, PANEL_PULL_REQUESTS, PANEL_SOURCE_CONTROL, PullRequests,
@@ -428,9 +425,12 @@ fn install_accounts(hosts: Hosts, cx: &mut App) -> Entity<Accounts> {
     cx.set_global(AccountsHandle(accounts.clone()));
     let saved = saved_instances(cx);
     accounts.update(cx, |it, cx| it.read_saved(&saved, cx));
-    if cx.has_global::<SettingsPageRegistry>() {
-        cx.update_global::<SettingsPageRegistry, _>(|pages, _| {
-            pages.register(AccountsPageRegistration);
+    if let Some(account) = cx.try_global::<AccountHandle>().map(|a| a.0.clone()) {
+        account.update(cx, |ctrl, cx| {
+            ctrl.set_git_sites_section_builder(
+                Rc::new(|_, cx| cx.new(AccountsPage::new).into()),
+                cx,
+            );
         });
     }
     accounts
@@ -568,5 +568,116 @@ pub(crate) fn install(
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, px, size};
+    use hikari_accounts_ui::{
+        ACCOUNT_GIT_SITES_SECTION_ID, ACCOUNT_PRIVACY_SECTION_ID, ACCOUNT_PROFILE_SECTION_ID,
+        ACCOUNT_SETTINGS_PAGE_ID, AccountHandle,
+    };
+    use hikari_seams::{CredentialStore, ServiceError};
+    use hikari_settings::Defaults;
+    use hikari_settings_ui::{SettingsPanelView, SidebarEntryKind};
+    use hikari_shell::{
+        I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, SettingsPageId,
+        SettingsPageRegistry, ensure_theme_initialized, install_shell_globals,
+    };
+    use hikari_vcs_panel::accounts::ACCOUNTS_PAGE;
+
+    use super::*;
+
+    struct EmptyCredentialStore;
+
+    impl CredentialStore for EmptyCredentialStore {
+        fn read(&self, _: &str, _: &str) -> Result<Option<String>, ServiceError> {
+            Ok(None)
+        }
+
+        fn write(&self, _: &str, _: &str, _: &str) -> Result<(), ServiceError> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str, _: &str) -> Result<bool, ServiceError> {
+            Ok(false)
+        }
+    }
+
+    #[gpui::test]
+    fn accounts_and_source_control_merge_into_single_account_settings_page(
+        cx: &mut TestAppContext,
+    ) {
+        let (settings, i18n) = cx.update(|cx| {
+            install_shell_globals(cx);
+            ensure_theme_initialized(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(SettingsHandle(settings.clone()));
+            cx.set_global(I18nHandle(i18n.clone()));
+            crate::accounts::install(None, "0.1.0-test", cx);
+            install(Arc::new(EmptyCredentialStore), None, cx);
+            (settings, i18n)
+        });
+
+        cx.update(|cx| {
+            let registry = cx.global::<SettingsPageRegistry>();
+            assert!(registry.contains(&SettingsPageId::new(ACCOUNT_SETTINGS_PAGE_ID)));
+            assert!(!registry.contains(&SettingsPageId::new(ACCOUNTS_PAGE)));
+            let meta = registry
+                .meta(&SettingsPageId::new(ACCOUNT_SETTINGS_PAGE_ID))
+                .expect("account page");
+            let section_ids: Vec<&str> = meta.sections.iter().map(|s| s.id.as_ref()).collect();
+            assert_eq!(
+                section_ids,
+                [
+                    ACCOUNT_PROFILE_SECTION_ID,
+                    ACCOUNT_GIT_SITES_SECTION_ID,
+                    ACCOUNT_PRIVACY_SECTION_ID,
+                ]
+            );
+            assert!(
+                cx.global::<AccountHandle>()
+                    .0
+                    .read(cx)
+                    .extensions()
+                    .git_sites_section_builder
+                    .is_some()
+            );
+        });
+
+        let (panel, vcx) =
+            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+        vcx.simulate_resize(size(px(960.0), px(640.0)));
+        panel.update(vcx, |panel, cx| panel.select_page(ACCOUNTS_PAGE, cx));
+        for _ in 0..10 {
+            vcx.run_until_parked();
+            if vcx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                break;
+            }
+        }
+
+        panel.read_with(vcx, |panel, cx| {
+            assert_eq!(panel.active_page(), ACCOUNT_SETTINGS_PAGE_ID);
+            assert_eq!(panel.active_section(), Some(ACCOUNT_GIT_SITES_SECTION_ID));
+            let pages: Vec<String> = panel
+                .sidebar_entries(cx)
+                .into_iter()
+                .filter_map(|entry| match entry.kind {
+                    SidebarEntryKind::Page { page_id, .. }
+                        if page_id == ACCOUNT_SETTINGS_PAGE_ID || page_id == ACCOUNTS_PAGE =>
+                    {
+                        Some(page_id)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pages, [ACCOUNT_SETTINGS_PAGE_ID]);
+            let tops = panel.page_state().read(cx).section_tops.borrow();
+            assert!(tops.contains_key(ACCOUNT_PROFILE_SECTION_ID));
+            assert!(tops.contains_key(ACCOUNT_GIT_SITES_SECTION_ID));
+            assert!(tops.contains_key(ACCOUNT_PRIVACY_SECTION_ID));
+        });
     }
 }
