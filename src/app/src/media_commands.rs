@@ -38,7 +38,7 @@ pub(crate) use timecodes::{
 };
 
 use crate::audio_wiring::{
-    AppAudioHandle, open_audio_file_in_background, reload_audio_in_background,
+    AppAudioHandle, open_audio_file_with_track_in_background, reload_audio_in_background,
 };
 use crate::media_tabs::{
     audio_asked, audio_closed_by_user, audio_of_video, keep_keyframes_for_next_video, media_path,
@@ -694,9 +694,17 @@ fn open_audio_command(
 }
 
 pub(crate) fn open_audio(path: PathBuf, cx: &mut App) {
+    open_audio_with_track(path, None, cx);
+}
+
+pub(crate) fn open_audio_with_track(path: PathBuf, track: Option<i32>, cx: &mut App) {
     let path = media_path(path);
+    let track = track.filter(|&track| track >= 0);
     audio_asked(&path, cx);
-    open_audio_file_in_background(path, cx);
+    if let Some(track) = track {
+        update_shown_media(cx, |media| media.audio_track = Some(track));
+    }
+    open_audio_file_with_track_in_background(path, track, cx);
 }
 
 fn audio_from_video_command(

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ use crate::media_commands::next_file::withdraw_walk_question;
 use crate::media_commands::{close_timecodes, open_audio, post_notice, translate, translate_args};
 use crate::media_tabs::{
     asked_video_not_shown, document_for_media, media_path, restore_tab_video, shown_media,
-    video_asked,
+    update_shown_media, video_asked,
 };
 use crate::tab_media::TabMedia;
 use crate::video_source::LiveVideoFrameSource;
@@ -117,14 +117,47 @@ pub fn open_video_then(
     then: impl FnOnce(VideoSourceMeta, &mut App) + 'static,
     cx: &mut App,
 ) {
+    open_video_with_track_then(path, audio, None, then, cx);
+}
+
+pub(crate) fn open_video_with_track_then(
+    path: PathBuf,
+    audio: VideoAudio,
+    audio_track: Option<i32>,
+    then: impl FnOnce(VideoSourceMeta, &mut App) + 'static,
+    cx: &mut App,
+) {
     let path = media_path(path);
     cancel_video_open(cx);
     let record_before = document_for_media(cx)
         .map(|document| (document, shown_media(cx).cloned().unwrap_or_default()));
     video_asked(&path, cx);
+    let audio_track = audio_track.filter(|&track| track >= 0);
+    if audio == VideoAudio::Own
+        && let Some(track) = audio_track
+    {
+        update_shown_media(cx, |media| media.audio_track = Some(track));
+    }
     withdraw_offer(cx);
     close_timecodes(cx);
-    start(path, audio, OpenedFor::User, record_before, then, cx);
+    let remembered = audio_track.or_else(|| remembered_video_track(&path, cx));
+    start(
+        path,
+        audio,
+        OpenedFor::User,
+        record_before,
+        remembered,
+        then,
+        cx,
+    );
+}
+
+fn remembered_video_track(path: &Path, cx: &App) -> Option<i32> {
+    let media = shown_media(cx)?;
+    if !media.audio.is_empty() || media.video != path.to_string_lossy() {
+        return None;
+    }
+    media.audio_track.filter(|&track| track >= 0)
 }
 
 /// Opens `path` in place of a video that is already closed.
@@ -132,10 +165,19 @@ pub(crate) fn start_video_open(
     path: PathBuf,
     audio: VideoAudio,
     opened_for: OpenedFor,
+    audio_track: Option<i32>,
     then: impl FnOnce(VideoSourceMeta, &mut App) + 'static,
     cx: &mut App,
 ) {
-    start(path, audio, opened_for, None, then, cx);
+    start(
+        path,
+        audio,
+        opened_for,
+        None,
+        audio_track.filter(|&track| track >= 0),
+        then,
+        cx,
+    );
 }
 
 fn start(
@@ -143,6 +185,7 @@ fn start(
     audio: VideoAudio,
     opened_for: OpenedFor,
     record_before: Option<(DocumentId, TabMedia)>,
+    remembered_track: Option<i32>,
     then: impl FnOnce(VideoSourceMeta, &mut App) + 'static,
     cx: &mut App,
 ) {
@@ -165,6 +208,7 @@ fn start(
         path,
         audio,
         opened_for,
+        remembered_track,
         stop,
         opening_since: None,
         tracks: Vec::new(),
@@ -199,6 +243,7 @@ struct VideoRequest {
     path: PathBuf,
     audio: VideoAudio,
     opened_for: OpenedFor,
+    remembered_track: Option<i32>,
     stop: Arc<AtomicBool>,
     opening_since: Option<Instant>,
     tracks: Vec<AudioTrack>,
@@ -232,6 +277,22 @@ impl VideoRequest {
             return;
         }
         self.tracks.clone_from(&tracks.audio);
+        if let Some(track) = self.remembered_track.filter(|&track| {
+            tracks
+                .audio
+                .iter()
+                .any(|candidate| candidate.index == track)
+        }) {
+            self.index(Some((probed, Some(track))), cx);
+            return;
+        }
+        if self.audio == VideoAudio::KeepLoaded
+            && (self.opened_for == OpenedFor::Tab
+                || shown_media(cx).is_some_and(|media| !media.audio.is_empty()))
+        {
+            self.index(Some((probed, None)), cx);
+            return;
+        }
         let choice = legacy_audio_track_choice(&tracks.audio, &accepted_streams(cx));
         if choice.track.is_some() || choice.rows.is_empty() {
             self.index(Some((probed, choice.track)), cx);
@@ -266,6 +327,29 @@ impl VideoRequest {
 
     fn index(mut self, probed: Option<(Probed, Option<i32>)>, cx: &mut App) {
         self.close_old_video(cx);
+        let probed_track = probed.as_ref().map(|(_, track)| *track);
+        match self.audio {
+            VideoAudio::Own => {
+                update_shown_media(cx, |media| {
+                    let had_standalone = !media.audio.is_empty();
+                    media.audio.clear();
+                    match probed_track {
+                        Some(track) => media.audio_track = track,
+                        None if had_standalone => media.audio_track = None,
+                        None => {}
+                    }
+                });
+            }
+            VideoAudio::KeepLoaded => {
+                if let Some(Some(track)) = probed_track {
+                    update_shown_media(cx, |media| {
+                        if media.audio.is_empty() {
+                            media.audio_track = Some(track);
+                        }
+                    });
+                }
+            }
+        }
         self.opening_since = Some(Instant::now());
         let name = self.path.file_name().unwrap_or(self.path.as_os_str());
         let indexing = VideoIndexing {

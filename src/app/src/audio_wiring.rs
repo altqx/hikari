@@ -34,7 +34,7 @@ use crate::audio_open::{
     open_and_wait, open_in_background, share_in_background,
 };
 use crate::lifecycle::telemetry;
-use crate::media_tabs::{audio_of_video, audio_settled};
+use crate::media_tabs::{audio_of_video, audio_settled, shown_media, update_shown_media};
 use crate::panels::{PRESET_TIMING, current_preset, show_panel_without_focus};
 use crate::window_media::{
     for_window, main_window, media_window, set_window_state, window_audio_panel, window_session,
@@ -77,6 +77,11 @@ impl AppAudioHandle {
 
     pub(crate) fn loaded(&self) -> Option<Arc<DisplayAudio>> {
         self.shared.audio.lock().ok()?.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_track_for_test(&mut self, track: Option<i32>) {
+        self.track = track;
     }
 }
 
@@ -498,22 +503,42 @@ fn audio_of_another_window(path: &Path, cx: &App) -> Option<(Arc<DisplayAudio>, 
 
 /// Closes the open audio and opens `path` in the main window's Audio panel, unless other audio is
 /// opened or closed meanwhile.
-pub fn open_audio_file_in_background(path: PathBuf, cx: &mut App) {
-    decode_in_background(path, |_| {}, cx);
+pub(crate) fn open_audio_file_with_track_in_background(
+    path: PathBuf,
+    track: Option<i32>,
+    cx: &mut App,
+) {
+    decode_with_track_in_background(path, track, |_| {}, cx);
 }
 
 /// Opens the audio of a video. A video without audio leaves none open.
 pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     let audio = audio_of_video(&video.to_string_lossy());
-    let path = PathBuf::from(audio);
-    let track = index_of_shown_video(&path, cx).and_then(|index| index.audio_track());
+    let path = PathBuf::from(&audio);
+    let remembered = shown_media(cx)
+        .filter(|media| {
+            media.audio.is_empty() && audio_of_video(&media.video) == path.to_string_lossy()
+        })
+        .and_then(|media| media.audio_track)
+        .filter(|&track| track >= 0);
+    let track = remembered
+        .or_else(|| index_of_shown_video(&path, cx).and_then(|index| index.audio_track()));
     let shared = audio_of_another_window(&path, cx)
         .filter(|(_, shared)| track.is_none_or(|track| track == *shared));
-    show_when_read(path, chosen(track), shared, true, |_| {}, cx);
+    show_when_read(
+        path,
+        remembered_track(&audio, track),
+        shared,
+        true,
+        |_| {},
+        cx,
+    );
 }
 
-fn chosen(track: Option<i32>) -> TrackToOpen {
-    track.map_or(TrackToOpen::AskIfSeveral, TrackToOpen::Chosen)
+fn remembered_track(path: &str, track: Option<i32>) -> TrackToOpen {
+    track
+        .filter(|&track| track >= 0 && !AudioBox::is_dummy_name(path))
+        .map_or(TrackToOpen::AskIfSeveral, TrackToOpen::Remembered)
 }
 
 /// Reads the open audio's track of `path` again, also when another window has it open.
@@ -523,12 +548,26 @@ pub(crate) fn reload_audio_in_background(path: PathBuf, cx: &mut App) {
     let track = open
         .and_then(|audio| audio.track)
         .filter(|&track| track >= 0);
-    read_in_place(path, chosen(track), from_video, cx);
+    let to_open = remembered_track(&path.to_string_lossy(), track);
+    read_in_place(path, to_open, from_video, cx);
 }
 
 /// Switches the sound to another audio track of the shown video.
 pub(crate) fn open_audio_track_of_video(video: PathBuf, track: i32, cx: &mut App) {
+    let video_str = video.to_string_lossy().into_owned();
+    update_shown_media(cx, |media| {
+        if audio_of_video(&media.video) == video_str {
+            media.audio.clear();
+        }
+        media.audio_track = Some(track);
+    });
     read_in_place(video, TrackToOpen::Chosen(track), true, cx);
+}
+
+pub(crate) fn loaded_audio_track(cx: &App) -> Option<i32> {
+    window_state::<AppAudioHandle>(cx)?
+        .track
+        .filter(|&track| track >= 0)
 }
 
 /// The audio track of `video` that is open or being read, if the open audio is this video's.
@@ -551,9 +590,21 @@ fn read_in_place(path: PathBuf, track: TrackToOpen, from_video: bool, cx: &mut A
 }
 
 pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
-    let shared = audio_of_another_window(&path, cx);
-    let track = TrackToOpen::AskIfSeveral;
-    show_when_read(path, track, shared, false, on_failure, cx);
+    decode_with_track_in_background(path, None, on_failure, cx);
+}
+
+pub(crate) fn decode_with_track_in_background(
+    path: PathBuf,
+    track: Option<i32>,
+    on_failure: fn(&mut App),
+    cx: &mut App,
+) {
+    let path_str = path.to_string_lossy().into_owned();
+    let track = track.filter(|&t| t >= 0 && !AudioBox::is_dummy_name(&path_str));
+    let shared = audio_of_another_window(&path, cx)
+        .filter(|(_, shared)| track.is_none_or(|track| track == *shared));
+    let to_open = remembered_track(&path_str, track);
+    show_when_read(path, to_open, shared, false, on_failure, cx);
 }
 
 fn show_when_read(
@@ -578,17 +629,27 @@ fn show_when_read(
     let window = media_window(cx);
     let source = path.clone();
     let kind = usage_kind(&path, from_video);
-    let may_have_no_audio = from_video && track == TrackToOpen::AskIfSeveral;
+    let may_have_no_audio = from_video && !matches!(track, TrackToOpen::Chosen(_));
     let started = Instant::now();
     let mut installed = false;
     let mut follow = move |step: AudioStep, cx: &mut App| match step {
         AudioStep::Indexing { percent } => {
             show_audio_loading(Some(AudioLoading::Indexing(percent)), cx);
         }
-        AudioStep::Reading(audio, progress) => {
+        AudioStep::Reading {
+            audio,
+            progress,
+            track,
+        } => {
             if !installed {
                 installed = true;
                 install_in_main_window(&path, &audio, cx);
+            }
+            if track >= 0 {
+                if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
+                    handle.track = Some(track);
+                }
+                update_shown_media(cx, |media| media.audio_track = Some(track));
             }
             show_audio_loading(Some(AudioLoading::Reading(progress)), cx);
         }
@@ -603,6 +664,9 @@ fn show_when_read(
             }
             if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
                 handle.track = Some(track);
+            }
+            if track >= 0 {
+                update_shown_media(cx, |media| media.audio_track = Some(track));
             }
         }
         AudioStep::Failed { declined, error } => {
@@ -635,7 +699,7 @@ fn show_when_read(
     if let Some(handle) = window_state_mut::<AppAudioHandle>(cx) {
         handle.opening = Some(opening);
         handle.from_video = from_video;
-        if let TrackToOpen::Chosen(track) = track {
+        if let TrackToOpen::Chosen(track) | TrackToOpen::Remembered(track) = track {
             handle.track = Some(track);
         }
     }

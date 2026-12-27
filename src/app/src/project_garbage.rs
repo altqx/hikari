@@ -13,7 +13,7 @@ use hikari_settings::WindowId;
 use hikari_shell::WorkspaceHandle;
 use hikari_tools_ui::export_filters_to_save;
 use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY};
-use hikari_workspace::nearest_project_root;
+use hikari_workspace::{AUDIO_TRACK_KEY, nearest_project_root};
 
 use crate::media_tabs::is_dummy_media;
 use crate::tab_media::{MediaFile, tab_media};
@@ -56,6 +56,15 @@ fn media_file_garbage(
         } else if media.dropped.contains(&kind) {
             edits.push(edit(key, None));
         }
+    }
+    if !media.opened_audio.is_empty()
+        && let Some(track) = media.audio_track.filter(|&track| track >= 0)
+    {
+        edits.push(edit(AUDIO_TRACK_KEY, Some(track.to_string().into_bytes())));
+    } else if (media.opened_audio.is_empty() && media.dropped.contains(&MediaFile::Audio))
+        || (!media.opened_audio.is_empty() && is_dummy_media(&media.opened_audio))
+    {
+        edits.push(edit(AUDIO_TRACK_KEY, None));
     }
     if let Some(scroll) = grid_scroll_position(document, cx) {
         edits.push(count(
@@ -221,5 +230,66 @@ mod tests {
         );
         assert_eq!(count(b"Video Position", 0).value, None);
         assert_eq!(count(b"Video Position", 12).value, Some(b"12".to_vec()));
+    }
+
+    #[gpui::test]
+    fn media_file_garbage_writes_and_clears_audio_track(cx: &mut TestAppContext) {
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            install_project_garbage(cx);
+            workspace
+        });
+        let id = workspace.update(cx, |workspace, cx| {
+            let document = SubtitleDocument::new(load_ass(b"[Events]\n").document);
+            workspace.create_unsaved(document, cx)
+        });
+        let edits = |cx: &mut TestAppContext| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.prepare_save(id, Some(PathBuf::from("/v/ep01.ass")), None, cx)
+                })
+                .expect("save plan")
+                .project_garbage
+        };
+
+        cx.update(|cx| {
+            update_tab_media(id, cx, |media| {
+                media.set_video("/v/ep01.mkv".into());
+                media.audio_track = Some(2);
+                media.set_audio("/v/ep01.mkv".into());
+            });
+        });
+        assert!(edits(cx).contains(&edit(AUDIO_TRACK_KEY, Some(b"2".to_vec()))));
+
+        cx.update(|cx| {
+            update_tab_media(id, cx, |media| {
+                media.audio_track = Some(0);
+            });
+        });
+        assert!(edits(cx).contains(&edit(AUDIO_TRACK_KEY, Some(b"0".to_vec()))));
+
+        cx.update(|cx| {
+            update_tab_media(id, cx, |media| {
+                media.set_audio("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=44100".into());
+            });
+        });
+        assert!(edits(cx).contains(&edit(AUDIO_TRACK_KEY, None)));
+
+        cx.update(|cx| {
+            update_tab_media(id, cx, |media| {
+                media.set_audio(String::new());
+                media.mark_dropped(MediaFile::Audio, true);
+            });
+        });
+        assert!(edits(cx).contains(&edit(AUDIO_TRACK_KEY, None)));
+
+        cx.update(|cx| {
+            update_tab_media(id, cx, |media| {
+                media.mark_dropped(MediaFile::Audio, false);
+            });
+        });
+        assert!(!edits(cx).iter().any(|entry| entry.key == AUDIO_TRACK_KEY));
     }
 }

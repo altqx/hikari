@@ -1,6 +1,7 @@
 use hikari_subtitle::{Document, LinePayload};
 use std::path::{Path, PathBuf};
 
+pub const AUDIO_TRACK_KEY: &[u8] = b"Audio Track";
 pub const KEYFRAMES_FILE_KEY: &[u8] = b"Keyframes File";
 pub const TIMECODES_FILE_KEY: &[u8] = b"Timecodes File";
 
@@ -104,6 +105,7 @@ pub struct SavedView {
     pub scroll_position: Option<i32>,
     pub video_position: Option<i32>,
     pub aspect: Option<f64>,
+    pub audio_track: Option<i32>,
 }
 
 /// Reads a property preferring `[Aegisub Project Garbage]`, falling back to `[Script Info]`.
@@ -144,11 +146,15 @@ pub fn saved_view<L: LinePayload>(document: &Document<L>) -> SavedView {
             .filter(|&v| v > 0.0),
         _ => None,
     };
+    let audio_track = project_value(document, AUDIO_TRACK_KEY)
+        .and_then(|value| value.trim().parse::<i32>().ok())
+        .filter(|&track| track >= 0);
     SavedView {
         active_line: int_value(document, b"Active Line"),
         scroll_position: int_value(document, b"Scroll Position"),
         video_position: int_value(document, b"Video Position"),
         aspect,
+        audio_track,
     }
 }
 

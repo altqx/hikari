@@ -41,7 +41,11 @@ pub(crate) enum AudioStep {
     Indexing {
         percent: i64,
     },
-    Reading(Arc<DisplayAudio>, f32),
+    Reading {
+        audio: Arc<DisplayAudio>,
+        progress: f32,
+        track: i32,
+    },
     Ready {
         audio: Arc<DisplayAudio>,
         track: i32,
@@ -63,6 +67,7 @@ enum BoxEvent {
 pub(crate) enum TrackToOpen {
     AskIfSeveral,
     Chosen(i32),
+    Remembered(i32),
 }
 
 pub(crate) fn cache_settings(folders: Option<&AudioFolders>, cx: &App) -> AudioCacheSettings {
@@ -142,11 +147,13 @@ pub(crate) fn open_in_background(
         let file = index.file().to_string_lossy().into_owned();
         Some((index.audio_track()?, file))
     });
+    let fallback_path = path.clone();
+    let fallback_index = track_index.clone();
     cx.background_executor()
         .spawn(async move {
             match track {
                 TrackToOpen::AskIfSeveral => opened.open_with_index(&path, track_index),
-                TrackToOpen::Chosen(track) => {
+                TrackToOpen::Chosen(track) | TrackToOpen::Remembered(track) => {
                     let index = track_index.filter(|(indexed, _)| *indexed == track);
                     let index_file = index.map(|(_, file)| file).unwrap_or_default();
                     opened.open_from_video(&path, track, false, &index_file);
@@ -156,11 +163,18 @@ pub(crate) fn open_in_background(
         .detach();
     let follow = cx.spawn(async move |cx| {
         let _kept_until_read = video_index;
+        let mut fallback = matches!(track, TrackToOpen::Remembered(_));
+        let mut ignore_serial: Option<u64> = None;
+        let mut held_logs: Vec<(String, LogLevel)> = Vec::new();
         let last = loop {
             let state = match heard.next().await {
                 None => return,
                 Some(BoxEvent::Log(text, level)) => {
-                    cx.update(|cx| report(text, level, cx));
+                    if fallback {
+                        held_logs.push((text, level));
+                    } else {
+                        cx.update(|cx| report(text, level, cx));
+                    }
                     continue;
                 }
                 Some(BoxEvent::ChooseTrack(rows, answer)) => {
@@ -170,7 +184,13 @@ pub(crate) fn open_in_background(
                     cx.update(|cx| ask_track(TRACK_QUESTION, rows, window, answer, cx));
                     continue;
                 }
-                Some(BoxEvent::Changed) => audio_box.state(),
+                Some(BoxEvent::Changed) => {
+                    if ignore_serial.is_some_and(|serial| audio_box.serial() == serial) {
+                        continue;
+                    }
+                    ignore_serial = None;
+                    audio_box.state()
+                }
             };
             let step = match (state, audio_box.audio()) {
                 (AudioBoxState::Opening, _) => {
@@ -180,16 +200,54 @@ pub(crate) fn open_in_background(
                     }
                 }
                 (AudioBoxState::Loading, Some(audio)) => {
-                    AudioStep::Reading(audio, audio_box.progress())
+                    if fallback {
+                        fallback = false;
+                        for (text, level) in held_logs.drain(..) {
+                            cx.update(|cx| report(text, level, cx));
+                        }
+                    }
+                    AudioStep::Reading {
+                        audio,
+                        progress: audio_box.progress(),
+                        track: audio_box.track(),
+                    }
                 }
                 (AudioBoxState::Loading, None) => continue,
                 (AudioBoxState::Ready, Some(audio)) => {
+                    for (text, level) in held_logs.drain(..) {
+                        cx.update(|cx| report(text, level, cx));
+                    }
                     break AudioStep::Ready {
                         audio,
                         track: audio_box.track(),
                     };
                 }
                 (AudioBoxState::Ready, None) | (AudioBoxState::Closed, _) => {
+                    if fallback
+                        && !audio_box.declined()
+                        && !matches!(
+                            audio_box.error(),
+                            Some(
+                                SourceError::Cancelled
+                                    | SourceError::HelperLost
+                                    | SourceError::MissingDependency
+                            )
+                        )
+                    {
+                        fallback = false;
+                        held_logs.clear();
+                        ignore_serial = Some(audio_box.serial());
+                        let retry = Arc::clone(&audio_box);
+                        let retry_path = fallback_path.clone();
+                        let retry_index = fallback_index.clone();
+                        cx.background_executor()
+                            .spawn(async move { retry.open_with_index(&retry_path, retry_index) })
+                            .detach();
+                        continue;
+                    }
+                    for (text, level) in held_logs.drain(..) {
+                        cx.update(|cx| report(text, level, cx));
+                    }
                     break AudioStep::Failed {
                         declined: audio_box.declined(),
                         error: audio_box.error(),
