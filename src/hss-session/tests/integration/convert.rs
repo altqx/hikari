@@ -2,12 +2,14 @@ use crate::fixtures;
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
-    BlockMeta, CompileOptions, HssBlock, HssId, ImportOptions, NoopGeneratorProvider,
-    TemplateBlock, TemplaterKind, compile_to_ass, import_ass, parse_hss,
+    BlockMeta, CompileOptions, HssBlock, HssId, ImportOptions, IncludeError, IncludeLimits,
+    IncludeResolver, NoopGeneratorProvider, TemplateBlock, TemplateBlockSubtitleExt, TemplaterKind,
+    compile_to_ass, import_ass, parse_hss, resolve_includes,
 };
 use hikari_hss_session::{
-    BeforeBlocks, Conversion, HssBinding, HssSaveRefusal, NameOnDisk, NotCarried, UnsupportedEdit,
-    convert_to_hss, karaoke_to_blocks, open_hss, templates_to_blocks,
+    BeforeBlocks, Conversion, ConvertError, HeadlessConvertError, HeadlessConvertOptions,
+    HssBinding, HssSaveRefusal, NameOnDisk, NotCarried, UnsupportedEdit,
+    convert_ass_bytes_headless, convert_to_hss, karaoke_to_blocks, open_hss, templates_to_blocks,
 };
 use hikari_subtitle::{Line, LineFields, Record, SavePlace, SectionKind, SharedLine};
 use std::collections::BTreeSet;
@@ -394,4 +396,299 @@ Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,templates,a note
     let imported = import_ass(ass.as_bytes(), &ImportOptions::default()).unwrap();
     assert_eq!(converted, templates(imported.document.blocks));
     assert_eq!(document.lines().count(), 2);
+}
+
+#[test]
+fn headless_convert_roundtrips_ass_to_hss_and_respects_karaoke_blocks_flag() {
+    let source = fixtures().join("convert-basic.ass");
+    let ass = std::fs::read(&source).unwrap();
+    let target = source.with_extension("hss");
+
+    let result =
+        convert_ass_bytes_headless(&ass, &source, &target, &HeadlessConvertOptions::default())
+            .unwrap();
+    assert_eq!(result.not_carried, []);
+    assert!(result.styles_hss_bytes.is_none());
+    assert_eq!(result.stripped_fx_lines, 0);
+
+    let parsed = parse_hss(&result.hss_bytes);
+    assert!(!parsed.document.is_read_only(), "{:?}", parsed.diagnostics);
+    assert!(
+        parsed
+            .document
+            .blocks
+            .iter()
+            .any(|b| matches!(b, HssBlock::Karaoke(_)))
+    );
+    assert!(
+        parsed
+            .document
+            .blocks
+            .iter()
+            .any(|b| matches!(b, HssBlock::Template(t) if t.templater == TemplaterKind::Karaok))
+    );
+    let compiled = compile_to_ass(
+        &parsed.document,
+        None,
+        &NoopGeneratorProvider,
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let original = load_ass(&ass).document;
+    let kept = events(original.lines().map(|l| {
+        let mut line: Line = (**l).clone();
+        if !line.translation().is_empty() {
+            line.text = line.take_translation();
+        }
+        line
+    }));
+    let kept_without_templates = events(
+        original
+            .lines()
+            .filter(|l| !TemplateBlock::is_aegisub_subtitle_line(&l.view()))
+            .map(|l| {
+                let mut line: Line = (**l).clone();
+                if !line.translation().is_empty() {
+                    line.text = line.take_translation();
+                }
+                line
+            }),
+    );
+    let compiled_doc = load_ass(&compiled.ass_bytes).document;
+    assert_eq!(
+        events(compiled_doc.lines().map(|l| (**l).clone())),
+        kept_without_templates
+    );
+    assert_eq!(style_names(&compiled_doc), style_names(&original));
+
+    assert_eq!(
+        convert_ass_bytes_headless(
+            &result.hss_bytes,
+            &target,
+            &target,
+            &HeadlessConvertOptions::default(),
+        )
+        .unwrap_err(),
+        HeadlessConvertError::Convert(ConvertError::NotAss)
+    );
+
+    let blocks_off = convert_ass_bytes_headless(
+        &ass,
+        &source,
+        &target,
+        &HeadlessConvertOptions {
+            karaoke_blocks: false,
+            ..HeadlessConvertOptions::default()
+        },
+    )
+    .unwrap();
+    let parsed_off = parse_hss(&blocks_off.hss_bytes).document;
+    assert!(
+        !parsed_off
+            .blocks
+            .iter()
+            .any(|b| matches!(b, HssBlock::Karaoke(_) | HssBlock::Template(_)))
+    );
+    let compiled_off = compile_to_ass(
+        &parsed_off,
+        None,
+        &NoopGeneratorProvider,
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let compiled_off_doc = load_ass(&compiled_off.ass_bytes).document;
+    assert_eq!(
+        events(compiled_off_doc.lines().map(|l| (**l).clone())),
+        kept
+    );
+}
+
+#[test]
+fn headless_convert_strip_fx_removes_fx_lines_and_preserves_karaoke_templates_and_dialogue() {
+    let ass = b"[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Song,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,code once,x = 1
+Comment: 0,0:00:00.00,0:00:00.00,Song,,0,0,0,template syl,{\\an5}
+Comment: 0,0:00:01.00,0:00:02.00,Song,,0,0,0,karaoke,{\\kf40}ka{\\kf60}ze
+Dialogue: 0,0:00:01.00,0:00:01.40,Song,,0,0,0,fx,{\\an5}ka
+Dialogue: 0,0:00:01.40,0:00:02.00,Song,,0,0,0,FX,{\\an5}ze
+Dialogue: 0,0:00:03.00,0:00:04.00,Song,,0,0,0,,Regular dialogue
+";
+    let result = convert_ass_bytes_headless(
+        ass,
+        Path::new("song.ass"),
+        Path::new("song.hss"),
+        &HeadlessConvertOptions {
+            strip_fx: true,
+            ..HeadlessConvertOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(result.stripped_fx_lines, 2);
+
+    let parsed = parse_hss(&result.hss_bytes);
+    assert!(!parsed.document.is_read_only(), "{:?}", parsed.diagnostics);
+    let template_count = parsed
+        .document
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, HssBlock::Template(_)))
+        .count();
+    let karaoke_blocks: Vec<_> = parsed
+        .document
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            HssBlock::Karaoke(k) => Some(k),
+            _ => None,
+        })
+        .collect();
+    let dialogue_lines: Vec<_> = parsed
+        .document
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            HssBlock::Line(l) => Some(l),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(template_count, 2);
+    assert_eq!(karaoke_blocks.len(), 1);
+    assert!(!karaoke_blocks[0].comment);
+    assert_eq!(dialogue_lines.len(), 1);
+    assert_eq!(dialogue_lines[0].text, "Regular dialogue");
+    assert_ne!(dialogue_lines[0].effect.to_ascii_lowercase(), "fx");
+}
+
+#[test]
+fn headless_convert_extract_styles_splits_and_resolves_without_playres_mismatch() {
+    let ass = b"[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Gandhi Sans,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: Sign,Georgia,50,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,8,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Main line
+Dialogue: 0,0:00:04.00,0:00:06.00,Sign,,0,0,0,,Sign line
+";
+    let options = HeadlessConvertOptions {
+        extract_styles_include: Some("shared/styles.hss".to_owned()),
+        ..HeadlessConvertOptions::default()
+    };
+    let result =
+        convert_ass_bytes_headless(ass, Path::new("ep01.ass"), Path::new("ep01.hss"), &options)
+            .unwrap();
+    let styles_bytes = result.styles_hss_bytes.as_ref().expect("styles .hss bytes");
+
+    let main_parsed = parse_hss(&result.hss_bytes);
+    let styles_parsed = parse_hss(styles_bytes);
+    assert!(
+        !main_parsed.document.is_read_only(),
+        "{:?}",
+        main_parsed.diagnostics
+    );
+    assert!(
+        !styles_parsed.document.is_read_only(),
+        "{:?}",
+        styles_parsed.diagnostics
+    );
+    assert!(
+        !main_parsed
+            .document
+            .blocks
+            .iter()
+            .any(|b| matches!(b, HssBlock::Style(_)))
+    );
+    assert_eq!(main_parsed.document.header.includes.len(), 1);
+    assert_eq!(
+        main_parsed.document.header.includes[0].path,
+        "shared/styles.hss"
+    );
+    assert_eq!(styles_parsed.document.header.playres, Some((1920, 1080)));
+    assert_eq!(
+        styles_parsed.document.header.ycbcr.as_deref(),
+        Some("TV.709")
+    );
+    assert_eq!(
+        styles_parsed
+            .document
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, HssBlock::Style(_)))
+            .count(),
+        2
+    );
+
+    struct SingleFileResolver<'a>(&'a str, &'a [u8]);
+    impl IncludeResolver for SingleFileResolver<'_> {
+        fn load(&self, rel_path: &str) -> Result<Vec<u8>, IncludeError> {
+            if rel_path == self.0 {
+                Ok(self.1.to_vec())
+            } else {
+                Err(IncludeError::NotFound(rel_path.to_owned()))
+            }
+        }
+    }
+
+    let resolver = SingleFileResolver("shared/styles.hss", styles_bytes);
+    let resolved = resolve_includes(
+        &main_parsed.document,
+        "ep01.hss",
+        &resolver,
+        IncludeLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        resolved.diagnostics.is_empty(),
+        "{:?}",
+        resolved.diagnostics
+    );
+    assert_eq!(resolved.styles.len(), 2);
+
+    let compiled = compile_to_ass(
+        &main_parsed.document,
+        Some(&resolver),
+        &NoopGeneratorProvider,
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let compiled_doc = load_ass(&compiled.ass_bytes).document;
+    let original = load_ass(ass).document;
+    assert_eq!(style_names(&compiled_doc), style_names(&original));
+    assert_eq!(
+        events(compiled_doc.lines().map(|l| (**l).clone())),
+        events(original.lines().map(|l| (**l).clone()))
+    );
+
+    for bad in ["", "/abs/styles.hss", "bad\\styles.hss", "bad\nstyles.hss"] {
+        let err = convert_ass_bytes_headless(
+            ass,
+            Path::new("ep01.ass"),
+            Path::new("ep01.hss"),
+            &HeadlessConvertOptions {
+                extract_styles_include: Some(bad.to_owned()),
+                ..HeadlessConvertOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            HeadlessConvertError::InvalidIncludePath(bad.to_owned()),
+            "{bad:?}"
+        );
+    }
 }
