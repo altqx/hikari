@@ -19,6 +19,7 @@ hikari-i18n.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-theme.workspace = true
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -5,6 +5,9 @@ pub mod manage_view;
 pub mod sync_ui;
 pub mod title_bar_button;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
-    Image, ImageFormat, SharedString, Task, Window,
+    RenderImage, SharedString, Task, Window,
 };
 use hikari_accounts::{
     AccountClient, AccountError, AccountProfile, AccountState, AccountStatus, AccountSummary,
@@ -20,6 +23,8 @@ use hikari_accounts::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::{CommandRegistry, I18nHandle, ToastHandle, ToastLevel};
+use image::imageops::{self, FilterType};
+use image::{Frame, ImageReader, Limits, RgbaImage};
 use serde_json::json;
 
 pub use account_menu::render_account_popover;
@@ -44,6 +49,10 @@ pub const COMMAND_ACCOUNT_CLOUD_STYLES: &str = "GLOBAL_ACCOUNT_CLOUD_STYLES";
 const STYLE_MANAGER_COMMAND_ID: &str = "GLOBAL_OPEN_STYLE_MANAGER";
 const SETTINGS_COMMAND_ID: &str = "GLOBAL_SETTINGS";
 pub const PRIVACY_POLICY_URL: &str = "https://hikarisub.org/privacy";
+const MAX_AVATAR_SOURCE_DIM: u32 = 4096;
+const MAX_AVATAR_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_AVATAR_RENDER_SIDE: u32 = 512;
+const MAX_CACHED_AVATAR_SIZES: usize = 8;
 
 /// Action callback invoked from the account menu or Settings › Account.
 pub type AccountActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -79,7 +88,8 @@ impl Global for AccountHandle {}
 pub struct AccountController {
     client: Arc<AccountClient>,
     state: AccountState,
-    avatar_image: Option<Arc<Image>>,
+    avatar_source: Option<Arc<RgbaImage>>,
+    avatar_renders: RefCell<HashMap<u32, Arc<RenderImage>>>,
     extensions: AccountExtensions,
     session_generation: u64,
     active_sign_in_cancel: Option<Arc<AtomicBool>>,
@@ -94,7 +104,8 @@ impl AccountController {
         Self {
             client,
             state: AccountState::new(cache_dir),
-            avatar_image: None,
+            avatar_source: None,
+            avatar_renders: RefCell::new(HashMap::new()),
             extensions: AccountExtensions::default(),
             session_generation: 0,
             active_sign_in_cancel: None,
@@ -123,8 +134,20 @@ impl AccountController {
         self.state.summary()
     }
 
-    pub fn avatar_image(&self) -> Option<Arc<Image>> {
-        self.avatar_image.clone()
+    /// Returns the avatar rasterized at the surface's device-pixel size (`logical_px * scale_factor`).
+    pub fn avatar_image(&self, logical_px: f32, scale_factor: f32) -> Option<Arc<RenderImage>> {
+        let source = self.avatar_source.as_ref()?;
+        let side = avatar_device_side(logical_px, scale_factor)?;
+        if let Some(cached) = self.avatar_renders.borrow().get(&side) {
+            return Some(Arc::clone(cached));
+        }
+        let rendered = render_avatar_at(source, side)?;
+        let mut renders = self.avatar_renders.borrow_mut();
+        if renders.len() >= MAX_CACHED_AVATAR_SIZES {
+            renders.clear();
+        }
+        renders.insert(side, Arc::clone(&rendered));
+        Some(rendered)
     }
 
     pub fn extensions(&self) -> &AccountExtensions {
@@ -327,7 +350,7 @@ impl AccountController {
         self.cancel_sign_in(cx);
         self.refresh_task = None;
         self.session_generation = self.session_generation.wrapping_add(1);
-        self.avatar_image = None;
+        self.clear_avatar();
         self.state.sign_out_cleanup();
         cx.emit(AccountEvent::SignedOut);
         cx.notify();
@@ -375,7 +398,7 @@ impl AccountController {
                 let _ = this.update(cx, |this, cx| {
                     this.refresh_task = None;
                     this.session_generation = this.session_generation.wrapping_add(1);
-                    this.avatar_image = None;
+                    this.clear_avatar();
                     this.state.sign_out_cleanup();
                     cx.emit(AccountEvent::AccountDeleted);
                     cx.notify();
@@ -427,8 +450,14 @@ impl AccountController {
         .detach();
     }
 
+    fn clear_avatar(&mut self) {
+        self.avatar_source = None;
+        self.avatar_renders.borrow_mut().clear();
+    }
+
     fn rebuild_avatar_from_state(&mut self) {
-        self.avatar_image = self.state.avatar_bytes().and_then(decode_avatar_image);
+        self.avatar_renders.borrow_mut().clear();
+        self.avatar_source = self.state.avatar_bytes().and_then(decode_avatar_source);
     }
 }
 
@@ -557,21 +586,116 @@ pub(crate) fn push_info_toast(title_ftl: &str, detail: String, cx: &mut App) {
     }
 }
 
-fn decode_avatar_image(bytes: &[u8]) -> Option<Arc<Image>> {
-    let format = detect_image_format(bytes)?;
-    Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+fn avatar_device_side(logical_px: f32, scale_factor: f32) -> Option<u32> {
+    if !logical_px.is_finite() || !scale_factor.is_finite() || logical_px <= 0.0 {
+        return None;
+    }
+    let dpr = if scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let scaled = (logical_px * dpr).round();
+    if scaled < 1.0 {
+        Some(1)
+    } else if scaled > MAX_AVATAR_RENDER_SIDE as f32 {
+        Some(MAX_AVATAR_RENDER_SIDE)
+    } else {
+        Some(scaled as u32)
+    }
 }
 
-fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(ImageFormat::Png)
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some(ImageFormat::Jpeg)
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some(ImageFormat::Webp)
-    } else if bytes.starts_with(b"GIF8") {
-        Some(ImageFormat::Gif)
+fn decode_avatar_source(bytes: &[u8]) -> Option<Arc<RgbaImage>> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_AVATAR_SOURCE_DIM);
+    limits.max_image_height = Some(MAX_AVATAR_SOURCE_DIM);
+    limits.max_alloc = Some(MAX_AVATAR_DECODE_BYTES);
+    reader.limits(limits);
+    let rgba = reader.decode().ok()?.into_rgba8();
+    if rgba.width() == 0 || rgba.height() == 0 {
+        return None;
+    }
+    Some(Arc::new(rgba))
+}
+
+fn render_avatar_at(source: &RgbaImage, side: u32) -> Option<Arc<RenderImage>> {
+    let (src_w, src_h) = source.dimensions();
+    let crop_side = src_w.min(src_h);
+    if crop_side == 0 || side == 0 {
+        return None;
+    }
+    let mut bgra = if src_w == src_h {
+        if crop_side > side {
+            imageops::resize(source, side, side, FilterType::Lanczos3)
+        } else {
+            source.clone()
+        }
     } else {
-        None
+        let cropped = imageops::crop_imm(
+            source,
+            (src_w - crop_side) / 2,
+            (src_h - crop_side) / 2,
+            crop_side,
+            crop_side,
+        )
+        .to_image();
+        if crop_side > side {
+            imageops::resize(&cropped, side, side, FilterType::Lanczos3)
+        } else {
+            cropped
+        }
+    };
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![Frame::new(bgra)])))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::DevicePixels;
+    use image::{ImageFormat, Rgba};
+
+    use super::*;
+
+    fn encode_png(image: &RgbaImage) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        image.write_to(&mut out, ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn avatar_downsamples_to_surface_device_pixels_and_center_crops_to_bgra() {
+        let mut src = RgbaImage::from_pixel(460, 300, Rgba([10, 20, 30, 255]));
+        for y in 0..300 {
+            for x in 80..380 {
+                src.put_pixel(x, y, Rgba([220, 40, 15, 255]));
+            }
+        }
+        let decoded = decode_avatar_source(&encode_png(&src)).expect("decode png");
+
+        let menu_1x = render_avatar_at(&decoded, avatar_device_side(22.0, 1.0).unwrap()).unwrap();
+        assert_eq!(menu_1x.size(0).width, DevicePixels(22));
+        assert_eq!(menu_1x.size(0).height, DevicePixels(22));
+
+        let menu_2x = render_avatar_at(&decoded, avatar_device_side(22.0, 2.0).unwrap()).unwrap();
+        assert_eq!(menu_2x.size(0).width, DevicePixels(44));
+        assert_eq!(menu_2x.size(0).height, DevicePixels(44));
+
+        let settings_2x =
+            render_avatar_at(&decoded, avatar_device_side(40.0, 2.0).unwrap()).unwrap();
+        assert_eq!(settings_2x.size(0).width, DevicePixels(80));
+        assert_eq!(settings_2x.size(0).height, DevicePixels(80));
+        let center_pixel = settings_2x.as_bytes(0).unwrap();
+        let mid = (40 * 80 + 40) * 4;
+        assert_eq!(&center_pixel[mid..mid + 4], &[15, 40, 220, 255]);
+
+        let tiny = RgbaImage::from_pixel(16, 16, Rgba([1, 2, 3, 255]));
+        let tiny_render = render_avatar_at(&tiny, 40).unwrap();
+        assert_eq!(tiny_render.size(0).width, DevicePixels(16));
+        assert_eq!(tiny_render.size(0).height, DevicePixels(16));
     }
 }

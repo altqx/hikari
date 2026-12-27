@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(opts.fps, 24.0);
         assert_eq!(opts.video_fps, 50.0);
         assert_eq!(opts.style.name.as_slice(), b"FallbackStyle");
-        assert_eq!(opts.style.fontname.as_slice(), b"Garamond");
+        assert_eq!(opts.style.fontname.as_slice(), b"Noto Sans");
 
         settings
             .set(ids::CONVERT_ASS_TAGS_TO_INSERT_IN_LINE, r"{\an8}")

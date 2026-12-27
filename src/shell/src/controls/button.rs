@@ -331,6 +331,24 @@ fn look(kind: ButtonKind, checked: bool, disabled: bool, c: &ControlColours) -> 
     }
 }
 
+fn button_icon_colours(
+    kind: ButtonKind,
+    disabled: bool,
+    ink: Colour,
+    colours: &ControlColours,
+    explicit: Option<(Colour, Colour)>,
+) -> (Colour, Colour) {
+    if disabled {
+        (colours.disabled, colours.disabled)
+    } else if let Some(pair) = explicit {
+        pair
+    } else if matches!(kind, ButtonKind::Primary | ButtonKind::Highlighted) {
+        (ink, ink)
+    } else {
+        (colours.text, colours.accent)
+    }
+}
+
 /// A theme icon `size` px square in `colour`, greyed when `disabled`; `None` without an icon bridge.
 pub fn icon_element(
     role: &str,
@@ -460,22 +478,17 @@ impl RenderOnce for Button {
                     .bg(rgba(divider)),
             );
         }
-        let icon_ink = if self.kind == ButtonKind::Primary {
-            ink
-        } else {
-            colours.text
-        };
         if let Some(role) = &self.icon {
+            let (icon_ink, icon_accent) =
+                button_icon_colours(self.kind, self.disabled, ink, &colours, self.icon_colours);
             face = match self.icon_colours.filter(|_| !self.disabled) {
-                Some((ink, accent)) => face.child(tinted_icon(role, ICON, ink, accent, window, cx)),
-                None => face.children(icon_element(
-                    role,
-                    ICON,
-                    icon_ink,
-                    self.disabled,
-                    window,
-                    cx,
-                )),
+                Some(_) => face.child(tinted_icon(role, ICON, icon_ink, icon_accent, window, cx)),
+                None => face.children(IconBridge::try_global(cx).and_then(|bridge| {
+                    let rtl = program_direction(cx).is_rtl();
+                    bridge
+                        .icon_element(role, px(ICON), icon_ink, icon_accent, rtl, window)
+                        .map(IntoElement::into_any_element)
+                })),
             };
         }
         face = if self.opens_list {
@@ -1021,5 +1034,41 @@ impl RenderOnce for LinkButton {
             });
         }
         link
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+    use super::*;
+
+    #[test]
+    fn accent_buttons_paint_icon_accent_with_on_accent_ink() {
+        let picks = ThemePicks::default();
+        for builtin in BuiltinTheme::ALL {
+            let colours = ControlColours::from_theme(&builtin_resolved(builtin, &picks));
+            for kind in [ButtonKind::Primary, ButtonKind::Highlighted] {
+                let button_look = look(kind, false, false, &colours);
+                let (icon_ink, icon_accent) =
+                    button_icon_colours(kind, false, button_look.ink, &colours, None);
+                assert_eq!(button_look.base, Some(colours.accent));
+                assert_eq!(icon_ink, colours.on_accent);
+                assert_eq!(icon_accent, colours.on_accent);
+                assert_ne!(Some(icon_accent), button_look.base);
+            }
+
+            let normal_look = look(ButtonKind::Normal, false, false, &colours);
+            assert_eq!(
+                button_icon_colours(ButtonKind::Normal, false, normal_look.ink, &colours, None),
+                (colours.text, colours.accent),
+            );
+
+            let disabled_look = look(ButtonKind::Primary, false, true, &colours);
+            assert_eq!(
+                button_icon_colours(ButtonKind::Primary, true, disabled_look.ink, &colours, None),
+                (colours.disabled, colours.disabled),
+            );
+        }
     }
 }

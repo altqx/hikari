@@ -379,7 +379,7 @@ impl ManageAccountView {
         }));
     }
 
-    fn render_account_card(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_account_card(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let c = ControlColours::active(cx);
         let dir = cx.global::<I18nHandle>().0.read(cx).direction();
         let Some(controller) = self.controller.clone() else {
@@ -462,7 +462,9 @@ impl ManageAccountView {
             }
             AccountStatus::SignedIn(profile) => {
                 let roles = active_theme(cx).roles;
-                let avatar_image = controller.read(cx).avatar_image();
+                let avatar_image = controller
+                    .read(cx)
+                    .avatar_image(AVATAR_LARGE_PX, window.scale_factor());
                 let initials: SharedString = profile.initials().into();
                 let name_text: SharedString = profile.best_name().to_owned().into();
                 let handle_text: SharedString = format!("@{}", profile.github_login).into();
@@ -700,7 +702,7 @@ impl ManageAccountView {
 
         section
     }
-    fn render_profile_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_profile_section(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .flex_col()
@@ -711,7 +713,7 @@ impl ManageAccountView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr(cx, "accounts-settings-section-profile")),
             )
-            .child(self.render_account_card(cx))
+            .child(self.render_account_card(window, cx))
             .when_some(self.sync_section_view.clone(), |col, view| col.child(view))
             .when_some(self.github_clone_section_view.clone(), |col, view| {
                 col.child(view)
@@ -773,7 +775,7 @@ impl Render for ManageAccountView {
             .child(track_page)
             .child(track_section(
                 ACCOUNT_PROFILE_SECTION_ID,
-                self.render_profile_section(cx),
+                self.render_profile_section(window, cx),
             ))
             .child(track_section(
                 ACCOUNT_GIT_SITES_SECTION_ID,

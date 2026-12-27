@@ -279,7 +279,7 @@ pub fn copy_style_changes(
 /// Creates HikariSub's default style with the given `name`.
 pub fn default_style(name: Vec<u8>) -> StyleValues {
     let mut s = decode_style(
-        b"Style: Default,Garamond,40,&H00FFFFFF,&H00000000,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1",
+        b"Style: Default,Noto Sans,40,&H00FFFFFF,&H00000000,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,20,20,20,1",
         false,
     );
     s.name = name;

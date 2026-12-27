@@ -87,7 +87,9 @@ impl Render for AccountTitleBarButton {
         let dir = cx.global::<I18nHandle>().0.read(cx).direction();
         let status = controller.read(cx).status().clone();
         let needs_attention = controller.read(cx).state().sync_status().needs_attention();
-        let avatar_image = controller.read(cx).avatar_image();
+        let avatar_image = controller
+            .read(cx)
+            .avatar_image(AVATAR_SIZE_PX, window.scale_factor());
         let open = self.menu_open;
 
         let bounds_slot = Rc::clone(&self.bounds);
