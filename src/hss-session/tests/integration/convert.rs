@@ -4,7 +4,7 @@ use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
     BlockMeta, CompileOptions, HssBlock, HssId, ImportOptions, IncludeError, IncludeLimits,
     IncludeResolver, NoopGeneratorProvider, TemplateBlock, TemplateBlockSubtitleExt, TemplaterKind,
-    compile_to_ass, import_ass, parse_hss, resolve_includes,
+    ass_uu_encode, compile_to_ass, import_ass, parse_hss, resolve_includes,
 };
 use hikari_hss_session::{
     BeforeBlocks, Conversion, ConvertError, HeadlessConvertError, HeadlessConvertOptions,
@@ -691,4 +691,120 @@ Dialogue: 0,0:00:04.00,0:00:06.00,Sign,,0,0,0,,Sign line
             "{bad:?}"
         );
     }
+}
+
+#[test]
+fn headless_convert_rejects_non_ass_and_non_utf8_inputs() {
+    let srt = b"1\n00:00:01,000 --> 00:00:02,000\nHello from SRT\n";
+    assert_eq!(
+        convert_ass_bytes_headless(
+            srt,
+            Path::new("ep01.srt"),
+            Path::new("ep01.hss"),
+            &HeadlessConvertOptions::default(),
+        )
+        .unwrap_err(),
+        HeadlessConvertError::Convert(ConvertError::NotAss)
+    );
+
+    let binary = b"\x00\x01\x02\x03random binary payload";
+    assert_eq!(
+        convert_ass_bytes_headless(
+            binary,
+            Path::new("blob.bin"),
+            Path::new("blob.hss"),
+            &HeadlessConvertOptions::default(),
+        )
+        .unwrap_err(),
+        HeadlessConvertError::Convert(ConvertError::NotAss)
+    );
+
+    let sample = "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n";
+    let mut utf16_le = vec![0xFF, 0xFE];
+    for unit in sample.encode_utf16() {
+        utf16_le.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert_eq!(
+        convert_ass_bytes_headless(
+            &utf16_le,
+            Path::new("utf16.ass"),
+            Path::new("utf16.hss"),
+            &HeadlessConvertOptions::default(),
+        )
+        .unwrap_err(),
+        HeadlessConvertError::UnsupportedEncoding
+    );
+
+    let mut utf16_be = vec![0xFE, 0xFF];
+    for unit in sample.encode_utf16() {
+        utf16_be.extend_from_slice(&unit.to_be_bytes());
+    }
+    assert_eq!(
+        convert_ass_bytes_headless(
+            &utf16_be,
+            Path::new("utf16be.ass"),
+            Path::new("utf16be.hss"),
+            &HeadlessConvertOptions::default(),
+        )
+        .unwrap_err(),
+        HeadlessConvertError::UnsupportedEncoding
+    );
+
+    let mut invalid_utf8 = b"[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,".to_vec();
+    invalid_utf8.extend_from_slice(&[0x82, 0xA0, b'\n']);
+    assert_eq!(
+        convert_ass_bytes_headless(
+            &invalid_utf8,
+            Path::new("sjis.ass"),
+            Path::new("sjis.hss"),
+            &HeadlessConvertOptions::default(),
+        )
+        .unwrap_err(),
+        HeadlessConvertError::InvalidUtf8
+    );
+}
+
+#[test]
+fn headless_convert_extracts_embedded_fonts_and_rebases_relative_paths() {
+    let font_bytes = b"OTTO-embedded-font-data-98765";
+    let encoded_font = ass_uu_encode(font_bytes).join("\n");
+    let ass = format!(
+        "[Script Info]
+ScriptType: v4.00+
+
+[Aegisub Project Garbage]
+Video File: ep01.mkv
+Automation Scripts: ~fade.lua|lib/shake.lua
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
+
+[Fonts]
+fontname: Embedded.ttf
+{encoded_font}
+"
+    );
+
+    let result = convert_ass_bytes_headless(
+        ass.as_bytes(),
+        Path::new("ep01.ass"),
+        Path::new("sub/ep01.hss"),
+        &HeadlessConvertOptions::default(),
+    )
+    .unwrap();
+
+    assert_eq!(result.added_files.len(), 1);
+    assert_eq!(result.added_files[0].path, "fonts/Embedded.ttf");
+    assert_eq!(result.added_files[0].bytes, font_bytes);
+
+    let header = parse_hss(&result.hss_bytes).document.header;
+    assert_eq!(header.video.as_deref(), Some("../ep01.mkv"));
+    assert_eq!(header.automation, ["../fade.lua", "../lib/shake.lua"]);
+    assert_eq!(header.font_files.len(), 1);
+    assert_eq!(header.font_files[0].path, "fonts/Embedded.ttf");
 }

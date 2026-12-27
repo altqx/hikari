@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf, absolute};
+use std::path::{Component, Path, PathBuf, absolute};
 use std::process::ExitCode;
 
 use hikari_ass::{MAX_SUBTITLE_INPUT_BYTES, SubtitleLoadError};
@@ -10,10 +10,12 @@ use hikari_document::document_files::relative_file_path;
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_hss_session::{
     ConvertError, HSS_EXTENSION, HeadlessConversion, HeadlessConvertError, HeadlessConvertOptions,
-    HssSaveRefusal, NotCarried, convert_ass_bytes_headless,
+    HssSaveRefusal, NameOnDisk, NotCarried, convert_ass_bytes_headless_with_disk,
 };
 use hikari_workspace::nearest_project_root;
 use serde_json::{Value, json};
+
+const MAX_SYMLINK_HOPS: usize = 16;
 
 const USAGE: &str = "\
 hikarisub convert <in.ass> [-o <out.hss>] [--strip-fx] [--no-karaoke-blocks]
@@ -57,7 +59,10 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 }
 
 fn execute(args: &[String]) -> CommandOutput {
-    let wants_json = args.iter().any(|arg| arg == "--json");
+    let wants_json = args
+        .iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .any(|arg| arg == "--json");
     let wanted = match Wanted::parse(args) {
         Ok(Some(wanted)) => wanted,
         Ok(None) => {
@@ -87,11 +92,17 @@ fn execute(args: &[String]) -> CommandOutput {
                 Ended::WithWarnings
             };
             if wanted.json {
+                let added_files: Vec<&str> = conversion
+                    .added_files
+                    .iter()
+                    .map(|file| file.path.as_str())
+                    .collect();
                 let payload = json!({
                     "ok": true,
                     "input": wanted.input.display().to_string(),
                     "output": wanted.output.display().to_string(),
                     "stylesOutput": wanted.extract_styles.as_ref().map(|p| p.display().to_string()),
+                    "addedFiles": added_files,
                     "notes": conversion.notes,
                     "groups": conversion.groups,
                     "undrawnReadings": conversion.undrawn_readings,
@@ -189,6 +200,11 @@ impl CliError {
     }
 }
 
+struct ResolvedPath {
+    path: PathBuf,
+    dangling_symlink: bool,
+}
+
 impl Wanted {
     fn parse(args: &[String]) -> Result<Option<Self>, BadArguments> {
         let unknown = |arg: &str| BadArguments::Unknown(arg.to_owned());
@@ -265,8 +281,11 @@ impl Wanted {
     }
 
     fn run(&self) -> Result<HeadlessConversion, CliError> {
-        let input_target = SaveTarget::of(&self.input);
-        let output_target = SaveTarget::of(&self.output);
+        let resolved_input = normalize_and_resolve(&self.input, "io_error")?;
+        let resolved_output = normalize_and_resolve(&self.output, "io_error")?;
+        let input_target = SaveTarget::of(&resolved_input.path);
+        let output_target = SaveTarget::of(&resolved_output.path);
+
         if output_target == input_target {
             return Err(CliError::new(
                 "same_file",
@@ -276,13 +295,16 @@ impl Wanted {
                 ),
             ));
         }
-        if fs::metadata(&self.output).is_ok_and(|meta| meta.is_dir()) {
+        if fs::metadata(&resolved_output.path).is_ok_and(|meta| meta.is_dir()) {
             return Err(CliError::new(
                 "io_error",
                 format!("{}: output path is a directory", self.output.display()),
             ));
         }
-        if !self.force && fs::symlink_metadata(&self.output).is_ok() {
+        if !self.force
+            && (resolved_output.dangling_symlink
+                || fs::symlink_metadata(&resolved_output.path).is_ok())
+        {
             return Err(CliError::new(
                 "output_exists",
                 format!(
@@ -292,9 +314,20 @@ impl Wanted {
             ));
         }
 
-        let extract_styles_include = match &self.extract_styles {
+        let out_dir = resolved_output.path.parent().ok_or_else(|| {
+            CliError::new(
+                "io_error",
+                format!(
+                    "{}: output path has no parent directory",
+                    self.output.display()
+                ),
+            )
+        })?;
+
+        let (resolved_styles, extract_styles_include) = match &self.extract_styles {
             Some(styles_path) => {
-                let styles_target = SaveTarget::of(styles_path);
+                let resolved_styles = normalize_and_resolve(styles_path, "invalid_styles_path")?;
+                let styles_target = SaveTarget::of(&resolved_styles.path);
                 if styles_target == input_target {
                     return Err(CliError::new(
                         "same_file",
@@ -313,7 +346,7 @@ impl Wanted {
                         ),
                     ));
                 }
-                if fs::metadata(styles_path).is_ok_and(|meta| meta.is_dir()) {
+                if fs::metadata(&resolved_styles.path).is_ok_and(|meta| meta.is_dir()) {
                     return Err(CliError::new(
                         "invalid_styles_path",
                         format!(
@@ -322,53 +355,113 @@ impl Wanted {
                         ),
                     ));
                 }
-                Some(compute_styles_include(&self.output, styles_path)?)
+                let rel = compute_styles_include(
+                    &resolved_output.path,
+                    out_dir,
+                    &resolved_styles.path,
+                    styles_path,
+                )?;
+                (Some(resolved_styles), Some(rel))
             }
-            None => None,
+            None => (None, None),
         };
 
-        let bytes = read_input_bytes(&self.input)?;
+        let bytes = read_input_bytes(&resolved_input.path, &self.input)?;
         let options = HeadlessConvertOptions {
             strip_fx: self.strip_fx,
             karaoke_blocks: self.karaoke_blocks,
             extract_styles_include,
         };
-        let conversion = convert_ass_bytes_headless(&bytes, &self.input, &self.output, &options)
-            .map_err(|err| map_convert_error(&self.input, err))?;
+        let on_disk = |rel: &str, data: &[u8]| NameOnDisk::find(&out_dir.join(rel), data);
+        let conversion = convert_ass_bytes_headless_with_disk(
+            &bytes,
+            &resolved_input.path,
+            &resolved_output.path,
+            &options,
+            &on_disk,
+        )
+        .map_err(|err| map_convert_error(&self.input, err))?;
 
-        if let (Some(styles_path), Some(styles_bytes)) =
-            (&self.extract_styles, &conversion.styles_hss_bytes)
-        {
-            let styles_exists = fs::symlink_metadata(styles_path).is_ok();
-            if !styles_exists || self.force {
-                write_output_file(styles_path, styles_bytes)?;
+        let styles_target = resolved_styles.as_ref().map(|s| SaveTarget::of(&s.path));
+        let mut attachment_writes = Vec::with_capacity(conversion.added_files.len());
+        for added in &conversion.added_files {
+            let dest = resolve_attachment_path(
+                out_dir,
+                &added.path,
+                &input_target,
+                &output_target,
+                styles_target.as_ref(),
+            )?;
+            let same_bytes = fs::read(&dest.path)
+                .ok()
+                .is_some_and(|existing| existing == added.bytes);
+            if !same_bytes {
+                if !self.force
+                    && (dest.dangling_symlink || fs::symlink_metadata(&dest.path).is_ok())
+                {
+                    return Err(CliError::new(
+                        "output_exists",
+                        format!(
+                            "{}: attachment path already exists with different contents (pass --force to overwrite)",
+                            added.path
+                        ),
+                    ));
+                }
+                attachment_writes.push((dest.path, added.bytes.as_slice()));
             }
         }
-        write_output_file(&self.output, &conversion.hss_bytes)?;
+
+        for (dest, data) in attachment_writes {
+            write_output_file(&dest, data)?;
+        }
+
+        if let (Some(styles_resolved), Some(styles_bytes)) =
+            (&resolved_styles, &conversion.styles_hss_bytes)
+        {
+            let styles_exists = styles_resolved.dangling_symlink
+                || fs::symlink_metadata(&styles_resolved.path).is_ok();
+            if !styles_exists || self.force {
+                write_output_file(&styles_resolved.path, styles_bytes)?;
+            }
+        }
+        write_output_file(&resolved_output.path, &conversion.hss_bytes)?;
 
         Ok(conversion)
     }
 }
 
-fn read_input_bytes(path: &Path) -> Result<Vec<u8>, CliError> {
-    let meta = fs::metadata(path).map_err(|err| {
+fn read_input_bytes(resolved_path: &Path, display_path: &Path) -> Result<Vec<u8>, CliError> {
+    let mut file = File::open(resolved_path).map_err(|err| {
         CliError::new(
             "io_error",
-            format!("{}: cannot read input: {err}", path.display()),
+            format!("{}: cannot open input: {err}", display_path.display()),
+        )
+    })?;
+    let meta = file.metadata().map_err(|err| {
+        CliError::new(
+            "io_error",
+            format!("{}: cannot stat input: {err}", display_path.display()),
         )
     })?;
     if !meta.is_file() {
         return Err(CliError::new(
             "io_error",
-            format!("{}: input path is not a regular file", path.display()),
+            format!(
+                "{}: input path is not a regular file",
+                display_path.display()
+            ),
         ));
     }
-    let mut file = File::open(path).map_err(|err| {
-        CliError::new(
-            "io_error",
-            format!("{}: cannot open input: {err}", path.display()),
-        )
-    })?;
+    if meta.len() > MAX_SUBTITLE_INPUT_BYTES as u64 {
+        return Err(CliError::new(
+            "input_too_large",
+            format!(
+                "{}: input is {} bytes, exceeding limit of {MAX_SUBTITLE_INPUT_BYTES} bytes",
+                display_path.display(),
+                meta.len()
+            ),
+        ));
+    }
     let mut bytes = Vec::new();
     let limit = (MAX_SUBTITLE_INPUT_BYTES as u64).saturating_add(1);
     file.by_ref()
@@ -377,25 +470,14 @@ fn read_input_bytes(path: &Path) -> Result<Vec<u8>, CliError> {
         .map_err(|err| {
             CliError::new(
                 "io_error",
-                format!("{}: failed reading input: {err}", path.display()),
+                format!("{}: failed reading input: {err}", display_path.display()),
             )
         })?;
     Ok(bytes)
 }
 
 fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    let abs = absolute(path).map_err(|err| {
-        CliError::new(
-            "io_error",
-            format!("{}: invalid output path: {err}", path.display()),
-        )
-    })?;
-    let target = if abs.is_symlink() {
-        fs::canonicalize(&abs).unwrap_or(abs)
-    } else {
-        abs
-    };
-    atomic_write(&target, bytes, None).map_err(|err| {
+    atomic_write(path, bytes, None).map_err(|err| {
         CliError::new(
             "io_error",
             format!("{}: failed writing output: {err:?}", path.display()),
@@ -404,62 +486,106 @@ fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn resolve_existing_ancestor(path: &Path) -> Result<PathBuf, CliError> {
+fn normalize_and_resolve(path: &Path, error_code: &'static str) -> Result<ResolvedPath, CliError> {
+    resolve_with_hops(path, error_code, 0)
+}
+
+fn resolve_with_hops(
+    path: &Path,
+    error_code: &'static str,
+    hops: usize,
+) -> Result<ResolvedPath, CliError> {
+    if hops > MAX_SYMLINK_HOPS {
+        return Err(CliError::new(
+            error_code,
+            format!("{}: too many symbolic link levels", path.display()),
+        ));
+    }
     let abs = absolute(path).map_err(|err| {
         CliError::new(
-            "invalid_styles_path",
+            error_code,
             format!("{}: invalid path: {err}", path.display()),
         )
     })?;
-    let mut tail = Vec::new();
-    let mut current = abs.as_path();
-    loop {
-        if let Ok(canon) = fs::canonicalize(current) {
-            let mut resolved = canon;
-            for part in tail.into_iter().rev() {
-                resolved.push(part);
+    let mut resolved = PathBuf::new();
+    let mut dangling_symlink = false;
+    let components: Vec<Component<'_>> = abs.components().collect();
+
+    for (idx, comp) in components.iter().enumerate() {
+        match comp {
+            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
+            Component::RootDir => resolved.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if let Ok(canon) = fs::canonicalize(&resolved) {
+                    resolved = canon;
+                }
+                resolved.pop();
             }
-            return Ok(resolved);
-        }
-        let Some(name) = current.file_name() else {
-            return Ok(abs);
-        };
-        tail.push(name.to_os_string());
-        match current.parent() {
-            Some(parent) if parent != current => current = parent,
-            _ => return Ok(abs),
+            Component::Normal(part) => {
+                resolved.push(part);
+                if let Ok(canon) = fs::canonicalize(&resolved) {
+                    resolved = canon;
+                } else if fs::symlink_metadata(&resolved)
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+                {
+                    let target = fs::read_link(&resolved).map_err(|err| {
+                        CliError::new(
+                            error_code,
+                            format!("{}: unreadable symbolic link: {err}", path.display()),
+                        )
+                    })?;
+                    let mut next = if target.is_absolute() {
+                        target
+                    } else {
+                        resolved.parent().unwrap_or(Path::new("")).join(target)
+                    };
+                    for rest in &components[idx + 1..] {
+                        next.push(rest.as_os_str());
+                    }
+                    let mut followed = resolve_with_hops(&next, error_code, hops + 1)?;
+                    if idx + 1 == components.len() {
+                        followed.dangling_symlink = true;
+                    }
+                    return Ok(followed);
+                }
+                dangling_symlink = false;
+            }
         }
     }
+
+    Ok(ResolvedPath {
+        path: resolved,
+        dangling_symlink,
+    })
 }
 
-fn compute_styles_include(output: &Path, styles: &Path) -> Result<String, CliError> {
-    let out_resolved = resolve_existing_ancestor(output)?;
-    let out_dir = out_resolved.parent().ok_or_else(|| {
-        CliError::new(
-            "invalid_styles_path",
-            format!("{}: output path has no parent directory", output.display()),
-        )
-    })?;
-    let styles_resolved = resolve_existing_ancestor(styles)?;
-    let project =
-        nearest_project_root(&out_resolved).and_then(|root| resolve_existing_ancestor(&root).ok());
+fn compute_styles_include(
+    out_resolved: &Path,
+    out_dir: &Path,
+    styles_resolved: &Path,
+    styles_display: &Path,
+) -> Result<String, CliError> {
+    let project = nearest_project_root(out_resolved)
+        .and_then(|root| normalize_and_resolve(&root, "invalid_styles_path").ok())
+        .map(|resolved| resolved.path);
     let allowed_root = project.as_deref().unwrap_or(out_dir);
     if !styles_resolved.starts_with(allowed_root) {
         return Err(CliError::new(
             "invalid_styles_path",
             format!(
                 "{}: extracted styles file must reside inside {}",
-                styles.display(),
+                styles_display.display(),
                 allowed_root.display()
             ),
         ));
     }
-    let rel = relative_file_path(out_dir, &styles_resolved).ok_or_else(|| {
+    let rel = relative_file_path(out_dir, styles_resolved).ok_or_else(|| {
         CliError::new(
             "invalid_styles_path",
             format!(
                 "{}: cannot compute relative include path from {}",
-                styles.display(),
+                styles_display.display(),
                 out_dir.display()
             ),
         )
@@ -469,11 +595,46 @@ fn compute_styles_include(output: &Path, styles: &Path) -> Result<String, CliErr
             "invalid_styles_path",
             format!(
                 "{}: extracted styles path escapes output folder",
-                styles.display()
+                styles_display.display()
             ),
         ));
     }
     Ok(rel)
+}
+
+fn resolve_attachment_path(
+    out_dir: &Path,
+    rel_path: &str,
+    input_target: &SaveTarget,
+    output_target: &SaveTarget,
+    styles_target: Option<&SaveTarget>,
+) -> Result<ResolvedPath, CliError> {
+    if rel_path.is_empty()
+        || rel_path.contains(['\0', '\\'])
+        || Path::new(rel_path)
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err(CliError::new(
+            "io_error",
+            format!("{rel_path}: invalid extracted attachment path"),
+        ));
+    }
+    let dest = normalize_and_resolve(&out_dir.join(rel_path), "io_error")?;
+    if !dest.path.starts_with(out_dir) {
+        return Err(CliError::new(
+            "io_error",
+            format!("{rel_path}: extracted attachment path escapes output folder"),
+        ));
+    }
+    let target = SaveTarget::of(&dest.path);
+    if &target == input_target || &target == output_target || styles_target == Some(&target) {
+        return Err(CliError::new(
+            "same_file",
+            format!("{rel_path}: extracted attachment path collides with subtitle file"),
+        ));
+    }
+    Ok(dest)
 }
 
 fn map_convert_error(input: &Path, err: HeadlessConvertError) -> CliError {
@@ -490,6 +651,20 @@ fn map_convert_error(input: &Path, err: HeadlessConvertError) -> CliError {
         HeadlessConvertError::Load(SubtitleLoadError::AllocationFailed { .. }) => CliError::new(
             "convert_failed",
             format!("{}: failed allocating buffer for input", input.display()),
+        ),
+        HeadlessConvertError::UnsupportedEncoding => CliError::new(
+            "unsupported_encoding",
+            format!(
+                "{}: input uses an unsupported text encoding (convert to UTF-8 first)",
+                input.display()
+            ),
+        ),
+        HeadlessConvertError::InvalidUtf8 => CliError::new(
+            "invalid_utf8",
+            format!(
+                "{}: input contains invalid UTF-8 bytes (convert to UTF-8 first)",
+                input.display()
+            ),
         ),
         HeadlessConvertError::Convert(ConvertError::NotAss) => CliError::new(
             "not_ass",
@@ -563,7 +738,9 @@ fn not_carried_json(item: &NotCarried) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hikari_hss::{FsIncludeResolver, HssBlock, IncludeLimits, parse_hss, resolve_includes};
+    use hikari_hss::{
+        FsIncludeResolver, HssBlock, IncludeLimits, ass_uu_encode, parse_hss, resolve_includes,
+    };
     use std::sync::atomic::{AtomicU64, Ordering};
 
     const SAMPLE_ASS: &str = "[Script Info]
@@ -660,6 +837,17 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
             Wanted::parse(&["ep01.ass".to_owned(), "-o".to_owned()]),
             Err(BadArguments::MissingAfter("-o".to_owned()))
         );
+
+        let after_dd = run_args(&["--", "--json", "extra"]);
+        assert_eq!(after_dd.exit, Ended::Failed);
+        assert!(after_dd.stdout.is_none());
+        assert!(
+            after_dd
+                .stderr
+                .as_deref()
+                .unwrap()
+                .contains("unknown argument: extra")
+        );
     }
 
     #[test]
@@ -676,6 +864,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
         assert_eq!(payload["ok"], true);
         assert_eq!(payload["output"], output.display().to_string());
         assert_eq!(payload["stylesOutput"], Value::Null);
+        assert_eq!(payload["addedFiles"], json!([]));
         assert_eq!(payload["strippedFxLines"], 1);
         assert_eq!(payload["notCarried"], json!([]));
         assert!(output.is_file());
@@ -705,7 +894,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
     }
 
     #[test]
-    fn refuses_overwriting_input_and_existing_output_without_force() {
+    fn refuses_overwriting_input_and_existing_output_including_unnormalized_dotdot() {
         let dir = TempDir::new("overwrite");
         let input = dir.path("ep01.ass");
         let output = dir.path("ep01.hss");
@@ -723,12 +912,37 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
         assert_eq!(same_json["code"], "same_file");
         assert_eq!(fs::read_to_string(&input).unwrap(), SAMPLE_ASS);
 
+        let unnorm_same = dir.path("newdir/../ep01.ass");
+        let dotdot_same = run_args(&[
+            &input.display().to_string(),
+            "-o",
+            &unnorm_same.display().to_string(),
+            "--force",
+            "--json",
+        ]);
+        assert_eq!(dotdot_same.exit, Ended::Failed);
+        let dotdot_json: Value =
+            serde_json::from_str(dotdot_same.stdout.as_deref().unwrap()).unwrap();
+        assert_eq!(dotdot_json["code"], "same_file");
+        assert!(!dir.path("newdir").exists());
+        assert_eq!(fs::read_to_string(&input).unwrap(), SAMPLE_ASS);
+
         fs::write(&output, "existing content").unwrap();
-        let refused = run_args(&[&input.display().to_string(), "--json"]);
-        assert_eq!(refused.exit, Ended::Failed);
-        let refused_json: Value = serde_json::from_str(refused.stdout.as_deref().unwrap()).unwrap();
-        assert_eq!(refused_json["code"], "output_exists");
-        assert_eq!(fs::read_to_string(&output).unwrap(), "existing content");
+        let unnorm_existing = dir.path("newdir/../ep01.hss");
+        for target in [&output, &unnorm_existing] {
+            let refused = run_args(&[
+                &input.display().to_string(),
+                "-o",
+                &target.display().to_string(),
+                "--json",
+            ]);
+            assert_eq!(refused.exit, Ended::Failed);
+            let refused_json: Value =
+                serde_json::from_str(refused.stdout.as_deref().unwrap()).unwrap();
+            assert_eq!(refused_json["code"], "output_exists");
+            assert_eq!(fs::read_to_string(&output).unwrap(), "existing content");
+        }
+        assert!(!dir.path("newdir").exists());
 
         let forced = run_args(&[&input.display().to_string(), "--force"]);
         assert_eq!(forced.exit, Ended::Done);
@@ -737,7 +951,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
     }
 
     #[test]
-    fn multi_episode_extract_styles_reuses_existing_styles_and_rejects_escape() {
+    fn multi_episode_extract_styles_reuses_existing_styles_and_rejects_escapes() {
         let dir = TempDir::new("styles");
         let ep1_in = dir.path("ep01.ass");
         let ep2_in = dir.path("ep02.ass");
@@ -813,5 +1027,100 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
         let escaped_json: Value = serde_json::from_str(escaped.stdout.as_deref().unwrap()).unwrap();
         assert_eq!(escaped_json["code"], "invalid_styles_path");
         assert!(!nested_out.exists());
+
+        let outside_via_newdir = dir.path("newdir/../../outside/styles.hss");
+        let ep4_out = dir.path("ep04.hss");
+        let dotdot_escape = run_args(&[
+            &ep1_in.display().to_string(),
+            "-o",
+            &ep4_out.display().to_string(),
+            "--extract-styles",
+            &outside_via_newdir.display().to_string(),
+            "--json",
+        ]);
+        assert_eq!(dotdot_escape.exit, Ended::Failed);
+        let dotdot_json: Value =
+            serde_json::from_str(dotdot_escape.stdout.as_deref().unwrap()).unwrap();
+        assert_eq!(dotdot_json["code"], "invalid_styles_path");
+        assert!(!dir.path("newdir").exists());
+        assert!(!ep4_out.exists());
+
+        #[cfg(unix)]
+        {
+            let outside = TempDir::new("outside-symlink");
+            let link_dir = dir.path("escape_link");
+            std::os::unix::fs::symlink(&outside.0, &link_dir).unwrap();
+            let linked_styles = link_dir.join("styles.hss");
+            let sym_escape = run_args(&[
+                &ep1_in.display().to_string(),
+                "-o",
+                &ep4_out.display().to_string(),
+                "--extract-styles",
+                &linked_styles.display().to_string(),
+                "--json",
+            ]);
+            assert_eq!(sym_escape.exit, Ended::Failed);
+            let sym_json: Value =
+                serde_json::from_str(sym_escape.stdout.as_deref().unwrap()).unwrap();
+            assert_eq!(sym_json["code"], "invalid_styles_path");
+            assert!(!outside.path("styles.hss").exists());
+            assert!(!ep4_out.exists());
+        }
+    }
+
+    #[test]
+    fn extracts_embedded_fonts_beside_output_and_reports_them_in_json() {
+        let dir = TempDir::new("fonts");
+        let font_bytes = b"OTTO-test-font-payload-123456";
+        let encoded_font = ass_uu_encode(font_bytes).join("\n");
+        let ass = format!("{SAMPLE_ASS}\n[Fonts]\nfontname: TestFont.ttf\n{encoded_font}\n");
+        let input = dir.path("ep01.ass");
+        let output = dir.path("ep01.hss");
+        fs::write(&input, ass).unwrap();
+
+        let res = run_args(&[&input.display().to_string(), "--json"]);
+        assert_eq!(res.exit, Ended::Done);
+        let payload: Value = serde_json::from_str(res.stdout.as_deref().unwrap()).unwrap();
+        assert_eq!(payload["ok"], true);
+        assert_eq!(payload["addedFiles"], json!(["fonts/TestFont.ttf"]));
+
+        let extracted = dir.path("fonts/TestFont.ttf");
+        assert_eq!(fs::read(&extracted).unwrap(), font_bytes);
+        let parsed = parse_hss(&fs::read(&output).unwrap()).document;
+        assert_eq!(parsed.header.font_files.len(), 1);
+        assert_eq!(parsed.header.font_files[0].path, "fonts/TestFont.ttf");
+    }
+
+    #[test]
+    fn rebases_media_and_script_paths_when_converting_into_a_subfolder() {
+        let dir = TempDir::new("rebase");
+        let ass = "[Script Info]
+ScriptType: v4.00+
+
+[Aegisub Project Garbage]
+Video File: ep01.mkv
+Automation Scripts: ~fade.lua|lib/shake.lua
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello
+";
+        let input = dir.path("ep01.ass");
+        let output = dir.path("sub/ep01.hss");
+        fs::write(&input, ass).unwrap();
+
+        let res = run_args(&[
+            &input.display().to_string(),
+            "-o",
+            &output.display().to_string(),
+        ]);
+        assert_eq!(res.exit, Ended::Done);
+        let header = parse_hss(&fs::read(&output).unwrap()).document.header;
+        assert_eq!(header.video.as_deref(), Some("../ep01.mkv"));
+        assert_eq!(header.automation, ["../fade.lua", "../lib/shake.lua"]);
     }
 }

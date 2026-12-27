@@ -56,7 +56,8 @@ pub use changes::{
 };
 pub use convert::{
     Conversion, ConvertError, HeadlessConversion, HeadlessConvertError, HeadlessConvertOptions,
-    NotCarried, convert_ass_bytes_headless, convert_ass_document_headless, convert_to_hss,
+    NotCarried, convert_ass_bytes_headless, convert_ass_bytes_headless_with_disk,
+    convert_ass_document_headless, convert_ass_document_headless_with_disk, convert_to_hss,
 };
 pub use edit::{HssEditError, edit_hss};
 pub use effects::{
