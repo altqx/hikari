@@ -76,7 +76,12 @@ fn the_folder_lists_every_language() {
     };
     let mut symbols = available_dictionaries(&dir);
     symbols.sort();
-    assert_eq!(symbols, vec!["en_US", "ko_KR", "pl", "ta_IN", "th_TH"]);
+    assert_eq!(
+        symbols,
+        vec![
+            "en_US", "id_ID", "ko_KR", "pl", "pt_BR", "pt_PT", "ru_RU", "ta_IN", "th_TH", "vi_VN"
+        ]
+    );
 }
 
 #[test]
@@ -85,7 +90,7 @@ fn each_knows_its_words_and_rejects_misspellings() {
         return;
     };
     let words = fixture_words();
-    assert_eq!(words.len(), 18);
+    assert_eq!(words.len(), 43);
     let loader = hunspell_spelling_loader();
     let mut loaded: BTreeMap<String, Box<dyn SpellingBackend>> = BTreeMap::new();
     for word in &words {
@@ -102,7 +107,7 @@ fn each_knows_its_words_and_rejects_misspellings() {
             word.text
         );
     }
-    assert_eq!(loaded.len(), 5);
+    assert_eq!(loaded.len(), 10);
 }
 
 #[test]
@@ -145,10 +150,30 @@ fn mixed_lines_mark_only_real_misspellings() {
         vec!["வணக்கமம", "speling"]
     );
     assert_eq!(marked(&mut checker, "ภาษา spelling"), Vec::<String>::new());
-    assert_eq!(marked(&mut checker, "привет speling"), vec!["speling"]);
-    assert_eq!(checker.initialize("pl"), SpellStatus::Ready);
     assert_eq!(
-        marked(&mut checker, "Hello speling, 안녕하세여 학교!"),
-        vec!["speling", "안녕하세여"]
+        marked(&mut checker, "привет субтитры spelling"),
+        Vec::<String>::new()
     );
+    assert_eq!(
+        marked(&mut checker, "приветт субтитры speling"),
+        vec!["приветт", "speling"]
+    );
+    assert_eq!(
+        marked(
+            &mut checker,
+            "selamat menerjemahkan tiếng chào hoà coração ônibus autocarro"
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        marked(&mut checker, "selamatt tiếngg coraçãoo speling"),
+        vec!["selamatt", "tiếngg", "coraçãoo", "speling"]
+    );
+    for primary in ["pl", "ru_RU", "id_ID", "vi_VN", "pt_BR", "pt_PT"] {
+        assert_eq!(checker.initialize(primary), SpellStatus::Ready);
+        assert_eq!(
+            marked(&mut checker, "Hello speling, приветт, 안녕하세여 학교!"),
+            vec!["speling", "приветт", "안녕하세여"]
+        );
+    }
 }

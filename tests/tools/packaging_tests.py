@@ -134,7 +134,7 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertTrue((out / "hikari-lua-helper").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "automation-native/BM/BadMutex/libBadMutex.so").stat().st_mode & stat.S_IXUSR)
-            self.assertIn("10 dictionary files", CHECK_HELPERS.check_bundled_automation(out))
+            self.assertIn("20 dictionary files", CHECK_HELPERS.check_bundled_automation(out))
             CHECK_HELPERS.check_notices(out)
             for name in ("ill-clipper2/LICENSE", "rust/THIRD-PARTY.txt"):
                 notice = out / "licenses" / name
@@ -150,8 +150,18 @@ class LinuxPackagingTests(unittest.TestCase):
 
             for path in (
                 "Dictionary/pl.dic",
+                "Dictionary/ru_RU.dic",
+                "Dictionary/id_ID.dic",
+                "Dictionary/vi_VN.dic",
+                "Dictionary/pt_BR.dic",
+                "Dictionary/pt_PT.dic",
                 "Dictionary/unidic-lite/sys.dic",
                 "licenses/dictionaries/ta_IN/COPYING",
+                "licenses/dictionaries/ru_RU/README_ru_RU.txt",
+                "licenses/dictionaries/id_ID/LICENSE-dict",
+                "licenses/dictionaries/vi_VN/LICENSES-en.txt",
+                "licenses/dictionaries/pt_BR/README_pt_BR.txt",
+                "licenses/dictionaries/pt_PT/LICENSES.txt",
                 "licenses/mecab/LICENSE",
                 "licenses/unidic/LICENSE",
                 "licenses/harper/LICENSE",
