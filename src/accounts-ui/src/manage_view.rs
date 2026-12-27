@@ -462,9 +462,9 @@ impl ManageAccountView {
             }
             AccountStatus::SignedIn(profile) => {
                 let roles = active_theme(cx).roles;
-                let avatar_image = controller
-                    .read(cx)
-                    .avatar_image(AVATAR_LARGE_PX, window.scale_factor());
+                let avatar_image = controller.update(cx, |c, cx| {
+                    c.avatar_image(AVATAR_LARGE_PX, window.scale_factor(), cx)
+                });
                 let initials: SharedString = profile.initials().into();
                 let name_text: SharedString = profile.best_name().to_owned().into();
                 let handle_text: SharedString = format!("@{}", profile.github_login).into();
