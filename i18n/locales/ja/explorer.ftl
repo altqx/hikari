@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = 「{ $arg1 }」をゴミ箱に移動できませ
 explorer-couldn-t-create = 「{ $arg1 }」を作成できませんでした。
 
 explorer-project-settings = プロジェクト設定
+
+explorer-new-file = 新しいファイル
+
+explorer-new-file-menu = 新しいファイル…
+
+explorer-new-file-name = 新しいファイル名
+
+explorer-new-folder = 新しいフォルダー
+
+explorer-new-folder-menu = 新しいフォルダー…
+
+explorer-new-folder-name = 新しいフォルダー名
+
+explorer-collapse-all = すべて折りたたむ
+
+explorer-open = 開く
+
+explorer-cut = 切り取り
+
+explorer-copy = コピー
+
+explorer-paste = 貼り付け
+
+explorer-duplicate = 複製
+
+explorer-copy-relative-path = 相対パスをコピー
+
+explorer-couldn-t-paste = 「{ $arg1 }」を貼り付けできませんでした。
+
+explorer-couldn-t-duplicate = 「{ $arg1 }」を複製できませんでした。
+
+explorer-into-itself = 「{ $arg1 }」を自身の中にコピーまたは移動できません。

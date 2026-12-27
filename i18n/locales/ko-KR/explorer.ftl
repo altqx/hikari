@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = “{ $arg1 }”(을)를 휴지통으로 이동�
 explorer-couldn-t-create = “{ $arg1 }”(을)를 만들지 못했습니다.
 
 explorer-project-settings = 프로젝트 설정
+
+explorer-new-file = 새 파일
+
+explorer-new-file-menu = 새 파일…
+
+explorer-new-file-name = 새 파일 이름
+
+explorer-new-folder = 새 폴더
+
+explorer-new-folder-menu = 새 폴더…
+
+explorer-new-folder-name = 새 폴더 이름
+
+explorer-collapse-all = 모두 접기
+
+explorer-open = 열기
+
+explorer-cut = 잘라내기
+
+explorer-copy = 복사
+
+explorer-paste = 붙여 넣기
+
+explorer-duplicate = 복제
+
+explorer-copy-relative-path = 상대 경로 복사
+
+explorer-couldn-t-paste = “{ $arg1 }”(을)를 붙여 넣지 못했습니다.
+
+explorer-couldn-t-duplicate = “{ $arg1 }”(을)를 복제하지 못했습니다.
+
+explorer-into-itself = “{ $arg1 }”(을)를 자기 자신 안으로 복사하거나 이동할 수 없습니다.

@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = Не удалось переместить «{ $
 explorer-couldn-t-create = Не удалось создать «{ $arg1 }».
 
 explorer-project-settings = Настройки проекта
+
+explorer-new-file = Новый файл
+
+explorer-new-file-menu = Новый файл…
+
+explorer-new-file-name = Имя нового файла
+
+explorer-new-folder = Новая папка
+
+explorer-new-folder-menu = Новая папка…
+
+explorer-new-folder-name = Имя новой папки
+
+explorer-collapse-all = Свернуть всё
+
+explorer-open = Открыть
+
+explorer-cut = Вырезать
+
+explorer-copy = Копировать
+
+explorer-paste = Вставить
+
+explorer-duplicate = Дублировать
+
+explorer-copy-relative-path = Копировать относительный путь
+
+explorer-couldn-t-paste = Не удалось вставить «{ $arg1 }».
+
+explorer-couldn-t-duplicate = Не удалось дублировать «{ $arg1 }».
+
+explorer-into-itself = Нельзя скопировать или переместить «{ $arg1 }» внутрь себя.

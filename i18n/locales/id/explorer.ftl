@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = Tidak dapat memindahkan "{ $arg1 }" ke tempat sa
 explorer-couldn-t-create = Tidak dapat membuat "{ $arg1 }".
 
 explorer-project-settings = Pengaturan proyek
+
+explorer-new-file = Berkas baru
+
+explorer-new-file-menu = Berkas baru…
+
+explorer-new-file-name = Nama berkas baru
+
+explorer-new-folder = Folder baru
+
+explorer-new-folder-menu = Folder baru…
+
+explorer-new-folder-name = Nama folder baru
+
+explorer-collapse-all = Ciutkan semua
+
+explorer-open = Buka
+
+explorer-cut = Potong
+
+explorer-copy = Salin
+
+explorer-paste = Tempel
+
+explorer-duplicate = Duplikat
+
+explorer-copy-relative-path = Salin jalur relatif
+
+explorer-couldn-t-paste = Tidak dapat menempelkan "{ $arg1 }".
+
+explorer-couldn-t-duplicate = Tidak dapat menduplikasi "{ $arg1 }".
+
+explorer-into-itself = Tidak dapat menyalin atau memindahkan "{ $arg1 }" ke dalam dirinya sendiri.

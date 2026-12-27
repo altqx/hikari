@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = Không thể chuyển "{ $arg1 }" vào thùng r�
 explorer-couldn-t-create = Không thể tạo "{ $arg1 }".
 
 explorer-project-settings = Cài đặt dự án
+
+explorer-new-file = Tệp mới
+
+explorer-new-file-menu = Tệp mới…
+
+explorer-new-file-name = Tên tệp mới
+
+explorer-new-folder = Thư mục mới
+
+explorer-new-folder-menu = Thư mục mới…
+
+explorer-new-folder-name = Tên thư mục mới
+
+explorer-collapse-all = Thu gọn tất cả
+
+explorer-open = Mở
+
+explorer-cut = Cắt
+
+explorer-copy = Sao chép
+
+explorer-paste = Dán
+
+explorer-duplicate = Nhân bản
+
+explorer-copy-relative-path = Sao chép đường dẫn tương đối
+
+explorer-couldn-t-paste = Không thể dán "{ $arg1 }".
+
+explorer-couldn-t-duplicate = Không thể nhân bản "{ $arg1 }".
+
+explorer-into-itself = Không thể sao chép hoặc di chuyển "{ $arg1 }" vào chính nó.

@@ -4746,6 +4746,7 @@ dependencies = [
  "hikari-shell",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-vcs",
  "hikari-workspace",
  "notify",
  "serde_json",

@@ -97,6 +97,11 @@ pub enum ExplorerOpError {
     RenameFailed,
     TrashFailed,
     CreateFailed,
+    CopyFailed,
+    MoveFailed,
+    IntoSelfOrDescendant,
+    AlreadyExists,
+    NotFound,
 }
 
 /// Pluggable trash handler used by [`ExplorerModel::move_to_trash`].
@@ -142,10 +147,7 @@ fn absolute_clean(path: &Path) -> PathBuf {
     }
 }
 
-fn is_hidden_entry(name: &str, path: &Path) -> bool {
-    if name.starts_with('.') {
-        return true;
-    }
+fn is_hidden_entry(_name: &str, path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -157,6 +159,144 @@ fn is_hidden_entry(name: &str, path: &Path) -> bool {
     #[cfg(not(windows))]
     let _ = path;
     false
+}
+
+fn is_same_or_descendant(src: &Path, dst_folder: &Path) -> bool {
+    if dst_folder == src || dst_folder.starts_with(src) {
+        return true;
+    }
+    if let (Ok(canon_src), Ok(canon_dst)) = (
+        std::fs::canonicalize(src),
+        std::fs::canonicalize(dst_folder),
+    ) && (canon_dst == canon_src || canon_dst.starts_with(&canon_src))
+    {
+        return true;
+    }
+    false
+}
+
+fn split_copy_name(name: &str, is_dir: bool) -> (&str, &str) {
+    if is_dir {
+        return (name, "");
+    }
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
+        _ => (name, ""),
+    }
+}
+
+fn disambiguated_copy_target(dst_folder: &Path, name: &str, is_dir: bool) -> Option<PathBuf> {
+    let direct = clean_path(&dst_folder.join(name));
+    if std::fs::symlink_metadata(&direct).is_err() {
+        return Some(direct);
+    }
+    let (stem, ext) = split_copy_name(name, is_dir);
+    let first = clean_path(&dst_folder.join(format!("{stem} copy{ext}")));
+    if std::fs::symlink_metadata(&first).is_err() {
+        return Some(first);
+    }
+    for n in 2..=10_000usize {
+        let candidate = clean_path(&dst_folder.join(format!("{stem} copy {n}{ext}")));
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn copy_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    depth: usize,
+    reject_special: bool,
+) -> std::io::Result<()> {
+    if depth > MAX_SCAN_DEPTH {
+        return Err(std::io::Error::other("maximum directory depth exceeded"));
+    }
+    std::fs::create_dir(dst)?;
+    let result = (|| -> std::io::Result<()> {
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
+                if reject_special {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "cannot copy symlink or special file across devices",
+                    ));
+                }
+                continue;
+            }
+            let src_path = entry.path();
+            let dst_path = dst.join(entry.file_name());
+            if file_type.is_dir() {
+                copy_dir_recursive(&src_path, &dst_path, depth + 1, reject_special)?;
+            } else {
+                std::fs::copy(&src_path, &dst_path)?;
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(dst);
+    }
+    result
+}
+
+fn cross_device_move(
+    clean_src: &Path,
+    target: &Path,
+    file_type: std::fs::FileType,
+) -> Result<(), ExplorerOpError> {
+    if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
+        return Err(ExplorerOpError::MoveFailed);
+    }
+    let is_dir = file_type.is_dir();
+    let copy_res = if is_dir {
+        copy_dir_recursive(clean_src, target, 0, true)
+    } else {
+        std::fs::copy(clean_src, target).map(|_| ())
+    };
+    if copy_res.is_err() {
+        if is_dir {
+            let _ = std::fs::remove_dir_all(target);
+        } else {
+            let _ = std::fs::remove_file(target);
+        }
+        return Err(ExplorerOpError::MoveFailed);
+    }
+    let remove_res = if is_dir {
+        std::fs::remove_dir_all(clean_src)
+    } else {
+        std::fs::remove_file(clean_src)
+    };
+    if remove_res.is_err() {
+        return Err(ExplorerOpError::MoveFailed);
+    }
+    Ok(())
+}
+
+fn is_cross_device_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        err.raw_os_error() == Some(18)
+    }
+    #[cfg(windows)]
+    {
+        err.raw_os_error() == Some(17)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+fn is_subtitle_skeleton_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("hss"))
 }
 
 fn relative_slash(root: &Path, path: &Path) -> String {
@@ -198,6 +338,7 @@ pub struct ExplorerModel {
     watched: BTreeSet<PathBuf>,
     pending_rescans: BTreeSet<PathBuf>,
     current_path: Option<PathBuf>,
+    current_project_settings: bool,
     filter_changes: usize,
     row_insertions: usize,
     trash_handler: TrashHandler,
@@ -228,6 +369,7 @@ impl ExplorerModel {
             watched: BTreeSet::new(),
             pending_rescans: BTreeSet::new(),
             current_path: None,
+            current_project_settings: false,
             filter_changes: 0,
             row_insertions: 0,
             trash_handler: Arc::new(|path: &Path| {
@@ -253,6 +395,7 @@ impl ExplorerModel {
         self.root = cleaned;
         self.expanded.clear();
         self.current_path = None;
+        self.current_project_settings = false;
         self.reload();
     }
 
@@ -352,11 +495,25 @@ impl ExplorerModel {
         if path.as_os_str().is_empty() {
             return None;
         }
-        self.rows.iter().position(|row| row.path == path)
+        self.rows
+            .iter()
+            .position(|row| row.path == path && row.kind != ExplorerRowKind::ProjectSettings)
+            .or_else(|| self.rows.iter().position(|row| row.path == path))
+    }
+
+    pub fn row_of_entry(&self, path: &Path, project_settings: bool) -> Option<usize> {
+        if path.as_os_str().is_empty() {
+            return None;
+        }
+        self.rows.iter().position(|row| {
+            row.path == path && (row.kind == ExplorerRowKind::ProjectSettings) == project_settings
+        })
     }
 
     pub fn current_row(&self) -> Option<usize> {
-        self.current_path.as_deref().and_then(|p| self.row_of(p))
+        self.current_path
+            .as_deref()
+            .and_then(|p| self.row_of_entry(p, self.current_project_settings))
     }
 
     pub fn current_path(&self) -> Option<&Path> {
@@ -364,7 +521,25 @@ impl ExplorerModel {
     }
 
     pub fn set_current_row(&mut self, row: Option<usize>) {
-        self.current_path = row.and_then(|r| self.rows.get(r)).map(|r| r.path.clone());
+        match row.and_then(|r| self.rows.get(r)) {
+            Some(entry) => {
+                self.current_path = Some(entry.path.clone());
+                self.current_project_settings = entry.kind == ExplorerRowKind::ProjectSettings;
+            }
+            None => {
+                self.current_path = None;
+                self.current_project_settings = false;
+            }
+        }
+    }
+
+    /// Collapses all expanded folders and file groups.
+    pub fn collapse_all(&mut self) {
+        if self.expanded.is_empty() {
+            return;
+        }
+        self.expanded.clear();
+        self.rebuild();
     }
 
     pub fn set_expanded(&mut self, row: usize, expanded: bool) {
@@ -492,13 +667,21 @@ impl ExplorerModel {
             return Err(ExplorerOpError::RenameFailed);
         }
 
+        self.remap_paths(&clean_src, &target);
+
+        self.load_path(&folder);
+        self.rebuild();
+        Ok(target)
+    }
+
+    fn remap_paths(&mut self, clean_src: &Path, target: &Path) {
         let mut next_expanded = BTreeSet::new();
         for key in std::mem::take(&mut self.expanded) {
             let mapped = match key {
                 ExpandKey::Folder(p) => {
                     if p == clean_src {
-                        ExpandKey::Folder(target.clone())
-                    } else if let Ok(tail) = p.strip_prefix(&clean_src) {
+                        ExpandKey::Folder(target.to_path_buf())
+                    } else if let Ok(tail) = p.strip_prefix(clean_src) {
                         ExpandKey::Folder(target.join(tail))
                     } else {
                         ExpandKey::Folder(p)
@@ -506,8 +689,8 @@ impl ExplorerModel {
                 }
                 ExpandKey::Group(p) => {
                     if p == clean_src {
-                        ExpandKey::Group(target.clone())
-                    } else if let Ok(tail) = p.strip_prefix(&clean_src) {
+                        ExpandKey::Group(target.to_path_buf())
+                    } else if let Ok(tail) = p.strip_prefix(clean_src) {
                         ExpandKey::Group(target.join(tail))
                     } else {
                         ExpandKey::Group(p)
@@ -518,17 +701,28 @@ impl ExplorerModel {
         }
         self.expanded = next_expanded;
 
-        if let Some(cur) = &self.current_path {
+        if !self.current_project_settings
+            && let Some(cur) = &self.current_path
+        {
             if *cur == clean_src {
-                self.current_path = Some(target.clone());
-            } else if let Ok(tail) = cur.strip_prefix(&clean_src) {
+                self.current_path = Some(target.to_path_buf());
+            } else if let Ok(tail) = cur.strip_prefix(clean_src) {
                 self.current_path = Some(target.join(tail));
             }
         }
+    }
 
-        self.load_path(&folder);
-        self.rebuild();
-        Ok(target)
+    fn expand_folder_ancestors(&mut self, folder: &Path) {
+        if !folder.starts_with(&self.root) {
+            return;
+        }
+        for ancestor in folder.ancestors() {
+            if ancestor == self.root {
+                break;
+            }
+            self.expanded
+                .insert(ExpandKey::Folder(ancestor.to_path_buf()));
+        }
     }
 
     /// Moves `path` to the trash and updates the tree rows.
@@ -554,10 +748,34 @@ impl ExplorerModel {
         }
         let target = clean_path(&clean_folder.join(name.trim()));
         let contents = empty_subtitles(&target).ok_or(ExplorerOpError::CreateFailed)?;
+        self.write_new_file(&clean_folder, &target, &contents)
+    }
+
+    /// Creates any file in `folder`: a valid default subtitle skeleton for `.ass`/`.hss`, or an empty UTF-8 file otherwise.
+    pub fn create_file(&mut self, folder: &Path, name: &str) -> Result<PathBuf, ExplorerOpError> {
+        let clean_folder = absolute_clean(folder);
+        if let Some(problem) = self.name_problem(&clean_folder, name, None) {
+            return Err(ExplorerOpError::InvalidName(problem));
+        }
+        let target = clean_path(&clean_folder.join(name.trim()));
+        let contents: Cow<'static, [u8]> = if is_subtitle_skeleton_path(&target) {
+            empty_subtitles(&target).ok_or(ExplorerOpError::CreateFailed)?
+        } else {
+            Cow::Borrowed(b"")
+        };
+        self.write_new_file(&clean_folder, &target, &contents)
+    }
+
+    fn write_new_file(
+        &mut self,
+        clean_folder: &Path,
+        target: &Path,
+        contents: &[u8],
+    ) -> Result<PathBuf, ExplorerOpError> {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&target)
+            .open(target)
             .map_err(|err| {
                 if err.kind() == std::io::ErrorKind::AlreadyExists {
                     ExplorerOpError::InvalidName(NameProblem::AlreadyExists)
@@ -566,20 +784,125 @@ impl ExplorerModel {
                 }
             })?;
         if file
-            .write_all(&contents)
+            .write_all(contents)
             .and_then(|()| file.flush())
             .is_err()
         {
             drop(file);
-            let _ = std::fs::remove_file(&target);
+            let _ = std::fs::remove_file(target);
             return Err(ExplorerOpError::CreateFailed);
         }
-        if clean_folder != self.root {
-            self.expanded
-                .insert(ExpandKey::Folder(clean_folder.clone()));
+        self.expand_folder_ancestors(clean_folder);
+        self.load_path(clean_folder);
+        self.current_path = Some(target.to_path_buf());
+        self.current_project_settings = false;
+        self.rebuild();
+        Ok(target.to_path_buf())
+    }
+
+    /// Creates a new folder in `parent`, expanding `parent` and selecting the new folder.
+    pub fn create_folder(&mut self, parent: &Path, name: &str) -> Result<PathBuf, ExplorerOpError> {
+        let clean_parent = absolute_clean(parent);
+        if let Some(problem) = self.name_problem(&clean_parent, name, None) {
+            return Err(ExplorerOpError::InvalidName(problem));
         }
-        self.load_path(&clean_folder);
+        let target = clean_path(&clean_parent.join(name.trim()));
+        std::fs::create_dir(&target).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                ExplorerOpError::InvalidName(NameProblem::AlreadyExists)
+            } else {
+                ExplorerOpError::CreateFailed
+            }
+        })?;
+        self.expand_folder_ancestors(&clean_parent);
+        self.load_path(&clean_parent);
         self.current_path = Some(target.clone());
+        self.current_project_settings = false;
+        self.rebuild();
+        Ok(target)
+    }
+
+    /// Copies a file or folder recursively into `dst_folder`, auto-disambiguating colliding names.
+    pub fn copy_entry(
+        &mut self,
+        src: &Path,
+        dst_folder: &Path,
+    ) -> Result<PathBuf, ExplorerOpError> {
+        let clean_src = absolute_clean(src);
+        let clean_dst = absolute_clean(dst_folder);
+        let meta = std::fs::symlink_metadata(&clean_src).map_err(|_| ExplorerOpError::NotFound)?;
+        let file_type = meta.file_type();
+        if file_type.is_symlink() || (!file_type.is_file() && !file_type.is_dir()) {
+            return Err(ExplorerOpError::CopyFailed);
+        }
+        if !clean_dst.is_dir() {
+            return Err(ExplorerOpError::CopyFailed);
+        }
+        let is_dir = file_type.is_dir();
+        if is_dir && is_same_or_descendant(&clean_src, &clean_dst) {
+            return Err(ExplorerOpError::IntoSelfOrDescendant);
+        }
+        let name = clean_src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(ExplorerOpError::CopyFailed)?;
+        let target = disambiguated_copy_target(&clean_dst, name, is_dir)
+            .ok_or(ExplorerOpError::CopyFailed)?;
+        let copy_res = if is_dir {
+            copy_dir_recursive(&clean_src, &target, 0, false)
+        } else {
+            std::fs::copy(&clean_src, &target).map(|_| ())
+        };
+        if copy_res.is_err() {
+            return Err(ExplorerOpError::CopyFailed);
+        }
+        self.expand_folder_ancestors(&clean_dst);
+        self.load_path(&clean_dst);
+        self.current_path = Some(target.clone());
+        self.current_project_settings = false;
+        self.rebuild();
+        Ok(target)
+    }
+
+    /// Moves a file or folder into `dst_folder`, rejecting moves into self/descendant or over an existing target.
+    pub fn move_entry(
+        &mut self,
+        src: &Path,
+        dst_folder: &Path,
+    ) -> Result<PathBuf, ExplorerOpError> {
+        let clean_src = absolute_clean(src);
+        let clean_dst = absolute_clean(dst_folder);
+        let meta = std::fs::symlink_metadata(&clean_src).map_err(|_| ExplorerOpError::NotFound)?;
+        if !clean_dst.is_dir() {
+            return Err(ExplorerOpError::MoveFailed);
+        }
+        let file_type = meta.file_type();
+        let is_dir = file_type.is_dir();
+        if is_dir && is_same_or_descendant(&clean_src, &clean_dst) {
+            return Err(ExplorerOpError::IntoSelfOrDescendant);
+        }
+        let name = clean_src.file_name().ok_or(ExplorerOpError::MoveFailed)?;
+        let target = clean_path(&clean_dst.join(name));
+        if target == clean_src {
+            return Ok(clean_src);
+        }
+        if std::fs::symlink_metadata(&target).is_ok() {
+            return Err(ExplorerOpError::AlreadyExists);
+        }
+        if let Err(err) = std::fs::rename(&clean_src, &target) {
+            if !is_cross_device_error(&err) {
+                return Err(ExplorerOpError::MoveFailed);
+            }
+            cross_device_move(&clean_src, &target, file_type)?;
+        }
+        self.remap_paths(&clean_src, &target);
+        if let Some(src_parent) = clean_src.parent().map(Path::to_path_buf) {
+            self.load_path(&src_parent);
+        }
+        self.expand_folder_ancestors(&clean_dst);
+        self.load_path(&clean_dst);
+        self.current_path = Some(target.clone());
+        self.current_project_settings = false;
         self.rebuild();
         Ok(target)
     }
@@ -741,17 +1064,27 @@ impl ExplorerModel {
         }
         self.rows = rows;
         if let Some(cur_path) = &self.current_path
-            && self.row_of(cur_path).is_none()
+            && self
+                .row_of_entry(cur_path, self.current_project_settings)
+                .is_none()
         {
-            self.current_path = previous_current
-                .and_then(|prev| {
-                    if self.rows.is_empty() {
-                        None
-                    } else {
-                        Some(prev.min(self.rows.len() - 1))
-                    }
-                })
-                .map(|idx| self.rows[idx].path.clone());
+            let fallback = previous_current.and_then(|prev| {
+                if self.rows.is_empty() {
+                    None
+                } else {
+                    Some(prev.min(self.rows.len() - 1))
+                }
+            });
+            match fallback.and_then(|idx| self.rows.get(idx)) {
+                Some(entry) => {
+                    self.current_path = Some(entry.path.clone());
+                    self.current_project_settings = entry.kind == ExplorerRowKind::ProjectSettings;
+                }
+                None => {
+                    self.current_path = None;
+                    self.current_project_settings = false;
+                }
+            }
         }
     }
 }
@@ -771,7 +1104,6 @@ fn load_node(folder: &mut Node, at_root: bool, watched: &mut Vec<PathBuf>) {
             let is_dir = std::fs::metadata(&path).is_ok_and(|m| m.is_dir());
             if at_root && is_dir && name == PROJECT_FOLDER {
                 folder.project_settings = true;
-                continue;
             }
             let mut node = match old.remove(&name) {
                 Some(existing) if existing.folder == is_dir => existing,
@@ -1066,6 +1398,60 @@ mod tests {
             parsed.document.header.seed
         });
         assert_ne!(seeds[0], seeds[1]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_entry_and_cross_device_move_refuse_symlinks_without_data_loss() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "hikari-explorer-symlink-safety-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let outside = root.join("outside.txt");
+        let project = root.join("project");
+        let dest = project.join("dest");
+        let src_dir = project.join("src_dir");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(&outside, b"secret").unwrap();
+        std::fs::write(src_dir.join("real.ass"), b"keep").unwrap();
+
+        let top_link = project.join("link.ass");
+        symlink(&outside, &top_link).unwrap();
+        let nested_link = src_dir.join("nested.ass");
+        symlink(&outside, &nested_link).unwrap();
+
+        let mut model = ExplorerModel::new();
+        model.set_folder(&project);
+
+        assert_eq!(
+            model.copy_entry(&top_link, &dest),
+            Err(ExplorerOpError::CopyFailed)
+        );
+        assert!(!dest.join("link.ass").exists());
+
+        let top_meta = std::fs::symlink_metadata(&top_link).unwrap();
+        assert_eq!(
+            cross_device_move(&top_link, &dest.join("link.ass"), top_meta.file_type()),
+            Err(ExplorerOpError::MoveFailed)
+        );
+        assert!(std::fs::symlink_metadata(&top_link).is_ok());
+        assert!(!dest.join("link.ass").exists());
+
+        let dir_meta = std::fs::symlink_metadata(&src_dir).unwrap();
+        let dir_target = dest.join("src_dir");
+        assert_eq!(
+            cross_device_move(&src_dir, &dir_target, dir_meta.file_type()),
+            Err(ExplorerOpError::MoveFailed)
+        );
+        assert!(src_dir.join("real.ass").is_file());
+        assert!(std::fs::symlink_metadata(&nested_link).is_ok());
+        assert!(!dir_target.exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

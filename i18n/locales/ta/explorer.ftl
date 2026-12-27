@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = “{ $arg1 }” ஐக் குப்பைக�
 explorer-couldn-t-create = “{ $arg1 }” ஐ உருவாக்க முடியவில்லை.
 
 explorer-project-settings = திட்டப்பணி அமைப்புகள்
+
+explorer-new-file = புதிய கோப்பு
+
+explorer-new-file-menu = புதிய கோப்பு…
+
+explorer-new-file-name = புதிய கோப்புப் பெயர்
+
+explorer-new-folder = புதிய கோப்புறை
+
+explorer-new-folder-menu = புதிய கோப்புறை…
+
+explorer-new-folder-name = புதிய கோப்புறைப் பெயர்
+
+explorer-collapse-all = அனைத்தையும் சுருக்கு
+
+explorer-open = திற
+
+explorer-cut = வெட்டு
+
+explorer-copy = நகலெடு
+
+explorer-paste = ஒட்டு
+
+explorer-duplicate = நகலாக்கு
+
+explorer-copy-relative-path = சார்புப் பாதையை நகலெடு
+
+explorer-couldn-t-paste = “{ $arg1 }” ஐ ஒட்ட முடியவில்லை.
+
+explorer-couldn-t-duplicate = “{ $arg1 }” ஐ நகலாக்க முடியவில்லை.
+
+explorer-into-itself = “{ $arg1 }” ஐ அதற்குள்ளேயே நகலெடுக்கவோ நகர்த்தவோ முடியாது.

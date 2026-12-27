@@ -537,6 +537,42 @@ impl GitEngine {
         Ok(status)
     }
 
+    /// Reads working-tree status including matching ignored entries for `folder`, returning
+    /// the folder prefix relative to the repository root (empty or ending with `/`) and status.
+    pub fn status_with_ignored(&self, folder: &Path) -> Result<(String, RepoStatus), VcsFailure> {
+        let place_out = self.run_untrusted(
+            folder,
+            &svec(&["rev-parse", "--show-toplevel", "--show-prefix"]),
+            self.limits.list_bytes,
+            b"",
+        )?;
+        let (root, prefix) = parse_place(&place_out, folder)?;
+        let repo = PathBuf::from(&root);
+        let args = svec(&[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--ignore-submodules=dirty",
+        ]);
+        let mut git = self.clone();
+        git.limits.timeout_ms = self.limits.all_files_timeout_ms;
+        let out = if self.trust == TrustMode::Trusted {
+            git.run_trusted(&repo, &args, b"", TimeLimit::Read)?
+        } else {
+            git.run_untrusted_on_files(&repo, &args, self.limits.list_bytes)?
+        };
+        check_output(&out, &repo)?;
+        let mut status = parse_porcelain_v2_z(&out.stdout);
+        status.entries.retain(|entry| {
+            entry.kind != FileStatusKind::Untracked
+                || !(entry.path.ends_with('/') || is_temporary_file(&entry.path))
+        });
+        Ok((prefix, status))
+    }
+
     /// Lists up to `limit` recent commits reachable from `rev` (or `HEAD` when `None`).
     pub fn log(
         &self,

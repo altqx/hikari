@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = Não foi possível mover "{ $arg1 }" para a lixe
 explorer-couldn-t-create = Não foi possível criar "{ $arg1 }".
 
 explorer-project-settings = Configurações do projeto
+
+explorer-new-file = Novo arquivo
+
+explorer-new-file-menu = Novo arquivo…
+
+explorer-new-file-name = Nome do novo arquivo
+
+explorer-new-folder = Nova pasta
+
+explorer-new-folder-menu = Nova pasta…
+
+explorer-new-folder-name = Nome da nova pasta
+
+explorer-collapse-all = Recolher tudo
+
+explorer-open = Abrir
+
+explorer-cut = Recortar
+
+explorer-copy = Copiar
+
+explorer-paste = Colar
+
+explorer-duplicate = Duplicar
+
+explorer-copy-relative-path = Copiar caminho relativo
+
+explorer-couldn-t-paste = Não foi possível colar "{ $arg1 }".
+
+explorer-couldn-t-duplicate = Não foi possível duplicar "{ $arg1 }".
+
+explorer-into-itself = Não é possível copiar ou mover "{ $arg1 }" para dentro de si mesmo.

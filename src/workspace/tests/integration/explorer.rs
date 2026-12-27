@@ -69,10 +69,26 @@ fn globs_match_names_and_paths() {
 }
 
 #[test]
-fn the_default_filter_shows_only_hikari_sub_files() {
+fn the_default_filter_shows_hikari_sub_files_and_normal_dotfiles() {
     let filter = ExplorerFilter::default();
     assert!(file_shown(&filter, "ep01.ass", "ep01.ass", false));
     assert!(file_shown(&filter, "fonts/a.ttf", "a.ttf", false));
+    assert!(file_shown(&filter, ".gitignore", ".gitignore", false));
+    assert!(file_shown(
+        &filter,
+        ".gitattributes",
+        ".gitattributes",
+        false
+    ));
+    assert!(file_shown(&filter, ".aiexclude", ".aiexclude", false));
+    assert!(file_shown(&filter, ".editorconfig", ".editorconfig", false));
+    assert!(file_shown(&filter, ".ep01.ass", ".ep01.ass", false));
+    assert!(file_shown(
+        &filter,
+        ".hikari/project.toml",
+        "project.toml",
+        false
+    ));
     assert!(!file_shown(&filter, "readme.md", "readme.md", false));
     assert!(!file_shown(&filter, "ep01.mkv.lwi", "ep01.mkv.lwi", false));
     assert!(!file_shown(
@@ -81,19 +97,20 @@ fn the_default_filter_shows_only_hikari_sub_files() {
         "ep01.mkv.ffindex",
         false
     ));
-    assert!(!file_shown(&filter, ".ep01.ass", ".ep01.ass", false));
+    assert!(!file_shown(&filter, ".DS_Store", ".DS_Store", false));
     assert!(!file_shown(&filter, "ep01.ass", "ep01.ass", true));
 }
 
 #[test]
-fn all_files_still_hides_hidden_and_excluded_files() {
+fn all_files_shows_other_and_internal_entries_while_honoring_excludes() {
     let filter = ExplorerFilter {
         all_files: true,
         ..ExplorerFilter::default()
     };
     assert!(file_shown(&filter, "readme.md", "readme.md", false));
+    assert!(file_shown(&filter, ".DS_Store", ".DS_Store", false));
+    assert!(folder_shown(&filter, ".git", ".git", false));
     assert!(!file_shown(&filter, "ep01.lwi", "ep01.lwi", false));
-    assert!(!file_shown(&filter, ".DS_Store", ".DS_Store", false));
 }
 
 #[test]
