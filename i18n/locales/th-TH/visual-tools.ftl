@@ -121,7 +121,7 @@ visual-tools-move-tag = ย้ายแท็ก
 
 visual-tools-the-project-already-has-a-987af792 = โปรเจกต์มีแท็กชื่อ “{ $arg1 }” อยู่แล้ว
 
-visual-tools-you-already-have-a-tag = คุณมีแท็กชื่อ “{ $arg1 }” อยู่แล้ว
+visual-tools-you-already-have-a-tag = มีแท็กส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 visual-tools-type-the-tag-without-the = ป้อนชื่อแท็กโดยไม่ต้องมีแบ็กสแลช
 
@@ -151,7 +151,7 @@ visual-tools-replace-the-tag = แทนที่แท็ก “{ $arg1 }” �
 
 visual-tools-restore-the-default-tags = คืนค่าแท็กเริ่มต้นหรือไม่?
 
-visual-tools-your-tag-s-are-removed = ลบแท็กของคุณ { $count } รายการ และคืนค่าแท็กเริ่มต้น 22 รายการพร้อมช่วงค่าและขั้น
+visual-tools-your-tag-s-are-removed = ลบแท็กส่วนตัว { $count } รายการ และคืนค่าแท็กเริ่มต้น 22 รายการพร้อมช่วงค่าและขั้น
 
 visual-tools-the-22-default-tags-come = คืนค่าแท็กเริ่มต้น 22 รายการพร้อมช่วงค่าและขั้น
 
@@ -213,7 +213,7 @@ visual-tools-move-shape = ย้ายรูปร่าง
 
 visual-tools-the-project-already-has-a-411b24b9 = โปรเจกต์มีรูปร่างชื่อ “{ $arg1 }” อยู่แล้ว
 
-visual-tools-you-already-have-a-shape = คุณมีรูปร่างชื่อ “{ $arg1 }” อยู่แล้ว
+visual-tools-you-already-have-a-shape = มีรูปร่างส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 visual-tools-copy = คัดลอก
 
@@ -225,17 +225,17 @@ visual-tools-another-shape-is-named-press = มีรูปร่างอื่
 
 visual-tools-replace-the-shape = แทนที่รูปร่าง “{ $arg1 }” หรือไม่?
 
-visual-tools-takes-its-name-and-its = แทนที่รูปร่างเดิมด้วย “{ $arg1 }” คุณเลิกทำได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
+visual-tools-takes-its-name-and-its = แทนที่รูปร่างเดิมด้วย “{ $arg1 }” สามารถเลิกทำได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
 
 visual-tools-keep-editing = แก้ไขต่อ
 
 visual-tools-restore-the-default-shapes = คืนค่ารูปร่างเริ่มต้นหรือไม่?
 
-visual-tools-your-shape-s-are-removed = ลบรูปร่างของคุณ { $count } รายการ และคืนค่ารูปร่างเริ่มต้น 5 รายการ
+visual-tools-your-shape-s-are-removed = ลบรูปร่างส่วนตัว { $count } รายการ และคืนค่ารูปร่างเริ่มต้น 5 รายการ
 
 visual-tools-the-five-default-shapes-come = คืนค่ารูปร่างเริ่มต้น 5 รายการ
 
-visual-tools-undo-brings-yours-back-while = คุณเลิกทำได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
+visual-tools-undo-brings-yours-back-while = สามารถเลิกทำได้ขณะที่หน้าต่างนี้ยังเปิดอยู่
 
 visual-tools-restore-defaults = คืนค่าเริ่มต้น
 
@@ -243,13 +243,13 @@ visual-tools-hidden-by-the-project-s-d69aeb14 = { $arg1 }, ถูกซ่อน
 
 visual-tools-this-project = โปรเจกต์นี้
 
-visual-tools-yours-b3df9224 = ของคุณ
+visual-tools-yours-b3df9224 = ส่วนตัว
 
-visual-tools-copy-to-yours = คัดลอกไปยังของคุณ
+visual-tools-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
-visual-tools-move-to-yours = ย้ายไปยังของคุณ
+visual-tools-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
-visual-tools-yours-10a84507 = ของคุณ
+visual-tools-yours-10a84507 = ส่วนตัว
 
 visual-tools-duplicate = ทำสำเนา
 
@@ -364,7 +364,7 @@ visual-tools-common = ที่ใช้บ่อย
 
 visual-tools-more = เพิ่มเติม
 
-visual-tools-your-tags = แท็กของคุณ
+visual-tools-your-tags = แท็กส่วนตัว
 
 visual-tools-search-tags = ค้นหาแท็ก
 
@@ -508,7 +508,7 @@ visual-tools-shift-locks-the-drag-to = กด Shift เพื่อล็อก�
 
 visual-tools-a-right-click-puts-the = คลิกขวาเพื่อวางบรรทัดที่ตัวชี้
 
-visual-tools-set-position-by-rectangle-places = “กำหนดตำแหน่งด้วยสี่เหลี่ยม” จะวางบรรทัดตามสี่เหลี่ยมที่คุณวาด
+visual-tools-set-position-by-rectangle-places = “กำหนดตำแหน่งด้วยสี่เหลี่ยม” จะวางบรรทัดตามสี่เหลี่ยมที่วาด
 
 visual-tools-the-left-button-sets-the = ปุ่มซ้ายกำหนดจุดเริ่มต้น ปุ่มขวากำหนดจุดสิ้นสุด
 
@@ -520,13 +520,13 @@ visual-tools-left-drag-scales-the-width = ลากด้วยปุ่มซ�
 
 visual-tools-shift-drag-or-middle-drag = ลากด้วยปุ่มกลางหรือ Shift+ลากเพื่อปรับขนาดทั้งสองแนว
 
-visual-tools-set-scale-by-rectangle-scales = “กำหนดขนาดด้วยสี่เหลี่ยม” จะปรับขนาดบรรทัดให้พอดีกับสี่เหลี่ยมที่คุณวาด
+visual-tools-set-scale-by-rectangle-scales = “กำหนดขนาดด้วยสี่เหลี่ยม” จะปรับขนาดบรรทัดให้พอดีกับสี่เหลี่ยมที่วาด
 
 visual-tools-drag-round-the-origin-cross = ลากรอบกากบาทจุดศูนย์กลางเพื่อหมุนบรรทัด
 
 visual-tools-drag-the-cross-itself-to = ลากตัวกากบาทเพื่อย้ายจุดศูนย์กลาง
 
-visual-tools-set-angle-from-2-points-a4d29775 = “กำหนดมุมจาก 2 จุด” จะหามุมจากสองจุดที่คุณคลิกตามแนวของสิ่งใดสิ่งหนึ่งในภาพ
+visual-tools-set-angle-from-2-points-a4d29775 = “กำหนดมุมจาก 2 จุด” จะหามุมจากสองจุดที่คลิกตามแนวของสิ่งใดสิ่งหนึ่งในภาพ
 
 visual-tools-left-drag-turns-the-text = ลากด้วยปุ่มซ้ายเพื่อหมุนรอบแกนแนวตั้ง
 
@@ -548,7 +548,7 @@ visual-tools-ctrl-click-selects-several-points = Ctrl+คลิกเพื่�
 
 visual-tools-in-freehand-hold-the-button = ในโหมด “วาดมือเปล่า” กดปุ่มค้างไว้แล้ววาด “การปรับให้เรียบ” กำหนดว่าเส้นโค้งจะตามเส้นที่วาดใกล้เคียงเพียงใด
 
-visual-tools-or-pick-a-shape-and = หรือเลือกรูปร่างแล้วลากสร้างกรอบเพื่อวาด “แก้ไขรูปร่าง…” ใช้เพิ่มรูปร่างของคุณเอง
+visual-tools-or-pick-a-shape-and = หรือเลือกรูปร่างแล้วลากสร้างกรอบเพื่อวาด “แก้ไขรูปร่าง…” ใช้เพิ่มรูปร่างเอง
 
 visual-tools-drag-to-move-everything-the = ลากเพื่อเลื่อนองค์ประกอบที่เปิดไว้ทั้งหมดในทุกบรรทัดที่ตรึงไว้
 

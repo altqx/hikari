@@ -16,7 +16,7 @@ getting-started-template-editor = ตัวแก้ไขเทมเพลต
 
 getting-started-welcome-to-hikarisub = ยินดีต้อนรับสู่ HikariSub
 
-getting-started-let-s-get-started-by = เลือกภาษาของคุณเพื่อเริ่มต้น จะยังไม่มีการบันทึกใดๆ จนกว่าจะกด “เสร็จสิ้น” และคุณเปลี่ยนการตั้งค่าได้ทุกเมื่อในภายหลัง
+getting-started-let-s-get-started-by = เลือกภาษาเพื่อเริ่มต้น จะยังไม่มีการบันทึกใดๆ จนกว่าจะกด “เสร็จสิ้น” และเปลี่ยนการตั้งค่าได้ทุกเมื่อในภายหลัง
 
 getting-started-later-settings-general-language = ภายหลัง: การตั้งค่า › ทั่วไป › ภาษา
 
@@ -24,9 +24,9 @@ getting-started-interface-language = ภาษาของอินเทอร�
 
 getting-started-choose-what-to-bring-over = เลือกสิ่งที่จะนำมาใช้
 
-getting-started-bring-over-your-old-settings = นำการตั้งค่าเดิมของคุณมาใช้หรือไม่?
+getting-started-bring-over-your-old-settings = นำการตั้งค่าเดิมมาใช้หรือไม่?
 
-getting-started-the-next-pages-start-from = หน้าถัดไปจะกรอกข้อมูลล่วงหน้าจากการตั้งค่าเหล่านี้ สิ่งที่คุณเปลี่ยนในหน้าเหล่านั้นจะมีผลเหนือกว่า
+getting-started-the-next-pages-start-from = หน้าถัดไปจะกรอกข้อมูลล่วงหน้าจากการตั้งค่าเหล่านี้ สิ่งที่เปลี่ยนในหน้าเหล่านั้นจะมีผลเหนือกว่า
 
 getting-started-later-settings-general-import-settings = ภายหลัง: การตั้งค่า › ทั่วไป › นำเข้าการตั้งค่า…
 
@@ -72,7 +72,7 @@ getting-started-typeset = ไทป์เซ็ต
 
 getting-started-karaoke = คาราโอเกะ
 
-getting-started-the-original-text-above-your = ข้อความต้นฉบับอยู่เหนือข้อความแปลของคุณ โดยเปิดโหมดการแปลไว้
+getting-started-the-original-text-above-your = ข้อความต้นฉบับอยู่เหนือข้อความแปล โดยเปิดโหมดการแปลไว้
 
 getting-started-audio-across-the-top-for = เสียงเต็มความกว้างด้านบน สำหรับจัดเวลาบรรทัดด้วยการฟัง
 
@@ -103,7 +103,7 @@ getting-started-welcome = ยินดีต้อนรับ
 
 getting-started-bring-over = นำเข้า
 
-getting-started-how-you-work = วิธีทำงานของคุณ
+getting-started-how-you-work = รูปแบบการทำงาน
 
 getting-started-ai = AI
 
@@ -135,7 +135,7 @@ getting-started-from-plugins = จากปลั๊กอิน
 
 getting-started-icons-3972097e = ไอคอน
 
-getting-started-how-do-you-mostly-work = คุณทำงานแบบไหนเป็นส่วนใหญ่?
+getting-started-how-do-you-mostly-work = ทำงานแบบไหนเป็นส่วนใหญ่?
 
 getting-started-this-sets-the-layout-your = ตั้งค่าเค้าโครงเริ่มต้นสำหรับแท็บใหม่ เลือกแก้ไขสำหรับการใช้งานทั่วไป
 
@@ -173,7 +173,7 @@ getting-started-at-most-once-a-day-10246040 = อย่างมากวัน�
 
 getting-started-updates-and-privacy = การอัปเดตและความเป็นส่วนตัว
 
-getting-started-hikarisub-can-help-with-translation = ตัวช่วย AI เสริมสำหรับการแปล การตรวจทาน และการแก้ไข ปิดอยู่จนกว่าคุณจะเปิดใช้งาน
+getting-started-hikarisub-can-help-with-translation = ตัวช่วย AI เสริมสำหรับการแปล การตรวจทาน และการแก้ไข ปิดอยู่จนกว่าจะเปิดใช้งาน
 
 getting-started-later-settings-ai = ภายหลัง: การตั้งค่า › AI
 
@@ -199,15 +199,15 @@ getting-started-check-for-updates-automatically = ตรวจหาอัปเ
 
 getting-started-send-anonymous-usage-data = ส่งข้อมูลการใช้งานแบบไม่ระบุตัวตน
 
-getting-started-which-features-are-used-errors = การใช้งานฟีเจอร์ การขัดข้อง และความเร็วในการเปิด ไม่ส่งไฟล์ ชื่อไฟล์ หรือข้อความคำบรรยายของคุณเด็ดขาด
+getting-started-which-features-are-used-errors = การใช้งานฟีเจอร์ การขัดข้อง และความเร็วในการเปิด ไม่ส่งไฟล์ ชื่อไฟล์ หรือข้อความคำบรรยายเด็ดขาด
 
 getting-started-what-is-sent = สิ่งที่ส่ง
 
-getting-started-your-discord-status-shows-the = แสดงโหมดการแก้ไขปัจจุบันของคุณใน Discord ไม่แชร์ชื่อโฟลเดอร์ คำบรรยาย หรือวิดีโอเด็ดขาด
+getting-started-your-discord-status-shows-the = แสดงโหมดการแก้ไขปัจจุบันใน Discord ไม่แชร์ชื่อโฟลเดอร์ คำบรรยาย หรือวิดีโอเด็ดขาด
 
 getting-started-you-re-set = พร้อมแล้ว
 
-getting-started-finish-saves-these-choices-everything = เสร็จสิ้นจะบันทึกตัวเลือกเหล่านี้ คุณเปลี่ยนได้ทุกเมื่อในการตั้งค่า
+getting-started-finish-saves-these-choices-everything = เสร็จสิ้นจะบันทึกตัวเลือกเหล่านี้ เปลี่ยนได้ทุกเมื่อในการตั้งค่า
 
 getting-started-language = ภาษา
 
@@ -235,9 +235,9 @@ getting-started-pre-releases-automatically = รุ่นทดสอบก่�
 
 getting-started-pre-releases-not-automatically = รุ่นทดสอบก่อนเผยแพร่ ไม่อัตโนมัติ
 
-getting-started-your-files = ไฟล์ของคุณ
+getting-started-your-files = ไฟล์และข้อมูล
 
-getting-started-everything-of-yours-is-in = การตั้งค่าและข้อมูลทั้งหมดของคุณอยู่ในโฟลเดอร์เดียว คัดลอกโฟลเดอร์นี้เพื่อย้ายการตั้งค่าไปยังคอมพิวเตอร์เครื่องอื่น
+getting-started-everything-of-yours-is-in = การตั้งค่าและข้อมูลทั้งหมดอยู่ในโฟลเดอร์เดียว คัดลอกโฟลเดอร์นี้เพื่อย้ายการตั้งค่าไปยังคอมพิวเตอร์เครื่องอื่น
 
 getting-started-open-folder = เปิดโฟลเดอร์
 

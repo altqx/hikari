@@ -2,7 +2,7 @@ accounts-sign-in = ลงชื่อเข้าใช้
 
 accounts-signing-in = กำลังลงชื่อเข้าใช้…
 
-accounts-sign-in-tooltip = ลงชื่อเข้าใช้บัญชี HikariSub ของคุณ
+accounts-sign-in-tooltip = ลงชื่อเข้าใช้บัญชี HikariSub
 
 accounts-account-menu-label = บัญชี HikariSub
 
@@ -40,19 +40,19 @@ accounts-settings-title = บัญชี
 
 accounts-settings-section-profile = บัญชี HikariSub
 
-accounts-settings-section-privacy = ข้อมูลและความเป็นส่วนตัวของคุณ
+accounts-settings-section-privacy = ข้อมูลและความเป็นส่วนตัว
 
 accounts-settings-keywords = บัญชี, ลงชื่อเข้าใช้, GitHub, ซิงค์, สไตล์บนคลาวด์, ส่งออก, ลบ, ความเป็นส่วนตัว
 
-accounts-signed-out-description = ลงชื่อเข้าใช้ด้วย GitHub เพื่อซิงค์การตั้งค่าและปลั๊กอินข้ามเครื่อง เก็บสไตล์บนคลาวด์ได้สูงสุด 100 รายการ และโคลนที่เก็บ GitHub ของคุณ ทุกฟีเจอร์ทำงานแบบออฟไลน์ได้โดยไม่ต้องมีบัญชี
+accounts-signed-out-description = ลงชื่อเข้าใช้ด้วย GitHub เพื่อซิงค์การตั้งค่าและปลั๊กอินข้ามเครื่อง เก็บสไตล์บนคลาวด์ได้สูงสุด 100 รายการ และโคลนที่เก็บ GitHub ทุกฟีเจอร์ทำงานแบบออฟไลน์ได้โดยไม่ต้องมีบัญชี
 
 accounts-sign-in-with-github = ลงชื่อเข้าใช้ด้วย GitHub
 
-accounts-signing-in-detail = ดำเนินการลงชื่อเข้าใช้ให้เสร็จในเบราว์เซอร์ของคุณ
+accounts-signing-in-detail = ดำเนินการลงชื่อเข้าใช้ให้เสร็จในเบราว์เซอร์
 
 accounts-privacy-heading = การเข้ารหัสที่เซิร์ฟเวอร์จัดการ
 
-accounts-privacy-disclosure = HikariSub เข้ารหัสข้อมูลที่ซิงค์และสไตล์บนคลาวด์บนเซิร์ฟเวอร์ด้วยคีย์ที่เราดูแล และถอดรหัสในหน่วยความจำเมื่อคุณร้องขอเท่านั้น ซึ่งไม่ใช่การเข้ารหัสแบบต้นทางถึงปลายทาง บัญชีของคุณจะไม่ถูกเชื่อมโยงกับรายงานการขัดข้องหรือข้อมูลวิเคราะห์การใช้งาน
+accounts-privacy-disclosure = HikariSub เข้ารหัสข้อมูลที่ซิงค์และสไตล์บนคลาวด์บนเซิร์ฟเวอร์ด้วยคีย์ที่เราดูแล และถอดรหัสในหน่วยความจำเฉพาะเมื่อมีการร้องขอเท่านั้น ซึ่งไม่ใช่การเข้ารหัสแบบต้นทางถึงปลายทาง บัญชีจะไม่ถูกเชื่อมโยงกับรายงานการขัดข้องหรือข้อมูลวิเคราะห์การใช้งาน
 
 accounts-privacy-link = อ่านนโยบายความเป็นส่วนตัว
 
@@ -72,9 +72,9 @@ accounts-delete-account = ลบบัญชีของฉัน…
 
 accounts-delete-preparing = กำลังเตรียมการลบ…
 
-accounts-delete-confirm-prompt = การดำเนินการนี้จะลบบัญชี HikariSub สแนปช็อตที่ซิงค์ และสไตล์บนคลาวด์ของคุณอย่างถาวร ไฟล์ในเครื่องนี้จะไม่ได้รับผลกระทบ พิมพ์ { $handle } เพื่อยืนยัน
+accounts-delete-confirm-prompt = การดำเนินการนี้จะลบบัญชี HikariSub สแนปช็อตที่ซิงค์ และสไตล์บนคลาวด์ทั้งหมดอย่างถาวร ไฟล์ในเครื่องนี้จะไม่ได้รับผลกระทบ พิมพ์ { $handle } เพื่อยืนยัน
 
-accounts-delete-confirm-placeholder = พิมพ์ชื่อผู้ใช้ GitHub ของคุณ
+accounts-delete-confirm-placeholder = พิมพ์ชื่อผู้ใช้ GitHub
 
 accounts-delete-confirm-button = ลบบัญชีอย่างถาวร
 
@@ -88,7 +88,7 @@ accounts-sign-in-failed = ลงชื่อเข้าใช้ไม่สำ
 
 accounts-sign-out-failed = ออกจากระบบไม่สำเร็จ
 
-accounts-deleted-notice = ลบบัญชี HikariSub ของคุณแล้ว
+accounts-deleted-notice = ลบบัญชี HikariSub แล้ว
 
 accounts-kind-settings = การตั้งค่า
 
@@ -120,7 +120,7 @@ accounts-kind-short-plugins = ปลั๊กอิน
 
 accounts-opt-in-title = เปิดการซิงค์หรือไม่?
 
-accounts-opt-in-subtitle = เลือกสิ่งที่ต้องการซิงค์ข้ามเครื่องของคุณ ข้อมูลลับ เส้นทางไฟล์ในเครื่อง โฟลเดอร์ที่เชื่อถือ ไฟล์ล่าสุด และเซสชันที่เปิดอยู่จะไม่ถูกซิงค์
+accounts-opt-in-subtitle = เลือกสิ่งที่ต้องการซิงค์ข้ามเครื่อง ข้อมูลลับ เส้นทางไฟล์ในเครื่อง โฟลเดอร์ที่เชื่อถือ ไฟล์ล่าสุด และเซสชันที่เปิดอยู่จะไม่ถูกซิงค์
 
 accounts-opt-in-not-now = ยังไม่เปิดตอนนี้
 

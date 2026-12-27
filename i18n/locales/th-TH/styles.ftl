@@ -108,7 +108,7 @@ styles-deleted-unused-styles =
 
 styles-every-style-is-used-by = ทุกสไตล์กำลังถูกใช้งาน
 
-styles-undo-puts-them-back = คุณสามารถเลิกทำได้
+styles-undo-puts-them-back = สามารถเลิกทำได้
 
 styles-border-618eff31 = ขอบ
 
@@ -124,7 +124,7 @@ styles-copy-catalogue = คัดลอกแคตตาล็อก
 
 styles-the-project-already-has-a = โปรเจกต์มีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
 
-styles-you-already-have-a-catalogue = คุณมีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
+styles-you-already-have-a-catalogue = มีแคตตาล็อกส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 styles-move = ย้าย
 
@@ -302,13 +302,13 @@ styles-copy-to-catalogue = คัดลอกไปยังแคตตาล�
 
 styles-copy-to-this-file = คัดลอกไปยังไฟล์นี้
 
-styles-yours = ของคุณ
+styles-yours = ส่วนตัว
 
 styles-new-catalogue = แคตตาล็อกใหม่
 
-styles-copy-to-yours = คัดลอกไปยังของคุณ
+styles-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
-styles-move-to-yours = ย้ายไปยังของคุณ
+styles-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
 styles-finding-fonts = กำลังค้นหาแบบอักษร
 
@@ -523,7 +523,7 @@ styles-cloud-referenced-fonts = แบบอักษร: { $fonts }
 
 styles-cloud-fonts-hint = ชื่อแบบอักษรจะถูกเก็บไว้กับสไตล์บนคลาวด์ ไฟล์แบบอักษรจะไม่ถูกอัปโหลด
 
-styles-cloud-sign-in-hint = ลงชื่อเข้าใช้ด้วยบัญชี HikariSub ของคุณเพื่อใช้สไตล์บนคลาวด์
+styles-cloud-sign-in-hint = ลงชื่อเข้าใช้ด้วยบัญชี HikariSub เพื่อใช้สไตล์บนคลาวด์
 
 styles-cloud-save-failed = บันทึกสไตล์บนคลาวด์ไม่ได้
 

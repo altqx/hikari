@@ -422,7 +422,7 @@ main-window-the-video-is-and-the = วิดีโอมีขนาด { $arg1 
 
 main-window-their-aspect-ratios-differ-set = อัตราส่วนภาพต่างกัน ตั้งความละเอียดเค้าโครงเป็นของวิดีโอหรือไม่?
 
-main-window-this-is-usually-fine-if = โดยปกติไม่เป็นปัญหา หากคุณยังไม่ได้จัดรูปแบบคำบรรยายและวางแผนจะไทป์เซ็ตบนวิดีโอนี้ ให้ตั้งความละเอียดเค้าโครงให้ตรงกับวิดีโอ
+main-window-this-is-usually-fine-if = โดยปกติไม่เป็นปัญหา หากยังไม่ได้จัดรูปแบบคำบรรยายและวางแผนจะไทป์เซ็ตบนวิดีโอนี้ ให้ตั้งความละเอียดเค้าโครงให้ตรงกับวิดีโอ
 
 main-window-inserts-a-hard-space-at = แทรกช่องว่างไม่ตัดบรรทัด ({ $arg1 }) ที่เคอร์เซอร์ในตัวแก้ไขบรรทัด
 
@@ -458,7 +458,7 @@ main-window-opens-the-user-guide-in = เปิดคู่มือผู้ใ
 
 main-window-user-guide = &คู่มือผู้ใช้
 
-main-window-opens-the-folder-that-holds = เปิดโฟลเดอร์ที่เก็บการตั้งค่า สคริปต์ พจนานุกรม และพรีเซ็ตของคุณ
+main-window-opens-the-folder-that-holds = เปิดโฟลเดอร์ที่เก็บการตั้งค่า สคริปต์ พจนานุกรม และพรีเซ็ต
 
 main-window-open-user-folder = เปิด&โฟลเดอร์ผู้ใช้
 
@@ -490,7 +490,7 @@ main-window-log = ล็อก
 
 main-window-check-for-updates-7322f65c = ตรวจหาอัปเดต
 
-main-window-you-already-have-the-latest = คุณใช้เวอร์ชันล่าสุดอยู่แล้ว
+main-window-you-already-have-the-latest = ใช้เวอร์ชันล่าสุดอยู่แล้ว
 
 main-window-cannot-check-for-updates = ตรวจหาอัปเดตไม่ได้
 
@@ -500,13 +500,13 @@ main-window-this-version-needs-windows-or = เวอร์ชันนี้ต
 
 main-window-this-version-needs-glibc-or = เวอร์ชันนี้ต้องใช้ glibc { $arg1 } ขึ้นไป
 
-main-window-you-have-version = คุณมีเวอร์ชัน { $arg1 }
+main-window-you-have-version = กำลังใช้เวอร์ชัน { $arg1 }
 
 main-window-the-aur-package-carries-stable = แพ็กเกจ AUR มีเฉพาะเวอร์ชันเสถียร หากต้องการลองใช้ { $arg1 } ให้ใช้ AppImage จากหน้ารุ่นที่เผยแพร่
 
-main-window-update-with-your-aur-helper = อัปเดตด้วยตัวช่วย AUR ของคุณ
+main-window-update-with-your-aur-helper = อัปเดตด้วยตัวช่วย AUR
 
-main-window-you-installed-hikarisub-from-the = คุณติดตั้ง HikariSub จาก AUR ดังนั้นตัวจัดการแพ็กเกจของคุณจะเป็นผู้อัปเดต
+main-window-you-installed-hikarisub-from-the = HikariSub นี้ติดตั้งจาก AUR ตัวจัดการแพ็กเกจจึงจะเป็นผู้อัปเดต
 
 main-window-command = คำสั่ง
 
@@ -556,17 +556,17 @@ main-window-hikarisub-is-installed-for-all = ไม่ได้ติดตั�
 
 main-window-the-installer-of-hikarisub-could = เริ่มตัวติดตั้งของ HikariSub { $arg1 } ไม่ได้ เรียกใช้ { $arg2 } เพื่อติดตั้งด้วยตนเอง
 
-main-window-hikarisub-could-not-be-checked = ตรวจสอบ HikariSub { $arg1 } กับรุ่นที่เผยแพร่บน GitHub ไม่ได้ จึงไม่ได้ติดตั้ง HikariSub จะลองอีกครั้งเมื่อคุณออกจากโปรแกรมครั้งถัดไป
+main-window-hikarisub-could-not-be-checked = ตรวจสอบ HikariSub { $arg1 } กับรุ่นที่เผยแพร่บน GitHub ไม่ได้ จึงไม่ได้ติดตั้ง HikariSub จะลองอีกครั้งเมื่อออกจากโปรแกรมครั้งถัดไป
 
 main-window-cannot-keep-a-copy-of = สำรอง { $arg1 } ไม่ได้ จึงไม่ได้ติดตั้งอัปเดต
 
 main-window-cannot-replace-so-the-update = แทนที่ { $arg1 } ไม่ได้ จึงไม่ได้ติดตั้งอัปเดต
 
-main-window-hikarisub-did-not-start-so = HikariSub { $arg1 } เริ่มทำงานไม่สำเร็จ จึงคืนค่าเวอร์ชันเดิมของคุณแล้ว
+main-window-hikarisub-did-not-start-so = HikariSub { $arg1 } เริ่มทำงานไม่สำเร็จ จึงคืนค่าเวอร์ชันเดิมแล้ว
 
 main-window-the-downloaded-hikarisub-package-did = แพ็กเกจ HikariSub { $arg1 } ที่ดาวน์โหลดมาไม่ผ่านการตรวจสอบ จึงไม่ได้ติดตั้ง
 
-main-window-hikarisub-was-not-installed-because = ไม่ได้ติดตั้ง HikariSub { $arg1 } เนื่องจากตัวจัดการแพ็กเกจกำลังทำงานอยู่ จะลองใหม่เมื่อคุณออกจากโปรแกรมครั้งถัดไป
+main-window-hikarisub-was-not-installed-because = ไม่ได้ติดตั้ง HikariSub { $arg1 } เนื่องจากตัวจัดการแพ็กเกจกำลังทำงานอยู่ จะลองใหม่เมื่อออกจากโปรแกรมครั้งถัดไป
 
 main-window-the-package-manager-could-not = ตัวจัดการแพ็กเกจติดตั้ง HikariSub { $arg1 } ไม่ได้ (ข้อผิดพลาด { $arg2 }) ไฟล์แพ็กเกจ: { $arg3 }
 
@@ -624,7 +624,7 @@ main-window-all-release-notes-1161774e = บันทึกประจำรุ
 
 main-window-all-release-notes-27ba90ca = บันทึกประจำรุ่นทั้งหมด
 
-main-window-changes-since-version-the-one = การเปลี่ยนแปลงนับตั้งแต่เวอร์ชัน { $arg1 } ซึ่งเป็นเวอร์ชันที่คุณใช้ก่อนหน้านี้
+main-window-changes-since-version-the-one = การเปลี่ยนแปลงนับตั้งแต่เวอร์ชัน { $arg1 } ซึ่งเป็นเวอร์ชันที่ใช้ก่อนหน้านี้
 
 main-window-fetching-the-release-notes = กำลังดึงบันทึกประจำรุ่น…
 
@@ -732,7 +732,7 @@ main-window-could-not-be-read-so-fb9e1bb3 = อ่าน { $arg1 } ไม่ไ�
 
 main-window-user-folder = โฟลเดอร์ผู้ใช้
 
-main-window-your-settings-and-files-moved = การตั้งค่าและไฟล์ของคุณย้ายไปที่ { $arg1 } แล้ว เปิดได้จาก ช่วยเหลือ › เปิดโฟลเดอร์ผู้ใช้
+main-window-your-settings-and-files-moved = ย้ายการตั้งค่าและไฟล์ไปที่ { $arg1 } แล้ว เปิดได้จาก ช่วยเหลือ › เปิดโฟลเดอร์ผู้ใช้
 
 main-window-item-s-stayed-where-they = { $count } รายการยังอยู่ที่เดิม เนื่องจากโฟลเดอร์ผู้ใช้มีรายการเหล่านั้นอยู่แล้ว
 
@@ -756,7 +756,7 @@ main-window-this-portable-copy-keeps-its = สำเนาแบบพกพา�
 
 main-window-this-portable-copy-found-others = สำเนาแบบพกพานี้เก็บการตั้งค่าไว้ใน { $arg1 } พบการตั้งค่าเดิมใน { $arg2 } แต่ไม่ได้คัดลอกให้อัตโนมัติ หากต้องการใช้ ให้ออกจาก HikariSub แล้วคัดลอกไฟล์ที่ต้องการ
 
-main-window-kept-your-changed-the-new = คง { $arg1 } ที่คุณแก้ไขไว้แทนการเขียนทับด้วยรุ่นที่มากับโปรแกรม
+main-window-kept-your-changed-the-new = คง { $arg1 } ที่แก้ไขไว้แทนการเขียนทับด้วยรุ่นที่มากับโปรแกรม
 
 main-window-could-not-copy-the-bundled = คัดลอก { $arg1 } ที่มากับโปรแกรมไปยังโฟลเดอร์ผู้ใช้ไม่ได้
 
@@ -772,7 +772,7 @@ main-window-could-not-be-read-so-c892bb1b = อ่าน { $arg1 } ไม่ไ�
 
 main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 
-main-window-fix-minor-errors-was-removed = นำแก้ไขข้อผิดพลาดเล็กน้อยออกแล้ว กฎของคุณยังอยู่ใน { $arg1 } โดยไม่ได้ใช้งาน
+main-window-fix-minor-errors-was-removed = นำแก้ไขข้อผิดพลาดเล็กน้อยออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน { $arg1 } โดยไม่ได้ใช้งาน
 
 main-window-times-the-active-line-to = จัดเวลาบรรทัดปัจจุบันให้ตรงกับเฟรมต่อเนื่องที่จุดที่เลือกยังคงสีเดิม
 
@@ -780,17 +780,17 @@ main-window-align-to-video-d03083a1 = จัดให้ตรงกับวิ
 
 main-window-project = โปรเจกต์
 
-main-window-yours = ของคุณ
+main-window-yours = ส่วนตัว
 
 main-window-save-eb22fb70 = บันทึก
 
 main-window-in-the-project = { $arg1 } ในโปรเจกต์
 
-main-window-in-yours = { $arg1 } ในของคุณ
+main-window-in-yours = { $arg1 } ในรายการส่วนตัว
 
 main-window-save-to-project = บันทึกไปยังโปรเจกต์
 
-main-window-save-to-yours = บันทึกไปยังของคุณ
+main-window-save-to-yours = บันทึกไปยังรายการส่วนตัว
 
 main-window-where-to-save = ตำแหน่งที่บันทึก
 
@@ -948,7 +948,7 @@ main-window-saves-the-translation-as-a = บันทึกการแปลเ
 
 main-window-names-new-files-after-the = ตั้งชื่อไฟล์ใหม่ตามวิดีโอ
 
-main-window-deletes-autosaves-older-than-a = ลบไฟล์บันทึกอัตโนมัติที่เก่ากว่าวันที่ที่คุณเลือก
+main-window-deletes-autosaves-older-than-a = ลบไฟล์บันทึกอัตโนมัติที่เก่ากว่าวันที่เลือก
 
 main-window-loads-or-saves-the-open = โหลดหรือบันทึกไฟล์ที่เปิดอยู่เป็นเซสชัน
 

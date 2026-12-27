@@ -197,7 +197,7 @@ documents-closes-after-saving = จะปิดเมื่อบันทึก
 
 documents-still-being-saved = { $files } ยังคงบันทึกอยู่ ไดรฟ์อาจไม่ตอบสนอง
 
-documents-close-anyway-keeps-autosave = หากคุณปิดต่อไป HikariSub จะเก็บงานของคุณไว้เป็นการบันทึกอัตโนมัติ คุณสามารถกู้คืนได้จากรายการบันทึกอัตโนมัติเมื่อเปิดแอปครั้งถัดไป
+documents-close-anyway-keeps-autosave = หากปิดต่อไป HikariSub จะเก็บงานไว้เป็นการบันทึกอัตโนมัติ สามารถกู้คืนได้จากรายการบันทึกอัตโนมัติเมื่อเปิดแอปครั้งถัดไป
 
 documents-close-anyway = ปิดต่อไป
 
@@ -207,7 +207,7 @@ documents-not-closed-because-not-autosaved = คง { $file } เปิดไว
 
 documents-save-as-waits = ยังบันทึก { $file } ไปยังตำแหน่งใหม่ไม่ได้เนื่องจากการบันทึกก่อนหน้ายังทำงานอยู่ ไดรฟ์อาจไม่ตอบสนอง
 
-documents-save-as-without-the-last-save = หากคุณบันทึกตอนนี้ HikariSub จะหยุดรอการบันทึกก่อนหน้าและเขียนการเปลี่ยนแปลงทั้งหมดของคุณลงไฟล์ใหม่
+documents-save-as-without-the-last-save = หากบันทึกตอนนี้ HikariSub จะหยุดรอการบันทึกก่อนหน้าและเขียนการเปลี่ยนแปลงทั้งหมดลงไฟล์ใหม่
 
 documents-save-now = บันทึกตอนนี้
 

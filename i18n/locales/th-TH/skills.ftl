@@ -12,4 +12,4 @@ skills-skill-md-has-no-description = SKILL.md ไม่มีคำอธิบ�
 
 skills-hidden-by-this-project-s = ถูกแทนที่โดยทักษะของโปรเจกต์
 
-skills-replaced-by-yours = ถูกแทนที่โดยทักษะของคุณ
+skills-replaced-by-yours = ถูกแทนที่โดยทักษะส่วนตัว

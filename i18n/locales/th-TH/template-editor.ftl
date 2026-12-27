@@ -180,7 +180,7 @@ template-editor-code-for-each-line = โค้ดสำหรับแต่ล�
 
 template-editor-uses-karaok-template-syntax-switch = ใช้ไวยากรณ์เทมเพลต karaOK สลับภาษาเทมเพลตเป็น karaOK เพื่อใช้งาน
 
-template-editor-nothing-runs-until-you-trust = โค้ด Lua จะไม่ทำงานจนกว่าคุณจะเชื่อถือไฟล์นี้ เลือก “ตัวอย่าง” ในแถบด้านบน
+template-editor-nothing-runs-until-you-trust = โค้ด Lua จะไม่ทำงานจนกว่าจะเชื่อถือไฟล์นี้ เลือก “ตัวอย่าง” ในแถบด้านบน
 
 template-editor-the-new-line-goes-above = แทรกเหนือบรรทัดคาราโอเกะแรกโดยใช้สไตล์ของบรรทัดนั้น
 

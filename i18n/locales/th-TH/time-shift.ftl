@@ -192,7 +192,7 @@ time-shift-copy-preset = คัดลอกพรีเซ็ต
 
 time-shift-the-project-already-has-a = โปรเจกต์มีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
 
-time-shift-you-already-have-a-preset = คุณมีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
+time-shift-you-already-have-a-preset = มีพรีเซ็ตส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 time-shift-copy = คัดลอก
 
@@ -216,15 +216,15 @@ time-shift-hidden-by-the-project-s-e3b6cf8d = ถูกซ่อนโดยส�
 
 time-shift-this-project = โปรเจกต์นี้
 
-time-shift-yours = ของคุณ
+time-shift-yours = ส่วนตัว
 
 time-shift-save-as-preset-d1ad494a = บันทึกเป็นพรีเซ็ต…
 
 time-shift-rename-preset-7b656bc6 = เปลี่ยนชื่อพรีเซ็ต…
 
-time-shift-copy-to-yours = คัดลอกไปยังของคุณ
+time-shift-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
-time-shift-move-to-yours = ย้ายไปยังของคุณ
+time-shift-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
 time-shift-delete-preset-224b8dc3 = ลบพรีเซ็ต…
 

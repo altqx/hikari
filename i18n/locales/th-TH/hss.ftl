@@ -166,13 +166,13 @@ hss-bar-templates = ไฟล์นี้มีเทมเพลต { $count } 
 # A graph is a node effect
 hss-bar-graphs = ไฟล์นี้มีกราฟที่ใช้โค้ด Lua { $count } รายการที่ยังไม่เคยทำงานบนคอมพิวเตอร์เครื่องนี้ บรรทัดของกราฟจึงยังขาดหายอยู่
 
-hss-bar-templates-waiting = ไฟล์นี้มีเทมเพลต { $count } รายการที่ต้องได้รับอนุญาตจากคุณก่อนเรียกใช้
+hss-bar-templates-waiting = ไฟล์นี้มีเทมเพลต { $count } รายการที่ต้องได้รับอนุญาตก่อนเรียกใช้
 
-hss-bar-graphs-waiting = ไฟล์นี้มีกราฟที่ใช้โค้ด Lua { $count } รายการที่ต้องได้รับอนุญาตจากคุณก่อนเรียกใช้
+hss-bar-graphs-waiting = ไฟล์นี้มีกราฟที่ใช้โค้ด Lua { $count } รายการที่ต้องได้รับอนุญาตก่อนเรียกใช้
 
 hss-bar-templates-and-graphs = ไฟล์นี้มีเทมเพลตและกราฟที่ใช้โค้ด Lua ซึ่งยังไม่เคยทำงานบนคอมพิวเตอร์เครื่องนี้ บรรทัดจึงยังขาดหายอยู่
 
-hss-bar-templates-and-graphs-waiting = ไฟล์นี้มีเทมเพลตและกราฟที่ใช้โค้ด Lua ซึ่งต้องได้รับอนุญาตจากคุณก่อนเรียกใช้
+hss-bar-templates-and-graphs-waiting = ไฟล์นี้มีเทมเพลตและกราฟที่ใช้โค้ด Lua ซึ่งต้องได้รับอนุญาตก่อนเรียกใช้
 
 hss-bar-run-templates = เรียกใช้เทมเพลต
 
@@ -182,7 +182,7 @@ hss-bar-run-templates-and-graphs = เรียกใช้เทมเพลต
 
 hss-run-lua-title = เรียกใช้โค้ด Lua ของไฟล์นี้หรือไม่?
 
-hss-run-lua-text = เรียกใช้เฉพาะเมื่อคุณเชื่อถือแหล่งที่มาของไฟล์นี้
+hss-run-lua-text = เรียกใช้เฉพาะเมื่อเชื่อถือแหล่งที่มาของไฟล์นี้
 
 hss-copy-saved = บันทึกสำเนาเป็น { $file } แล้ว
 
@@ -332,7 +332,7 @@ hss-gallery-title = เทมเพลตคาราโอเกะ
 
 hss-gallery-this-file = ในไฟล์นี้
 
-hss-gallery-yours = เทมเพลตของคุณ
+hss-gallery-yours = เทมเพลตส่วนตัว
 
 hss-gallery-shipped = จาก HikariSub
 
@@ -358,7 +358,7 @@ hss-gallery-apply = นำไปใช้
 
 hss-gallery-loop = วนซ้ำบรรทัด
 
-hss-gallery-save-ask = บันทึกไปยังเทมเพลตของคุณ…
+hss-gallery-save-ask = บันทึกไปยังเทมเพลตส่วนตัว…
 
 hss-gallery-save = บันทึก
 
@@ -368,7 +368,7 @@ hss-gallery-name-empty = ป้อนชื่อ
 
 hss-gallery-name-taken = มีเทมเพลตชื่อนี้อยู่แล้ว
 
-hss-gallery-not-saved = บันทึกลงโฟลเดอร์ผู้ใช้ของคุณไม่ได้
+hss-gallery-not-saved = บันทึกลงโฟลเดอร์ผู้ใช้ไม่ได้
 
 hss-gallery-delete-ask = ลบ…
 
@@ -376,7 +376,7 @@ hss-gallery-delete = ลบ
 
 hss-gallery-delete-title = ลบเทมเพลตนี้หรือไม่?
 
-hss-gallery-delete-text = นำ “{ $title }” ออกจากเทมเพลตของคุณ ไฟล์ที่ใช้อยู่แล้วจะยังคงเก็บสำเนาของตัวเองไว้
+hss-gallery-delete-text = นำ “{ $title }” ออกจากเทมเพลตส่วนตัว ไฟล์ที่ใช้อยู่แล้วจะยังคงเก็บสำเนาของตัวเองไว้
 
 hss-gallery-not-deleted = ลบเทมเพลตไม่ได้
 
@@ -388,7 +388,7 @@ hss-gallery-run = เรียกใช้และแสดง
 
 hss-gallery-run-title = เรียกใช้โค้ด Lua ของเทมเพลตนี้หรือไม่?
 
-hss-gallery-run-text = เรียกใช้ “{ $title }” เฉพาะเมื่อคุณเชื่อถือแหล่งที่มา
+hss-gallery-run-text = เรียกใช้ “{ $title }” เฉพาะเมื่อเชื่อถือแหล่งที่มา
 
 hss-gallery-no-karaoke = ไฟล์นี้ไม่มีบรรทัดคาราโอเกะ
 
@@ -405,7 +405,7 @@ hss-change-line = แก้ไขเฉพาะบรรทัดนี้
 hss-change-line-menu = แก้ไขเฉพาะบรรทัดนี้…
 
 # { $line } is the number of the source line
-hss-change-stays = สร้างขึ้นจากบรรทัด { $line } การแก้ไขของคุณจะยังคงอยู่เมื่อสร้างบรรทัดใหม่
+hss-change-stays = สร้างขึ้นจากบรรทัด { $line } การแก้ไขที่ทำไว้จะยังคงอยู่เมื่อสร้างบรรทัดใหม่
 
 hss-change-text = ข้อความ
 
@@ -485,7 +485,7 @@ hss-update-rules = อัปเดตกฎ
 
 hss-update-rules-title = อัปเดตกฎหรือไม่?
 
-hss-update-rules-text = บรรทัดที่สร้างขึ้นอาจเปลี่ยนไปเล็กน้อย คุณเลิกทำได้
+hss-update-rules-text = บรรทัดที่สร้างขึ้นอาจเปลี่ยนไปเล็กน้อย สามารถเลิกทำได้
 
 hss-generated-included = ไม่ได้ตรึง: บรรทัด { $line } มาจากไฟล์ที่รวมเข้ามา ให้ตรึงในไฟล์นั้น
 

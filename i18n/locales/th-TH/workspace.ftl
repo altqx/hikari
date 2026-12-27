@@ -175,7 +175,7 @@ workspace-save-to = บันทึกไปยัง
 
 workspace-this-project = โปรเจกต์นี้
 
-workspace-yours = ของคุณ
+workspace-yours = ส่วนตัว
 
 workspace-where-to-save = ตำแหน่งที่บันทึก
 
@@ -199,15 +199,15 @@ workspace-copy-layout = คัดลอกเค้าโครง
 
 workspace-the-project-already-has-a = โปรเจกต์มีเค้าโครงชื่อ “{ $arg1 }” อยู่แล้ว
 
-workspace-you-already-have-a-layout = คุณมีเค้าโครงชื่อ “{ $arg1 }” อยู่แล้ว
+workspace-you-already-have-a-layout = มีเค้าโครงส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 workspace-copy = คัดลอก
 
 workspace-copy-to-project = คัดลอกไปยังโปรเจกต์
 
-workspace-copy-to-yours = คัดลอกไปยังของคุณ
+workspace-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
-workspace-move-to-yours = ย้ายไปยังของคุณ
+workspace-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
 workspace-move-to-project = ย้ายไปยังโปรเจกต์
 
@@ -219,7 +219,7 @@ workspace-cannot-be-used-a9ca0735 = { $arg1 }, ใช้ไม่ได้
 
 workspace-cannot-be-used-a802490b = ใช้ไม่ได้: { $arg1 }
 
-workspace-comes-with-a-plugin-so = มาจากปลั๊กอินและอ่านได้อย่างเดียว ใช้ บันทึกเค้าโครงเป็น… เพื่อสร้างสำเนาของคุณเอง
+workspace-comes-with-a-plugin-so = มาจากปลั๊กอินและอ่านได้อย่างเดียว ใช้ บันทึกเค้าโครงเป็น… เพื่อสร้างสำเนาส่วนตัว
 
 workspace-rename = เปลี่ยนชื่อ
 

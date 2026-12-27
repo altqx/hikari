@@ -202,7 +202,7 @@ editor-end-is-not-a-time-3b29e5fe = ค่าสิ้นสุดไม่ใ�
 
 editor-margins-must-be-whole-numbers = ระยะขอบต้องเป็นจำนวนเต็ม
 
-editor-the-file-changed-on-disk = ไฟล์บนดิสก์เปลี่ยนไปตั้งแต่คุณเปิด โหลดใหม่หรือบันทึกไว้ที่อื่น
+editor-the-file-changed-on-disk = ไฟล์บนดิสก์เปลี่ยนไปตั้งแต่เปิดใช้งาน โหลดใหม่หรือบันทึกไว้ที่อื่น
 
 editor-duration-is-not-a-frame = ค่าระยะเวลาไม่ใช่หมายเลขเฟรมที่ถูกต้อง
 

@@ -130,8 +130,8 @@ script-properties-styles-in-file =
 
 script-properties-generated-lines = บรรทัดที่สร้างขึ้น
 
-script-properties-rules-version = ใช้กฎของ HikariSub { $version } รุ่นที่ใหม่กว่าจะคงกฎเหล่านี้ไว้จนกว่าคุณจะอัปเดต
+script-properties-rules-version = ใช้กฎของ HikariSub { $version } รุ่นที่ใหม่กว่าจะคงกฎเหล่านี้ไว้จนกว่าจะอัปเดต
 
-script-properties-rules-level = ใช้กฎระดับ { $level } รุ่นที่ใหม่กว่าจะคงกฎเหล่านี้ไว้จนกว่าคุณจะอัปเดต
+script-properties-rules-level = ใช้กฎระดับ { $level } รุ่นที่ใหม่กว่าจะคงกฎเหล่านี้ไว้จนกว่าจะอัปเดต
 
 script-properties-update-rules = อัปเดตกฎ…

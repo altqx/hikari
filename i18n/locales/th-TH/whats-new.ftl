@@ -6,7 +6,7 @@ whats-new-calmer-colours-document-tabs-in = สีที่สบายตาก
 
 whats-new-full-screen-for-typesetting-too = ไทป์เซ็ตแบบเต็มหน้าจอ
 
-whats-new-a-simple-mode-keeps-the = โหมดแบบง่ายแสดงวิดีโอทั้งหมดพร้อมตัวควบคุมด้านล่าง ให้คุณแก้ไขและไล่ดูสไตล์ได้โดยไม่ต้องออกจากโหมด
+whats-new-a-simple-mode-keeps-the = โหมดแบบง่ายแสดงวิดีโอทั้งหมดพร้อมตัวควบคุมด้านล่าง ช่วยให้แก้ไขและไล่ดูสไตล์ได้โดยไม่ต้องออกจากโหมด
 
 whats-new-settings-in-one-window = การตั้งค่าในหน้าต่างเดียว
 

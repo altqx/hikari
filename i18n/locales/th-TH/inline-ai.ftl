@@ -102,7 +102,7 @@ inline-ai-about = ประมาณ { $arg1 }
 
 inline-ai-the-model-has-no-price = ไม่ทราบค่าใช้จ่าย (ไม่มีข้อมูลราคาสำหรับโมเดลนี้)
 
-inline-ai-the-run-stops-if-it = หยุดอัตโนมัติเมื่อถึงวงเงินรายวัน หรือเมื่อคุณกดหยุด
+inline-ai-the-run-stops-if-it = หยุดอัตโนมัติเมื่อถึงวงเงินรายวัน หรือเมื่อกดหยุด
 
 inline-ai-results-wait-for-you-to = โหมดด้วยตนเอง: ตรวจทานและนำผลลัพธ์ไปใช้ด้วยตนเอง
 
@@ -166,8 +166,8 @@ inline-ai-came-back-the-same-line =
 
 inline-ai-you-edited-line-first-so =
     { $count ->
-        [1] ข้ามบรรทัด { $arg1 } เพราะคุณแก้ไขก่อนแล้ว
-       *[other] ข้ามบรรทัด { $arg1 } เพราะคุณแก้ไขก่อนแล้ว
+        [1] ข้ามบรรทัด { $arg1 } เพราะมีการแก้ไขไปก่อนแล้ว
+       *[other] ข้ามบรรทัด { $arg1 } เพราะมีการแก้ไขไปก่อนแล้ว
     }
 
 inline-ai-stopped-at-today-s-cost = หยุดเมื่อถึงวงเงินค่าใช้จ่ายของวันนี้
@@ -190,7 +190,7 @@ inline-ai-the-reviewer-didn-t-approve-2bfbaa73 =
        *[other] ผู้ตรวจทานไม่อนุมัติบรรทัด { $arg1 } ตรวจสอบก่อนคงไว้
     }
 
-inline-ai-this-project-s-translator-and = ใช้โมเดลของคุณแทน เชื่อถือโฟลเดอร์โปรเจกต์นี้เพื่อใช้โมเดลผู้แปลและผู้ตรวจทานของโปรเจกต์
+inline-ai-this-project-s-translator-and = ใช้โมเดลส่วนตัวแทน เชื่อถือโฟลเดอร์โปรเจกต์นี้เพื่อใช้โมเดลผู้แปลและผู้ตรวจทานของโปรเจกต์
 
 inline-ai-line-s-weren-t-sent =
     { $count ->
@@ -220,7 +220,7 @@ inline-ai-discard = ทิ้ง
 
 inline-ai-apply-line = ใช้กับบรรทัด { $arg1 }
 
-inline-ai-out-of-date-you-edited = ล้าสมัย: คุณแก้ไขบรรทัด { $arg1 } หลังจากส่งไปแล้ว
+inline-ai-out-of-date-you-edited = ล้าสมัย: บรรทัด { $arg1 } ถูกแก้ไขหลังจากส่งไปแล้ว
 
 inline-ai-not-approved-by-the-reviewer = ผู้ตรวจทานไม่อนุมัติ: { $arg1 }
 

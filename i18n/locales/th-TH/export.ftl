@@ -164,7 +164,7 @@ export-lines-whose-style-is-missing = บรรทัดที่ไม่มี
 
 export-this-project = โปรเจกต์นี้
 
-export-yours = ของคุณ
+export-yours = ส่วนตัว
 
 export-built-in = ในตัว
 
@@ -232,7 +232,7 @@ export-opens-mux-to-mkv-with = เปิด “รวมเป็น MKV” พ�
 
 export-couldn-t-open-mux-to-mkv = ส่งออกคำบรรยายแล้ว แต่เปิด “รวมเป็น MKV” ไม่ได้ เปิดได้จากเมนูไฟล์
 
-export-run-in-this-order-on = เรียกใช้ตามลำดับนี้บนสำเนา เอกสารของคุณจะไม่เปลี่ยนแปลง
+export-run-in-this-order-on = เรียกใช้ตามลำดับนี้บนสำเนา เอกสารเดิมจะไม่เปลี่ยนแปลง
 
 export-run = เรียกใช้ { $arg1 }
 
@@ -264,7 +264,7 @@ export-details = รายละเอียด
 
 export-write-the-file-didn-t = เขียนไฟล์: ไม่ได้ทำงาน
 
-export-nothing-was-written-and-the = ไม่ได้เขียนสิ่งใด เอกสารของคุณไม่เปลี่ยนแปลง
+export-nothing-was-written-and-the = ไม่ได้เขียนสิ่งใด เอกสารเดิมไม่เปลี่ยนแปลง
 
 export-input-frame-rate = อัตราเฟรมขาเข้า
 
@@ -414,7 +414,7 @@ export-tmplayer-has-no-end-times = TMPlayer ไม่มีเวลาสิ้
 
 export-converted-as-ytsubconverter-1-6 = ตรงกับเอาต์พุตของ YTSubConverter 1.6.5 แบบอักษรและภาพกราฟิกที่แนบจะไม่ถูกส่งออก
 
-export-changed-options-are-saved-in = ตัวเลือกที่เปลี่ยนจะถูกบันทึกในไฟล์คำบรรยายเมื่อคุณส่งออก
+export-changed-options-are-saved-in = ตัวเลือกที่เปลี่ยนจะถูกบันทึกในไฟล์คำบรรยายเมื่อส่งออก
 
 export-formatting-colours-and-positions-are = ไม่คงการจัดรูปแบบ สี และตำแหน่งไว้
 
