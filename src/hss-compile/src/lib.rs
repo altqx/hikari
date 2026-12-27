@@ -5,6 +5,7 @@ mod fonts;
 mod live;
 mod problem;
 mod source_lines;
+mod syntax_hint;
 mod tries;
 
 pub use check::{
@@ -14,6 +15,9 @@ pub use fonts::own_fonts;
 pub use hikari_export as export;
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
+pub use syntax_hint::{
+    SyntaxHintContext, describe_problem_with_hint, source_excerpt, syntax_error_hint,
+};
 pub use tries::{Reroll, TriedLines, lines_alone, lines_of_source};
 
 use hikari_ass::load_ass;
