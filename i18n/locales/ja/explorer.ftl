@@ -1,0 +1,65 @@
+explorer-files-in-the-project-folder = プロジェクトフォルダー内のファイル
+
+explorer-explorer = エクスプローラー
+
+explorer-untitled = 無題
+
+explorer-move-to-the-trash-9ea9d5cf = ゴミ箱に移動
+
+explorer-move-to-the-trash-fc3ba86b = ゴミ箱に移動…
+
+explorer-move-the-folder-and-everything = 「{ $arg1 }」とその中身をゴミ箱に移動しますか？
+
+explorer-move-to-the-trash-8a417c12 = 「{ $arg1 }」をゴミ箱に移動しますか？
+
+explorer-cancel = キャンセル
+
+explorer-new-subtitle-file-name = 新しい字幕ファイル名
+
+explorer-expanded = 展開済み
+
+explorer-collapsed = 折りたたみ済み
+
+explorer-new-name-for = { $arg1 } の新しい名前
+
+explorer-no-files-to-show-here = 表示するファイルがありません。
+
+explorer-open-a-folder-as-a = フォルダーをプロジェクトとして開くと、ここにファイルが表示されます。
+
+explorer-open-folder = フォルダーを開く…
+
+explorer-show-all-files = すべてのファイルを表示
+
+explorer-new-subtitle-file = 新しい字幕ファイル
+
+explorer-group-by-name = 名前でグループ化
+
+explorer-refresh = 更新
+
+explorer-open-in-a-new-tab = 新しいタブで開く
+
+explorer-open-in-this-tab = このタブで開く
+
+explorer-new-subtitle-file-here = ここに新しい字幕ファイルを作成
+
+explorer-rename = 名前を変更
+
+explorer-show-in-folder = フォルダーで表示
+
+explorer-copy-path = パスをコピー
+
+explorer-type-a-name = 名前を入力してください。
+
+explorer-can-t-be-a-name = 「{ $arg1 }」は有効な名前ではありません。
+
+explorer-a-name-can-t-contain = 名前には { $arg1 } を含められません。
+
+explorer-is-already-in-this-folder = 「{ $arg1 }」はこのフォルダーにすでに存在します。
+
+explorer-couldn-t-rename = 「{ $arg1 }」の名前を変更できませんでした。
+
+explorer-couldn-t-move-to-the = 「{ $arg1 }」をゴミ箱に移動できませんでした。
+
+explorer-couldn-t-create = 「{ $arg1 }」を作成できませんでした。
+
+explorer-project-settings = プロジェクト設定
