@@ -74,10 +74,66 @@ script-properties-normal = Normalne
 
 script-properties-reversed = Odwrócone
 
-script-properties-scale-border-and-shadow = Skalowana obwódka i cień
+script-properties-scale-border-and-shadow = Skaluj obwódkę i cień
 
-script-properties-saving-changes-these-script-properties = Zapisanie “{ $arg1 }” zmieni te właściwości skryptu:
+script-properties-saving-changes-these-script-properties = Zapisanie „{ $arg1 }” zmienia te właściwości skryptu.
 
 script-properties-ok = OK
 
 script-properties-skip = Pomiń
+
+script-properties-episode-and-languages = Odcinek i języki
+
+script-properties-episode = Odcinek
+
+script-properties-language = Język
+
+script-properties-source-language = Język źródłowy
+
+script-properties-included-files = Dołączone pliki
+
+script-properties-no-included-files = Brak dołączonych plików.
+
+script-properties-save-before-including = Zapisz ten plik przed dołączeniem innych.
+
+script-properties-start-later-by = Rozpocznij później o
+
+script-properties-add-file = Dodaj plik…
+
+script-properties-add-file-title = Dodaj plik
+
+script-properties-remove = Usuń
+
+script-properties-move-up = Przenieś w górę
+
+script-properties-move-down = Przenieś w dół
+
+script-properties-open-file = Otwórz { $file }
+
+script-properties-included-in-project-folder = Dołączone pliki muszą znajdować się w folderze projektu.
+
+script-properties-copy-it-here = Skopiuj tutaj
+
+script-properties-not-copied = Nie udało się skopiować { $file }: { $reason }
+
+script-properties-lines-in-file =
+    { $count ->
+        [one] { $count } linijka
+        [few] { $count } linijki
+       *[other] { $count } linijek
+    }
+
+script-properties-styles-in-file =
+    { $count ->
+        [one] { $count } styl
+        [few] { $count } style
+       *[other] { $count } stylów
+    }
+
+script-properties-generated-lines = Wygenerowane linijki
+
+script-properties-rules-version = Używa reguł HikariSub { $version }. Nowsze wersje zachowają te reguły, dopóki ich nie zaktualizujesz.
+
+script-properties-rules-level = Używa poziomu reguł { $level }. Nowsze wersje zachowają te reguły, dopóki ich nie zaktualizujesz.
+
+script-properties-update-rules = Aktualizuj reguły…

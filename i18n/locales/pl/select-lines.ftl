@@ -68,24 +68,44 @@ select-lines-select-in-all-tabs = Zaznacz na wszystkich zakładkach
 
 select-lines-close = Zamknij
 
-select-lines-invalid-regular-expression = Nieprawidłowe wyrażenie regularne “{ $arg1 }”: { $arg2 }
+select-lines-invalid-regular-expression = Nieprawidłowe wyrażenie regularne „{ $arg1 }”: { $arg2 }
 
-select-lines-failed-to-find-match-for = Nie znaleziono dopasowania do wyrażenia regularnego: { $arg1 }
+select-lines-failed-to-find-match-for = Nie udało się dopasować wyrażenia regularnego: { $arg1 }
 
-select-lines-lines-selected = Zaznaczono linijek: { $arg1 }.
+select-lines-lines-selected =
+    { $arg1 ->
+        [one] Zaznaczono { $arg1 } linijkę.
+        [few] Zaznaczono { $arg1 } linijki.
+       *[other] Zaznaczono { $arg1 } linijek.
+    }
 
-select-lines-lines-added-to-selection = Dodano do zaznaczenia linijek: { $arg1 }.
+select-lines-lines-added-to-selection =
+    { $arg1 ->
+        [one] Dodano { $arg1 } linijkę do zaznaczenia.
+        [few] Dodano { $arg1 } linijki do zaznaczenia.
+       *[other] Dodano { $arg1 } linijek do zaznaczenia.
+    }
 
-select-lines-lines-deselected = Odznaczono linijek: { $arg1 }.
+select-lines-lines-deselected =
+    { $arg1 ->
+        [one] Odznaczono { $arg1 } linijkę.
+        [few] Odznaczono { $arg1 } linijki.
+       *[other] Odznaczono { $arg1 } linijek.
+    }
 
 select-lines-overlapping-lines = Nakładające się linijki
 
-select-lines-contains = Częściowe dopasowanie
+select-lines-contains = Zawiera
 
 select-lines-exact-match = Dokładne dopasowanie
 
 select-lines-match = Dopasowanie
 
-select-lines-intersect-with-selection = Zawęź zaznaczenie
+select-lines-intersect-with-selection = Część wspólna z zaznaczeniem
 
-select-lines-lines-removed-from-selection = Usunięto z zaznaczenia linijek: { $arg1 }.
+select-lines-lines-removed-from-selection =
+    { $arg1 ->
+        [one] Usunięto { $arg1 } linijkę z zaznaczenia.
+        [few] Usunięto { $arg1 } linijki z zaznaczenia.
+       *[other] Usunięto { $arg1 } linijek z zaznaczenia.
+    }

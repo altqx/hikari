@@ -11,16 +11,16 @@ layers-at-most-glow-layer-s =
 
 layers-a-shadow-can-have-at =
     { $count ->
-        [one] Cień może mieć najwyżej { $count } krok. Ustaw mniej kroków.
-        [few] Cień może mieć najwyżej { $count } kroki. Ustaw mniej kroków.
-       *[other] Cień może mieć najwyżej { $count } kroków. Ustaw mniej kroków.
+        [one] Cień obsługuje najwyżej { $count } krok. Wybierz mniej kroków.
+        [few] Cień obsługuje najwyżej { $count } kroki. Wybierz mniej kroków.
+       *[other] Cień obsługuje najwyżej { $count } kroków. Wybierz mniej kroków.
     }
 
 layers-that-builds-more-than-line =
     { $count ->
-        [one] To zbuduje ponad { $count } linijkę. Zaznacz mniej linijek.
-        [few] To zbuduje ponad { $count } linijki. Zaznacz mniej linijek.
-       *[other] To zbuduje ponad { $count } linijek. Zaznacz mniej linijek.
+        [one] To utworzy ponad { $count } linijkę. Zaznacz mniej linijek.
+        [few] To utworzy ponad { $count } linijki. Zaznacz mniej linijek.
+       *[other] To utworzy ponad { $count } linijek. Zaznacz mniej linijek.
     }
 
 layers-nothing-to-build-for-the = Dla zaznaczonych linijek nie ma czego budować.
@@ -32,7 +32,7 @@ layers-builds-line-s-under-line =
        *[other] Buduje { $count } linijek pod linijką { $arg1 }.
     }
 
-layers-it-moves-up-from-layer = Przesuwa się z warstwy { $arg1 } na warstwę { $arg2 }.
+layers-it-moves-up-from-layer = Przesuwa się w górę z warstwy { $arg1 } na warstwę { $arg2 }.
 
 layers-builds-line-s-under-the =
     { $count ->
@@ -41,7 +41,7 @@ layers-builds-line-s-under-the =
        *[other] Buduje { $count } linijek pod zaznaczonymi linijkami.
     }
 
-layers-each-moves-up-by-the = Każda przesuwa się w górę o liczbę linijek zbudowanych pod nią.
+layers-each-moves-up-by-the = Każda przesuwa się w górę o liczbę warstw zbudowanych pod nią.
 
 layers-line-s-have-no-border =
     { $count ->
@@ -57,11 +57,11 @@ layers-line-s-have-a-shadow =
        *[other] { $count } linijek ma cień poniżej 1 px i pomija Cień.
     }
 
-layers-line-layer-is-shown-with = Linijka { $arg1 } (warstwa { $arg2 }) jest wyświetlana razem z linijką { $arg3 } i była nad nią. Po zbudowaniu stos linijki { $arg3 } ją zakryje.
+layers-line-layer-is-shown-with = Linijka { $arg1 } (warstwa { $arg2 }) nakłada się na linijkę { $arg3 } i była nad nią. Zbudowanie warstw pod linijką { $arg3 } ją zasłoni.
 
-layers-the-layers-can-t-be = Tutaj nie można zbudować warstw.
+layers-the-layers-can-t-be = Nie można tutaj zbudować warstw.
 
-layers-build-layers-once-from-blur = Aby wybrać wartości, zbuduj raz warstwy w oknie „Warstwy rozmycia i poświaty…”.
+layers-build-layers-once-from-blur = Uruchom najpierw „Warstwy rozmycia i poświaty…”, aby ustawić wartości.
 
 layers-built-layer-line-s =
     { $count ->
@@ -88,19 +88,19 @@ layers-alpha = Alfa
 
 layers-glow-blur = Rozmycie poświaty { $arg1 }
 
-layers-glow-border-added-to-the = Obwódka poświaty { $arg1 }, dodawana do obwódki linijki
+layers-glow-border-added-to-the = Obwódka poświaty { $arg1 } (dodawana do obwódki linijki)
 
-layers-glow-colour-the-line-s = Kolor poświaty { $arg1 }: kolor obwódki linijki
+layers-glow-colour-the-line-s = Kolor poświaty { $arg1 } (używa koloru obwódki linijki)
 
 layers-glow-colour = Kolor poświaty { $arg1 }
 
-layers-glow-alpha-hex = Alfa poświaty { $arg1 }, szesnastkowo
+layers-glow-alpha-hex = Alfa poświaty { $arg1 } (hex)
 
 layers-remove-glow = Usuń poświatę { $arg1 }
 
 layers-add-a-glow-layer = Dodaj warstwę poświaty
 
-layers-the-border-on-its-own = Obwódka na osobnej warstwie, rozmywana niezależnie od wypełnienia
+layers-the-border-on-its-own = Osobna warstwa obwódki, rozmywana niezależnie od wypełnienia
 
 layers-under-the-border = Pod obwódką
 
@@ -108,7 +108,7 @@ layers-border-colour = Kolor obwódki
 
 layers-transparent = Przezroczyste
 
-layers-a-thin-fill-coloured-border = Cienka obwódka w kolorze wypełnienia zamyka szczelinę pod rozmyciem
+layers-a-thin-fill-coloured-border = Cienka obwódka w kolorze wypełnienia zamykająca szczelinę pod rozmyciem
 
 layers-border-blur = Rozmycie obwódki
 
@@ -118,7 +118,7 @@ layers-the-fill-keeps-the-line = Wypełnienie zachowuje rozmycie linijki.
 
 layers-hide-the-fill-under-the = Ukryj wypełnienie pod obwódką podczas zanikania
 
-layers-fade-transition-ms = Przejście zanikania, ms
+layers-fade-transition-ms = Przejście zanikania (ms)
 
 layers-ms = ms
 
@@ -126,7 +126,7 @@ layers-second-border = Druga obwódka
 
 layers-second-border-width = Grubość drugiej obwódki
 
-layers-second-border-colour-the-line = Kolor drugiej obwódki: kolor wypełnienia linijki
+layers-second-border-colour-the-line = Kolor drugiej obwódki (używa koloru wypełnienia linijki)
 
 layers-second-border-colour = Kolor drugiej obwódki
 
@@ -138,21 +138,21 @@ layers-steps = Kroki
 
 layers-auto = Automatycznie
 
-layers-auto-one-a-pixel-of = Automatycznie: jeden na każdy piksel przesunięcia cienia linijki
+layers-auto-one-a-pixel-of = Automatycznie: jeden krok na każdy piksel przesunięcia cienia linijki
 
-layers-nearest-copy-the-line-s = Najbliższa kopia: kolor cienia linijki
+layers-nearest-copy-the-line-s = Kolor najbliższej kopii (używa koloru cienia linijki)
 
 layers-nearest-copy-colour = Kolor najbliższej kopii
 
-layers-farthest-copy-the-line-s = Najdalsza kopia: kolor cienia linijki
+layers-farthest-copy-the-line-s = Kolor najdalszej kopii (używa koloru cienia linijki)
 
 layers-farthest-copy-colour = Kolor najdalszej kopii
 
-layers-nearest-copy-alpha-hex = Alfa najbliższej kopii, szesnastkowo
+layers-nearest-copy-alpha-hex = Alfa najbliższej kopii (hex)
 
-layers-farthest-copy-alpha-hex = Alfa najdalszej kopii, szesnastkowo
+layers-farthest-copy-alpha-hex = Alfa najdalszej kopii (hex)
 
-layers-blur-where-a-line-has = Rozmycie dla linijek bez rozmycia
+layers-blur-where-a-line-has = Domyślne rozmycie dla linijek bez rozmycia
 
 layers-preview-on-video = Podgląd na wideo
 

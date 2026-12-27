@@ -13,33 +13,33 @@ translation-type-the-translation-pastes-the = Wpisz tłumaczenie. { $arg1 } wkle
 
 translation-type-the-translation = Wpisz tłumaczenie.
 
-translation-karaoke-line-the-tags-before = Linijka karaoke: tagi przed tekstem są przenoszone, timing karaoke nie.
+translation-karaoke-line-the-tags-before = Linijka karaoke: początkowe tagi są kopiowane, ale timing karaoke nie.
 
 translation-choose-subtitle-file = Wybierz plik napisów
 
-translation-subtitle-files-ass-srt-sub = Pliki napisów (*.ass *.srt *.sub *.txt)
+translation-subtitle-files-ass-srt-sub = Pliki napisów (*.hss *.ass *.srt *.sub *.txt)
 
 translation-translation-matching-options = Opcje dopasowywania tłumaczenia
 
-translation-original-the-text = Tekst oryginału: tekst z prawidłowym timingiem. Wklejone dialogi są do niego dopasowywane, a później zostaje on usunięty.
+translation-original-the-text = Tekst oryginalny: linijki z timingiem. Wklejone tłumaczenie jest do nich dopasowywane, po czym linijki oryginalne są usuwane.
 
-translation-translation-the-text = Tekst tłumaczenia: wklejony tekst, przesuwany linijka po linijce, aż każda znajdzie się obok swojego oryginału.
+translation-translation-the-text = Tekst tłumaczenia: wklejone linijki, przesuwane linijka po linijce, aby dopasować je do oryginału.
 
-translation-original = Tekst oryginału
+translation-original = Oryginał
 
 translation-add-line = Dodaj linijkę
 
-translation-a-blank-line-before-the-11cb1d2d = Pusta linijka przed zaznaczoną; oryginał przesuwa się w dół. Ustaw czasy nowej linijki.
+translation-a-blank-line-before-the-11cb1d2d = Wstawia pustą linijkę przed zaznaczeniem i przesuwa linijki oryginału w dół. Ustaw czasy nowej linijki.
 
-translation-a-blank-line-before-the-0cd0ed9a = Pusta linijka przed zaznaczoną; tłumaczenie przesuwa się w dół.
+translation-a-blank-line-before-the-0cd0ed9a = Wstawia pustą linijkę przed zaznaczeniem i przesuwa linijki tłumaczenia w dół.
 
-translation-joins-the-selected-line-with-eb842ff7 = Złącza zaznaczoną linijkę z następną; oryginał przesuwa się w górę.
+translation-joins-the-selected-line-with-eb842ff7 = Łączy zaznaczoną linijkę z następną i przesuwa linijki oryginału w górę.
 
-translation-joins-the-selected-line-with-15047200 = Złącza zaznaczoną linijkę z następną; tłumaczenie przesuwa się w górę.
+translation-joins-the-selected-line-with-15047200 = Łączy zaznaczoną linijkę z następną i przesuwa linijki tłumaczenia w górę.
 
-translation-deletes-the-selected-line-the-44dab858 = Usuwa zaznaczoną linijkę; oryginał przesuwa się w górę.
+translation-deletes-the-selected-line-the-44dab858 = Usuwa zaznaczoną linijkę i przesuwa linijki oryginału w górę.
 
-translation-deletes-the-selected-line-the-9eb70e2e = Usuwa zaznaczoną linijkę; tłumaczenie przesuwa się w górę.
+translation-deletes-the-selected-line-the-9eb70e2e = Usuwa zaznaczoną linijkę i przesuwa linijki tłumaczenia w górę.
 
 translation-close = Zamknij
 
@@ -47,9 +47,9 @@ translation-join-lines = Złącz linijki
 
 translation-delete-line = Usuń linijkę
 
-translation-unconfirmed = Niepewne
+translation-unconfirmed = Niepewna
 
-translation-unconfirmed-marks-the-selected-lines = Niepewne: oznacza zaznaczone linijki do sprawdzenia
+translation-unconfirmed-marks-the-selected-lines = Niepewna: oznacza zaznaczone linijki do sprawdzenia
 
 translation-tags-from-original = Tagi z oryginału
 
@@ -57,9 +57,9 @@ translation-tags-from-original-the-translation = Tagi z oryginału: tłumaczenie
 
 translation-paste-translation = Wklej tłumaczenie
 
-translation-could-not-open-nothing-was = Nie można otworzyć { $arg1 }; nic nie zostało zmienione.
+translation-could-not-open-nothing-was = Nie udało się otworzyć { $arg1 }. Nic nie zmieniono.
 
-translation-translation-needs-an-ass-file = Tłumaczenie wymaga pliku ASS: zwykły tekst nie może go przechowywać.
+translation-translation-needs-an-ass-file = Tryb tłumaczenia wymaga pliku ASS; zwykły tekst nie może przechowywać obu tekstów.
 
 translation-run-24e38ab7 = Fragment { $arg1 }: { $arg2 }, { $arg3 }
 
@@ -75,7 +75,7 @@ translation-run-f9be9553 = Fragment { $arg1 }: { $arg2 } ({ $arg3 })
 
 translation-turn-on-translation-mode-for = Włączyć tryb tłumaczenia dla tego pliku?
 
-translation-each-line-keeps-its-text = Każda linijka zachowa swój tekst jako tekst oryginalny i otrzyma obok niego tekst tłumaczenia. Plik zapisuje oba, dopóki nie wyłączysz trybu.
+translation-each-line-keeps-its-text = Zachowuje obecny tekst każdej linijki jako tekst oryginalny i dodaje obok pole tekstu tłumaczenia. Oba teksty są zapisywane, dopóki nie wyłączysz trybu tłumaczenia.
 
 translation-turn-on = Włącz
 
@@ -83,7 +83,7 @@ translation-not-now = Nie teraz
 
 translation-turn-off-translation-mode = Wyłączyć tryb tłumaczenia?
 
-translation-each-translated-line-keeps-its = Każda przetłumaczona linijka zachowa tekst tłumaczenia; jej tekst oryginalny zostanie usunięty.
+translation-each-translated-line-keeps-its = Zachowuje tekst tłumaczenia w każdej przetłumaczonej linijce i usuwa jej tekst oryginalny.
 
 translation-turn-off = Wyłącz
 
@@ -127,9 +127,9 @@ translation-formatting = Formatowanie
 
 translation-tra-nslation-mode = Tryb &tłumaczenia
 
-translation-shows-and-saves-the-original = Wyświetla i zapisuje tekst oryginalny i tłumaczenie każdej linijki
+translation-shows-and-saves-the-original = Wyświetla i zapisuje tekst oryginalny oraz tłumaczenie każdej linijki
 
-translation-ai-translation-stopped = Tłumaczenie AI zatrzymało się.
+translation-ai-translation-stopped = Zatrzymano tłumaczenie AI.
 
 translation-ai-translation-of-line-s =
     { $count ->
