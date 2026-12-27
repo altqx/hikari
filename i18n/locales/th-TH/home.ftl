@@ -20,11 +20,11 @@ home-more = เพิ่มเติม
 
 home-new-files-use = ไฟล์ใหม่ใช้: { $arg1 }…
 
-home-new-files-use-no-catalogue = ไฟล์ใหม่ไม่ใช้แคตตาล็อกสไตล์…
+home-new-files-use-no-catalogue = ไฟล์ใหม่ไม่ใช้แคตตาล็อก…
 
 home-search-files-projects-and-commands = ค้นหาไฟล์ โปรเจกต์ และคำสั่ง
 
-home-last-session = เซสชันสุดท้าย
+home-last-session = เซสชันล่าสุด
 
 home-1-document = 1 เอกสาร
 
@@ -42,7 +42,7 @@ home-restore-session = คืนค่าเซสชัน
 
 home-autosaves = ไฟล์บันทึกอัตโนมัติ…
 
-home-restore-it-at-every-start = คืนค่าทุกครั้งที่เริ่มโปรแกรม
+home-restore-it-at-every-start = คืนค่าอัตโนมัติเมื่อเริ่มโปรแกรม
 
 home-dismiss = ปิด
 
@@ -52,7 +52,7 @@ home-recent-projects = โปรเจกต์ล่าสุด
 
 home-filter-recent-projects = กรองโปรเจกต์ล่าสุด
 
-home-files-and-projects-you-open = ไฟล์และโปรเจกต์ที่คุณเปิดจะแสดงที่นี่
+home-files-and-projects-you-open = ไฟล์และโปรเจกต์ที่เปิดจะแสดงที่นี่
 
 home-nothing-matches = ไม่มีรายการที่ตรงกับ “{ $arg1 }”
 
@@ -96,7 +96,7 @@ home-official-plugins-add-formats-presets = ปลั๊กอินทางก
 
 home-on = เปิดอยู่ { $count } รายการ
 
-home-update-s-ask-s-for = อัปเดต { $count } รายการขอสิทธิ์เพิ่ม
+home-update-s-ask-s-for = อัปเดต { $count } รายการขอสิทธิ์ใหม่
 
 home-update-checks-are-off = การตรวจหาอัปเดตปิดอยู่
 
@@ -110,12 +110,12 @@ home-marketplace = มาร์เก็ตเพลส
 
 home-ai-is-off = AI ปิดอยู่
 
-home-translation-help-review-and-the = ความช่วยเหลือด้านการแปล การตรวจทาน และแผงเอเจนต์ จะไม่มีการส่งข้อมูลใดจนกว่าคุณจะเปิด AI
+home-translation-help-review-and-the = ช่วยแปล ตรวจทาน และแผงเอเจนต์ จะไม่มีการส่งข้อมูลจนกว่าคุณจะเปิดใช้งาน
 
 home-turn-on = เปิด…
 
 home-new-in = มีอะไรใหม่ใน { $arg1 }
 
-home-close-until-the-next-version = ปิดไว้จนถึงเวอร์ชันถัดไป
+home-close-until-the-next-version = ซ่อนไว้จนถึงเวอร์ชันถัดไป
 
-home-all-that-s-new = สิ่งใหม่ทั้งหมด
+home-all-that-s-new = ดูสิ่งใหม่

@@ -4,15 +4,15 @@ spelling-words-added-to-dictionary-a359a959 = คำที่เพิ่มล�
 
 spelling-turned-off = ปิด { $arg1 } แล้ว
 
-spelling-grammar-check-no-longer-uses = การตรวจไวยากรณ์ไม่ใช้กฎ { $count } ข้อของกลุ่มนี้แล้ว เปิดกลับได้ที่ การตั้งค่า › การสะกดและไวยากรณ์
+spelling-grammar-check-no-longer-uses = การตรวจไวยากรณ์ไม่ใช้กฎ { $count } ข้อนี้แล้ว เปิดกลับได้ที่ การตั้งค่า › การสะกดและไวยากรณ์
 
 spelling-undo = เลิกทำ
 
 spelling-grammar-settings = การตั้งค่าไวยากรณ์…
 
-spelling-add-to-project-dictionary-e8d39f52 = เพิ่ม “{ $arg1 }” ไปยังพจนานุกรมโปรเจกต์
+spelling-add-to-project-dictionary-e8d39f52 = เพิ่ม “{ $arg1 }” ลงในพจนานุกรมโปรเจกต์
 
-spelling-add-to-my-dictionary-47a1594c = เพิ่ม “{ $arg1 }” ไปยังพจนานุกรมของฉัน
+spelling-add-to-my-dictionary-47a1594c = เพิ่ม “{ $arg1 }” ลงในพจนานุกรมของฉัน
 
 spelling-grammar-e0bd37ca = ไวยากรณ์ · { $arg1 }
 
@@ -20,7 +20,11 @@ spelling-ignore-this-rule = ละเว้นกฎนี้
 
 spelling-turns-off = ปิด { $arg1 }
 
-spelling-add-to-dictionary-9899acc9 = เพิ่ม “{ $arg1 }” ไปยังพจนานุกรม
+spelling-add-to-dictionary-9899acc9 = เพิ่ม “{ $arg1 }” ลงในพจนานุกรม
+
+spelling-add-to-project-dictionary-7eb3d606 = เพิ่มลงในพจนานุกรมโปรเจกต์
+
+spelling-add-to-my-dictionary-8484da3e = เพิ่มลงในพจนานุกรมของฉัน
 
 spelling-fix-suggestions = คำแนะนำการแก้ไข
 
@@ -49,7 +53,7 @@ spelling-check = ตรวจ
 spelling-lines-checked-a4605f2d = ตรวจแล้ว { $count } บรรทัด
 
 # Joins two counts, as in "3 words replaced, 2 ignored".
-spelling-text-820fecff = { $arg1 } { $arg2 }
+spelling-text-820fecff = { $arg1 }, { $arg2 }
 
 spelling-cancel = ยกเลิก
 
@@ -79,7 +83,7 @@ spelling-ignored = ละเว้นแล้ว { $count } คำ
 # How many words were added to the dictionary.
 spelling-added-to-the-dictionary = เพิ่มลงในพจนานุกรมแล้ว { $count } คำ
 
-spelling-line-of-found-so-far = บรรทัด { $arg1 } จาก { $arg2 } · พบแล้ว { $count } คำ
+spelling-line-of-found-so-far = บรรทัด { $arg1 } จาก { $arg2 } · พบแล้ว { $count } รายการ
 
 spelling-dictionary-language = ภาษาของพจนานุกรม
 
@@ -87,13 +91,13 @@ spelling-checking-line-of-1998db01 = กำลังตรวจ · บรรท
 
 spelling-spell-checking-is-turned-off = การตรวจการสะกดปิดอยู่
 
-spelling-no-dictionary-for-was-found = ไม่พบพจนานุกรมสำหรับ { $arg1 } จึงตรวจการสะกดไม่ได้
+spelling-no-dictionary-for-was-found = ไม่พบพจนานุกรมสำหรับ { $arg1 }
 
-spelling-no-dictionary-was-found-so = ไม่พบพจนานุกรม จึงตรวจการสะกดไม่ได้
+spelling-no-dictionary-was-found-so = ไม่พบพจนานุกรม
 
 spelling-no-more-spelling-mistakes = ไม่พบคำสะกดผิดเพิ่มเติม
 
-spelling-dictionaries-are-dic-and-aff = พจนานุกรมคือไฟล์ .dic และ .aff ในโฟลเดอร์ “{ $arg1 }”
+spelling-dictionaries-are-dic-and-aff = พจนานุกรมคือไฟล์ .dic และ .aff ใน “{ $arg1 }”
 
 spelling-choose-a-language = เลือกภาษา…
 
@@ -109,7 +113,9 @@ spelling-ignore = ละเว้น
 
 spelling-ignore-all = ละเว้นทั้งหมด
 
-spelling-add-to-dictionary-756732e4 = เพิ่มไปยังพจนานุกรม
+spelling-where-to-add = ตำแหน่งที่จะเพิ่ม
+
+spelling-add-to-dictionary-756732e4 = เพิ่มลงในพจนานุกรม
 
 spelling-filter = ตัวกรอง
 
@@ -125,14 +131,14 @@ spelling-close = ปิด
 
 spelling-words-added-to-dictionary-92c328ff = คำที่เพิ่มลงในพจนานุกรม
 
-spelling-no-dictionary-files-were-found = ไม่พบไฟล์พจนานุกรมในโฟลเดอร์ “{ $arg1 }” การตรวจการสะกดจะถูกปิดใช้งาน
+spelling-no-dictionary-files-were-found = ไม่พบไฟล์พจนานุกรมใน “{ $arg1 }” ปิดการตรวจการสะกดแล้ว
 
-spelling-failed-to-initialise-the-spellchecker = ไม่สามารถเริ่มตัวตรวจการสะกดได้
+spelling-failed-to-initialise-the-spellchecker = เริ่มตัวตรวจการสะกดไม่ได้
 
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = ไม่สามารถนำบรรทัดที่แก้ไขไปใช้ได้
+spelling-the-edited-line-cannot-be = นำการแก้ไขไปใช้กับบรรทัดปัจจุบันไม่ได้
 
 spelling-proper-nouns = คำนามเฉพาะ
 
@@ -148,7 +154,7 @@ spelling-compound-words-written-as-one = คำประสมที่ควร
 
 spelling-phrase-corrections = การแก้ไขวลี
 
-spelling-common-phrase-level-mistakes-where = ข้อผิดพลาดที่พบบ่อยในระดับวลีซึ่งควรใช้สำนวนมาตรฐาน
+spelling-common-phrase-level-mistakes-where = ข้อผิดพลาดที่พบบ่อยในระดับวลีซึ่งมีสำนวนมาตรฐานที่แนะนำ
 
 spelling-capitalisation-and-case = ตัวพิมพ์ใหญ่และตัวพิมพ์เล็ก
 
@@ -176,15 +182,15 @@ spelling-misspellings-and-word-forms-spelled = คำสะกดผิดแล
 
 spelling-style-and-redundancy = สำนวนและความซ้ำซ้อน
 
-spelling-wordy-repeated-or-weak-phrasing = ถ้อยคำที่ยืดยาว ซ้ำซ้อน หรือไม่หนักแน่น ซึ่งเขียนให้กระชับขึ้นได้
+spelling-wordy-repeated-or-weak-phrasing = ถ้อยคำที่ยืดยาว ซ้ำซ้อน หรือไม่หนักแน่น ซึ่งปรับให้กระชับขึ้นได้
 
 spelling-grammar-and-agreement = ไวยากรณ์และความสอดคล้อง
 
 spelling-agreement-articles-prepositions-verb-for = ความสอดคล้อง คำนำหน้านาม คำบุพบท รูปกริยา และโครงสร้างประโยค
 
-spelling-word-choice-and-usage = การเลือกใช้คำ
+spelling-word-choice-and-usage = การเลือกใช้คำและการใช้งาน
 
-spelling-more-standard-or-idiomatic-wording = ถ้อยคำที่เป็นมาตรฐานหรือเป็นสำนวนมากกว่าสำหรับวลีที่เข้าใจได้อยู่แล้ว
+spelling-more-standard-or-idiomatic-wording = ถ้อยคำที่เป็นธรรมชาติหรือเป็นมาตรฐานมากขึ้น
 
 spelling-regionalisms-and-dialect = คำเฉพาะภูมิภาคและภาษาถิ่น
 
@@ -192,7 +198,7 @@ spelling-wording-that-may-not-fit = ถ้อยคำที่อาจไม�
 
 spelling-miscellaneous = เบ็ดเตล็ด
 
-spelling-rules-that-fit-none-of = กฎที่ไม่เข้ากลุ่มใดข้างต้น
+spelling-rules-that-fit-none-of = กฎอื่นที่ไม่ได้อยู่ในรายการข้างต้น
 
 spelling-the-grammar-checker-stopped = ตัวตรวจไวยากรณ์หยุดทำงาน
 
@@ -204,6 +210,6 @@ spelling-another-file-is-open-in = มีไฟล์อื่นเปิดอ
 
 spelling-the-line-changed-since-it = บรรทัดมีการเปลี่ยนแปลงหลังจากตรวจแล้ว
 
-spelling-the-text-there-cannot-be = ไม่สามารถแทนที่ข้อความตรงนั้นได้
+spelling-the-text-there-cannot-be = แทนที่ข้อความตรงนี้ไม่ได้
 
-spelling-was-not-added-to-the = ไม่ได้เพิ่มคำว่า “{ $arg1 }” ลงในพจนานุกรม
+spelling-was-not-added-to-the = เพิ่ม “{ $arg1 }” ลงในพจนานุกรมไม่ได้

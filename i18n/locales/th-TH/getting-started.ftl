@@ -16,7 +16,7 @@ getting-started-template-editor = ตัวแก้ไขเทมเพลต
 
 getting-started-welcome-to-hikarisub = ยินดีต้อนรับสู่ HikariSub
 
-getting-started-let-s-get-started-by = เริ่มต้นด้วยการเลือกภาษาของคุณ จะยังไม่มีการบันทึกใดๆ จนกว่าจะกด “เสร็จสิ้น” และเปลี่ยนตัวเลือกทุกอย่างได้ในภายหลัง
+getting-started-let-s-get-started-by = เลือกภาษาของคุณเพื่อเริ่มต้น จะยังไม่มีการบันทึกใดๆ จนกว่าจะกด “เสร็จสิ้น” และคุณเปลี่ยนการตั้งค่าได้ทุกเมื่อในภายหลัง
 
 getting-started-later-settings-general-language = ภายหลัง: การตั้งค่า › ทั่วไป › ภาษา
 
@@ -26,15 +26,19 @@ getting-started-choose-what-to-bring-over = เลือกสิ่งที่
 
 getting-started-bring-over-your-old-settings = นำการตั้งค่าเดิมของคุณมาใช้หรือไม่?
 
-getting-started-the-next-pages-start-from = หน้าถัดไปจะเริ่มจากค่าเหล่านี้ ค่าที่เปลี่ยนในหน้าเหล่านั้นจะมีผลเหนือค่าที่นำเข้า
+getting-started-the-next-pages-start-from = หน้าถัดไปจะกรอกข้อมูลล่วงหน้าจากการตั้งค่าเหล่านี้ สิ่งที่คุณเปลี่ยนในหน้าเหล่านั้นจะมีผลเหนือกว่า
+
+getting-started-later-settings-general-import-settings = ภายหลัง: การตั้งค่า › ทั่วไป › นำเข้าการตั้งค่า…
 
 getting-started-import-my-old-settings = นำเข้าการตั้งค่าเดิมของฉัน
 
 getting-started-recommended = แนะนำ
 
-getting-started-shortcuts-fonts-audio-and-video = ปุ่มลัด แบบอักษร ตัวเลือกเสียงและวิดีโอ และคำในพจนานุกรมของคุณ
+getting-started-shortcuts-fonts-audio-and-video = ปุ่มลัด แบบอักษร ตัวเลือกเสียงและวิดีโอ และคำในพจนานุกรม
 
 getting-started-set-up-from-scratch = ตั้งค่าใหม่ทั้งหมด
+
+getting-started-start-from-hikarisub-s-defaults = เริ่มจากค่าเริ่มต้นของ HikariSub สามารถใช้ การตั้งค่า › ทั่วไป › นำเข้าการตั้งค่า… ได้ทุกเมื่อ
 
 getting-started-read-again = อ่านอีกครั้ง
 
@@ -46,7 +50,7 @@ getting-started-follow-system-theme = ใช้ธีมตามระบบ
 
 getting-started-accent-colour = สีเน้น
 
-getting-started-further-high-contrast-settings-are = การตั้งค่าคอนทราสต์สูงเพิ่มเติมอยู่ใน การตั้งค่า › ลักษณะที่ปรากฏ
+getting-started-further-high-contrast-settings-are = ตัวเลือกคอนทราสต์สูงเพิ่มเติมอยู่ใน การตั้งค่า › ลักษณะที่ปรากฏ
 
 getting-started-title-bar = แถบชื่อเรื่อง
 
@@ -54,9 +58,9 @@ getting-started-hikarisub-s = ของ HikariSub
 
 getting-started-system = ของระบบ
 
-getting-started-the-system-s-suits-this = แถบของระบบเหมาะกับเดสก์ท็อปนี้
+getting-started-the-system-s-suits-this = แถบชื่อเรื่องของระบบเข้ากับเดสก์ท็อปนี้
 
-getting-started-hikarisub-s-suits-this-desktop = แถบของ HikariSub เหมาะกับเดสก์ท็อปนี้
+getting-started-hikarisub-s-suits-this-desktop = แถบชื่อเรื่องของ HikariSub เข้ากับเดสก์ท็อปนี้
 
 getting-started-later-view-layout-or-the = ภายหลัง: มุมมอง › เค้าโครง หรือตัวสลับเค้าโครงในแถบชื่อเรื่อง
 
@@ -68,13 +72,13 @@ getting-started-typeset = ไทป์เซ็ต
 
 getting-started-karaoke = คาราโอเกะ
 
-getting-started-the-original-text-above-your = ข้อความต้นฉบับอยู่เหนือคำแปลของคุณ โดยเปิดโหมดการแปลไว้
+getting-started-the-original-text-above-your = ข้อความต้นฉบับอยู่เหนือข้อความแปลของคุณ โดยเปิดโหมดการแปลไว้
 
 getting-started-audio-across-the-top-for = เสียงเต็มความกว้างด้านบน สำหรับจัดเวลาบรรทัดด้วยการฟัง
 
-getting-started-a-large-video-with-the = วิดีโอขนาดใหญ่พร้อมเครื่องมือภาพและแผงสไตล์
+getting-started-a-large-video-with-the = มุมมองวิดีโอขนาดใหญ่พร้อมเครื่องมือภาพและแผงสไตล์
 
-getting-started-the-template-editor-beside-the = ตัวแก้ไขเทมเพลตอยู่ข้างวิดีโอ และเสียงอยู่ในโหมดคาราโอเกะ
+getting-started-the-template-editor-beside-the = ตัวแก้ไขเทมเพลตอยู่ข้างวิดีโอ พร้อมเสียงในโหมดคาราโอเกะ
 
 getting-started-video-and-audio = วิดีโอและเสียง
 
@@ -92,6 +96,9 @@ getting-started-test-sound = ทดสอบเสียง
 
 getting-started-editing = แก้ไข
 
+# Getting started > Video and audio > Sound plays on, while the system's output devices are first listed
+getting-started-looking-for-devices = กำลังค้นหาอุปกรณ์…
+
 getting-started-welcome = ยินดีต้อนรับ
 
 getting-started-bring-over = นำเข้า
@@ -104,17 +111,17 @@ getting-started-ready = พร้อม
 
 getting-started-full-screen = เต็มหน้าจอ
 
-getting-started-s-settings-were-found-on = พบการตั้งค่าของ { $arg1 } ในคอมพิวเตอร์เครื่องนี้ จะไม่มีการเปลี่ยนแปลงสิ่งใดในนั้น
+getting-started-s-settings-were-found-on = พบการตั้งค่าของ { $arg1 } ในคอมพิวเตอร์เครื่องนี้ ไฟล์ต้นฉบับจะไม่ถูกแก้ไข
 
-getting-started-settings-from-and-were-found-395aacaf = พบการตั้งค่าจาก { $arg1 } และ { $arg2 } ในคอมพิวเตอร์เครื่องนี้ จะไม่มีการเปลี่ยนแปลงสิ่งใดในนั้น
+getting-started-settings-from-and-were-found-395aacaf = พบการตั้งค่าจาก { $arg1 } และ { $arg2 } ในคอมพิวเตอร์เครื่องนี้ ไฟล์ต้นฉบับจะไม่ถูกแก้ไข
 
-getting-started-settings-from-and-were-found-7b5c553d = พบการตั้งค่าจาก { $arg1 }, { $arg2 } และ { $arg3 } ในคอมพิวเตอร์เครื่องนี้ จะไม่มีการเปลี่ยนแปลงสิ่งใดในนั้น
+getting-started-settings-from-and-were-found-7b5c553d = พบการตั้งค่าจาก { $arg1 }, { $arg2 } และ { $arg3 } ในคอมพิวเตอร์เครื่องนี้ ไฟล์ต้นฉบับจะไม่ถูกแก้ไข
 
 getting-started-hikarisub-built-in = HikariSub (ในตัว)
 
-getting-started-steps = ขั้น
+getting-started-steps = ขั้นตอน
 
-getting-started-step-of-edee6b0e = ขั้นที่ { $arg1 } จาก { $arg2 }, { $arg3 }
+getting-started-step-of-edee6b0e = ขั้นตอนที่ { $arg1 } จาก { $arg2 }, { $arg3 }
 
 getting-started-current = ปัจจุบัน
 
@@ -130,11 +137,11 @@ getting-started-icons-3972097e = ไอคอน
 
 getting-started-how-do-you-mostly-work = คุณทำงานแบบไหนเป็นส่วนใหญ่?
 
-getting-started-this-sets-the-layout-your = ตั้งเค้าโครงที่แท็บแรกจะเปิดขึ้นมา ปล่อยไว้ที่แก้ไขหากต้องการทุกอย่างนิดหน่อย
+getting-started-this-sets-the-layout-your = ตั้งค่าเค้าโครงเริ่มต้นสำหรับแท็บใหม่ เลือกแก้ไขสำหรับการใช้งานทั่วไป
 
 getting-started-video-audio-the-line-editor = วิดีโอ เสียง ตัวแก้ไขบรรทัด และตาราง
 
-getting-started-just-the-picture-and-a = มีแค่ภาพและช่องบรรทัด มุมมอง › ไทป์เซ็ตเต็มหน้าจอ ได้ทุกเมื่อ
+getting-started-just-the-picture-and-a = วิดีโอและช่องบรรทัดเดี่ยว สลับได้ทุกเมื่อจาก มุมมอง › ไทป์เซ็ตเต็มหน้าจอ
 
 getting-started-later-settings-general-saving-and = ภายหลัง: การตั้งค่า › ทั่วไป › การบันทึก และ การตั้งค่า › การสะกดและไวยากรณ์
 
@@ -166,17 +173,17 @@ getting-started-at-most-once-a-day-10246040 = อย่างมากวัน�
 
 getting-started-updates-and-privacy = การอัปเดตและความเป็นส่วนตัว
 
-getting-started-hikarisub-can-help-with-translation = HikariSub ช่วยเรื่องการแปล การตรวจทาน และมีเอเจนต์ที่แก้ไขไปพร้อมกับคุณ ปิดไว้จนกว่าคุณจะเปิด
+getting-started-hikarisub-can-help-with-translation = ตัวช่วย AI เสริมสำหรับการแปล การตรวจทาน และการแก้ไข ปิดอยู่จนกว่าคุณจะเปิดใช้งาน
 
 getting-started-later-settings-ai = ภายหลัง: การตั้งค่า › AI
 
 getting-started-keep-ai-off = ปิด AI ไว้
 
-getting-started-no-ai-menus-panels-or = ไม่มีเมนู แผง หรือการดาวน์โหลด AI ไม่มีข้อมูลใดเกี่ยวกับซับไตเติลของคุณออกจากคอมพิวเตอร์เครื่องนี้
+getting-started-no-ai-menus-panels-or = ซ่อนเมนูและแผง AI ไม่ดาวน์โหลดสิ่งใด และไม่ส่งข้อมูลใดออกจากคอมพิวเตอร์เครื่องนี้
 
 getting-started-turn-ai-on = เปิด AI
 
-getting-started-hikarisub-downloads-the-ai-component = HikariSub จะดาวน์โหลดส่วนประกอบ AI ครั้งเดียวหลังเสร็จสิ้น คุณเพิ่มผู้ให้บริการหรือลงชื่อเข้าใช้เอเจนต์ได้ใน การตั้งค่า › AI
+getting-started-hikarisub-downloads-the-ai-component = ดาวน์โหลดส่วนประกอบ AI ครั้งเดียวหลังเสร็จสิ้น ตั้งค่าผู้ให้บริการหรือลงชื่อเข้าใช้ได้ที่ การตั้งค่า › AI
 
 getting-started-later-settings-updates-and-privacy = ภายหลัง: การตั้งค่า › การอัปเดตและความเป็นส่วนตัว
 
@@ -186,21 +193,21 @@ getting-started-tested-releases = รุ่นที่ผ่านการท�
 
 getting-started-pre-releases-too = รวมรุ่นทดสอบก่อนเผยแพร่ด้วย
 
-getting-started-beta-versions-as-well-to = รวมเวอร์ชันเบต้าด้วย เพื่อลองสิ่งที่กำลังจะมา อาจมีข้อบกพร่อง
+getting-started-beta-versions-as-well-to = รวมรุ่นเบต้าเพื่อลองฟีเจอร์ที่กำลังจะมา อาจมีข้อบกพร่อง
 
-getting-started-check-for-updates-automatically = ตรวจหาอัปเดตโดยอัตโนมัติ
+getting-started-check-for-updates-automatically = ตรวจหาอัปเดตอัตโนมัติ
 
 getting-started-send-anonymous-usage-data = ส่งข้อมูลการใช้งานแบบไม่ระบุตัวตน
 
-getting-started-which-features-are-used-errors = ฟีเจอร์ที่ใช้ ข้อผิดพลาดและการขัดข้อง และความเร็วในการเปิด ไม่ส่งไฟล์ของคุณ ชื่อไฟล์ หรือเนื้อหาในไฟล์เด็ดขาด
+getting-started-which-features-are-used-errors = การใช้งานฟีเจอร์ การขัดข้อง และความเร็วในการเปิด ไม่ส่งไฟล์ ชื่อไฟล์ หรือข้อความคำบรรยายของคุณเด็ดขาด
 
 getting-started-what-is-sent = สิ่งที่ส่ง
 
-getting-started-your-discord-status-shows-the = สถานะ Discord ของคุณแสดงโหมดที่คุณใช้อยู่ ไม่แสดงโฟลเดอร์ ซับไตเติล หรือวิดีโอเลย
+getting-started-your-discord-status-shows-the = แสดงโหมดการแก้ไขปัจจุบันของคุณใน Discord ไม่แชร์ชื่อโฟลเดอร์ คำบรรยาย หรือวิดีโอเด็ดขาด
 
 getting-started-you-re-set = พร้อมแล้ว
 
-getting-started-finish-saves-these-choices-everything = เสร็จสิ้นจะบันทึกตัวเลือกเหล่านี้ ทุกอย่างอยู่ในการตั้งค่า
+getting-started-finish-saves-these-choices-everything = เสร็จสิ้นจะบันทึกตัวเลือกเหล่านี้ คุณเปลี่ยนได้ทุกเมื่อในการตั้งค่า
 
 getting-started-language = ภาษา
 
@@ -230,13 +237,13 @@ getting-started-pre-releases-not-automatically = รุ่นทดสอบก�
 
 getting-started-your-files = ไฟล์ของคุณ
 
-getting-started-everything-of-yours-is-in = ทุกอย่างของคุณอยู่ในโฟลเดอร์เดียว คัดลอกโฟลเดอร์นี้เพื่อย้ายการตั้งค่าของคุณไปยังคอมพิวเตอร์เครื่องอื่น
+getting-started-everything-of-yours-is-in = การตั้งค่าและข้อมูลทั้งหมดของคุณอยู่ในโฟลเดอร์เดียว คัดลอกโฟลเดอร์นี้เพื่อย้ายการตั้งค่าไปยังคอมพิวเตอร์เครื่องอื่น
 
 getting-started-open-folder = เปิดโฟลเดอร์
 
 getting-started-good-to-know = ควรรู้
 
-getting-started-open-anything-or-run-any = เปิดอะไรก็ได้ หรือเรียกคำสั่งใดก็ได้
+getting-started-open-anything-or-run-any = เปิดอะไรก็ได้ หรือเรียกใช้คำสั่งใดก็ได้
 
 getting-started-formats-presets-and-themes-from = รูปแบบ พรีเซ็ต และธีมจากมาร์เก็ตเพลส
 
@@ -256,4 +263,4 @@ getting-started-i-said-i-d-be = ฉันบอกแล้วว่าจะไ
 
 getting-started-default-settings-in-use = กำลังใช้การตั้งค่าเริ่มต้น
 
-getting-started-help-getting-started-opens-the = ช่วยเหลือ › เริ่มต้นใช้งาน จะเปิดการตั้งค่านี้อีกครั้ง
+getting-started-help-getting-started-opens-the = เปิดการตั้งค่านี้ได้อีกครั้งทุกเมื่อจาก ช่วยเหลือ › เริ่มต้นใช้งาน

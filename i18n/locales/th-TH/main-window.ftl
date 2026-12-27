@@ -25,7 +25,7 @@ main-window-save-as = บันทึก&เป็น…
 
 main-window-open-autosave = เปิดไฟล์บันทึกอัตโนมัติ…
 
-main-window-last-session = เซสชันสุดท้าย
+main-window-last-session = เซสชันล่าสุด
 
 main-window-load-last-session = โหลดเซสชันล่าสุด
 
@@ -39,7 +39,7 @@ main-window-undo = &เลิกทำ
 
 main-window-redo = &ทำซ้ำ
 
-main-window-undo-to-last-save = ย้อนกลับไปยังสถานะที่บันทึกล่าสุด
+main-window-undo-to-last-save = เลิกทำจนถึงการบันทึกล่าสุด
 
 main-window-history-9809277b = &ประวัติ
 
@@ -47,7 +47,7 @@ main-window-find-next = ค้นหาถัดไป
 
 main-window-shift-times = เลื่อน&เวลา…
 
-main-window-moves-line-times-by-the = เลื่อนเวลาของบรรทัดตามกฎช่วงนำ ช่วงต่อท้าย ช่องว่าง และคีย์เฟรม
+main-window-moves-line-times-by-the = ปรับเวลาของบรรทัดด้วยกฎช่วงนำ ช่วงต่อท้าย ช่องว่าง และคีย์เฟรม
 
 main-window-timing-postprocessor = โพสต์&โปรเซสเซอร์การจัดเวลา…
 
@@ -79,7 +79,7 @@ main-window-recently-opened-keyframes = คีย์เฟรมที่เพ�
 
 main-window-open-dummy-video-9e79762c = เปิดวิดีโอจำลอง
 
-main-window-set-audio-position-to-video = เลื่อนตำแหน่งเสียงให้ตรงกับเวลาวิดีโอ
+main-window-set-audio-position-to-video = ตั้งตำแหน่งเสียงให้ตรงกับเวลาวิดีโอ
 
 main-window-unload-video = นำวิดีโอออก
 
@@ -141,7 +141,7 @@ main-window-find-previous = ค้นหาก่อนหน้า
 
 main-window-style-manager = &ตัวจัดการสไตล์
 
-main-window-carries-each-selected-line-s = ต่อ { $arg1 } ที่กำหนดเวลาไว้ของแต่ละบรรทัดที่เลือกด้วยความเร็วเท่าเดิม ตั้งแต่ต้นจนจบบรรทัด
+main-window-carries-each-selected-line-s = ประมาณค่า { $arg1 } ที่กำหนดเวลาไว้ของแต่ละบรรทัดที่เลือกออกตลอดระยะเวลาด้วยความเร็วเท่าเดิม
 
 main-window-extrapolate-to-the-line = ประมาณค่า { $arg1 } นอกช่วงให้เต็มบรรทัด
 
@@ -151,7 +151,7 @@ main-window-help-a6cacfd3 = &ช่วยเหลือ
 
 main-window-check-for-updates-0f18dcf5 = &ตรวจหาอัปเดต
 
-main-window-shows-the-release-notes-of = แสดงบันทึกประจำรุ่นของเวอร์ชันต่างๆ นับตั้งแต่เวอร์ชันที่คุณใช้ก่อนหน้านี้
+main-window-shows-the-release-notes-of = แสดงบันทึกประจำรุ่นสำหรับเวอร์ชันต่าง ๆ นับตั้งแต่การอัปเดตครั้งล่าสุด
 
 main-window-what-s-new-fd8b2ba2 = &มีอะไรใหม่
 
@@ -163,9 +163,9 @@ main-window-ok = ตกลง
 
 main-window-cancel = ยกเลิก
 
-main-window-1-step-steps-after-the = 1 ขั้นตอน ขั้นตอนหลังขั้นตอนปัจจุบันทำซ้ำได้
+main-window-1-step-steps-after-the = 1 ขั้นตอน ขั้นตอนถัดไปทำซ้ำได้
 
-main-window-steps-steps-after-the-current = { $count } ขั้นตอน ขั้นตอนหลังขั้นตอนปัจจุบันทำซ้ำได้
+main-window-steps-steps-after-the-current = { $count } ขั้นตอน ขั้นตอนถัดไปทำซ้ำได้
 
 main-window-current-d91717a9 = { $arg1 }, ปัจจุบัน
 
@@ -173,7 +173,7 @@ main-window-go-to-step = ไปยังขั้นตอน
 
 main-window-close = ปิด
 
-main-window-sort-by-start-time = เรียงตามเวลาเริ่มต้น
+main-window-sort-by-start-time = จัดเรียงตามเวลาเริ่มต้น
 
 main-window-hikarisub-b4616b51 = { $arg1 } - { $arg2 } - HikariSub
 
@@ -195,6 +195,8 @@ main-window-text-without-tags = ข้อความที่ไม่มีแ
 
 main-window-sort-by-text-without-tags = จัดเรียงตามข้อความที่ไม่มีแท็ก
 
+main-window-no-line-changed = ไม่มีบรรทัดที่เปลี่ยน
+
 main-window-open-folder = เปิด&โฟลเดอร์…
 
 main-window-open = เปิด { $arg1 }
@@ -214,12 +216,17 @@ main-window-import-lyrics = นำเข้าเนื้อเพลง…
 main-window-writes-a-copy-of-the = เขียนสำเนาของเอกสารในรูปแบบอื่น
 
 main-window-export-as = &ส่งออกเป็น…
+main-window-convert-to-hss = แ&ปลงเป็น .hss…
+main-window-shows-generated-lines = แสดงบรรทัดที่สร้างขึ้นจากเทมเพลต เอฟเฟกต์โหนด บล็อกเอฟเฟกต์ และการเคลื่อนไหว ปิดเพื่อดูเฉพาะบรรทัดต้นทาง
+main-window-turns-this-ass-into-a = แปลงไฟล์ .ass นี้เป็นไฟล์ HikariSub Source โดยคงคาราโอเกะ เอฟเฟกต์ โน้ต และกลุ่มบรรทัดไว้ครบถ้วน
+main-window-mux-to-mkv = &ผนวกเป็น MKV…
+main-window-puts-the-video-and-these = ผนวกวิดีโอและคำบรรยายเหล่านี้เข้าเป็นไฟล์ MKV เดียว
 
-main-window-opens-the-selected-autosave-from = เปิดไฟล์บันทึกอัตโนมัติที่เลือกจากรายการ
+main-window-opens-the-selected-autosave-from = เปิดไฟล์บันทึกอัตโนมัติจากรายการ
 
-main-window-loads-previously-loaded-files = เปิดไฟล์ที่โหลดก่อนหน้านี้
+main-window-loads-previously-loaded-files = โหลดไฟล์ที่เปิดก่อนหน้านี้
 
-main-window-loads-session-from-saved-session = โหลดเซสชันจากไฟล์เซสชันที่บันทึกไว้ก่อนหน้านี้
+main-window-loads-session-from-saved-session = โหลดเซสชันจากไฟล์เซสชันที่บันทึกไว้
 
 main-window-saves-session-to-file = บันทึกเซสชันเป็นไฟล์
 
@@ -229,13 +236,65 @@ main-window-history-ad218f7e = ประวัติ
 
 main-window-selects-lines-by-expressions = เลือกบรรทัดตามนิพจน์
 
+main-window-moves-the-start-of-each-7ee4d3b2 = เลื่อนเวลาเริ่มต้นของแต่ละบรรทัดที่เลือกไปยังคีย์เฟรมก่อนหน้า
+
+main-window-moves-the-start-of-each-6d74c2fe = เลื่อนเวลาเริ่มต้นของแต่ละบรรทัดที่เลือกไปยังคีย์เฟรมถัดไป โดยอยู่ก่อนเวลาสิ้นสุด
+
+main-window-moves-the-end-of-each-085d1bec = เลื่อนเวลาสิ้นสุดของแต่ละบรรทัดที่เลือกไปยังคีย์เฟรมก่อนหน้า โดยอยู่หลังเวลาเริ่มต้น
+
+main-window-moves-the-end-of-each-1c08a476 = เลื่อนเวลาสิ้นสุดของแต่ละบรรทัดที่เลือกไปยังคีย์เฟรมถัดไป
+
+main-window-starts-each-selected-line-earlier = ขยายเวลาเริ่มต้นของบรรทัดที่เลือกให้เร็วขึ้นตามช่วงนำ โดยหยุดที่เวลาสิ้นสุดของบรรทัดก่อนหน้า
+
+main-window-add-lead-in = เพิ่มช่วงนำ
+
+main-window-starts-each-selected-line-later = ย่นเวลาเริ่มต้นของบรรทัดที่เลือกตามช่วงนำ โดยคงไว้อย่างน้อยหนึ่งเฟรม
+
+main-window-remove-lead-in = นำช่วงนำออก
+
+main-window-ends-each-selected-line-later = ขยายเวลาสิ้นสุดของบรรทัดที่เลือกให้ช้าลงตามช่วงต่อท้าย โดยหยุดที่เวลาเริ่มต้นของบรรทัดถัดไป
+
+main-window-add-lead-out = เพิ่มช่วงต่อท้าย
+
+main-window-ends-each-selected-line-earlier = ย่นเวลาสิ้นสุดของบรรทัดที่เลือกตามช่วงต่อท้าย โดยคงไว้อย่างน้อยหนึ่งเฟรม
+
+main-window-remove-lead-out = นำช่วงต่อท้ายออก
+
+main-window-ends-the-line-before-the = ให้บรรทัดก่อนหน้าสิ้นสุดตรงจุดเริ่มต้นของบรรทัดปัจจุบัน
+
+main-window-starts-the-line-after-the = ให้บรรทัดถัดไปเริ่มต้นตรงจุดสิ้นสุดของบรรทัดปัจจุบัน
+
+main-window-steps-through-the-lines-one = ไล่ตรวจทีละบรรทัดพร้อมเวลาเริ่มต้นและสิ้นสุดที่แนะนำ
+
+main-window-timing-assistant = ตัวช่วยจัดเวลา
+
+main-window-applies-the-timing-assistant-s = นำคำแนะนำของตัวช่วยจัดเวลาไปใช้กับบรรทัดปัจจุบันแล้วไปยังบรรทัดถัดไป
+
 main-window-builds-glow-border-and-shadow = สร้างชั้นเรืองแสง ขอบ และเงาใต้บรรทัดที่เลือก
 
 main-window-blur-and-glow-layers = ชั้น&เบลอและเรืองแสง…
 
-main-window-builds-the-layers-again-with = สร้างชั้นอีกครั้งด้วยค่าที่ “ชั้นเบลอและเรืองแสง” ใช้ครั้งล่าสุด
+main-window-builds-the-layers-again-with = สร้างชั้นใหม่โดยใช้การตั้งค่าชั้นเบลอและเรืองแสงครั้งล่าสุด
 
 main-window-build-layers-with-the-last = สร้างชั้นด้วยค่า&ล่าสุด
+
+main-window-t-ypesetting-graph = &กราฟไทป์เซ็ต…
+main-window-generated-lines = &บรรทัดที่สร้างขึ้น
+main-window-show-generated-lines = &แสดงบรรทัดที่สร้างขึ้น
+main-window-copy-effect = &คัดลอกเอฟเฟกต์
+main-window-paste-effect = &วางเอฟเฟกต์
+main-window-copies-what-makes-the-lines = คัดลอกเอฟเฟกต์หรือการเคลื่อนไหวของบรรทัดปัจจุบัน หรือสไตล์ เทมเพลต และเอฟเฟกต์โหนดของบรรทัดคาราโอเกะ
+main-window-gives-the-selected-lines = แทนที่เอฟเฟกต์ของบรรทัดที่เลือกด้วยเอฟเฟกต์ที่คัดลอกไว้
+main-window-bake-all = &ตรึงทั้งหมด
+main-window-reroll-all = &สุ่มใหม่ทั้งหมด
+main-window-update-rules = &อัปเดตกฎ…
+
+main-window-run-templates = เรียกใช้&เทมเพลต
+main-window-bakes-every-generated-line = แปลงบรรทัดที่สร้างขึ้นทั้งหมดเป็นบรรทัดปกติที่แก้ไขได้และหยุดการสร้างซ้ำจากต้นทาง
+main-window-rerolls-every-generated-line = สร้างบรรทัดที่สร้างขึ้นแบบสุ่มทั้งหมดขึ้นใหม่ด้วยค่าสุ่มใหม่
+main-window-updates-the-rules = อัปเดตระดับกฎของไฟล์นี้เป็นเวอร์ชันปัจจุบัน
+
+main-window-runs-the-templates = เรียกใช้เทมเพลตคาราโอเกะของไฟล์นี้อีกครั้ง (จะถามก่อนเรียกใช้โค้ดที่ยังไม่ได้อนุมัติ)
 
 main-window-notes-from-a-qc-pass = โน้ตจากการตรวจ QC ที่เก็บไว้ในไฟล์ พร้อมบรรทัดที่โน้ตนั้นชี้
 
@@ -253,7 +312,7 @@ main-window-follows-a-picked-point-s = ติดตามสีของจุ�
 
 main-window-track-colour-1772a16c = ติดตามสี…
 
-main-window-finds-where-the-active-line = หาตำแหน่งที่ป้ายของบรรทัดที่ใช้งานจางเข้าและจางออกที่จุดที่เลือก แล้วเขียน { $arg1 }
+main-window-finds-where-the-active-line = หาตำแหน่งที่ป้ายของบรรทัดปัจจุบันจางเข้าและจางออกที่จุดที่เลือก แล้วเขียน { $arg1 }
 
 main-window-find-fade-c7c24523 = หาการจาง…
 
@@ -277,11 +336,11 @@ main-window-following-lines-end-at-video = บรรทัดถัดไปท�
 
 main-window-tracking = การติดตาม
 
-main-window-applies-after-effects-motion-data = ใช้ข้อมูลการเคลื่อนไหว After Effects จาก Mocha หรือ Blender กับบรรทัดที่เลือก โดยแยกเป็นหนึ่งบรรทัดต่อเฟรม
+main-window-applies-after-effects-motion-data = ใช้ข้อมูลการเคลื่อนไหว After Effects จาก Mocha หรือ Blender กับบรรทัดที่เลือก (หนึ่งบรรทัดต่อเฟรม)
 
 main-window-apply-motion-data = นำข้อมูลการเคลื่อนไหวไปใช้…
 
-main-window-applies-power-pin-tracking-data = ใช้ข้อมูลการติดตาม Power-Pin กับบรรทัดที่เลือก โดยแยกเป็นหนึ่งบรรทัดต่อเฟรม
+main-window-applies-power-pin-tracking-data = ใช้ข้อมูลการติดตาม Power-Pin กับบรรทัดที่เลือก (หนึ่งบรรทัดต่อเฟรม)
 
 main-window-find-fade-1aa64c93 = หาการจาง
 
@@ -289,7 +348,7 @@ main-window-track-colour-e0d91193 = ติดตามสี
 
 main-window-reload-video = โหลดวิดีโอใหม่
 
-main-window-puts-the-tracked-lines-of = เปลี่ยนบรรทัดที่ติดตามในส่วนที่เลือกกลับเป็นบรรทัดเดิมที่ใช้สร้าง
+main-window-puts-the-tracked-lines-of = คืนค่าบรรทัดที่ติดตามในส่วนที่เลือกกลับเป็นบรรทัดเดิม
 
 main-window-revert-motion-data = ย้อนกลับข้อมูลการเคลื่อนไหว
 
@@ -297,33 +356,39 @@ main-window-copies-the-selected-frame-by = คัดลอกตำแหน่�
 
 main-window-copy-motion-data-from-lines = คัดลอกข้อมูลการเคลื่อนไหวจากบรรทัด
 
-main-window-copies-the-selected-lines-perspective = คัดลอกระนาบเพอร์สเปกทีฟของบรรทัดที่เลือกเป็นข้อมูล Power-Pin โดยเป็นสี่เหลี่ยมหนึ่งรูปต่อเฟรม
+main-window-copies-the-selected-lines-perspective = คัดลอกระนาบเพอร์สเปกทีฟของบรรทัดที่เลือกเป็นข้อมูล Power-Pin (หนึ่งสี่เหลี่ยมต่อเฟรม)
 
-main-window-fits-the-selected-frame-by = ประมาณการเคลื่อนไหวของบรรทัดแบบทีละเฟรมที่เลือก แล้วต่อการเคลื่อนไหวนั้นไปอีกหลายเฟรม
+main-window-fits-the-selected-frame-by = ขยายบรรทัดที่ติดตามแบบทีละเฟรมที่เลือกโดยประมาณการเคลื่อนไหวต่อออกไป
 
 main-window-extend-tracked-lines = ขยายบรรทัดที่ติดตาม…
 
 main-window-render-cost = ต้นทุนการเรนเดอร์
 
-main-window-gives-the-active-line-the = ให้บรรทัดปัจจุบันใช้ส่วนที่เลือกของเสียง และให้บรรทัดก่อนหน้าสิ้นสุดตรงจุดเริ่มของส่วนที่เลือก
+# Video menu: goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+main-window-next-subtitle-renderer = ตัวแสดงผลคำบรรยายถัดไป
+
+# The status bar’s help for “Next subtitle renderer”
+main-window-draws-the-subtitles-with-the = วาดคำบรรยายบนวิดีโอด้วยตัวแสดงผลที่ติดตั้งไว้ถัดไป
+
+main-window-gives-the-active-line-the = นำส่วนที่เลือกของเสียงไปใช้กับบรรทัดปัจจุบันและให้บรรทัดก่อนหน้าสิ้นสุดตรงจุดเริ่มต้น
 
 main-window-untagged-video = วิดีโอไม่มีแท็ก
 
 main-window-the-video-doesn-t-say = วิดีโอไม่ได้ระบุว่าใช้เมทริกซ์สีใด
 
-main-window-hikarisub-guesses-but-other-players = HikariSub คาดว่าเป็น { $arg1 } แต่เครื่องเล่นอื่นอาจคาดต่างออกไป สีของวิดีโอและสีคำบรรยายที่ปรับให้ตรงกับสีนั้นจึงอาจต่างกันในแต่ละเครื่องเล่น ให้ระบุเมทริกซ์สีในวิดีโอ เพื่อให้ทุกเครื่องเล่นแสดงผลเหมือนกัน
+main-window-hikarisub-guesses-but-other-players = HikariSub สมมติว่าเป็น { $arg1 } แต่โปรแกรมเล่นอื่นอาจคาดต่างออกไป ทำให้สีของวิดีโอและคำบรรยายเพี้ยน ให้ระบุเมทริกซ์สีในวิดีโอเพื่อให้แสดงผลตรงกัน
 
 main-window-hdr-or-wide-gamut-video = วิดีโอ HDR หรือขอบเขตสีกว้าง
 
 main-window-the-video-has-hdr-or = วิดีโอมีสี HDR หรือขอบเขตสีกว้าง
 
-main-window-ordinary-subtitles-work-on-it = คำบรรยายทั่วไปใช้กับวิดีโอนี้ได้ แต่สีของคำบรรยายจะไม่ตรงกับสีของวิดีโอ
+main-window-ordinary-subtitles-work-on-it = คำบรรยายทั่วไปใช้งานได้ตามปกติ แต่สีของคำบรรยายไม่สามารถปรับให้เข้ากับขอบเขตสีของวิดีโอได้
 
 main-window-set-the-ycbcr-matrix = ตั้งเมทริกซ์ YCbCr หรือไม่?
 
 main-window-the-subtitles-have-no-ycbcr = คำบรรยายไม่มีเมทริกซ์ YCbCr
 
-main-window-if-they-are-for-this-4321a742 = หากคำบรรยายทำสำหรับวิดีโอนี้ ให้ตั้งเป็นค่าของวิดีโอ ({ $arg1 }) หากทำสำหรับวิดีโออื่น ให้ปล่อยว่างไว้จนกว่าจะเปิดวิดีโอนั้น
+main-window-if-they-are-for-this-4321a742 = หากคำบรรยายนี้ทำสำหรับวิดีโอนี้ ให้ใช้เมทริกซ์ของวิดีโอ ({ $arg1 }) มิฉะนั้นปล่อยว่างไว้จนกว่าจะเปิดวิดีโอที่ถูกต้อง
 
 main-window-leave-unset = ไม่ตั้งค่า
 
@@ -333,9 +398,9 @@ main-window-ycbcr-matrix-mismatch = เมทริกซ์ YCbCr ไม่ต�
 
 main-window-the-video-s-ycbcr-matrix = เมทริกซ์ YCbCr ของวิดีโอ ({ $arg1 }) ต่างจากของคำบรรยาย ({ $arg2 })
 
-main-window-if-this-video-s-colours-5c4dd57e = หากสีของวิดีโอนี้ดูเหมือนกับสีของวิดีโอที่ใช้ทำคำบรรยาย ให้ตั้งเมทริกซ์ของคำบรรยายเป็นค่าของวิดีโอ หากสีของคำบรรยายถูกปรับให้เข้ากับวิดีโอ { $arg1 } ให้แปลงสีเพื่อให้ดูเหมือนเดิมบนวิดีโอนี้
+main-window-if-this-video-s-colours-5c4dd57e = หากสีของวิดีโอนี้ตรงกับวิดีโอต้นฉบับ ให้อัปเดตเมทริกซ์ของคำบรรยายให้ตรงกัน หากคำบรรยายถูกปรับสีให้เข้ากับวิดีโอ { $arg1 } ให้แปลงสีเพื่อให้ดูเหมือนเดิมที่นี่
 
-main-window-if-this-video-s-colours-97eedc29 = หากสีของวิดีโอนี้ดูเหมือนกับสีของวิดีโอที่ใช้ทำคำบรรยาย ให้ตั้งเมทริกซ์ของคำบรรยายเป็นค่าของวิดีโอ
+main-window-if-this-video-s-colours-97eedc29 = หากสีของวิดีโอนี้ตรงกับวิดีโอต้นฉบับ ให้อัปเดตเมทริกซ์ของคำบรรยายให้ตรงกัน
 
 main-window-keep = คง { $arg1 } ไว้
 
@@ -345,9 +410,9 @@ main-window-set-the-layout-resolution = ตั้งความละเอี�
 
 main-window-the-subtitles-have-no-layout = คำบรรยายไม่มีความละเอียดเค้าโครง
 
-main-window-if-they-are-for-this-79dfc5f4 = หากคำบรรยายทำสำหรับวิดีโอนี้ ให้ตั้งเป็นค่าของวิดีโอ ({ $arg1 }) หากเป็นไฟล์เก่า ให้ตั้งเป็นความละเอียดของวิดีโอที่ใช้ทำคำบรรยายนั้น ซึ่งมักเป็นความละเอียดสคริปต์ ({ $arg2 })
+main-window-if-they-are-for-this-79dfc5f4 = หากคำบรรยายนี้ทำสำหรับวิดีโอนี้ ให้ใช้ความละเอียดของวิดีโอ ({ $arg1 }) สำหรับไฟล์เก่า ให้ใช้ความละเอียดที่ใช้สร้างไฟล์นั้น (มักเป็นความละเอียดสคริปต์ { $arg2 })
 
-main-window-set-to-the-video-s = ตั้งเป็นค่าของวิดีโอ ({ $arg1 })
+main-window-set-to-the-video-s = ตั้งเป็นของวิดีโอ ({ $arg1 })
 
 main-window-set-to-the-script-resolution = ตั้งเป็นความละเอียดสคริปต์ ({ $arg1 })
 
@@ -355,15 +420,15 @@ main-window-layout-resolution-mismatch = ความละเอียดเค
 
 main-window-the-video-is-and-the = วิดีโอมีขนาด { $arg1 } และความละเอียดเค้าโครงของคำบรรยายคือ { $arg2 }
 
-main-window-their-aspect-ratios-differ-set = อัตราส่วนภาพต่างกัน ตั้งความละเอียดเค้าโครงเป็นค่าของวิดีโอหรือไม่?
+main-window-their-aspect-ratios-differ-set = อัตราส่วนภาพต่างกัน ตั้งความละเอียดเค้าโครงเป็นของวิดีโอหรือไม่?
 
-main-window-this-is-usually-fine-if = โดยปกติไม่เป็นปัญหา หากคำบรรยายยังไม่มีการจัดรูปแบบที่สำคัญ และคุณจะจัดรูปแบบบนวิดีโอนี้ ให้ตั้งความละเอียดเค้าโครงเป็นค่าของวิดีโอ
+main-window-this-is-usually-fine-if = โดยปกติไม่เป็นปัญหา หากคุณยังไม่ได้จัดรูปแบบคำบรรยายและวางแผนจะไทป์เซ็ตบนวิดีโอนี้ ให้ตั้งความละเอียดเค้าโครงให้ตรงกับวิดีโอ
 
 main-window-inserts-a-hard-space-at = แทรกช่องว่างไม่ตัดบรรทัด ({ $arg1 }) ที่เคอร์เซอร์ในตัวแก้ไขบรรทัด
 
 main-window-insert-hard-space = แทรกช่องว่างไม่ตัดบรรทัด
 
-main-window-moves-the-selected-lines-start = ย้ายเวลาเริ่มและสิ้นสุดของบรรทัดที่เลือกไปไว้กลางเฟรม เพื่อให้การเลื่อนตามเวลาในภายหลังยังคงอยู่บนเฟรมเต็ม
+main-window-moves-the-selected-lines-start = จัดเวลาเริ่มต้นและสิ้นสุดของบรรทัดที่เลือกให้อยู่กลางเฟรม เพื่อให้การเลื่อนเวลาภายหลังยังคงตรงกับเฟรม
 
 main-window-centre-times-within-frames = จัดเวลาให้อยู่กลางเฟรม
 
@@ -377,9 +442,9 @@ main-window-go-to-previous-frame = ถอยหลังหนึ่งเฟร
 
 main-window-go-to-next-frame = ไปข้างหน้าหนึ่งเฟรม
 
-main-window-moves-video-to-start-time = ย้ายวิดีโอไปยังเวลาเริ่มต้นของบรรทัด
+main-window-moves-video-to-start-time = เลื่อนวิดีโอไปยังเวลาเริ่มต้น
 
-main-window-moves-video-to-end-time = ย้ายวิดีโอไปยังเวลาสิ้นสุดของบรรทัด
+main-window-moves-video-to-end-time = เลื่อนวิดีโอไปยังเวลาสิ้นสุด
 
 main-window-plays-or-pauses-the-video = เล่นหรือหยุดวิดีโอชั่วคราว
 
@@ -397,7 +462,7 @@ main-window-opens-the-folder-that-holds = เปิดโฟลเดอร์�
 
 main-window-open-user-folder = เปิด&โฟลเดอร์ผู้ใช้
 
-main-window-enjoying-hikarisub = ชอบ HikariSub ไหม
+main-window-enjoying-hikarisub = ชอบ HikariSub หรือไม่?
 
 main-window-a-star-on-github-helps = การให้ดาวบน GitHub ช่วยให้คนอื่นค้นพบได้
 
@@ -407,7 +472,7 @@ main-window-not-now = ไว้ทีหลัง
 
 main-window-install-update = ติดตั้งอัปเดต
 
-main-window-opens-script-properties = เปิดคุณสมบัติของสคริปต์
+main-window-opens-script-properties = เปิดคุณสมบัติสคริปต์
 
 main-window-checks-the-karaoke-syllables-of = ตรวจพยางค์คาราโอเกะของทุกบรรทัด
 
@@ -419,7 +484,7 @@ main-window-checks-whether-a-newer-version = ตรวจสอบว่าม�
 
 main-window-shows-program-info = แสดงข้อมูลโปรแกรม
 
-main-window-shows-credits = แสดงรายชื่อของผู้ที่มีส่วนร่วมในการสร้างโปรแกรม
+main-window-shows-credits = แสดงเครดิต
 
 main-window-log = ล็อก
 
@@ -427,7 +492,7 @@ main-window-check-for-updates-7322f65c = ตรวจหาอัปเดต
 
 main-window-you-already-have-the-latest = คุณใช้เวอร์ชันล่าสุดอยู่แล้ว
 
-main-window-cannot-check-for-updates = ไม่สามารถตรวจหาอัปเดตได้
+main-window-cannot-check-for-updates = ตรวจหาอัปเดตไม่ได้
 
 main-window-a-new-version-is-available = มีเวอร์ชันใหม่ให้ใช้งาน
 
@@ -467,7 +532,7 @@ main-window-copy-version = คัดลอกเวอร์ชัน
 
 main-window-subtitle-editor-by-altqx = โปรแกรมแก้ไขคำบรรยายโดย altqx
 
-main-window-hikarisub-is-free-software-under = HikariSub เป็นซอฟต์แวร์เสรีภายใต้สัญญาอนุญาต GNU General Public License รุ่นที่ 3 และไม่มีการรับประกันใดๆ
+main-window-hikarisub-is-free-software-under = HikariSub เป็นซอฟต์แวร์เสรีภายใต้สัญญาอนุญาต GNU General Public License รุ่นที่ 3 และไม่มีการรับประกันใด ๆ
 
 main-window-hikarisub-website = เว็บไซต์ HikariSub
 
@@ -475,35 +540,35 @@ main-window-report-an-issue-9ef896df = รายงานปัญหา
 
 main-window-credits-8487f941 = เครดิต
 
-main-window-the-update-to-hikarisub-could = ติดตั้งอัปเดตเป็น HikariSub { $arg1 } ไม่ได้ (ข้อผิดพลาด { $arg2 })
+main-window-the-update-to-hikarisub-could = ติดตั้ง HikariSub { $arg1 } ไม่ได้ (ข้อผิดพลาด { $arg2 })
 
-main-window-hikarisub-was-not-installed-its = ไม่ได้ติดตั้ง HikariSub { $arg1 } เนื่องจากตัวติดตั้งทำงานไม่เสร็จ หากบัญชีผู้ดูแลระบบอื่นเป็นผู้อนุมัติ บัญชีนั้นได้รับแจ้งสาเหตุแล้ว
+main-window-hikarisub-was-not-installed-its = ไม่ได้ติดตั้ง HikariSub { $arg1 } เนื่องจากตัวติดตั้งทำงานไม่เสร็จ หากบัญชีผู้ดูแลระบบอื่นเป็นผู้อนุมัติ ให้ตรวจสอบรายละเอียดในบัญชีนั้น
 
 main-window-cannot-write-the-update-to = เขียนอัปเดตลงใน { $arg1 } ไม่ได้
 
 main-window-cannot-download-the-update = ดาวน์โหลดอัปเดตไม่ได้: { $arg1 }
 
-main-window-the-downloaded-update-does-not = อัปเดตที่ดาวน์โหลดมาไม่ตรงกับค่าตรวจสอบ จึงถูกลบแล้ว
+main-window-the-downloaded-update-does-not = อัปเดตที่ดาวน์โหลดมาไม่ผ่านการตรวจสอบเช็กซัมและถูกลบแล้ว
 
-main-window-the-download-of-hikarisub-changed = ไฟล์ดาวน์โหลดของ HikariSub { $arg1 } ถูกเปลี่ยนแปลงหรือหายไป จึงไม่ได้ติดตั้ง จะดาวน์โหลดอีกครั้งในการตรวจครั้งถัดไป
+main-window-the-download-of-hikarisub-changed = ไฟล์ดาวน์โหลดของ HikariSub { $arg1 } เปลี่ยนแปลงหรือหายไป จึงไม่ได้ติดตั้ง จะดาวน์โหลดใหม่ในการตรวจครั้งถัดไป
 
-main-window-hikarisub-is-installed-for-all = HikariSub ติดตั้งไว้สำหรับผู้ใช้ทุกคนในโฟลเดอร์ที่เปลี่ยนแปลงได้โดยไม่ต้องมีสิทธิ์ผู้ดูแลระบบ จึงไม่ได้ติดตั้ง HikariSub { $arg1 } โดยอัตโนมัติ ให้เรียกใช้ { $arg2 } เพื่อติดตั้ง
+main-window-hikarisub-is-installed-for-all = ไม่ได้ติดตั้ง HikariSub { $arg1 } อัตโนมัติ เนื่องจากโฟลเดอร์ติดตั้งที่แชร์เขียนได้โดยไม่ต้องมีสิทธิ์ผู้ดูแลระบบ เรียกใช้ { $arg2 } เพื่อติดตั้งด้วยตนเอง
 
-main-window-the-installer-of-hikarisub-could = เริ่มตัวติดตั้งของ HikariSub { $arg1 } ไม่ได้ ให้เรียกใช้ { $arg2 } เพื่อติดตั้ง
+main-window-the-installer-of-hikarisub-could = เริ่มตัวติดตั้งของ HikariSub { $arg1 } ไม่ได้ เรียกใช้ { $arg2 } เพื่อติดตั้งด้วยตนเอง
 
-main-window-hikarisub-could-not-be-checked = ตรวจสอบ HikariSub { $arg1 } กับรุ่นที่เผยแพร่บน GitHub ไม่ได้ จึงไม่ได้ติดตั้ง จะลองอีกครั้งเมื่อคุณออกจากโปรแกรมครั้งถัดไป
+main-window-hikarisub-could-not-be-checked = ตรวจสอบ HikariSub { $arg1 } กับรุ่นที่เผยแพร่บน GitHub ไม่ได้ จึงไม่ได้ติดตั้ง HikariSub จะลองอีกครั้งเมื่อคุณออกจากโปรแกรมครั้งถัดไป
 
-main-window-cannot-keep-a-copy-of = เก็บสำเนาของ { $arg1 } ไม่ได้ จึงไม่ได้ติดตั้งอัปเดต
+main-window-cannot-keep-a-copy-of = สำรอง { $arg1 } ไม่ได้ จึงไม่ได้ติดตั้งอัปเดต
 
 main-window-cannot-replace-so-the-update = แทนที่ { $arg1 } ไม่ได้ จึงไม่ได้ติดตั้งอัปเดต
 
-main-window-hikarisub-did-not-start-so = HikariSub { $arg1 } ไม่เริ่มทำงาน จึงนำเวอร์ชันเดิมของคุณกลับมาใช้
+main-window-hikarisub-did-not-start-so = HikariSub { $arg1 } เริ่มทำงานไม่สำเร็จ จึงคืนค่าเวอร์ชันเดิมของคุณแล้ว
 
 main-window-the-downloaded-hikarisub-package-did = แพ็กเกจ HikariSub { $arg1 } ที่ดาวน์โหลดมาไม่ผ่านการตรวจสอบ จึงไม่ได้ติดตั้ง
 
-main-window-hikarisub-was-not-installed-because = ไม่ได้ติดตั้ง HikariSub { $arg1 } เนื่องจากตัวจัดการแพ็กเกจไม่ว่าง จะติดตั้งเมื่อคุณออกจากโปรแกรมครั้งถัดไป
+main-window-hikarisub-was-not-installed-because = ไม่ได้ติดตั้ง HikariSub { $arg1 } เนื่องจากตัวจัดการแพ็กเกจกำลังทำงานอยู่ จะลองใหม่เมื่อคุณออกจากโปรแกรมครั้งถัดไป
 
-main-window-the-package-manager-could-not = ตัวจัดการแพ็กเกจติดตั้ง HikariSub { $arg1 } ไม่ได้ (ข้อผิดพลาด { $arg2 }) ไฟล์อยู่ที่ { $arg3 }
+main-window-the-package-manager-could-not = ตัวจัดการแพ็กเกจติดตั้ง HikariSub { $arg1 } ไม่ได้ (ข้อผิดพลาด { $arg2 }) ไฟล์แพ็กเกจ: { $arg3 }
 
 main-window-installer = ตัวติดตั้ง
 
@@ -571,7 +636,7 @@ main-window-no-release-notes-yet = ยังไม่มีบันทึกป
 
 main-window-hikarisub-tries-again-at-the = HikariSub จะลองอีกครั้งเมื่อเริ่มโปรแกรมครั้งถัดไป
 
-main-window-hikarisub-fetches-the-release-notes = HikariSub จะดึงบันทึกประจำรุ่นเฉพาะเมื่อเปิด “ตรวจหาอัปเดตโดยอัตโนมัติ” ไว้
+main-window-hikarisub-fetches-the-release-notes = จะดึงบันทึกประจำรุ่นเฉพาะเมื่อเปิด “ตรวจหาอัปเดตอัตโนมัติ” ไว้
 
 main-window-open-the-log = เปิดล็อก
 
@@ -659,19 +724,27 @@ main-window-moved-to-the-old-file = ย้าย { $arg1 } ไปเป็น { 
 
 main-window-line-column = { $arg1 }, บรรทัด { $arg2 }, คอลัมน์ { $arg3 }
 
-main-window-could-not-be-read-so-c40a5a0d = อ่าน { $arg1 } ไม่ได้ รายการจึงเป็นค่าเริ่มต้นไปก่อน HikariSub จะไม่เขียนทับไฟล์นี้
+main-window-could-not-be-read-so-c40a5a0d = อ่าน { $arg1 } ไม่ได้ ใช้ค่าเริ่มต้นไปก่อนโดยไม่เขียนทับไฟล์
 
-main-window-could-not-be-read-so-a8394731 = อ่าน { $arg1 } ไม่ได้ รายการจึงกลับเป็นค่าเริ่มต้น เก็บไฟล์ไว้เป็น { $arg2 } แล้ว: แก้ไขไฟล์ขณะที่ปิด HikariSub อยู่ แล้วเปลี่ยนกลับเป็นชื่อเดิมเพื่อใช้อีกครั้ง
+main-window-could-not-be-read-so-a8394731 = อ่าน { $arg1 } ไม่ได้ จึงรีเซ็ตเป็นค่าเริ่มต้น บันทึกต้นฉบับไว้เป็น { $arg2 } แล้ว ออกจาก HikariSub แก้ไขแล้วเปลี่ยนชื่อกลับเพื่อกู้คืน
 
-main-window-could-not-be-read-so-fb9e1bb3 = อ่าน { $arg1 } ไม่ได้ จึงเก็บไว้เป็น { $arg2 } และบันทึกไฟล์ใหม่แทน
+main-window-could-not-be-read-so-fb9e1bb3 = อ่าน { $arg1 } ไม่ได้ เก็บไฟล์สำรองไว้เป็น { $arg2 } และสร้างไฟล์ใหม่แล้ว
 
 main-window-user-folder = โฟลเดอร์ผู้ใช้
 
-main-window-your-settings-and-files-moved = การตั้งค่าและไฟล์ของคุณย้ายไปที่ { $arg1 } แล้ว เปิดได้จาก ช่วยเหลือ > เปิดโฟลเดอร์ผู้ใช้
+main-window-your-settings-and-files-moved = การตั้งค่าและไฟล์ของคุณย้ายไปที่ { $arg1 } แล้ว เปิดได้จาก ช่วยเหลือ › เปิดโฟลเดอร์ผู้ใช้
 
-main-window-item-s-stayed-where-they = { $count } รายการยังอยู่ที่เดิม เพราะโฟลเดอร์ผู้ใช้มีรายการเหล่านั้นอยู่แล้ว
+main-window-item-s-stayed-where-they = { $count } รายการยังอยู่ที่เดิม เนื่องจากโฟลเดอร์ผู้ใช้มีรายการเหล่านั้นอยู่แล้ว
 
-main-window-the-old-dependencycontrol-stayed-behind = DependencyControl เดิมยังอยู่ที่เดิม: HikariSub มีรุ่นที่ใหม่กว่ามาให้
+main-window-earlier-settings-came-late = ไม่ได้ใช้การตั้งค่าเดิมเนื่องจากมีการตั้งค่าใหม่กว่าอยู่แล้ว หากต้องการใช้การตั้งค่าเดิม ให้ออกจาก HikariSub แล้วลบ settings.toml ใน { $arg1 }
+
+main-window-earlier-settings-not-moved = HikariSub เก็บการตั้งค่าไว้ใน { $arg1 } การตั้งค่าจากเวอร์ชันก่อนหน้ายังคงอยู่ใน { $arg2 } หากต้องการใช้ ให้ออกจาก HikariSub คัดลอก hikari.ini มาวาง แล้วลบ settings.toml
+
+main-window-items-could-not-be-moved = ย้าย { $count } รายการไม่ได้ HikariSub จะลองอีกครั้งเมื่อเริ่มโปรแกรมครั้งถัดไป
+
+main-window-linked-scripts-stayed = ปล่อยโฟลเดอร์สคริปต์ { $count } โฟลเดอร์ไว้ที่เดิมเนื่องจากเป็นลิงก์สัญลักษณ์
+
+main-window-the-old-dependencycontrol-stayed-behind = ปล่อย DependencyControl รุ่นเก่าไว้ที่เดิม เนื่องจาก HikariSub มีรุ่นที่ใหม่กว่ามาให้
 
 main-window-moved-from = ย้ายจาก: { $arg1 }
 
@@ -679,35 +752,47 @@ main-window-not-moved = ไม่ได้ย้าย: { $arg1 }
 
 main-window-left-behind = คงไว้ที่เดิม: { $arg1 }
 
-main-window-this-portable-copy-keeps-its = สำเนาแบบพกพานี้เก็บการตั้งค่าไว้ใน { $arg1 } การตั้งค่าของรุ่นก่อนหน้ายังอยู่ใน { $arg2 }: หากต้องการใช้ ให้ออกจาก HikariSub คัดลอก hikari.ini จากที่นั่น แล้วลบ settings.toml ที่นี่
+main-window-this-portable-copy-keeps-its = สำเนาแบบพกพานี้เก็บการตั้งค่าไว้ใน { $arg1 } การตั้งค่าจากเวอร์ชันก่อนหน้ายังคงอยู่ใน { $arg2 } หากต้องการใช้ ให้ออกจาก HikariSub คัดลอก hikari.ini มาวาง แล้วลบ settings.toml
 
-main-window-kept-your-changed-the-new = คง { $arg1 } ที่คุณแก้ไขไว้ ไม่ได้คัดลอกรุ่นใหม่ที่มากับโปรแกรมทับ
+main-window-this-portable-copy-found-others = สำเนาแบบพกพานี้เก็บการตั้งค่าไว้ใน { $arg1 } พบการตั้งค่าเดิมใน { $arg2 } แต่ไม่ได้คัดลอกให้อัตโนมัติ หากต้องการใช้ ให้ออกจาก HikariSub แล้วคัดลอกไฟล์ที่ต้องการ
+
+main-window-kept-your-changed-the-new = คง { $arg1 } ที่คุณแก้ไขไว้แทนการเขียนทับด้วยรุ่นที่มากับโปรแกรม
 
 main-window-could-not-copy-the-bundled = คัดลอก { $arg1 } ที่มากับโปรแกรมไปยังโฟลเดอร์ผู้ใช้ไม่ได้
 
-main-window-removed-bundled-file-s-this = ลบไฟล์ที่มากับโปรแกรม { $count } ไฟล์ที่รุ่นนี้ไม่มีแล้ว
+main-window-removed-bundled-file-s-this = ลบไฟล์ที่มากับโปรแกรมซึ่งเลิกใช้แล้ว { $count } ไฟล์
 
 main-window-copied-bundled-file-s-into = คัดลอกไฟล์ที่มากับโปรแกรม { $count } ไฟล์ไปยังโฟลเดอร์ผู้ใช้แล้ว
 
-main-window-your-settings-moved-from-hikari = การตั้งค่าของคุณย้ายจาก hikari.ini ไปยัง settings.toml, hotkeys.toml และ state.json แล้ว เก็บไฟล์เดิมไว้เป็น hikari.ini.old
+main-window-your-settings-moved-from-hikari = ย้ายการตั้งค่าจาก hikari.ini ไปยัง settings.toml, hotkeys.toml และ state.json แล้ว เก็บไฟล์สำรองไว้เป็น hikari.ini.old
 
-main-window-could-not-be-read-so-0a519615 = อ่าน { $arg1 } ไม่ได้ การตั้งค่าจึงเป็นค่าเริ่มต้นไปก่อน HikariSub จะไม่เขียนทับไฟล์นี้
+main-window-could-not-be-read-so-0a519615 = อ่าน { $arg1 } ไม่ได้ ใช้การตั้งค่าเริ่มต้นไปก่อนโดยไม่เขียนทับไฟล์
 
-main-window-could-not-be-read-so-c892bb1b = อ่าน { $arg1 } ไม่ได้ การตั้งค่าจึงกลับเป็นค่าเริ่มต้น เก็บไฟล์ไว้เป็น { $arg2 } แล้ว: แก้ไขไฟล์ขณะที่ปิด HikariSub อยู่ แล้วเปลี่ยนกลับเป็นชื่อเดิมเพื่อใช้อีกครั้ง
+main-window-could-not-be-read-so-c892bb1b = อ่าน { $arg1 } ไม่ได้ จึงรีเซ็ตการตั้งค่าเป็นค่าเริ่มต้น บันทึกต้นฉบับไว้เป็น { $arg2 } แล้ว ออกจาก HikariSub แก้ไขแล้วเปลี่ยนชื่อกลับเพื่อกู้คืน
 
 main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 
-main-window-fix-minor-errors-was-removed = นำแก้ไขข้อผิดพลาดเล็กน้อยออกแล้ว กฎของคุณยังอยู่ใน { $arg1 } แต่ไม่ได้ใช้งาน
+main-window-fix-minor-errors-was-removed = นำแก้ไขข้อผิดพลาดเล็กน้อยออกแล้ว กฎของคุณยังอยู่ใน { $arg1 } โดยไม่ได้ใช้งาน
 
-main-window-times-the-active-line-to = ตั้งเวลาบรรทัดปัจจุบันให้ตรงกับเฟรมรอบเฟรมของวิดีโอที่จุดที่เลือกยังคงสีเดิม
+main-window-times-the-active-line-to = จัดเวลาบรรทัดปัจจุบันให้ตรงกับเฟรมต่อเนื่องที่จุดที่เลือกยังคงสีเดิม
 
 main-window-align-to-video-d03083a1 = จัดให้ตรงกับวิดีโอ
 
+main-window-project = โปรเจกต์
+
 main-window-yours = ของคุณ
+
+main-window-save-eb22fb70 = บันทึก
+
+main-window-in-the-project = { $arg1 } ในโปรเจกต์
 
 main-window-in-yours = { $arg1 } ในของคุณ
 
+main-window-save-to-project = บันทึกไปยังโปรเจกต์
+
 main-window-save-to-yours = บันทึกไปยังของคุณ
+
+main-window-where-to-save = ตำแหน่งที่บันทึก
 
 main-window-open-subtitles = &เปิดคำบรรยาย…
 
@@ -749,13 +834,13 @@ main-window-extend-the-previous-line-to = ขยายบรรทัดก่�
 
 main-window-extend-the-next-line-to = ขยายบรรทัดถัดไปมาถึงเวลาสิ้นสุดนี้
 
-main-window-accept-the-timing-assistant-s = ยอมรับคำแนะนำของผู้ช่วยจัดเวลา
+main-window-accept-the-timing-assistant-s = ยอมรับคำแนะนำของตัวช่วยจัดเวลา
 
 main-window-qc-notes = โน้ต &QC
 
-main-window-sc-ript-properties = &คุณสมบัติของสคริปต์
+main-window-sc-ript-properties = &คุณสมบัติสคริปต์
 
-main-window-r-esample-subtitles = เปลี่ยน&ความละเอียดของคำบรรยาย…
+main-window-r-esample-subtitles = เปลี่ยน&ความละเอียดคำบรรยาย…
 
 main-window-check-spellin-g = ตรวจการ&สะกด
 
@@ -789,11 +874,11 @@ main-window-open-audio-3fbfe0dd = &เปิดเสียง…
 
 main-window-open-audio-from-video = เปิดเสียงจาก&วิดีโอ
 
-main-window-close-audio = &นำเสียงออก
+main-window-close-audio = &ปิดไฟล์เสียง
 
 main-window-reload-audio = &โหลดเสียงใหม่
 
-main-window-set-audio-mark-to-video = เลื่อนเครื่องหมายเสียงให้ตรงกับเวลาวิดีโอ
+main-window-set-audio-mark-to-video = ตั้งเครื่องหมายเสียงให้ตรงกับเวลาวิดีโอ
 
 main-window-apply-the-audio-selection-and = ใช้ส่วนที่เลือกของเสียงและจบบรรทัดก่อนหน้าที่จุดนั้น
 
@@ -811,7 +896,7 @@ main-window-opens-a-subtitle-file = เปิดไฟล์คำบรรย�
 
 main-window-collect-fonts = รวบรวม&แบบอักษร…
 
-main-window-reopen-with-encoding = เปิดใหม่ด้วยการเข้ารหัสอักขระ…
+main-window-reopen-with-encoding = เปิดใหม่ด้วยการเข้ารหัส…
 
 main-window-jump-to = ข้ามไปยัง
 
@@ -837,13 +922,15 @@ main-window-opens-a-video-file = เปิดไฟล์วิดีโอ
 
 main-window-opens-a-folder-as-a = เปิดโฟลเดอร์เป็นโปรเจกต์
 
+main-window-finds-a-recent-or-project = ค้นหาไฟล์ล่าสุดหรือไฟล์ในโปรเจกต์ คำสั่ง บรรทัด เวลา สไตล์ หรือแผง
+
 main-window-lists-the-subtitle-files-opened = แสดงรายการไฟล์คำบรรยายที่เพิ่งเปิด
 
 main-window-recently-opened-subtitles = คำบรรยายที่เพิ่ง&เปิด
 
 main-window-opens = เปิด { $arg1 }
 
-main-window-reads-the-file-again-in = อ่านไฟล์อีกครั้งด้วยการเข้ารหัสอักขระที่คุณเลือก จากนั้นจะบันทึกเป็น UTF-8
+main-window-reads-the-file-again-in = เปิดไฟล์ใหม่ด้วยการเข้ารหัสที่เลือก และบันทึกการแก้ไขครั้งต่อไปเป็น UTF-8
 
 main-window-open-a-saved-file-first = เปิดไฟล์ที่บันทึกไว้ก่อน
 
@@ -859,7 +946,7 @@ main-window-saves-every-open-document = บันทึกเอกสารท�
 
 main-window-saves-the-translation-as-a = บันทึกการแปลเป็นไฟล์ใหม่
 
-main-window-names-new-files-after-the = ตั้งชื่อไฟล์ใหม่ตามชื่อวิดีโอ
+main-window-names-new-files-after-the = ตั้งชื่อไฟล์ใหม่ตามวิดีโอ
 
 main-window-deletes-autosaves-older-than-a = ลบไฟล์บันทึกอัตโนมัติที่เก่ากว่าวันที่ที่คุณเลือก
 
@@ -883,7 +970,7 @@ main-window-empties-the-editor-and-starts = ล้างตัวแก้ไข
 
 main-window-closes-the-current-tab = ปิดแท็บปัจจุบัน
 
-main-window-closes-this-window-s-tabs = ปิดแท็บของหน้าต่างนี้และโปรเจกต์ของหน้าต่าง
+main-window-closes-this-window-s-tabs = ปิดแท็บของหน้าต่างนี้และโปรเจกต์
 
 main-window-opens-settings = เปิดการตั้งค่า
 
@@ -893,7 +980,7 @@ main-window-exits-the-program = ออกจากโปรแกรม
 
 main-window-undoes-the-last-change = เลิกทำการเปลี่ยนแปลงล่าสุด
 
-main-window-redoes-the-last-undone-change = ทำซ้ำการเปลี่ยนแปลงที่เพิ่งเลิกทำ
+main-window-redoes-the-last-undone-change = ทำซ้ำการเปลี่ยนแปลงล่าสุดที่เลิกทำไป
 
 main-window-undoes-every-change-since-the = เลิกทำการเปลี่ยนแปลงทั้งหมดตั้งแต่บันทึกครั้งล่าสุด
 
@@ -911,11 +998,11 @@ main-window-shows-the-shift-times-panel = แสดงแผงเลื่อ�
 
 main-window-timing-helpers = เครื่องมือ&ช่วยจัดเวลา
 
-main-window-opens-style-manager-for-the = เปิดตัวจัดการสไตล์สำหรับสไตล์ของบรรทัดที่ใช้งานอยู่
+main-window-opens-style-manager-for-the = เปิดตัวจัดการสไตล์สำหรับสไตล์ของบรรทัดปัจจุบัน
 
 main-window-collects-the-fonts-the-document = รวบรวมแบบอักษรที่เอกสารใช้ไว้ในโฟลเดอร์หรือไฟล์บีบอัด
 
-main-window-resamples-the-document-to-a = เปลี่ยนเอกสารเป็นความละเอียดสคริปต์ใหม่
+main-window-resamples-the-document-to-a = เปลี่ยนความละเอียดของเอกสารเป็นความละเอียดสคริปต์ใหม่
 
 main-window-set-fp-s = กำหนดค่า FP&S
 
@@ -943,11 +1030,11 @@ main-window-goes-one-frame-back = ถอยหลังหนึ่งเฟร�
 
 main-window-goes-one-frame-forward = ไปข้างหน้าหนึ่งเฟรม
 
-main-window-moves-the-video-to-the-c61602d4 = เลื่อนวิดีโอถอยหลังถึงจุดเริ่มต้นหรือจุดสิ้นสุดของบรรทัดที่ใกล้ที่สุด
+main-window-moves-the-video-to-the-c61602d4 = เลื่อนวิดีโอไปยังจุดเริ่มต้นหรือจุดสิ้นสุดก่อนหน้าของบรรทัด
 
-main-window-moves-the-video-to-the-1a9254f3 = เลื่อนวิดีโอไปข้างหน้าถึงจุดเริ่มต้นหรือจุดสิ้นสุดของบรรทัดที่ใกล้ที่สุด
+main-window-moves-the-video-to-the-1a9254f3 = เลื่อนวิดีโอไปยังจุดเริ่มต้นหรือจุดสิ้นสุดถัดไปของบรรทัด
 
-main-window-types-a-time-or-a = พิมพ์เวลาหรือเฟรมที่จะแสดง
+main-window-types-a-time-or-a = ข้ามไปยังเวลาหรือเฟรมที่ระบุ
 
 main-window-sets-the-selected-lines-start = กำหนดเวลาเริ่มต้นของบรรทัดที่เลือกเป็นเวลาของเฟรมวิดีโอ
 
@@ -969,17 +1056,19 @@ main-window-closes-the-audio = ปิดไฟล์เสียง
 
 main-window-loads-an-automation-script-from = โหลดสคริปต์อัตโนมัติจากไฟล์
 
-main-window-loads-the-autoload-folder-s = โหลดสคริปต์ในโฟลเดอร์โหลดอัตโนมัติอีกครั้ง
+main-window-loads-the-autoload-folder-s = โหลดสคริปต์จากโฟลเดอร์โหลดอัตโนมัติใหม่
 
 main-window-runs-the-last-macro-again-40f8b24c = เรียกใช้แมโครล่าสุดอีกครั้งโดยแสดงกล่องโต้ตอบ
 
-main-window-runs-the-last-macro-again-998cd3b0 = เรียกใช้แมโครล่าสุดอีกครั้งด้วยคำตอบเดิม โดยไม่แสดงกล่องโต้ตอบที่ไม่มีการเปลี่ยนแปลง
+main-window-runs-the-last-macro-again-998cd3b0 = เรียกใช้แมโครล่าสุดอีกครั้งด้วยคำตอบเดิม โดยข้ามกล่องโต้ตอบที่ไม่มีการเปลี่ยนแปลง
 
-main-window-installs-turns-on-and-off = ติดตั้ง เปิดหรือปิด และถอนการติดตั้งปลั๊กอิน
+main-window-installs-turns-on-and-off = ติดตั้ง เปิด ปิด และถอนการติดตั้งปลั๊กอิน
+
+main-window-finds-and-runs-any-command = ค้นหาและเรียกใช้คำสั่งใดก็ได้ตามชื่อ
 
 main-window-switches-saves-and-locks-the = สลับ บันทึก และล็อกเค้าโครงของหน้าต่าง
 
-main-window-shows-floats-or-closes-each = แสดง ทำให้ลอย หรือปิดแต่ละแผง
+main-window-shows-floats-or-closes-each = แสดง ลอย หรือปิดแต่ละแผง
 
 main-window-moves-the-focused-panel-to = ย้ายแผงที่โฟกัสอยู่ไปยังตำแหน่งอื่นในหน้าต่าง
 
@@ -988,6 +1077,38 @@ main-window-shows-or-hides-the-log = แสดงหรือซ่อนล็�
 main-window-open-a-file-first = เปิดไฟล์ก่อน
 
 main-window-shows-or-hides-tags-in = แสดงหรือซ่อนแท็กในตัวแก้ไขบรรทัด
+
+main-window-save-audio-of-selected-lines = บันทึกเสียงของบรรทัดที่เลือก…
+
+main-window-saves-the-audio-from-the = บันทึกเสียงตั้งแต่จุดเริ่มต้นของบรรทัดแรกที่เลือกจนถึงจุดสิ้นสุดของบรรทัดสุดท้ายเป็นไฟล์ WAV
+
+main-window-snap-to-the-scene = ปรับให้ตรงกับฉาก
+
+main-window-lengthen-and-shift-what-follows = ขยายให้ยาวขึ้นและเลื่อนบรรทัดถัดไป
+
+main-window-shorten-and-shift-what-follows = ย่นให้สั้นลงและเลื่อนบรรทัดถัดไป
+
+main-window-sets-each-selected-line-to = ปรับบรรทัดที่เลือกให้ตรงกับคีย์เฟรมรอบข้าง (ใช้เฟรมวิดีโอปัจจุบันสำหรับบรรทัดเดียว หรือเวลาเริ่มต้นของแต่ละบรรทัดสำหรับหลายบรรทัด)
+
+main-window-moves-the-start-of-each-161ece36 = เลื่อนเวลาเริ่มต้นของแต่ละบรรทัดที่เลือกเร็วขึ้นหนึ่งเฟรม หรือ 10 มิลลิวินาทีเมื่อไม่มีวิดีโอ
+
+main-window-moves-the-start-of-each-84d8791f = เลื่อนเวลาเริ่มต้นของแต่ละบรรทัดที่เลือกช้าลงหนึ่งเฟรม หรือ 10 มิลลิวินาทีเมื่อไม่มีวิดีโอ
+
+main-window-moves-the-end-of-each-61f80f82 = เลื่อนเวลาสิ้นสุดของแต่ละบรรทัดที่เลือกเร็วขึ้นหนึ่งเฟรม หรือ 10 มิลลิวินาทีเมื่อไม่มีวิดีโอ ในโหมดคาราโอเกะจะเลื่อนเวลาสิ้นสุดของพยางค์ปัจจุบัน
+
+main-window-moves-the-end-of-each-6af92ded = เลื่อนเวลาสิ้นสุดของแต่ละบรรทัดที่เลือกช้าลงหนึ่งเฟรม หรือ 10 มิลลิวินาทีเมื่อไม่มีวิดีโอ ในโหมดคาราโอเกะจะเลื่อนเวลาสิ้นสุดของพยางค์ปัจจุบัน
+
+main-window-moves-the-end-of-each-ea5f5cca = เลื่อนเวลาสิ้นสุดของแต่ละบรรทัดที่เลือกช้าลงหนึ่งขั้นและเลื่อนทุกบรรทัดด้านล่างเท่ากัน ในโหมดคาราโอเกะจะเลื่อนเวลาสิ้นสุดของพยางค์ปัจจุบันและพยางค์ถัดไปทั้งหมด
+
+main-window-moves-the-end-of-each-d6ed0148 = เลื่อนเวลาสิ้นสุดของแต่ละบรรทัดที่เลือกเร็วขึ้นหนึ่งขั้นและเลื่อนทุกบรรทัดด้านล่างเท่ากัน ในโหมดคาราโอเกะจะเลื่อนเวลาสิ้นสุดของพยางค์ปัจจุบันและพยางค์ถัดไปทั้งหมด
+
+main-window-save-keyframes = บันทึกคีย์เฟรม…
+
+main-window-close-keyframes = ปิดคีย์เฟรม
+
+main-window-saves-the-video-s-keyframes = บันทึกคีย์เฟรมของวิดีโอเป็นไฟล์คีย์เฟรม
+
+main-window-closes-the-open-keyframes-file = ปิดไฟล์คีย์เฟรมที่เปิดอยู่และกลับไปใช้คีย์เฟรมของวิดีโอเอง
 
 main-window-shows-replaces-or-hides-tags = แสดง แทนที่ หรือซ่อนแท็กในตาราง
 
@@ -1010,6 +1131,8 @@ main-window-mark-lines-on-the-current = ทำเครื่องหมาย�
 main-window-line = บรรทัด { $arg1 }
 
 main-window-lines = { $count } บรรทัด
+
+main-window-context-menu = เมนูบริบท
 
 main-window-month-january = มกราคม
 
@@ -1048,3 +1171,25 @@ main-window-weekday-thu = พฤ.
 main-window-weekday-fri = ศ.
 
 main-window-weekday-sat = ส.
+
+main-window-sunday = วันอาทิตย์
+
+main-window-monday = วันจันทร์
+
+main-window-tuesday = วันอังคาร
+
+main-window-wednesday = วันพุธ
+
+main-window-thursday = วันพฤหัสบดี
+
+main-window-friday = วันศุกร์
+
+main-window-saturday = วันเสาร์
+
+main-window-long-date = { $weekday }ที่ { $day } { $month } { $year }
+
+# $error is the system's reason, in its own words.
+main-window-could-not-open-its-window =
+    HikariSub เปิดหน้าต่างไม่ได้
+
+    { $error }

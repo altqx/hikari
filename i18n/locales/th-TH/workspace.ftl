@@ -28,6 +28,28 @@ workspace-px = px
 
 workspace-panel = แผง
 
+workspace-swap-side-bars = สลับแถบด้านข้าง
+
+workspace-dock-floating-panels-to-lock = ยึดติดแผงลอยเพื่อล็อกเค้าโครง
+
+workspace-lock-layout = ล็อกเค้าโครง
+
+workspace-unlock-it-to-move-panels = ปลดล็อกเพื่อย้ายแผง ยังปรับขนาดได้ตามปกติ
+
+workspace-unlock = ปลดล็อก
+
+workspace-move-to-the-left-side = ย้ายไปแถบด้านข้างซ้าย
+
+workspace-move-to-the-right-side = ย้ายไปแถบด้านข้างขวา
+
+workspace-move-out-of-the-side = ย้ายออกจากแถบด้านข้าง
+
+workspace-move-left-in-the-side = เลื่อนไปทางซ้ายในแถบด้านข้าง
+
+workspace-move-right-in-the-side = เลื่อนไปทางขวาในแถบด้านข้าง
+
+workspace-reset-side-bars = รีเซ็ตแถบด้านข้าง
+
 workspace-tab-with = รวมแท็บกับ
 
 workspace-left-of = ทางซ้ายของ
@@ -37,6 +59,10 @@ workspace-above = ด้านบน
 workspace-right-of = ทางขวาของ
 
 workspace-below = ด้านล่าง
+
+workspace-left-side-bar = แถบด้านข้างซ้าย
+
+workspace-right-side-bar = แถบด้านข้างขวา
 
 workspace-placement = ตำแหน่ง
 
@@ -58,6 +84,8 @@ workspace-translation = ข้อความแปล
 
 workspace-typesetting = ไทป์เซ็ต
 
+workspace-hidden-by-the-project-s-7919a9ee = ถูกซ่อนโดยสำเนาของโปรเจกต์
+
 workspace-the-file-is-larger-than = ไฟล์มีขนาดใหญ่กว่า { $arg1 } ไบต์
 
 workspace-it-is-not-a-layout = ไฟล์นี้ไม่ใช่ไฟล์เค้าโครง
@@ -74,7 +102,7 @@ workspace-it-names-an-unknown-panel = ไฟล์นี้ระบุแผง
 
 workspace-it-holds-no-layout = ไฟล์นี้ไม่มีเค้าโครง
 
-workspace-it-holds-no-classic-arrangement = ไฟล์นี้ไม่มีการจัดวางแบบคลาสสิก
+workspace-it-holds-no-classic-arrangement = ไฟล์นี้ไม่มีการจัดวางแบบ “คลาสสิก”
 
 workspace-it-holds-more-windows-or = ไฟล์นี้มีหน้าต่างหรือแผงมากกว่าที่ HikariSub มี
 
@@ -84,15 +112,15 @@ workspace-it-puts-a-panel-in = ไฟล์นี้วางแผงไว้�
 
 workspace-the-docking-engine-could-not = กลไกการยึดติดแผงคืนค่าเค้าโครงนี้ไม่ได้
 
-workspace-the-saved-panel-layout-at = อ่านหรือคัดลอกเค้าโครงแผงที่บันทึกไว้ที่ { $arg1 } ไม่ได้ จึงไม่ได้คืนค่าและไม่ได้เปลี่ยนแปลง แสดงเค้าโครงแก้ไขแทน
+workspace-the-saved-panel-layout-at = อ่านหรือคัดลอกเค้าโครงแผงที่บันทึกไว้ที่ { $arg1 } ไม่ได้ ใช้เค้าโครงแก้ไขแทน ไฟล์ยังคงเหมือนเดิม
 
-workspace-the-saved-panel-layout-was = ไม่ได้คืนค่าเค้าโครงแผงที่บันทึกไว้ เนื่องจาก{ $arg1 } แสดงเค้าโครงแก้ไขแทน และเก็บไฟล์ที่บันทึกไว้ที่ { $arg2 }
+workspace-the-saved-panel-layout-was = คืนค่าเค้าโครงแผงที่บันทึกไว้ไม่ได้ เนื่องจาก{ $arg1 } ใช้เค้าโครงแก้ไขแทน เก็บไฟล์ที่บันทึกไว้ที่ { $arg2 }
 
 workspace-the-panel-layout-could-not = เขียนเค้าโครงแผงลงใน { $arg1 } ไม่ได้
 
-workspace-the-panel-layout-of-this = ไม่ได้คืนค่าเค้าโครงแผงของแท็บนี้ เนื่องจาก{ $arg1 } แท็บนี้แสดงเค้าโครงแก้ไขแทน
+workspace-the-panel-layout-of-this = คืนค่าเค้าโครงแผงของแท็บนี้ไม่ได้ เนื่องจาก{ $arg1 } ใช้เค้าโครงแก้ไขแทน
 
-workspace-the-panel-layout-of-was = ไม่ได้คืนค่าเค้าโครงแผงของ { $arg1 } เนื่องจาก{ $arg2 } แท็บนี้แสดงเค้าโครงแก้ไขแทน
+workspace-the-panel-layout-of-was = คืนค่าเค้าโครงแผงสำหรับ { $arg1 } ไม่ได้ เนื่องจาก{ $arg2 } ใช้เค้าโครงแก้ไขแทน
 
 workspace-the-layout-is-kept-at = เก็บเค้าโครงไว้ที่ { $arg1 }
 
@@ -101,23 +129,23 @@ workspace-text = { $arg1 } ({ $arg2 })
 
 workspace-the-file-can-t-be = อ่านไฟล์ไม่ได้
 
-workspace-the-panel-layout-saved-in = ไม่ได้ใช้เค้าโครงแผงที่บันทึกไว้ใน { $arg1 } เนื่องจาก{ $arg2 }
+workspace-the-panel-layout-saved-in = ข้ามเค้าโครงแผงใน { $arg1 } เนื่องจาก{ $arg2 }
 
 workspace-it-is-not-a-layouts = ไฟล์นี้ไม่ใช่ไฟล์เค้าโครงที่บันทึกไว้
 
-workspace-the-saved-layouts-were-not-2d9ef722 = ไม่ได้อ่านเค้าโครงที่บันทึกไว้ เนื่องจาก{ $arg1 } เก็บไฟล์ไว้ที่ { $arg2 }
+workspace-the-saved-layouts-were-not-2d9ef722 = อ่านเค้าโครงที่บันทึกไว้ไม่ได้ เนื่องจาก{ $arg1 } เก็บไฟล์ไว้ที่ { $arg2 }
 
-workspace-some-saved-layouts-were-not = อ่านเค้าโครงที่บันทึกไว้บางรายการไม่ได้ เนื่องจากชื่อใช้เป็นชื่อเค้าโครงไม่ได้ หรือมีอยู่ในรายการก่อนหน้าแล้ว เก็บไฟล์เดิมไว้ที่ { $arg1 }
+workspace-some-saved-layouts-were-not = ข้ามเค้าโครงที่บันทึกไว้บางรายการที่มีชื่อไม่ถูกต้องหรือซ้ำกัน เก็บไฟล์เดิมไว้ที่ { $arg1 }
 
-workspace-the-saved-layouts-at-could = อ่านหรือคัดลอกเค้าโครงที่บันทึกไว้ที่ { $arg1 } ไม่ได้ จึงไม่ได้ใช้และไม่ได้เปลี่ยนแปลง
+workspace-the-saved-layouts-at-could = อ่านหรือคัดลอกเค้าโครงที่บันทึกไว้ที่ { $arg1 } ไม่ได้ ไฟล์ยังคงเหมือนเดิม
 
-workspace-the-saved-layouts-were-not-7b0a3cf2 = ไม่ได้เปลี่ยนแปลงเค้าโครงที่บันทึกไว้ เนื่องจากรวมกันแล้วจะมีขนาดใหญ่กว่า { $arg1 } ไบต์ ให้ลบเค้าโครงที่ไม่ได้ใช้แล้วก่อน
+workspace-the-saved-layouts-were-not-7b0a3cf2 = บันทึกเค้าโครงไม่ได้: ขนาดรวมจะเกิน { $arg1 } ไบต์ ลบเค้าโครงที่ไม่ได้ใช้ก่อน
 
 workspace-the-saved-layouts-could-not = เขียนเค้าโครงที่บันทึกไว้ลงใน { $arg1 } ไม่ได้
 
 workspace-enter-a-name-for-the = ป้อนชื่อเค้าโครง
 
-workspace-the-name-is-longer-than = ชื่อยาวเกิน { $arg1 } อักขระ
+workspace-the-name-is-longer-than = ชื่อต้องไม่เกิน { $arg1 } อักขระ
 
 workspace-the-name-cannot-hold-line = ชื่อต้องไม่มีการขึ้นบรรทัดใหม่หรือแท็บ
 
@@ -127,7 +155,11 @@ workspace-a-layout-named-already-exists = มีเค้าโครงชื�
 
 workspace-layout = เค้าโครง: { $arg1 }
 
+workspace-layout-locked = เค้าโครง: { $arg1 }, ล็อกอยู่
+
 workspace-layout-of-this-tab = เค้าโครงของแท็บนี้
+
+workspace-layout-of-this-tab-locked = เค้าโครงของแท็บนี้, ล็อกอยู่
 
 workspace-save-layout-as-6ca35613 = บันทึกเค้าโครงเป็น…
 
@@ -139,9 +171,15 @@ workspace-save-layout-as-24052662 = บันทึกเค้าโครง�
 
 workspace-name = ชื่อ
 
+workspace-save-to = บันทึกไปยัง
+
+workspace-this-project = โปรเจกต์นี้
+
 workspace-yours = ของคุณ
 
-workspace-saving-replaces-the-layout = การบันทึกจะแทนที่เค้าโครง { $arg1 }
+workspace-where-to-save = ตำแหน่งที่บันทึก
+
+workspace-saving-replaces-the-layout = การบันทึกจะแทนที่ “{ $arg1 }”
 
 workspace-replace = แทนที่
 
@@ -151,21 +189,37 @@ workspace-cancel = ยกเลิก
 
 workspace-delete-layout = ลบเค้าโครง
 
-workspace-delete-the-layout = ลบเค้าโครง “{ $arg1 }” หรือไม่
+workspace-delete-the-layout = ลบเค้าโครง “{ $arg1 }” หรือไม่?
 
-workspace-tabs-that-use-it-keep = แท็บที่ใช้เค้าโครงนี้จะคงการจัดวางไว้ ภายใต้พรีเซ็ตที่เป็นจุดเริ่มต้น
+workspace-tabs-that-use-it-keep = แท็บที่ใช้เค้าโครงนี้จะคงการจัดวางแผงปัจจุบันไว้
+
+workspace-move-layout = ย้ายเค้าโครง
+
+workspace-copy-layout = คัดลอกเค้าโครง
+
+workspace-the-project-already-has-a = โปรเจกต์มีเค้าโครงชื่อ “{ $arg1 }” อยู่แล้ว
+
+workspace-you-already-have-a-layout = คุณมีเค้าโครงชื่อ “{ $arg1 }” อยู่แล้ว
+
+workspace-copy = คัดลอก
+
+workspace-copy-to-project = คัดลอกไปยังโปรเจกต์
 
 workspace-copy-to-yours = คัดลอกไปยังของคุณ
 
 workspace-move-to-yours = ย้ายไปยังของคุณ
 
+workspace-move-to-project = ย้ายไปยังโปรเจกต์
+
 workspace-saved-layouts = เค้าโครงที่บันทึกไว้
 
-workspace-cannot-be-used-a9ca0735 = { $arg1 } ใช้ไม่ได้
+workspace-hidden-by-the-project-s-8f556a28 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
+
+workspace-cannot-be-used-a9ca0735 = { $arg1 }, ใช้ไม่ได้
 
 workspace-cannot-be-used-a802490b = ใช้ไม่ได้: { $arg1 }
 
-workspace-comes-with-a-plugin-so = มาพร้อมกับปลั๊กอิน จึงเปลี่ยนแปลงที่นี่ไม่ได้ บันทึกเค้าโครงเป็น… จะเก็บสำเนาของคุณเองไว้
+workspace-comes-with-a-plugin-so = มาจากปลั๊กอินและอ่านได้อย่างเดียว ใช้ บันทึกเค้าโครงเป็น… เพื่อสร้างสำเนาของคุณเอง
 
 workspace-rename = เปลี่ยนชื่อ
 
@@ -173,12 +227,16 @@ workspace-delete = ลบ
 
 workspace-karaoke = คาราโอเกะ
 
+workspace-plugin = { $arg1 } (ปลั๊กอิน)
+
+workspace-drag-a-panel-here = ลากแผงมาวางที่นี่
+
 workspace-layout-is-locked = เค้าโครงถูกล็อกอยู่
 
-workspace-shows-or-hides-the-side-21aec39a = แสดงหรือซ่อนแถบด้านข้างทางซ้ายของหน้าต่าง
+workspace-shows-or-hides-the-side-21aec39a = แสดงหรือซ่อนแถบด้านข้างซ้าย
 
-workspace-shows-or-hides-the-side-f11bd2d5 = แสดงหรือซ่อนแถบด้านข้างทางขวาของหน้าต่าง
+workspace-shows-or-hides-the-side-f11bd2d5 = แสดงหรือซ่อนแถบด้านข้างขวา
 
 workspace-swaps-the-panels-of-the = สลับแผงของแถบด้านข้างซ้ายและขวา
 
-workspace-puts-the-side-bars-back = คืนแถบด้านข้างกลับเป็นแบบเริ่มต้น
+workspace-puts-the-side-bars-back = รีเซ็ตแถบด้านข้างทั้งสองกลับเป็นค่าเริ่มต้น

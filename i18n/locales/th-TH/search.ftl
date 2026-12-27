@@ -6,9 +6,9 @@ search-text-5fce334e = ,{" "}
 
 search-has-no-style-named = { $arg1 } ไม่มีสไตล์ชื่อ { $arg2 }
 
-search-the-other-chosen-styles-are = สไตล์อื่นที่เลือกมีอยู่ การค้นหาโดยรวมสไตล์ที่ไม่มีอยู่จะพบบรรทัดน้อยลง
+search-the-other-chosen-styles-are = สไตล์อื่นที่เลือกมีอยู่ การเก็บสไตล์ที่ไม่พบไว้จะทำให้ผลการค้นหาแคบลง
 
-search-has-none-of-the-chosen = { $arg1 } ไม่มีสไตล์ที่เลือกไว้แม้แต่สไตล์เดียว
+search-has-none-of-the-chosen = { $arg1 } ไม่มีสไตล์ที่เลือกไว้เลย
 
 search-searching-only-these-styles-would = การค้นหาเฉพาะสไตล์เหล่านี้จะไม่พบสิ่งใด
 
@@ -16,17 +16,15 @@ search-replace-in-files-0680b145 = แทนที่ในไฟล์
 
 search-replace-in-every-matching-file = แทนที่ในทุกไฟล์ที่ตรงกันใน “{ $arg1 }” หรือไม่?
 
-search-the-files-are-changed-on = ไฟล์จะถูกเปลี่ยนบนดิสก์ และเลิกทำไม่สามารถนำกลับมาได้ สำเนาของแต่ละไฟล์จะถูกเก็บไว้ในโฟลเดอร์ ReplaceBackup ก่อน
+search-the-files-are-changed-on = ไฟล์จะถูกแก้ไขบนดิสก์และเลิกทำไม่ได้ ระบบจะบันทึกไฟล์สำรองไว้ใน ReplaceBackup ก่อน
 
 search-find = ค้นหา
 
 search-could-not-find = ไม่พบ “{ $arg1 }”
 
-search-the-search-folder-does-not = ไม่มีโฟลเดอร์สำหรับค้นหา “{ $arg1 }”
+search-the-search-folder-does-not = ไม่พบโฟลเดอร์ “{ $arg1 }”
 
-search-line-cannot-be-replaced-because =
-    ไม่สามารถแทนที่บรรทัด { $arg1 } ได้
-    เนื่องจากถูกแก้ไข
+search-line-cannot-be-replaced-because = บรรทัด { $arg1 } ถูกแก้ไขไปแล้วและแทนที่ไม่ได้
 
 search-match-case = ตรงตามตัวพิมพ์ใหญ่-เล็ก
 
@@ -44,13 +42,13 @@ search-styles = สไตล์
 
 search-actor = ผู้พูด
 
-search-from-the-selection = เริ่มจากบรรทัดที่เลือก
+search-from-the-selection = จากส่วนที่เลือก
 
 search-match-at-start = ตรงที่จุดเริ่มต้น
 
 search-match-at-end = ตรงที่จุดสิ้นสุด
 
-search-comments-too = รวมความคิดเห็น
+search-comments-too = รวมความคิดเห็นด้วย
 
 search-subfolders = โฟลเดอร์ย่อย
 
@@ -105,7 +103,7 @@ search-find-all = ค้นหาทั้งหมด
 
 search-options = ตัวเลือก
 
-search-options-that-differ-from-the = ตัวเลือกที่ต่างจากค่าเริ่มต้น
+search-options-that-differ-from-the = ตัวเลือกที่ไม่ใช่ค่าเริ่มต้น
 
 search-replace-with = แทนที่ด้วย
 
@@ -119,7 +117,7 @@ search-choose-folder-0b50a2ac = เลือกโฟลเดอร์…
 
 search-files = ไฟล์
 
-search-file-patterns-separated-by-semicolons = รูปแบบไฟล์ที่คั่นด้วยเครื่องหมายอัฒภาค เช่น *.ass; *.srt
+search-file-patterns-separated-by-semicolons = รูปแบบคั่นด้วยอัฒภาค เช่น *.ass; *.srt
 
 search-field = ช่อง
 
@@ -142,7 +140,7 @@ search-choose-folder-59b82299 = เลือกโฟลเดอร์
 
 search-selected-lines = บรรทัดที่เลือก
 
-search-from-selected = เริ่มจากบรรทัดที่เลือก
+search-from-selected = จากที่เลือก
 
 search-drop-the-missing-styles = นำสไตล์ที่ไม่มีอยู่ออก
 
@@ -166,12 +164,18 @@ search-replaced-times = แทนที่แล้ว { $arg1 } ครั้ง
 
 search-invalid-regular-expression = นิพจน์ทั่วไป “{ $arg1 }” ไม่ถูกต้อง: { $arg2 }
 
-search-failed-to-find-match-for = ไม่พบรายการที่ตรงกับนิพจน์ทั่วไป: { $arg1 }
+search-failed-to-find-match-for = จับคู่นิพจน์ทั่วไปไม่ได้: { $arg1 }
 
-search-cannot-back-up = ไม่สามารถสำรอง { $arg1 } ได้
+search-cannot-back-up = สำรอง { $arg1 } ไม่ได้
 
-search-cannot-open-file = ไม่สามารถเปิดไฟล์ { $arg1 } ได้
+search-cannot-open-file = เปิดไฟล์ { $arg1 } ไม่ได้
 
-search-cannot-write-file-it-was = ไม่สามารถเขียนไฟล์ { $arg1 } ได้ ไฟล์ยังคงเหมือนเดิม
+search-cannot-write-file-it-was = เขียน { $arg1 } ไม่ได้ ไฟล์ยังคงเหมือนเดิม
 
-search-could-not-be-restored-its = ไม่สามารถกู้คืน { $arg1 } ได้ สำเนาสำรองอยู่ใน { $arg2 }
+search-file-has-bytes-it-would-lose = แทนที่ใน { $arg1 } ไม่ได้: มีบางไบต์ที่ไม่สามารถถอดรหัสและเขียนกลับอย่างปลอดภัย ไฟล์ยังคงเหมือนเดิม
+
+search-file-saved-as-utf-8 = บันทึก { $arg1 } เป็น UTF-8 แล้ว เนื่องจากการเข้ารหัสเดิมไม่สามารถเก็บข้อความใหม่ได้
+
+search-lines-locked = ข้ามบรรทัดที่เป็นของบล็อกคาราโอเกะใน { $arg1 }: { $arg2 }
+
+search-could-not-be-restored-its = กู้คืน { $arg1 } ไม่ได้ ไฟล์สำรองอยู่ที่ { $arg2 }
