@@ -3,8 +3,8 @@ use hikari_document::{DocumentSession, Selection};
 use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
 use hikari_spelling::{
     PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
-    SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
-    append_to_project_words, append_to_word_list, available_dictionaries, editor_marks,
+    SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WalkResult,
+    WordTier, append_to_project_words, append_to_word_list, available_dictionaries, editor_marks,
     legacy_spelling_text, line_words, merge_dictionary_folder, read_user_dictionary,
     read_word_list, user_dictionary_entries,
 };
@@ -667,7 +667,7 @@ fn thai_spaceless_lines_work_through_checker_and_walk() {
     write_file(&dir.path.join("th_TH.aff"), b"SET UTF-8\n");
     write_file(
         &dir.path.join("th_TH.dic"),
-        "26\nคง\nเพราะ\nว่า\nแมง\nมุม\nตัว\nนี้\nที่\nเป็น\nฉัน\nยัง\nไม่\nมี\nชื่อ\nชาติ\nก่อน\nเรา\nก็\nด้วย\nนี่\nนะ\nออก\nไป\nหา\nอะไร\nกิน\nหน่อย\nละ\nกัน\n"
+        "39\nคง\nเพราะ\nว่า\nแมง\nมุม\nตัว\nนี้\nที่\nเป็น\nฉัน\nยัง\nไม่\nมี\nชื่อ\nชาติ\nก่อน\nเรา\nก็\nด้วย\nนี่\nนะ\nออก\nไป\nหา\nอะไร\nกิน\nหน่อย\nละ\nกัน\nหรือ\nต้อง\nถึง\nจะ\nรู้\nซ้ำ\nไง\nเพิ่ม\nระดับ\nขอ\n"
             .as_bytes(),
     );
     let mut checker = SpellChecker::from_folder(dir.path.clone(), Some(FakeSpelling::loader(None)));
@@ -704,21 +704,42 @@ fn thai_spaceless_lines_work_through_checker_and_walk() {
     );
 
     let mut session = load_session(&format!(
-        "{HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,คงเพราะว่าแมงมุทตัวนี้\n"
+        "{HEADER}\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,คงเพราะว่าแมงมุทตัวนี้\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,หรือว่าต้องเลเวลอัปก่อนถึงจะรู้?\n\
+         Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,ขอ{{\\i1}}เลเวลอัป{{\\i0}}ก่อน\n\
+         Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,ไม่รู้ด้วยซ้ำว่าจะอัปเลเวลยังไง\n\
+         Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,ต้องอัปเล{{\\i1}}เวลก่อน\n"
     ));
-    let first = line_ids(&session)[0];
-    select_only(&mut session, first);
+    let ids = line_ids(&session);
+    select_only(&mut session, ids[0]);
     let mut walk = SpellCheckWalk::new(spelling);
     let options = WalkOptions::default();
     assert!(walk.next(&mut checker, &mut session, options));
     let cur = walk.current().unwrap();
     assert_eq!(cur.word, "มุท");
     assert!(cur.suggestions.iter().any(|s| s == "มุม"));
-    assert!(
-        walk.replace(&mut checker, &mut session, "มุม", options)
-            .is_ok()
+    assert_eq!(
+        walk.replace(&mut checker, &mut session, "มุม", options),
+        Ok(WalkResult::Replaced)
+    );
+    assert_eq!(walk.current().unwrap().word, "เลเวลอัป");
+    assert_eq!(
+        walk.replace_all(&mut checker, &mut session, "เลเวลอัป", "เพิ่มระดับ", options),
+        Ok(WalkResult::Replaced)
+    );
+    assert_eq!(walk.current().unwrap().word, "อัปเลเวล");
+    assert_eq!(
+        walk.replace_all(&mut checker, &mut session, "อัปเลเวล", "เพิ่มระดับ", options),
+        Ok(WalkResult::Replaced)
     );
     assert!(walk.current().is_none());
-    let updated = String::from_utf8(session.document().line(first).unwrap().text.clone()).unwrap();
-    assert_eq!(updated, "คงเพราะว่าแมงมุมตัวนี้");
+
+    let line_str =
+        |id: LineId| String::from_utf8(session.document().line(id).unwrap().text.clone()).unwrap();
+    assert_eq!(line_str(ids[0]), "คงเพราะว่าแมงมุมตัวนี้");
+    assert_eq!(line_str(ids[1]), "หรือว่าต้องเพิ่มระดับก่อนถึงจะรู้?");
+    assert_eq!(line_str(ids[2]), r"ขอ{\i1}เพิ่มระดับ{\i0}ก่อน");
+    assert_eq!(line_str(ids[3]), "ไม่รู้ด้วยซ้ำว่าจะเพิ่มระดับยังไง");
+    assert_eq!(line_str(ids[4]), r"ต้องเพิ่ม{\i1}ระดับก่อน");
 }
