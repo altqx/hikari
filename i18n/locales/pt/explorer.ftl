@@ -1,0 +1,65 @@
+explorer-files-in-the-project-folder = Arquivos na pasta do projeto
+
+explorer-explorer = Explorador
+
+explorer-untitled = sem título
+
+explorer-move-to-the-trash-9ea9d5cf = Mover para a lixeira
+
+explorer-move-to-the-trash-fc3ba86b = Mover para a lixeira…
+
+explorer-move-the-folder-and-everything = Mover "{ $arg1 }" e seu conteúdo para a lixeira?
+
+explorer-move-to-the-trash-8a417c12 = Mover "{ $arg1 }" para a lixeira?
+
+explorer-cancel = Cancelar
+
+explorer-new-subtitle-file-name = Nome do novo arquivo de legendas
+
+explorer-expanded = expandida
+
+explorer-collapsed = recolhida
+
+explorer-new-name-for = Novo nome para { $arg1 }
+
+explorer-no-files-to-show-here = Nenhum arquivo aqui.
+
+explorer-open-a-folder-as-a = Abra uma pasta como projeto para ver os arquivos dela aqui.
+
+explorer-open-folder = Abrir pasta…
+
+explorer-show-all-files = Mostrar todos os arquivos
+
+explorer-new-subtitle-file = Novo arquivo de legendas
+
+explorer-group-by-name = Agrupar por nome
+
+explorer-refresh = Atualizar
+
+explorer-open-in-a-new-tab = Abrir em uma nova aba
+
+explorer-open-in-this-tab = Abrir nesta aba
+
+explorer-new-subtitle-file-here = Novo arquivo de legendas aqui
+
+explorer-rename = Renomear
+
+explorer-show-in-folder = Mostrar na pasta
+
+explorer-copy-path = Copiar caminho
+
+explorer-type-a-name = Digite um nome.
+
+explorer-can-t-be-a-name = "{ $arg1 }" não é um nome válido.
+
+explorer-a-name-can-t-contain = Um nome não pode conter { $arg1 }.
+
+explorer-is-already-in-this-folder = "{ $arg1 }" já existe nesta pasta.
+
+explorer-couldn-t-rename = Não foi possível renomear "{ $arg1 }".
+
+explorer-couldn-t-move-to-the = Não foi possível mover "{ $arg1 }" para a lixeira.
+
+explorer-couldn-t-create = Não foi possível criar "{ $arg1 }".
+
+explorer-project-settings = Configurações do projeto
