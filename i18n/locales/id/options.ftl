@@ -1730,3 +1730,7 @@ options-resize-the-video-panel-to-match = Ubah ukuran panel video agar sesuai de
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (lambat; hanya untuk tag VSFilterMod)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = Atur ke 0 agar mengikuti ukuran fon program. Ctrl+roda gulir di atas kolom teks juga mengubahnya.

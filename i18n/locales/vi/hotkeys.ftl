@@ -1103,3 +1103,9 @@ hotkeys-group-vector-clip-tools = Công cụ cắt vectơ
 hotkeys-group-navigation = Điều hướng
 
 hotkeys-group-macros-and-plugins = Macro và plugin
+
+hotkeys-increase-text-size = Tăng cỡ chữ
+
+hotkeys-decrease-text-size = Giảm cỡ chữ
+
+hotkeys-reset-text-size = Đặt lại cỡ chữ

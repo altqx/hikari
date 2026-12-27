@@ -1731,3 +1731,7 @@ options-fit-video-panel-to-video = Khớp bảng video theo video
 options-resize-the-video-panel-to-match = Tự đổi kích thước bảng video cho khớp tỷ lệ khung hình của video.
 
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (chậm; chỉ dùng cho thẻ VSFilterMod)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = Đặt bằng 0 để khớp cỡ chữ chương trình. Ctrl+con lăn trên ô văn bản cũng thay đổi cỡ chữ.

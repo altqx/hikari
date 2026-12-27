@@ -1796,3 +1796,7 @@ options-resize-the-video-panel-to-match = Redimensiona o painel de vídeo para c
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (lento; apenas para tags VSFilterMod)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = Defina como 0 para acompanhar o tamanho da fonte do programa. Ctrl+roda do mouse sobre o campo de texto também altera o tamanho.

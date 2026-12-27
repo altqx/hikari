@@ -14,6 +14,8 @@ pub use runtime::{
     resolve,
 };
 
-pub const LOCALES: &[&str] = &["en", "pl", "ko-KR", "ta", "th-TH"];
+pub const LOCALES: &[&str] = &[
+    "en", "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+];
 pub const GETTEXT_CONTEXT: &str = "HikariSub.Automation.Gettext";
 pub const GETTEXT_DOMAIN: &str = "automation-gettext";

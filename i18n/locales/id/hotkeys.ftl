@@ -1085,3 +1085,9 @@ hotkeys-group-vector-clip-tools = Alat klip vektor
 hotkeys-group-navigation = Navigasi
 
 hotkeys-group-macros-and-plugins = Makro dan plugin
+
+hotkeys-increase-text-size = Perbesar ukuran teks
+
+hotkeys-decrease-text-size = Perkecil ukuran teks
+
+hotkeys-reset-text-size = Atur ulang ukuran teks

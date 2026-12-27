@@ -5,7 +5,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const LOCALES: &[&str] = &["en", "ko-KR", "pl", "ta", "th-TH"];
+const LOCALES: &[&str] = &[
+    "en", "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+];
 const GETTEXT_FILE: &str = "automation-gettext.ftl";
 
 fn list_ftl_names(dir: &Path) -> Vec<String> {
