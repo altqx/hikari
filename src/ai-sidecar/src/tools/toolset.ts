@@ -145,10 +145,25 @@ function around(ink: Rect): Rect {
     return { x, y, width: ink.x + ink.width + margin - x, height: ink.y + ink.height + margin - y };
 }
 
-export interface ToolSetFocusOptions {
+export const kExternalMcpAllowedWriteOperations: ReadonlySet<OperationName> = new Set([
+    "document.apply",
+    "hss.patch",
+    "project.open_document",
+]);
+
+function allowedInExternalMcp(entry: Entry): boolean {
+    if (entry.tool.annotations.readOnlyHint || entry.tool.name === "document_script")
+        return true;
+    return entry.operation !== undefined && kExternalMcpAllowedWriteOperations.has(entry.operation);
+}
+
+export interface ToolSetOptions {
     onFocusHint?: (hint: UiFocusHint) => void;
     worker?: string;
+    externalMcp?: boolean;
 }
+
+export type ToolSetFocusOptions = ToolSetOptions;
 
 /**
  * Hikari's tools for one conversation: the core tools, plus those search_tools found. Every call goes into HA1
@@ -158,13 +173,15 @@ export class ToolSet {
     private readonly entries: readonly Entry[];
     private readonly offered: Set<string>;
     private readonly byName: Map<string, Entry>;
+    private readonly externalMcp: boolean;
     /** The model's: the agent sets it from the provider's wire with kImageBudgets. */
     imageBudget: ImageBudget = kDefaultImageBudget;
 
     constructor(private readonly api: HikariCalls, private readonly catalogue: Catalogue = kCatalogue,
         private readonly sources: readonly ToolSource[] | (() => readonly ToolSource[]) = [],
-        private readonly focus?: ToolSetFocusOptions) {
-        this.entries = catalogue.entries;
+        private readonly focus?: ToolSetOptions) {
+        this.externalMcp = focus?.externalMcp === true;
+        this.entries = this.externalMcp ? catalogue.entries.filter(allowedInExternalMcp) : catalogue.entries;
         this.offered = new Set(this.entries.filter((e) => e.group === "core").map((e) => e.tool.name));
         this.byName = new Map(this.entries.map((e) => [e.tool.name, e]));
     }
@@ -185,7 +202,7 @@ export class ToolSet {
     availableGroups(): string[] {
         return [...new Set([
             ...this.entries.map((e) => e.group as string),
-            ...this.allSources().filter((s) => s.tools().length > 0).map((s) => s.group),
+            ...this.allSources().filter((s) => this.toolsOf(s).length > 0).map((s) => s.group),
         ])];
     }
 
@@ -364,19 +381,24 @@ export class ToolSet {
 
     private groups(): string[] {
         return [...[...new Set(this.entries.map((e) => e.group as string))].filter((g) => g !== "core"),
-            ...this.allSources().filter((s) => s.tools().length > 0).map((s) => s.group)];
+            ...this.allSources().filter((s) => this.toolsOf(s).length > 0).map((s) => s.group)];
     }
 
     private allSources(): readonly ToolSource[] {
         return typeof this.sources === "function" ? this.sources() : this.sources;
     }
 
+    private toolsOf(source: ToolSource): Tool[] {
+        const tools = source.tools();
+        return this.externalMcp ? tools.filter((t) => t.annotations.readOnlyHint) : tools;
+    }
+
     private liveSources(): ToolSource[] {
-        return this.allSources().filter((s) => !s.offered && s.tools().length > 0);
+        return this.allSources().filter((s) => !s.offered && this.toolsOf(s).length > 0);
     }
 
     private sourceTools(): [Tool, ToolSource][] {
-        return this.allSources().flatMap((source) => source.tools().map((tool): [Tool, ToolSource] => [tool, source]));
+        return this.allSources().flatMap((source) => this.toolsOf(source).map((tool): [Tool, ToolSource] => [tool, source]));
     }
 
     private sourceOf(name: string): ToolSource | undefined {

@@ -357,11 +357,95 @@ describe("McpServer, 2026-07-28", () => {
     });
 
     test("a refused write answers HA1's words as a tool error", async () => {
-        const refusal = "Through MCP, only document.apply writes; its edits land in the review.";
+        const refusal = "Through MCP, only document.apply and hss.patch write (landing in review), and project.open_document opens tabs.";
         const { send } = server({ "selection.set": new RpcError(ErrorCode.hikariApi, refusal, { code: "refused" }) });
         const { reply } = await send(request(1, "tools/call", { name: "selection_set", arguments: { selected: [1] } }));
         expect(reply.result).toMatchObject({ isError: true,
-            content: [{ type: "text", text: "Through MCP, only document_apply writes; its edits land in the review." }] });
+            content: [{ type: "text", text: "Through MCP, only document_apply and hss_patch write (landing in review), and project_open_document opens tabs." }] });
+    });
+
+    test("externalMcp filters blocked write tools from tools/list and search_tools while in-app channels keep the full toolset", async () => {
+        const writableSource: ToolSource = {
+            group: "plugin_ext",
+            offered: true,
+            description: "Synthetic plugin source.",
+            tools: () => [
+                tool("p_read", "Read plugin tool.", { type: "object", properties: {} }, "read", "plugin_ext"),
+                tool("p_write", "Write plugin tool.", { type: "object", properties: {} }, "write", "plugin_ext"),
+            ],
+            call: async () => ({ content: [{ type: "text", text: "{}" }] }),
+        };
+        const ext = server({}, [writableSource], { externalMcp: true });
+
+        const coreList = await ext.send(request(1, "tools/list"));
+        const coreNames = coreList.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(coreNames).toContain("documents_list");
+        expect(coreNames).toContain("document_apply");
+        expect(coreNames).toContain("document_script");
+        expect(coreNames).toContain("search_tools");
+        expect(coreNames).toContain("p_read");
+        expect(coreNames).not.toContain("p_write");
+        expect(coreNames).not.toContain("files_write");
+        expect(coreNames).not.toContain("run_command");
+
+        const fullList = await ext.send(request(2, "tools/list"), "http:e1", http("tools/list"), { profile: "full" });
+        const fullNames = fullList.reply.result.tools.map((t: { name: string }) => t.name);
+        expect(fullNames).toContain("hss_patch");
+        expect(fullNames).toContain("project_open_document");
+        expect(fullNames).toContain("document_apply");
+        expect(fullNames).toContain("document_script");
+        expect(fullNames).not.toContain("files_write");
+        expect(fullNames).not.toContain("document_export");
+        expect(fullNames).not.toContain("p_write");
+
+        const wsSearch = await ext.send(request(3, "tools/call", { name: "search_tools", arguments: { group: "workspace" } }));
+        expect(wsSearch.reply.result.structuredContent.tools.map((t: { name: string }) => t.name).sort())
+            .toEqual(["project_list_files", "project_open_document", "project_status"]);
+
+        const hssSearch = await ext.send(request(4, "tools/call", { name: "search_tools", arguments: { group: "hss" } }));
+        expect(hssSearch.reply.result.structuredContent.tools.map((t: { name: string }) => t.name).sort())
+            .toEqual(["hss_check", "hss_patch"]);
+
+        const blockedCall = await ext.send(request(5, "tools/call", { name: "files_write", arguments: {} }));
+        expect(blockedCall.reply.error.code).toBe(McpError.invalidParams);
+
+        const sent: Record<string, unknown>[] = [];
+        const peer = new Peer((line) => sent.push(JSON.parse(line)), () => {});
+        const feed = (msg: Record<string, unknown>) => peer.feed(Buffer.from(JSON.stringify(msg) + "\n"));
+        new Sidecar(peer, { buildId: "test", hikariApiVersion: 1, version: "0.0.0", packages: {} });
+        feed({ jsonrpc: "2.0", id: 1, method: Method.initialize,
+            params: { protocolVersion: kSidecarProtocolVersion, hikariApiVersion: 1, buildId: "test" } });
+        feed({ jsonrpc: "2.0", id: 2, method: Method.sessionNew,
+            params: { sessionId: "t1", agent: "codex", model: { providerId: "", model: "" } } });
+        feed({ jsonrpc: "2.0", id: 3, method: Method.mcpMessage, params: {
+            connection: "local-1",
+            text: JSON.stringify(request(10, "tools/list")),
+            config: { profile: "full" },
+        } });
+        feed({ jsonrpc: "2.0", id: 4, method: Method.mcpMessage, params: {
+            connection: "channel:t1",
+            text: JSON.stringify(request(11, "tools/list")),
+            config: { profile: "full" },
+        } });
+        await new Promise((r) => setTimeout(r, 0));
+        for (const call of sent.filter((m) => m.method === Method.apiCall && (m.params as any)?.operation === "skills.list"))
+            feed({ jsonrpc: "2.0", id: call.id, result: { skills: [] } });
+        await new Promise((r) => setTimeout(r, 0));
+
+        const extTools = JSON.parse((sent.find((m) => m.id === 3 && "result" in m)!.result as { reply: string }).reply)
+            .result.tools.map((t: { name: string }) => t.name);
+        const chanTools = JSON.parse((sent.find((m) => m.id === 4 && "result" in m)!.result as { reply: string }).reply)
+            .result.tools.map((t: { name: string }) => t.name);
+        expect(extTools).toContain("hss_patch");
+        expect(extTools).toContain("project_open_document");
+        expect(extTools).toContain("document_apply");
+        expect(extTools).toContain("document_script");
+        expect(extTools).not.toContain("files_write");
+        expect(extTools).not.toContain("document_export");
+        expect(chanTools).toContain("files_write");
+        expect(chanTools).toContain("document_export");
+        expect(chanTools).toContain("hss_patch");
+        expect(chanTools).toContain("project_open_document");
     });
 
     test("Streamable HTTP headers must agree with the message", async () => {

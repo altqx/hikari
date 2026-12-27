@@ -1,5 +1,5 @@
 use hikari_document::{DocumentId, SubtitleDocument};
-use hikari_hss_session::{LineKind, LineKinds};
+use hikari_hss_session::{HssBinding, LineKind, LineKinds};
 use hikari_seams::RegexEngine;
 use hikari_subtitle::{
     Line, LineId, SectionKind, StyleValues, SubtitleFormat, decode_styles, style_raw_fields,
@@ -123,9 +123,13 @@ fn document_summary(
     let session = docs.session(id)?;
     let target = docs.editing_target();
     let is_ref = session.is_protected() || docs.reference() == Some(id);
-    let format = plugin_format
-        .map(str::to_owned)
-        .unwrap_or_else(|| format_name(session.document().parts().format).to_owned());
+    let format = plugin_format.map(str::to_owned).unwrap_or_else(|| {
+        if HssBinding::of(session.document()).is_some() {
+            "hss".to_owned()
+        } else {
+            format_name(session.document().parts().format).to_owned()
+        }
+    });
     Some(json!({
         "document": id.0,
         "title": title,
@@ -543,5 +547,112 @@ mod tests {
             kinds(&ass),
             ["template", "karaoke", "generated", "comment", "line"].map(own)
         );
+    }
+
+    struct StubDocuments {
+        docs: Vec<(
+            crate::host::WorkspaceDocument,
+            hikari_document::DocumentSession,
+        )>,
+    }
+
+    impl DocumentHost for StubDocuments {
+        fn documents(&self) -> Vec<crate::host::WorkspaceDocument> {
+            self.docs.iter().map(|(meta, _)| meta.clone()).collect()
+        }
+
+        fn editing_target(&self) -> Option<DocumentId> {
+            self.docs.first().map(|(meta, _)| meta.id)
+        }
+
+        fn session(&self, document: DocumentId) -> Option<&hikari_document::DocumentSession> {
+            self.docs
+                .iter()
+                .find(|(meta, _)| meta.id == document)
+                .map(|(_, session)| session)
+        }
+
+        fn session_mut(
+            &mut self,
+            document: DocumentId,
+        ) -> Option<&mut hikari_document::DocumentSession> {
+            self.docs
+                .iter_mut()
+                .find(|(meta, _)| meta.id == document)
+                .map(|(_, session)| session)
+        }
+
+        fn select(&mut self, _: DocumentId, _: hikari_document::Selection) -> bool {
+            false
+        }
+
+        fn committed(&mut self, _: DocumentId) {}
+    }
+
+    #[test]
+    fn documents_list_and_get_report_hss_format_for_open_hss_documents() {
+        let hss_source = "HikariSub Source 1\n\n[style Default]\nfont: 48 Arial\n\n@k3m5x2qa 1 2\nstyle: Default\n> Hello\n";
+        let hss_doc = SubtitleDocument::new(open_hss(hss_source.as_bytes(), None).document);
+        let ass_source = "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Plain\n";
+        let ass_doc = SubtitleDocument::new(load_ass(ass_source.as_bytes()).document);
+        let plugin_doc = SubtitleDocument::new(load_ass(ass_source.as_bytes()).document);
+
+        let mut docs = StubDocuments {
+            docs: vec![
+                (
+                    crate::host::WorkspaceDocument {
+                        id: DocumentId(1),
+                        title: "ep01.hss".to_owned(),
+                        path: Some("/show/ep01.hss".to_owned()),
+                        plugin_format: None,
+                    },
+                    hikari_document::DocumentSession::new(hss_doc, false),
+                ),
+                (
+                    crate::host::WorkspaceDocument {
+                        id: DocumentId(2),
+                        title: "ep02.ass".to_owned(),
+                        path: Some("/show/ep02.ass".to_owned()),
+                        plugin_format: None,
+                    },
+                    hikari_document::DocumentSession::new(ass_doc, false),
+                ),
+                (
+                    crate::host::WorkspaceDocument {
+                        id: DocumentId(3),
+                        title: "ep03.stl".to_owned(),
+                        path: None,
+                        plugin_format: Some("plugin:org.example.stl/stl".to_owned()),
+                    },
+                    hikari_document::DocumentSession::new(plugin_doc, false),
+                ),
+            ],
+        };
+        let host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        let caller = Caller {
+            all_documents: true,
+            ..Caller::default()
+        };
+
+        let listed = op_documents_list(&host, &caller).unwrap();
+        let entries = listed["documents"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["format"], json!("hss"));
+        assert_eq!(entries[1]["format"], json!("ass"));
+        assert_eq!(entries[2]["format"], json!("plugin:org.example.stl/stl"));
+
+        let got_hss = op_documents_get(&host, &caller, &json!({ "document": 1 })).unwrap();
+        assert_eq!(got_hss["format"], json!("hss"));
+        assert_eq!(got_hss["lineCount"], json!(1));
+
+        let got_ass = op_documents_get(&host, &caller, &json!({ "document": 2 })).unwrap();
+        assert_eq!(got_ass["format"], json!("ass"));
+        assert_eq!(got_ass["lineCount"], json!(1));
+
+        let got_plugin = op_documents_get(&host, &caller, &json!({ "document": 3 })).unwrap();
+        assert_eq!(got_plugin["format"], json!("plugin:org.example.stl/stl"));
     }
 }

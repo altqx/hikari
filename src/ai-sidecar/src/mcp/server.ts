@@ -48,9 +48,10 @@ const kInstructions = "Tools, resources, prompts, skills, and async tasks for th
     + "are offered up front; "
     + "call search_tools to discover and activate specialized groups (typeset, visual, fonts, qc, translate, karaoke, timing, automation, hss, "
     + "effects, plugins, git, media, workspace, app), which emits notifications/tools/list_changed. "
-    + "Prefer document_script for bulk programmatic edits (>5 lines) with dry_run preview, and search_tools({ group: \"hss\" }) "
-    + "(or the code-mode profile) for hss_patch/hss_check structured .hss edits; writes land in HikariSub's review queue "
-    + "against the current revision. "
+    + "Prefer document_script for bulk programmatic edits (>5 lines) with dry_run preview, search_tools({ group: \"hss\" }) "
+    + "(or the code-mode profile) for hss_patch/hss_check structured .hss edits, and project_open_document (workspace group) "
+    + "to open project tabs; over external MCP, only document_apply, document_script, hss_patch (landing in HikariSub's review queue "
+    + "against the current revision), and project_open_document mutate state. "
     + "Read live hikari:// resources (hikari://document/hss, hikari://nodes/catalogue, hikari://media/active, "
     + "hikari://fonts/active, hikari://app/commands, hikari://app/panels, hikari://documents/<id>/*, hikari://clips/<id>) "
     + "and authoritative hikari://spec/* reference docs; discover domain playbooks via SEP-2640 skills/list, skills/get, "
@@ -84,6 +85,7 @@ export interface McpServerOptions {
     tasks?: TaskRuntimeOptions;
     clips?: ClipResolver;
     onNotify?: (connection: string, message: string) => void;
+    externalMcp?: boolean;
 }
 
 /** The calls one connection's tools make into HA1, which Qt runs as that connection's caller. */
@@ -268,6 +270,7 @@ export class McpServer {
     private readonly taskOptions?: TaskRuntimeOptions;
     private readonly clipResolver?: ClipResolver;
     private readonly onNotify?: (connection: string, message: string) => void;
+    private readonly externalMcp: boolean;
 
     constructor(private readonly callsFor: CallsFor, private readonly info: ServerInfo,
         private readonly catalogue: () => Catalogue = () => kCatalogue,
@@ -279,6 +282,7 @@ export class McpServer {
         this.taskOptions = options.tasks;
         this.clipResolver = options.clips;
         this.onNotify = options.onNotify;
+        this.externalMcp = options.externalMcp === true;
     }
 
     /** Subscribes to every notification emitted for `connection` (sync and async); returns an unsubscribe handle. */
@@ -385,7 +389,8 @@ export class McpServer {
         let state = this.connections.get(name);
         if (!state) {
             const calls = this.callsFor(name, () => state!.client);
-            const tools = new ToolSet(calls, this.catalogue(), this.sources);
+            const tools = new ToolSet(calls, this.catalogue(), this.sources,
+                this.externalMcp ? { externalMcp: true } : undefined);
             const defaults = this.defaultConfig ?? envConfig();
             let profile: McpProfile = "progressive";
             try {
