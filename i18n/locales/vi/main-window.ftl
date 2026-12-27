@@ -20,7 +20,7 @@ main-window-none = Không có
 
 main-window-save-ceff2e18 = &Lưu
 
-main-window-save-as = Lưu &thành…
+main-window-save-as = Lưu thà&nh…
 
 main-window-open-autosave = Mở bản tự động lưu…
 
@@ -40,7 +40,7 @@ main-window-redo = &Làm lại
 
 main-window-undo-to-last-save = Hoàn tác về lần lưu gần nhất
 
-main-window-history-9809277b = &Lịch sử
+main-window-history-9809277b = Lị&ch sử
 
 main-window-find-next = Tìm tiếp theo
 
@@ -52,7 +52,7 @@ main-window-timing-postprocessor = Hậu &xử lý thời gian…
 
 main-window-go-to-start-time-of = Đi tới thời gian bắt đầu của dòng
 
-main-window-automation = Tự độn&g hoá
+main-window-automation = Tự độ&ng hoá
 
 main-window-load-script = &Tải tập lệnh…
 
@@ -138,7 +138,7 @@ main-window-selects-the-previous-match = Chọn kết quả khớp trước
 
 main-window-find-previous = Tìm trước đó
 
-main-window-style-manager = Trình &quản lý kiểu chữ
+main-window-style-manager = Trình quản lý k&iểu chữ
 
 main-window-carries-each-selected-line-s = Ngoại suy thẻ { $arg1 } có canh thời gian của từng dòng đã chọn ra toàn bộ thời lượng với cùng tốc độ
 
@@ -156,7 +156,7 @@ main-window-what-s-new-fd8b2ba2 = Có gì &mới
 
 main-window-about = &Giới thiệu
 
-main-window-credits-0f7c8445 = Ghi &công
+main-window-credits-0f7c8445 = Gh&i công
 
 main-window-ok = OK
 
@@ -196,7 +196,7 @@ main-window-sort-by-text-without-tags = Sắp xếp theo văn bản không kèm 
 
 main-window-no-line-changed = Không có dòng nào thay đổi
 
-main-window-open-folder = Mở th&ư mục…
+main-window-open-folder = Mở thư mụ&c…
 
 main-window-open = Mở { $arg1 }
 
@@ -222,7 +222,7 @@ main-window-shows-generated-lines = Hiện các dòng tạo tự động từ m�
 
 main-window-turns-this-ass-into-a = Chuyển tệp .ass này thành Tệp nguồn HikariSub, giữ nguyên karaoke, hiệu ứng, ghi chú và nhóm dòng.
 
-main-window-mux-to-mkv = Đóng gói &MKV…
+main-window-mux-to-mkv = Đóng gói M&KV…
 
 main-window-puts-the-video-and-these = Đóng gói video và phụ đề này thành một tệp MKV
 
@@ -234,7 +234,7 @@ main-window-loads-session-from-saved-session = Tải phiên làm việc từ t�
 
 main-window-saves-session-to-file = Lưu phiên làm việc thành tệp
 
-main-window-close-window = Đóng &cửa sổ
+main-window-close-window = Đóng cửa &sổ
 
 main-window-history-ad218f7e = Lịch sử
 
@@ -282,9 +282,9 @@ main-window-builds-the-layers-again-with = Tạo lại các lớp bằng cài đ
 
 main-window-build-layers-with-the-last = Tạo lớp với giá trị &gần nhất
 
-main-window-t-ypesetting-graph = Đồ thị &typeset…
+main-window-t-ypesetting-graph = Đồ thị t&ypeset…
 
-main-window-generated-lines = Dòng &tạo tự động
+main-window-generated-lines = Dòng tạo tự độ&ng
 
 main-window-show-generated-lines = &Hiện dòng tạo tự động
 
@@ -300,7 +300,7 @@ main-window-bake-all = &Cố định tất cả
 
 main-window-reroll-all = Tạo lại &ngẫu nhiên tất cả
 
-main-window-update-rules = Cập &nhật quy tắc…
+main-window-update-rules = Cập nhật &quy tắc…
 
 main-window-run-templates = Chạy &mẫu
 
@@ -812,9 +812,9 @@ main-window-open-subtitles = &Mở phụ đề…
 
 main-window-close-tab = Đóng &thẻ
 
-main-window-save-a-ll = Lưu tất &cả
+main-window-save-a-ll = Lư&u tất cả
 
-main-window-save-translation = Lưu bản &dịch…
+main-window-save-translation = Lưu &bản dịch…
 
 main-window-name-new-files-after-the = Đặt tên tệp mới theo video
 
@@ -824,9 +824,9 @@ main-window-load-session-from-file-fc722e0b = Tải phiên làm việc từ tệ
 
 main-window-save-session-to-file = Lưu phiên làm việc thành tệp…
 
-main-window-setti-ngs = &Cài đặt
+main-window-setti-ngs = Cà&i đặt
 
-main-window-select-lines = &Chọn dòng…
+main-window-select-lines = Chọ&n dòng…
 
 main-window-snap-start-to-the-previous = Bám thời gian bắt đầu vào khung hình chính trước
 
@@ -858,9 +858,9 @@ main-window-r-esample-subtitles = &Lấy mẫu lại độ phân giải…
 
 main-window-check-spellin-g = Kiểm tra &chính tả
 
-main-window-check-karaoke = Kiểm tra &karaoke
+main-window-check-karaoke = Kiểm tra ka&raoke
 
-main-window-kanji-t-imer = Công cụ canh &kanji
+main-window-kanji-t-imer = Công cụ canh kan&ji
 
 main-window-open-keyframes-4d60f3c2 = Mở &khung hình chính…
 
@@ -888,7 +888,7 @@ main-window-open-audio-3fbfe0dd = &Mở âm thanh…
 
 main-window-open-audio-from-video = Mở âm thanh từ &video
 
-main-window-close-audio = &Đóng âm thanh
+main-window-close-audio = Đón&g âm thanh
 
 main-window-reload-audio = &Tải lại âm thanh
 
@@ -902,7 +902,7 @@ main-window-pl-ugins = &Plugin
 
 main-window-getting-started = &Bắt đầu nhanh
 
-main-window-report-an-issue-8094e92e = &Báo cáo sự cố…
+main-window-report-an-issue-8094e92e = Báo cáo &sự cố…
 
 main-window-only-in-translation-mode = Chỉ dùng trong Chế độ dịch
 
@@ -1006,7 +1006,7 @@ main-window-sor-t-all-lines = &Sắp xếp tất cả dòng
 
 main-window-sorts-the-selected-lines = Sắp xếp các dòng đã chọn
 
-main-window-sort-s-elected-lines = Sắp xếp dòng đã &chọn
+main-window-sort-s-elected-lines = Sắp &xếp dòng đã chọn
 
 main-window-shows-the-shift-times-panel = Hiện bảng Dịch chuyển thời gian
 
@@ -1020,7 +1020,7 @@ main-window-resamples-the-document-to-a = Lấy mẫu lại tài liệu sang đ�
 
 main-window-set-fp-s = Đặt &FPS
 
-main-window-convert-aegisub-fol-ds-to = Chuyển nếp &gấp Aegisub thành nhóm dòng
+main-window-convert-aegisub-fol-ds-to = Chuyển nếp gấp &Aegisub thành nhóm dòng
 
 main-window-no-aegisub-folds-in-this = Không có nếp gấp Aegisub nào trong tệp này
 

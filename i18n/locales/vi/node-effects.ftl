@@ -268,7 +268,7 @@ node-effects-changed-from-the-default = Đã thay đổi so với mặc định
 
 node-effects-reset-to-the-default = Đặt lại về mặc định
 
-node-effects-graph-seed = + seed đồ thị { $arg1 }
+node-effects-graph-seed = + hạt giống đồ thị { $arg1 }
 
 node-effects-go-to = Đi tới "{ $arg1 }"
 
@@ -326,7 +326,7 @@ node-effects-use-only-letters-digits-and = Chỉ dùng chữ cái, chữ số, _
 
 node-effects-another-node-is-called = Đã có nút khác tên "{ $arg1 }".
 
-node-effects-new-seed = Seed mới
+node-effects-new-seed = Hạt giống mới
 
 node-effects-x-position = Vị trí X
 
@@ -410,7 +410,7 @@ node-effects-style = Kiểu chữ
 
 node-effects-all-styles-47cacef4 = Tất cả kiểu chữ
 
-node-effects-seed = Seed
+node-effects-seed = Hạt giống
 
 node-effects-no-problems = Không có sự cố
 
