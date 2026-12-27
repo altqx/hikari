@@ -138,7 +138,7 @@ fn language_resolution_matches_qt_final() {
     assert_eq!(native_name("de"), None);
 
     let extended = [
-        "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+        "id", "ja", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
     ];
     for (tag, expected) in [
         ("zh-Hant", "zh-Hant"),
@@ -164,6 +164,9 @@ fn language_resolution_matches_qt_final() {
         ("ru-RU", "ru"),
         ("id", "id"),
         ("id_ID", "id"),
+        ("ja", "ja"),
+        ("ja-JP", "ja"),
+        ("ja_JP", "ja"),
         ("vi", "vi"),
         ("vi_VN", "vi"),
         ("pt", "pt"),
@@ -175,6 +178,7 @@ fn language_resolution_matches_qt_final() {
     assert_eq!(resolve("zh-TW", &["zh-Hans"]), ("zh-Hans", true));
     assert_eq!(resolve("zh-CN", &["zh-Hant"]), ("zh-Hant", true));
     assert_eq!(resolve("zh-TW", &shipped), ("", false));
+    assert_eq!(resolve("ja", &shipped), ("", false));
 
     for tag in [
         "zh-Hant",
@@ -208,6 +212,9 @@ fn language_resolution_matches_qt_final() {
         ("id", "Bahasa Indonesia"),
         ("id_ID", "Bahasa Indonesia"),
         ("id-ID", "Bahasa Indonesia"),
+        ("ja", "日本語"),
+        ("ja-JP", "日本語"),
+        ("ja_JP", "日本語"),
         ("vi", "Tiếng Việt"),
         ("vi_VN", "Tiếng Việt"),
         ("vi-VN", "Tiếng Việt"),
@@ -500,7 +507,7 @@ plural-no-zero =
     }
 ";
     let mut locales: Vec<&str> = hikari_i18n::LOCALES.to_vec();
-    for extra in ["id", "pt", "pt-PT", "ru", "vi", "zh-Hans", "zh-Hant"] {
+    for extra in ["id", "ja", "pt", "pt-PT", "ru", "vi", "zh-Hans", "zh-Hant"] {
         if !locales.contains(&extra) {
             locales.push(extra);
         }

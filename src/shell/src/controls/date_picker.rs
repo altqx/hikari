@@ -81,7 +81,7 @@ pub fn short_date_pattern(locale: &str) -> &'static str {
         "pl" | "ru" => "dd.MM.yyyy",
         "id" | "pt" | "vi" => "dd/MM/yyyy",
         "ta" | "th" => "d/M/yyyy",
-        "zh" => "yyyy/M/d",
+        "ja" | "zh" => "yyyy/M/d",
         _ => "M/d/yyyy",
     }
 }
@@ -732,6 +732,7 @@ mod tests {
         for (locale, expected_pattern, expected_first_weekday) in [
             ("en", "M/d/yyyy", 0),
             ("id", "dd/MM/yyyy", 0),
+            ("ja", "yyyy/M/d", 0),
             ("ko-KR", "yyyy. M. d.", 0),
             ("pl", "dd.MM.yyyy", 1),
             ("pt", "dd/MM/yyyy", 0),
