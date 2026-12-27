@@ -1,27 +1,244 @@
 use hikari_hss::{HssDiagnosticKind, Problem, ProblemKind};
 
+/// Pre-indexed line and enclosing-block table for O(1) syntax error hints and source excerpts.
+pub struct SyntaxHintContext<'a> {
+    lines: Vec<&'a str>,
+    meta: Vec<LineMeta<'a>>,
+}
+
+impl<'a> SyntaxHintContext<'a> {
+    /// Validates UTF-8 (stripping an optional BOM), splits lines once, and precomputes enclosing
+    /// block metadata in O(N) time.
+    pub fn new(source: &'a [u8]) -> Self {
+        let lines: Vec<&'a str> = utf8_without_bom(source)
+            .map(|text| text.lines().collect())
+            .unwrap_or_default();
+        let meta = precompute_line_meta(&lines);
+        Self { lines, meta }
+    }
+
+    /// Inspects the 1-based `line` and its precomputed enclosing block to return a specific
+    /// English hint for a `.hss` syntax error, or `None` when no known pattern matches.
+    pub fn hint_for_line(&self, line: usize, excerpt: &str) -> Option<String> {
+        if line == 0 {
+            return None;
+        }
+        let idx = line - 1;
+        let raw_line = self.lines.get(idx).copied().unwrap_or(excerpt);
+        if raw_line.is_empty() {
+            return None;
+        }
+        let meta = self.meta.get(idx).copied().unwrap_or(LineMeta {
+            context: EnclosingContext::TopLevel {
+                has_prior_block: false,
+            },
+            karaoke_anchor: KaraokeAnchor::None,
+        });
+        hint_for_meta(raw_line, idx, meta)
+    }
+
+    /// Returns `(code, english_message, optional_hint)` for `problem`, using this pre-indexed
+    /// context when `problem.kind` is `HssDiagnosticKind::SyntaxError`.
+    pub fn describe_problem(&self, problem: &Problem) -> (&'static str, String, Option<String>) {
+        let (code, message) = hikari_hss::describe_problem(problem);
+        let hint = if matches!(
+            problem.kind,
+            ProblemKind::Source(HssDiagnosticKind::SyntaxError)
+        ) {
+            let raw = self.raw_line(problem.line).unwrap_or("");
+            self.hint_for_line(problem.line, raw)
+        } else {
+            None
+        };
+        (code, message, hint)
+    }
+
+    /// Returns the trimmed 1-based source line, truncated to 120 characters if needed.
+    pub fn excerpt(&self, line: usize) -> Option<String> {
+        let raw = self.raw_line(line)?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let mut chars = trimmed.chars();
+        let excerpt: String = chars.by_ref().take(120).collect();
+        if chars.next().is_some() {
+            Some(format!("{excerpt}…"))
+        } else {
+            Some(excerpt)
+        }
+    }
+
+    fn raw_line(&self, line: usize) -> Option<&'a str> {
+        line.checked_sub(1)
+            .and_then(|idx| self.lines.get(idx).copied())
+    }
+}
+
 /// Inspects the 1-based `line` and surrounding block in `source` to return a specific English hint
 /// for a `.hss` syntax error, or `None` when no known pattern matches.
 pub fn syntax_error_hint(source: &[u8], line: usize, excerpt: &str) -> Option<String> {
     if line == 0 {
         return None;
     }
-    let text = utf8_without_bom(source);
-    let lines: Vec<&str> = text.map(|s| s.lines().collect()).unwrap_or_default();
-    let idx = line - 1;
-    let raw_line = lines.get(idx).copied().unwrap_or(excerpt);
-    if raw_line.is_empty() {
+    SyntaxHintContext::new(source).hint_for_line(line, excerpt)
+}
+
+/// Returns `(code, english_message, optional_hint)` for `problem`, inspecting `source` when
+/// `problem.kind` is `HssDiagnosticKind::SyntaxError`.
+pub fn describe_problem_with_hint(
+    problem: &Problem,
+    source: Option<&[u8]>,
+) -> (&'static str, String, Option<String>) {
+    match source {
+        Some(bytes)
+            if matches!(
+                problem.kind,
+                ProblemKind::Source(HssDiagnosticKind::SyntaxError)
+            ) =>
+        {
+            SyntaxHintContext::new(bytes).describe_problem(problem)
+        }
+        _ => {
+            let (code, message) = hikari_hss::describe_problem(problem);
+            (code, message, None)
+        }
+    }
+}
+
+/// Returns the trimmed 1-based source line from `source`, truncated to 120 characters if needed.
+pub fn source_excerpt(source: &[u8], line: usize) -> Option<String> {
+    if line == 0 {
         return None;
     }
+    SyntaxHintContext::new(source).excerpt(line)
+}
 
-    let context = enclosing_context(&lines, idx);
+fn utf8_without_bom(source: &[u8]) -> Option<&str> {
+    let rest = source.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(source);
+    std::str::from_utf8(rest).ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnclosingContext<'a> {
+    FileHeader,
+    TopLevel { has_prior_block: bool },
+    Line { head_idx: usize },
+    Named { kind: &'a str, head_idx: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KaraokeAnchor {
+    None,
+    Syllable,
+    WordBreak,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LineMeta<'a> {
+    context: EnclosingContext<'a>,
+    karaoke_anchor: KaraokeAnchor,
+}
+
+fn precompute_line_meta<'a>(lines: &[&'a str]) -> Vec<LineMeta<'a>> {
+    let len = lines.len();
+    let mut blank_followed_by_indented = vec![false; len];
+    let mut next_non_empty_indented = false;
+    for i in (0..len).rev() {
+        let line = lines[i];
+        if line.is_empty() {
+            blank_followed_by_indented[i] = next_non_empty_indented;
+        } else {
+            next_non_empty_indented = line.starts_with("  ");
+        }
+    }
+
+    let mut meta = Vec::with_capacity(len);
+    let mut has_prior_block = false;
+    let mut seen_block_start_in_group = false;
+    let mut prev_non_empty_continues_body = false;
+    let mut current_head_idx: Option<usize> = None;
+    let mut karaoke_anchor = KaraokeAnchor::None;
+
+    for (i, &line) in lines.iter().enumerate() {
+        if line.is_empty() {
+            let inside_multiline_body =
+                prev_non_empty_continues_body && blank_followed_by_indented[i];
+            if !inside_multiline_body {
+                has_prior_block |= seen_block_start_in_group;
+                seen_block_start_in_group = false;
+                current_head_idx = None;
+                karaoke_anchor = KaraokeAnchor::None;
+            }
+            meta.push(LineMeta {
+                context: EnclosingContext::TopLevel { has_prior_block },
+                karaoke_anchor: KaraokeAnchor::None,
+            });
+            continue;
+        }
+
+        if current_head_idx.is_none() && !line.starts_with('#') {
+            current_head_idx = Some(i);
+        }
+        let head_idx = current_head_idx.unwrap_or(i);
+        let context = if head_idx == 0 && lines[0].starts_with("HikariSub Source") && i > 0 {
+            EnclosingContext::FileHeader
+        } else if head_idx < i {
+            let head = lines[head_idx];
+            if head.starts_with('@') {
+                EnclosingContext::Line { head_idx }
+            } else if let Some((kind, _, _)) = parse_named_head(head) {
+                EnclosingContext::Named { kind, head_idx }
+            } else {
+                EnclosingContext::TopLevel { has_prior_block }
+            }
+        } else {
+            EnclosingContext::TopLevel { has_prior_block }
+        };
+
+        let anchor_before = karaoke_anchor;
+        meta.push(LineMeta {
+            context,
+            karaoke_anchor: anchor_before,
+        });
+
+        if matches!(
+            context,
+            EnclosingContext::Named {
+                kind: "karaoke",
+                head_idx: h,
+            } if i > h
+        ) && !line.starts_with('#')
+            && !line.starts_with("  ")
+        {
+            karaoke_anchor = if line == "/" {
+                KaraokeAnchor::WordBreak
+            } else if line.starts_with("~ ") {
+                KaraokeAnchor::Syllable
+            } else {
+                KaraokeAnchor::None
+            };
+        }
+
+        if line.starts_with('@') || line.starts_with('[') {
+            seen_block_start_in_group = true;
+        }
+        prev_non_empty_continues_body = line.starts_with("  ")
+            || split_field_line(line).is_some_and(|(k, v)| is_valid_key(k) && v.is_none());
+    }
+
+    meta
+}
+
+fn hint_for_meta(raw_line: &str, idx: usize, meta: LineMeta<'_>) -> Option<String> {
+    let context = meta.context;
 
     if let EnclosingContext::Named {
         kind: "karaoke",
         head_idx,
     } = context
         && idx > head_idx
-        && let Some(hint) = karaoke_hint(&lines, head_idx, idx, raw_line)
+        && let Some(hint) = karaoke_hint(raw_line, meta.karaoke_anchor)
     {
         return Some(hint.to_owned());
     }
@@ -32,8 +249,7 @@ pub fn syntax_error_hint(source: &[u8], line: usize, excerpt: &str) -> Option<St
 
     if raw_line == ">" || raw_line.starts_with("> ") {
         return match context {
-            EnclosingContext::Line { .. }
-            | EnclosingContext::Named { kind: "note", .. } => None,
+            EnclosingContext::Line { .. } | EnclosingContext::Named { kind: "note", .. } => None,
             EnclosingContext::TopLevel { .. } | EnclosingContext::FileHeader => Some(
                 "Unexpected '>' text line outside a block; start a '@<id> <start> <end>' or '[note <id>]' block first."
                     .to_owned(),
@@ -122,143 +338,11 @@ pub fn syntax_error_hint(source: &[u8], line: usize, excerpt: &str) -> Option<St
     None
 }
 
-/// Returns `(code, english_message, optional_hint)` for `problem`, inspecting `source` when
-/// `problem.kind` is `HssDiagnosticKind::SyntaxError`.
-pub fn describe_problem_with_hint(
-    problem: &Problem,
-    source: Option<&[u8]>,
-) -> (&'static str, String, Option<String>) {
-    let (code, message) = hikari_hss::describe_problem(problem);
-    let hint = match (&problem.kind, source) {
-        (ProblemKind::Source(HssDiagnosticKind::SyntaxError), Some(bytes)) => {
-            let excerpt = raw_source_line(bytes, problem.line).unwrap_or("");
-            syntax_error_hint(bytes, problem.line, excerpt)
-        }
-        _ => None,
-    };
-    (code, message, hint)
-}
-
-/// Returns the trimmed 1-based source line from `source`, truncated to 120 characters if needed.
-pub fn source_excerpt(source: &[u8], line: usize) -> Option<String> {
-    let raw = raw_source_line(source, line)?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut chars = trimmed.chars();
-    let excerpt: String = chars.by_ref().take(120).collect();
-    if chars.next().is_some() {
-        Some(format!("{excerpt}…"))
-    } else {
-        Some(excerpt)
-    }
-}
-
-fn raw_source_line(source: &[u8], line: usize) -> Option<&str> {
-    if line == 0 {
-        return None;
-    }
-    utf8_without_bom(source)?.lines().nth(line - 1)
-}
-
-fn utf8_without_bom(source: &[u8]) -> Option<&str> {
-    let rest = source.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(source);
-    std::str::from_utf8(rest).ok()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EnclosingContext<'a> {
-    FileHeader,
-    TopLevel { has_prior_block: bool },
-    Line { head_idx: usize },
-    Named { kind: &'a str, head_idx: usize },
-}
-
-fn enclosing_context<'a>(lines: &[&'a str], idx: usize) -> EnclosingContext<'a> {
-    if idx >= lines.len() {
-        return EnclosingContext::TopLevel {
-            has_prior_block: false,
-        };
-    }
-    let mut start = idx;
-    while start > 0 {
-        let prev = start - 1;
-        if lines[prev].is_empty() {
-            if blank_inside_multiline_body(lines, prev) {
-                start = prev;
-                continue;
-            }
-            break;
-        }
-        start = prev;
-    }
-
-    let head_idx = (start..=idx)
-        .find(|&i| !lines[i].is_empty() && !lines[i].starts_with('#'))
-        .unwrap_or(idx);
-
-    if head_idx == 0 && lines[0].starts_with("HikariSub Source") && idx > 0 {
-        return EnclosingContext::FileHeader;
-    }
-
-    if head_idx < idx {
-        let head = lines[head_idx];
-        if head.starts_with('@') {
-            return EnclosingContext::Line { head_idx };
-        }
-        if let Some((kind, _, _)) = parse_named_head(head) {
-            return EnclosingContext::Named { kind, head_idx };
-        }
-    }
-
-    let has_prior_block = lines[..start]
-        .iter()
-        .any(|line| line.starts_with('@') || line.starts_with('['));
-    EnclosingContext::TopLevel { has_prior_block }
-}
-
-fn blank_inside_multiline_body(lines: &[&str], blank_idx: usize) -> bool {
-    let prev = (0..blank_idx).rev().find(|&i| !lines[i].is_empty());
-    let next = (blank_idx + 1..lines.len()).find(|&i| !lines[i].is_empty());
-    let (Some(prev), Some(next)) = (prev, next) else {
-        return false;
-    };
-    if !lines[next].starts_with("  ") {
-        return false;
-    }
-    lines[prev].starts_with("  ")
-        || split_field_line(lines[prev]).is_some_and(|(k, v)| is_valid_key(k) && v.is_none())
-}
-
-fn karaoke_hint(
-    lines: &[&str],
-    head_idx: usize,
-    idx: usize,
-    raw_line: &str,
-) -> Option<&'static str> {
+fn karaoke_hint(raw_line: &str, anchor: KaraokeAnchor) -> Option<&'static str> {
     let trimmed = raw_line.trim_start();
 
     if trimmed.starts_with('+') {
-        let mut saw_syllable = false;
-        let mut saw_word_break = false;
-        for &prev in lines[head_idx + 1..idx].iter().rev() {
-            if prev.starts_with('#') {
-                continue;
-            }
-            if prev == "/" {
-                saw_word_break = true;
-                break;
-            }
-            if prev.starts_with("  ") {
-                continue;
-            }
-            if prev.starts_with("~ ") {
-                saw_syllable = true;
-            }
-            break;
-        }
-        if saw_word_break || !saw_syllable {
+        if anchor != KaraokeAnchor::Syllable {
             return Some(
                 "Highlight '+' must immediately follow a '~' syllable before a '/' word break.",
             );
@@ -280,18 +364,10 @@ fn karaoke_hint(
         return Some("Word break must be a standalone '/' line inside [karaoke].");
     }
 
-    if raw_line.starts_with("  ") {
-        for &prev in lines[head_idx + 1..idx].iter().rev() {
-            if prev.starts_with('#') || prev.starts_with("  ") {
-                continue;
-            }
-            if prev.starts_with("~ ") {
-                return Some(
-                    "Expected '  + <ms>' or '  key: value' under a '~' syllable inside [karaoke].",
-                );
-            }
-            break;
-        }
+    if raw_line.starts_with("  ") && anchor == KaraokeAnchor::Syllable {
+        return Some(
+            "Expected '  + <ms>' or '  key: value' under a '~' syllable inside [karaoke].",
+        );
     }
 
     None
@@ -519,6 +595,39 @@ style: Default
                 ),
             ),
             (
+                "text_line_inside_style_block",
+                "HikariSub Source 1\n\n[style Default]\nfont: 48 Arial\n> hello\n",
+                Some(
+                    "Text lines starting with '>' are only allowed in '@<id>' line blocks and '[note]' blocks.",
+                ),
+            ),
+            (
+                "karaoke_syllable_inside_style_block",
+                "HikariSub Source 1\n\n[style Default]\nfont: 48 Arial\n~ 0 ka\n",
+                Some(
+                    "Karaoke syllable '~' and word break '/' lines are only allowed inside [karaoke] blocks.",
+                ),
+            ),
+            (
+                "tab_indentation_inside_block",
+                "HikariSub Source 1\n\n[style Default]\n\tfont: 48 Arial\n",
+                Some(
+                    "Tabs are not allowed for indentation; use two spaces for multi-line field bodies or karaoke syllable details.",
+                ),
+            ),
+            (
+                "missing_blank_line_between_blocks",
+                "HikariSub Source 1\n\n[style Default]\nfont: 48 Arial\n[style Alt]\nfont: 36 Arial\n",
+                Some("Blocks must be separated by a blank line."),
+            ),
+            (
+                "stray_line_outside_block",
+                "HikariSub Source 1\n\n[style Default]\nfont: 48 Arial\n\nstray text\n",
+                Some(
+                    "Unexpected line outside a block; expected a '@<id> <start> <end>' or '[kind ...]' block header.",
+                ),
+            ),
+            (
                 "unrecognized_punctuation_returns_none",
                 "HikariSub Source 1\n\n[style Default]\n???\n",
                 None,
@@ -537,6 +646,69 @@ style: Default
                 });
             let actual = syntax_error_hint(source, diag.pos.line, &diag.excerpt);
             assert_eq!(actual.as_deref(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn syntax_hint_context_handles_edge_cases_and_large_blank_runs() {
+        let empty = SyntaxHintContext::new(b"");
+        assert_eq!(empty.excerpt(0), None);
+        assert_eq!(empty.excerpt(1), None);
+        assert_eq!(empty.hint_for_line(0, ""), None);
+        assert_eq!(empty.hint_for_line(1, ""), None);
+        assert_eq!(
+            empty.hint_for_line(1, "[style Default").as_deref(),
+            Some("Unclosed '[' in block header; expected '[kind ...]'.")
+        );
+
+        let invalid_utf8 = SyntaxHintContext::new(&[0xFF, 0xFE, b'\n']);
+        assert_eq!(invalid_utf8.excerpt(1), None);
+        assert_eq!(invalid_utf8.hint_for_line(1, ""), None);
+
+        let crlf_bom = concat!(
+            "\u{FEFF}HikariSub Source 1\r\n\r\n",
+            "[karaoke cccccccc] 0:01.000 0:03.000\r\n",
+            "style: Default\r\n",
+            "~ 0 ka\r\n",
+            "/\r\n",
+            "  + 53\r\n"
+        );
+        let crlf_ctx = SyntaxHintContext::new(crlf_bom.as_bytes());
+        assert_eq!(crlf_ctx.excerpt(7).as_deref(), Some("+ 53"));
+        assert_eq!(crlf_ctx.excerpt(999), None);
+        assert_eq!(
+            crlf_ctx.hint_for_line(7, "  + 53").as_deref(),
+            Some("Highlight '+' must immediately follow a '~' syllable before a '/' word break.")
+        );
+
+        let long_utf8 = format!("HikariSub Source 1\n  {}\n", "あ".repeat(130));
+        let long_ctx = SyntaxHintContext::new(long_utf8.as_bytes());
+        let excerpt = long_ctx.excerpt(2).expect("non-empty excerpt");
+        assert_eq!(excerpt.chars().count(), 121);
+        assert!(excerpt.ends_with('…'));
+        assert!(excerpt.starts_with("あああ"));
+
+        let mut large = String::from("HikariSub Source 1\n\n[template tttttttt]\nbody:\n");
+        for _ in 0..5_000 {
+            large.push('\n');
+        }
+        large.push_str(
+            "  return 1\n\n[karaoke cccccccc] 0:01.000 0:03.000\nstyle: Default\n~ 0 ka\n/\n",
+        );
+        let first_err_line = large.lines().count() + 1;
+        for _ in 0..200 {
+            large.push_str("  + 53\n");
+        }
+        let large_ctx = SyntaxHintContext::new(large.as_bytes());
+        for offset in 0..200 {
+            let line = first_err_line + offset;
+            assert_eq!(large_ctx.excerpt(line).as_deref(), Some("+ 53"));
+            assert_eq!(
+                large_ctx.hint_for_line(line, "  + 53").as_deref(),
+                Some(
+                    "Highlight '+' must immediately follow a '~' syllable before a '/' word break."
+                )
+            );
         }
     }
 }

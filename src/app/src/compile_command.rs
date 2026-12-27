@@ -1,7 +1,7 @@
 //! `hikarisub compile`, which makes a subtitle file of a `.hss` without a window or a display.
 
-use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
@@ -13,8 +13,8 @@ use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{GeneratorFailure, HssDiagnosticKind, ReadOnlyReason, describe_problem};
 use hikari_hss_compile::{
-    CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_file,
-    describe_problem_with_hint, own_fonts, source_excerpt,
+    CompileFailure, CompileJob, Problem, ProblemKind, SyntaxHintContext, Target, compile_file,
+    own_fonts,
 };
 use hikari_hss_generate::Stop;
 use hikari_hss_session::HSS_EXTENSION;
@@ -139,7 +139,8 @@ fn compile_with_env(
             };
         }
         Err(why) => {
-            if args.iter().any(|arg| arg == "--json") {
+            let (wants_json, wants_english) = scan_output_flags(args);
+            if wants_json {
                 let payload = CompileJson {
                     ok: false,
                     output: None,
@@ -161,8 +162,7 @@ fn compile_with_env(
                     stderr: String::new(),
                 };
             }
-            let english = env_english || args.iter().any(|arg| arg == "--english");
-            let reason = if english {
+            let reason = if env_english || wants_english {
                 why.english()
             } else {
                 why.text(cx).to_string()
@@ -184,11 +184,16 @@ fn compile_with_env(
                 Ended::WithWarnings
             };
             if wanted.json {
+                let extra_sources = load_extra_sources(&ok.warnings, &wanted.input);
+                let root_ctx = SyntaxHintContext::new(&ok.source);
+                let extra_ctxs = build_extra_contexts(&extra_sources);
                 let warnings = ok
                     .warnings
                     .iter()
                     .map(|warning| {
-                        diagnostic_json_of_problem(warning, "warning", &wanted.input, &ok.source)
+                        let ctx =
+                            context_for_problem(warning, &wanted.input, &root_ctx, &extra_ctxs);
+                        diagnostic_json_of_problem(warning, "warning", ctx)
                     })
                     .collect();
                 let payload = CompileJson {
@@ -204,9 +209,15 @@ fn compile_with_env(
                 };
             }
             let mut stderr = String::new();
-            for warning in &ok.warnings {
-                let line = format_warning_line(warning, &wanted.input, &ok.source, use_english, cx);
-                let _ = writeln!(stderr, "{line}");
+            if !ok.warnings.is_empty() {
+                let extra_sources = load_extra_sources(&ok.warnings, &wanted.input);
+                let root_ctx = SyntaxHintContext::new(&ok.source);
+                let extra_ctxs = build_extra_contexts(&extra_sources);
+                for warning in &ok.warnings {
+                    let ctx = context_for_problem(warning, &wanted.input, &root_ctx, &extra_ctxs);
+                    let line = format_warning_line(warning, ctx, use_english, cx);
+                    let _ = writeln!(stderr, "{line}");
+                }
             }
             CommandOutput {
                 ended,
@@ -239,6 +250,22 @@ fn compile_with_env(
             }
         }
     }
+}
+
+fn scan_output_flags(args: &[String]) -> (bool, bool) {
+    let (mut json, mut english) = (false, false);
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "-o" | "--output" | "--format" => {
+                let _ = iter.next();
+            }
+            "--json" => json = true,
+            "--english" => english = true,
+            _ => {}
+        }
+    }
+    (json, english)
 }
 
 fn prefers_english_from_env(lc_all: Option<&str>, lang: Option<&str>) -> bool {
@@ -529,10 +556,14 @@ impl Wanted {
         cx: &App,
     ) -> Vec<String> {
         let no_times = ProblemKind::Generator(GeneratorFailure::NoFrameTimes);
+        let extra_sources = load_extra_sources(problems, &self.input);
+        let root_ctx = SyntaxHintContext::new(source);
+        let extra_ctxs = build_extra_contexts(&extra_sources);
+
         problems
             .iter()
             .map(|problem| {
-                let source_bytes = source_for_problem(problem, &self.input, source);
+                let ctx = context_for_problem(problem, &self.input, &root_ctx, &extra_ctxs);
                 let text = if problem.kind == no_times {
                     match NamedVideo::of(&open_saved_hss(source, &self.input), &self.input) {
                         Some(video) if english => format!(
@@ -550,12 +581,9 @@ impl Wanted {
                         None => tr(cx, "hss-compile-names-no-video").to_string(),
                     }
                 } else if english {
-                    let (_, base, hint) =
-                        describe_problem_with_hint(problem, source_bytes.as_deref());
+                    let (_, base, hint) = describe_with_context(problem, ctx);
                     if matches!(problem.kind, ProblemKind::Source(HssDiagnosticKind::SyntaxError)) {
-                        let excerpt = source_bytes
-                            .as_deref()
-                            .and_then(|bytes| source_excerpt(bytes, problem.line));
+                        let excerpt = ctx.and_then(|c| c.excerpt(problem.line));
                         format_with_hint_and_excerpt(&base, hint.as_deref(), excerpt.as_deref())
                     } else {
                         base
@@ -563,11 +591,8 @@ impl Wanted {
                 } else {
                     let base = problem_text(&problem.kind, cx).to_string();
                     if matches!(problem.kind, ProblemKind::Source(HssDiagnosticKind::SyntaxError)) {
-                        let (_, _, hint) =
-                            describe_problem_with_hint(problem, source_bytes.as_deref());
-                        let excerpt = source_bytes
-                            .as_deref()
-                            .and_then(|bytes| source_excerpt(bytes, problem.line));
+                        let (_, _, hint) = describe_with_context(problem, ctx);
+                        let excerpt = ctx.and_then(|c| c.excerpt(problem.line));
                         format_with_hint_and_excerpt(&base, hint.as_deref(), excerpt.as_deref())
                     } else {
                         base
@@ -608,12 +633,19 @@ impl Wanted {
                 "write_failed",
                 "Couldn't write file. Any existing file is unchanged.".to_owned(),
             ),
-            CompileError::Problems { problems, source } => problems
-                .iter()
-                .map(|problem| {
-                    diagnostic_json_of_problem(problem, "error", &self.input, source)
-                })
-                .collect(),
+            CompileError::Problems { problems, source } => {
+                let extra_sources = load_extra_sources(problems, &self.input);
+                let root_ctx = SyntaxHintContext::new(source);
+                let extra_ctxs = build_extra_contexts(&extra_sources);
+                problems
+                    .iter()
+                    .map(|problem| {
+                        let ctx =
+                            context_for_problem(problem, &self.input, &root_ctx, &extra_ctxs);
+                        diagnostic_json_of_problem(problem, "error", ctx)
+                    })
+                    .collect()
+            }
             CompileError::ReadOnly(reasons) => single(
                 &self.input,
                 "cannot_compile",
@@ -643,16 +675,62 @@ impl Wanted {
     }
 }
 
+fn load_extra_sources(problems: &[Problem], input: &Path) -> HashMap<PathBuf, Vec<u8>> {
+    let mut extra = HashMap::new();
+    for problem in problems {
+        if problem.file != input
+            && !extra.contains_key(&problem.file)
+            && let Ok(bytes) = fs::read(&problem.file)
+        {
+            extra.insert(problem.file.clone(), bytes);
+        }
+    }
+    extra
+}
+
+fn build_extra_contexts(
+    extra_sources: &HashMap<PathBuf, Vec<u8>>,
+) -> HashMap<&Path, SyntaxHintContext<'_>> {
+    extra_sources
+        .iter()
+        .map(|(path, bytes)| (path.as_path(), SyntaxHintContext::new(bytes)))
+        .collect()
+}
+
+fn context_for_problem<'a>(
+    problem: &Problem,
+    input: &Path,
+    root_ctx: &'a SyntaxHintContext<'a>,
+    extra_ctxs: &'a HashMap<&'a Path, SyntaxHintContext<'a>>,
+) -> Option<&'a SyntaxHintContext<'a>> {
+    if problem.file == input {
+        Some(root_ctx)
+    } else {
+        extra_ctxs.get(problem.file.as_path())
+    }
+}
+
+fn describe_with_context(
+    problem: &Problem,
+    ctx: Option<&SyntaxHintContext<'_>>,
+) -> (&'static str, String, Option<String>) {
+    match ctx {
+        Some(ctx) => ctx.describe_problem(problem),
+        None => {
+            let (code, message) = describe_problem(problem);
+            (code, message, None)
+        }
+    }
+}
+
 fn format_warning_line(
     warning: &Problem,
-    input: &Path,
-    source: &[u8],
+    ctx: Option<&SyntaxHintContext<'_>>,
     english: bool,
     cx: &App,
 ) -> String {
     if english {
-        let source_bytes = source_for_problem(warning, input, source);
-        let (_, text, _) = describe_problem_with_hint(warning, source_bytes.as_deref());
+        let (_, text, _) = describe_with_context(warning, ctx);
         format!("{}: Warning: {text}", place(warning))
     } else {
         let text = problem_text(&warning.kind, cx).to_string();
@@ -664,14 +742,10 @@ fn format_warning_line(
 fn diagnostic_json_of_problem(
     problem: &Problem,
     severity: &'static str,
-    input: &Path,
-    source: &[u8],
+    ctx: Option<&SyntaxHintContext<'_>>,
 ) -> DiagnosticJson {
-    let source_bytes = source_for_problem(problem, input, source);
-    let (code, message, hint) = describe_problem_with_hint(problem, source_bytes.as_deref());
-    let excerpt = source_bytes
-        .as_deref()
-        .and_then(|bytes| source_excerpt(bytes, problem.line));
+    let (code, message, hint) = describe_with_context(problem, ctx);
+    let excerpt = ctx.and_then(|c| c.excerpt(problem.line));
     DiagnosticJson {
         file: problem.file.display().to_string(),
         line: Some(problem.line),
@@ -692,18 +766,6 @@ fn english_read_only(file: &Path, reasons: &[ReadOnlyReason]) -> String {
         kind: ProblemKind::CannotCompile(reasons.to_vec()),
     };
     describe_problem(&problem).1
-}
-
-fn source_for_problem<'a>(
-    problem: &Problem,
-    input: &Path,
-    input_source: &'a [u8],
-) -> Option<Cow<'a, [u8]>> {
-    if problem.file == input {
-        Some(Cow::Borrowed(input_source))
-    } else {
-        fs::read(&problem.file).ok().map(Cow::Owned)
-    }
 }
 
 fn format_with_hint_and_excerpt(base: &str, hint: Option<&str>, excerpt: Option<&str>) -> String {
@@ -781,6 +843,16 @@ style: Default
 /
   + 53
 ";
+    const WARNING_KARAOKE: &str = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+[karaoke cccccccc] 0:01.000 0:02.000
+style: Default
+~ 0 ka
+~ 999 late
+";
 
     #[test]
     fn wanted_parse_handles_json_english_and_locale_env_detection() {
@@ -796,6 +868,31 @@ style: Default
         assert!(parsed.json);
         assert!(parsed.english);
         assert_eq!(parsed.format, ExportFormat::Ass);
+
+        assert_eq!(
+            scan_output_flags(&["in.hss".into(), "-o".into(), "--json".into()]),
+            (false, false)
+        );
+        assert_eq!(
+            scan_output_flags(&[
+                "in.hss".into(),
+                "--output".into(),
+                "--english".into(),
+                "--format".into(),
+                "--json".into(),
+            ]),
+            (false, false)
+        );
+        assert_eq!(
+            scan_output_flags(&[
+                "in.hss".into(),
+                "-o".into(),
+                "out.ass".into(),
+                "--json".into(),
+                "--english".into(),
+            ]),
+            (true, true)
+        );
 
         assert!(prefers_english_from_env(Some("C"), Some("ja_JP.UTF-8")));
         assert!(prefers_english_from_env(Some("POSIX"), Some("th_TH.UTF-8")));
@@ -835,6 +932,81 @@ style: Default
             assert_eq!(valid_json["output"], json!(valid_out.display().to_string()));
             assert_eq!(valid_json["warnings"], json!([]));
             assert_eq!(valid_json["errors"], json!([]));
+
+            let warn_in = desk.folder.join("warn.hss");
+            let warn_out = desk.folder.join("warn.ass");
+            fs::write(&warn_in, WARNING_KARAOKE).unwrap();
+            let warn_args = vec![
+                warn_in.display().to_string(),
+                "-o".into(),
+                warn_out.display().to_string(),
+                "--json".into(),
+            ];
+            let warn_res = compile_with_env(&warn_args, None, None, cx);
+            assert_eq!(warn_res.ended, Ended::WithWarnings);
+            assert!(warn_res.stderr.is_empty());
+            let warn_json: Value = serde_json::from_str(warn_res.stdout.trim()).unwrap();
+            assert_eq!(warn_json["ok"], json!(true));
+            assert_eq!(warn_json["output"], json!(warn_out.display().to_string()));
+            assert_eq!(warn_json["errors"], json!([]));
+            let warnings = warn_json["warnings"].as_array().unwrap();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0]["severity"], json!("warning"));
+            assert_eq!(warnings[0]["code"], json!("syllable_past_block_end"));
+            assert_eq!(warnings[0]["line"], json!(9));
+            assert_eq!(warnings[0]["excerpt"], json!("~ 999 late"));
+            assert_eq!(warnings[0]["hint"], Value::Null);
+
+            let overwrite_args = vec![
+                valid_in.display().to_string(),
+                "-o".into(),
+                valid_in.display().to_string(),
+                "--format".into(),
+                "ass".into(),
+                "--json".into(),
+            ];
+            let overwrite_res = compile_with_env(&overwrite_args, None, None, cx);
+            assert_eq!(overwrite_res.ended, Ended::Failed);
+            assert!(overwrite_res.stderr.is_empty());
+            let overwrite_json: Value = serde_json::from_str(overwrite_res.stdout.trim()).unwrap();
+            assert_eq!(overwrite_json["ok"], json!(false));
+            assert_eq!(overwrite_json["output"], Value::Null);
+            assert_eq!(
+                overwrite_json["errors"][0]["code"],
+                json!("output_overwrites_source")
+            );
+
+            let bad_json_res = compile_with_env(
+                &[
+                    valid_in.display().to_string(),
+                    "-o".into(),
+                    desk.folder.join("bad.srt").display().to_string(),
+                    "--include-sources".into(),
+                    "--json".into(),
+                ],
+                None,
+                None,
+                cx,
+            );
+            assert_eq!(bad_json_res.ended, Ended::Failed);
+            assert!(bad_json_res.stderr.is_empty());
+            let bad_json: Value = serde_json::from_str(bad_json_res.stdout.trim()).unwrap();
+            assert_eq!(bad_json["ok"], json!(false));
+            assert_eq!(bad_json["errors"][0]["code"], json!("bad_arguments"));
+            assert_eq!(
+                bad_json["errors"][0]["message"],
+                json!("--include-sources works only for ASS.")
+            );
+
+            let not_json_res = compile_with_env(
+                &[valid_in.display().to_string(), "-o".into(), "--json".into()],
+                Some("C"),
+                None,
+                cx,
+            );
+            assert_eq!(not_json_res.ended, Ended::Failed);
+            assert!(not_json_res.stdout.is_empty());
+            assert!(not_json_res.stderr.contains("Can't infer format from --json"));
 
             let broken_in = desk.folder.join("OP2v1.hss");
             let broken_out = desk.folder.join("OP2v1.ass");
