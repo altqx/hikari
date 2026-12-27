@@ -260,3 +260,13 @@ CMakeUserPresets.json
 /target/
 /benches/target/
 /fuzz/target/
+
+# Legacy removed submodules (prevent accidental 160000 gitlinks)
+/ILL/
+/Thirdparty/Hunspell/
+/Thirdparty/ffms2/
+/Thirdparty/freetype2/
+/Thirdparty/harfbuzz/
+/Thirdparty/libass/
+/Thirdparty/wxWidgets/
+/Thirdparty/xy-VSFilter-xy_sub_filter_rc5/
