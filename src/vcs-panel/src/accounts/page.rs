@@ -1,14 +1,9 @@
-use std::borrow::Cow;
-
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Window, div, px,
 };
+use hikari_shell::LocaleDirectionExt as _;
 use hikari_shell::controls::{Button, ControlColours, rgba};
-use hikari_shell::{
-    LocaleDirectionExt as _, SettingsPageId, SettingsPageMeta, SettingsPageRegistration,
-    SettingsPageState, SettingsSectionMeta,
-};
 use hikari_theme::ThemeMetrics;
 use hikari_vcs::hosts::SignInMethod;
 use hikari_vcs::hosts::shared::AccountState;
@@ -16,45 +11,18 @@ use hikari_vcs::hosts::shared::AccountState;
 use super::{Accounts, Site, accounts, connect_host, edit_host, kind_name, sign_in_to, sign_out};
 use crate::source_control::{direction, reason_of, tr, tr_args, tr_name};
 
+/// Legacy Settings page identifier aliased to Settings › Account › Git sites.
 pub const ACCOUNTS_PAGE: &str = "accounts";
-/// After Automation and Plugins, before Shortcuts.
-const ORDER: u16 = 1160;
 const GAP: f32 = 8.0;
 
-/// Settings › Accounts: the Git sites and the user's sign-in at each.
-pub struct AccountsPageRegistration;
-
-impl SettingsPageRegistration for AccountsPageRegistration {
-    fn meta(&self) -> SettingsPageMeta {
-        SettingsPageMeta {
-            id: SettingsPageId::new(ACCOUNTS_PAGE),
-            title_ftl: Cow::Borrowed("source-control-accounts"),
-            icon: Some(Cow::Borrowed("account")),
-            order: ORDER,
-            supports_project_tab: false,
-            sections: vec![SettingsSectionMeta {
-                id: Cow::Borrowed("accounts.sites"),
-                title_ftl: Cow::Borrowed("source-control-accounts-sites"),
-                literal_title: None,
-                keywords_ftl: Some(Cow::Borrowed("source-control-accounts-keywords")),
-                project: false,
-                setting_ids: Vec::new(),
-            }],
-        }
-    }
-
-    fn build(&self, _: Entity<SettingsPageState>, _: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(AccountsPage::new).into()
-    }
-}
-
-struct AccountsPage {
+/// Settings › Account › Git sites section listing Git hosts and the user's sign-in at each.
+pub struct AccountsPage {
     accounts: Option<Entity<Accounts>>,
     _changed: Option<Subscription>,
 }
 
 impl AccountsPage {
-    fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let accounts = accounts(cx);
         if let Some(accounts) = &accounts {
             accounts.update(cx, |it, cx| it.refresh(cx));

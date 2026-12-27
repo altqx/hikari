@@ -14,7 +14,7 @@ use crate::source_control::show_failure;
 pub use connect::connect_host;
 use connect::edit_host;
 pub use dialog::sign_in_to;
-pub use page::{ACCOUNTS_PAGE, AccountsPageRegistration};
+pub use page::{ACCOUNTS_PAGE, AccountsPage};
 
 /// A site and what is known about the user's account there.
 #[derive(Clone)]

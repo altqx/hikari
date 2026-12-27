@@ -24,6 +24,7 @@ use serde_json::json;
 
 pub use account_menu::render_account_popover;
 pub use manage_view::{
+    ACCOUNT_GIT_SITES_SECTION_ID, ACCOUNT_PRIVACY_SECTION_ID, ACCOUNT_PROFILE_SECTION_ID,
     ACCOUNT_SETTINGS_PAGE_ID, AccountSettingsPageRegistration, ManageAccountView,
 };
 pub use sync_ui::{
@@ -58,13 +59,14 @@ pub enum AccountEvent {
     AccountDeleted,
 }
 
-/// Optional UI extension hooks plugged in by Sync, Cloud styles, and GitHub Clone streams.
+/// Optional UI extension hooks plugged in by Sync, Cloud styles, GitHub Clone, and Git sites streams.
 #[derive(Clone, Default)]
 pub struct AccountExtensions {
     pub on_sync_now: Option<AccountActionCallback>,
     pub on_open_cloud_styles: Option<AccountActionCallback>,
     pub sync_section_builder: Option<AccountSectionBuilder>,
     pub github_clone_section_builder: Option<AccountSectionBuilder>,
+    pub git_sites_section_builder: Option<AccountSectionBuilder>,
 }
 
 /// Global handle to the app-wide [`AccountController`].
@@ -158,6 +160,15 @@ impl AccountController {
         cx: &mut Context<Self>,
     ) {
         self.extensions.github_clone_section_builder = Some(builder);
+        cx.notify();
+    }
+
+    pub fn set_git_sites_section_builder(
+        &mut self,
+        builder: AccountSectionBuilder,
+        cx: &mut Context<Self>,
+    ) {
+        self.extensions.git_sites_section_builder = Some(builder);
         cx.notify();
     }
 

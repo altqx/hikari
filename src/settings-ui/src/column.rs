@@ -306,6 +306,7 @@ impl ColumnScroll {
     /// Scrolls to the target and returns it.
     fn settle(&mut self) -> Option<Anchor> {
         self.landed = true;
+        self.moved_to = None;
         let target = self.target.take()?;
         if let Some(top) = self.scroll_top_for(&target) {
             let top = top.min(self.handle.max_offset().y).max(px(0.0));
@@ -1049,6 +1050,186 @@ pub(crate) mod tests {
         draw_all_frames(cx);
         panel.read_with(cx, |panel, _| {
             assert_eq!(panel.column.handle.offset().y, mcp);
+        });
+    }
+
+    struct AccountTestPage(Entity<SettingsPageState>);
+
+    impl Render for AccountTestPage {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let tops = &self.0.read(cx).section_tops;
+            tops.borrow_mut().extend([
+                ("account.profile".into(), px(0.0)),
+                ("account.git_sites".into(), px(320.0)),
+                ("account.privacy".into(), px(680.0)),
+            ]);
+            div().min_h(px(1200.0))
+        }
+    }
+
+    struct AccountTestPageRegistration;
+
+    impl SettingsPageRegistration for AccountTestPageRegistration {
+        fn meta(&self) -> SettingsPageMeta {
+            SettingsPageMeta {
+                id: SettingsPageId::new("account"),
+                title_ftl: "accounts-settings-title".into(),
+                icon: Some("account".into()),
+                order: 1150,
+                supports_project_tab: false,
+                sections: vec![
+                    SettingsSectionMeta {
+                        id: "account.profile".into(),
+                        title_ftl: "accounts-settings-section-profile".into(),
+                        literal_title: None,
+                        keywords_ftl: Some("accounts-settings-keywords".into()),
+                        project: false,
+                        setting_ids: Vec::new(),
+                    },
+                    SettingsSectionMeta {
+                        id: "account.git_sites".into(),
+                        title_ftl: "source-control-accounts-sites".into(),
+                        literal_title: None,
+                        keywords_ftl: Some("source-control-accounts-keywords".into()),
+                        project: false,
+                        setting_ids: Vec::new(),
+                    },
+                    SettingsSectionMeta {
+                        id: "account.privacy".into(),
+                        title_ftl: "accounts-settings-section-privacy".into(),
+                        literal_title: None,
+                        keywords_ftl: Some("accounts-settings-keywords".into()),
+                        project: false,
+                        setting_ids: Vec::new(),
+                    },
+                ],
+            }
+        }
+
+        fn build(
+            &self,
+            state: Entity<SettingsPageState>,
+            _: &mut Window,
+            cx: &mut App,
+        ) -> gpui::AnyView {
+            cx.new(|_| AccountTestPage(state)).into()
+        }
+    }
+
+    #[gpui::test]
+    fn legacy_accounts_deep_links_route_to_account_git_sites_section(cx: &mut TestAppContext) {
+        let settings = new_settings(cx);
+        cx.update(|cx| {
+            cx.default_global::<SettingsPageRegistry>()
+                .register(AccountTestPageRegistration);
+        });
+        settings.update(cx, |settings, cx| {
+            let _ = settings.set(
+                ids::WORKSPACE_SETTINGS_PAGE,
+                hikari_settings::SettingValue::Text("accounts".to_owned()),
+                cx,
+            );
+        });
+        let (panel, cx) = open(settings, cx);
+
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.active_page(), "account");
+            assert_eq!(panel.active_section(), Some("account.git_sites"));
+            let entries = panel.sidebar_entries(cx);
+            let account_pages: Vec<&str> = entries
+                .iter()
+                .filter_map(|entry| match &entry.kind {
+                    SidebarEntryKind::Page { page_id, .. }
+                        if page_id == "account" || page_id == "accounts" =>
+                    {
+                        Some(page_id.as_str())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(account_pages, ["account"]);
+            let sections: Vec<&str> = entries
+                .iter()
+                .filter_map(|entry| match &entry.kind {
+                    SidebarEntryKind::Section {
+                        page_id,
+                        section_id,
+                        ..
+                    } if page_id == "account" => Some(section_id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                sections,
+                ["account.profile", "account.git_sites", "account.privacy"]
+            );
+        });
+
+        resize(960.0, 500.0, cx);
+        panel.update(cx, |panel, cx| {
+            panel.select_section("account.git_sites", cx)
+        });
+        draw_all_frames(cx);
+        let git_sites_offset = panel.read_with(cx, |panel, _| panel.column.handle.offset().y);
+        assert!(git_sites_offset < px(0.0));
+
+        for target in ["accounts", "accounts.sites"] {
+            panel.update(cx, |panel, cx| panel.select_page("general", cx));
+            draw_all_frames(cx);
+            panel.update(cx, |panel, cx| panel.select_page(target, cx));
+            draw_all_frames(cx);
+            panel.read_with(cx, |panel, _| {
+                assert_eq!(panel.active_page(), "account", "{target}");
+                assert_eq!(
+                    panel.active_section(),
+                    Some("account.git_sites"),
+                    "{target}"
+                );
+                assert_eq!(panel.column.handle.offset().y, git_sites_offset, "{target}");
+            });
+        }
+
+        for link_target in ["accounts", "accounts.sites", "account.git_sites"] {
+            panel.update(cx, |panel, cx| panel.select_page("general", cx));
+            draw_all_frames(cx);
+            panel.update(cx, |panel, cx| {
+                panel.open_link(
+                    &SettingLink {
+                        setting: link_target.to_owned(),
+                        project: false,
+                    },
+                    cx,
+                );
+                assert_eq!(panel.search_query(), "", "{link_target}");
+            });
+            draw_all_frames(cx);
+            panel.read_with(cx, |panel, _| {
+                assert_eq!(panel.active_page(), "account", "{link_target}");
+                assert_eq!(
+                    panel.active_section(),
+                    Some("account.git_sites"),
+                    "{link_target}"
+                );
+                assert_eq!(
+                    panel.column.handle.offset().y,
+                    git_sites_offset,
+                    "{link_target}"
+                );
+            });
+        }
+
+        panel.update(cx, |panel, cx| panel.set_search_query("Codeberg", cx));
+        draw_all_frames(cx);
+        panel.read_with(cx, |panel, cx| {
+            let matching_sections: Vec<String> = panel
+                .sidebar_entries(cx)
+                .into_iter()
+                .filter_map(|entry| match entry.kind {
+                    SidebarEntryKind::Section { section_id, .. } => Some(section_id),
+                    SidebarEntryKind::Page { .. } => None,
+                })
+                .collect();
+            assert!(matching_sections.iter().any(|id| id == "account.git_sites"));
         });
     }
 }
