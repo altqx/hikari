@@ -22,10 +22,12 @@ use crate::audio_wiring::main_dock;
 use crate::lifecycle::telemetry;
 use crate::media_association::withdraw_offer;
 use crate::media_commands::next_file::withdraw_walk_question;
-use crate::media_commands::{close_timecodes, open_audio, post_notice, translate, translate_args};
+use crate::media_commands::{
+    close_timecodes, open_audio_with_track, post_notice, translate, translate_args,
+};
 use crate::media_tabs::{
-    asked_video_not_shown, document_for_media, media_path, restore_tab_video, shown_media,
-    update_shown_media, video_asked,
+    asked_video_not_shown, document_for_media, is_dummy_media, media_path, restore_tab_video,
+    shown_media, update_shown_media, video_asked,
 };
 use crate::tab_media::TabMedia;
 use crate::video_source::LiveVideoFrameSource;
@@ -132,7 +134,8 @@ pub(crate) fn open_video_with_track_then(
     let record_before = document_for_media(cx)
         .map(|document| (document, shown_media(cx).cloned().unwrap_or_default()));
     video_asked(&path, cx);
-    let audio_track = audio_track.filter(|&track| track >= 0);
+    let audio_track =
+        audio_track.filter(|&track| track >= 0 && !is_dummy_media(&path.to_string_lossy()));
     if audio == VideoAudio::Own
         && let Some(track) = audio_track
     {
@@ -272,8 +275,9 @@ impl VideoRequest {
         };
         let tracks = probed.tracks();
         if !tracks.has_video && !tracks.audio.is_empty() {
+            let track = self.remembered_track;
             cancel_video_open(cx);
-            open_audio(self.path, cx);
+            open_audio_with_track(self.path, track, cx);
             return;
         }
         self.tracks.clone_from(&tracks.audio);

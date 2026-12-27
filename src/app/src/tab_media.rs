@@ -79,7 +79,7 @@ impl TabMedia {
         self.keyframes = other.keyframes;
         self.file_frame = other.file_frame;
         self.file_aspect = other.file_aspect;
-        if self.audio.is_empty() {
+        if self.audio.is_empty() && other.audio.is_empty() {
             self.audio_track = other.audio_track;
         }
     }

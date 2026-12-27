@@ -251,13 +251,20 @@ pub(super) fn keep_on_this_computer(
         }
     }
     if let Some(media) = media.as_ref() {
-        if !media.opened_audio.is_empty()
-            && let Some(track) = media.audio_track.filter(|&track| track >= 0)
-        {
-            kept.insert(AUDIO_TRACK_KEY.to_owned(), track.to_string());
-        } else if (media.opened_audio.is_empty() && media.dropped.contains(&MediaFile::Audio))
-            || (!media.opened_audio.is_empty() && is_dummy_media(&media.opened_audio))
-        {
+        if !media.opened_audio.is_empty() {
+            let track = (!is_dummy_media(&media.opened_audio))
+                .then_some(media.audio_track)
+                .flatten()
+                .filter(|&track| track >= 0);
+            match track {
+                Some(track) => {
+                    kept.insert(AUDIO_TRACK_KEY.to_owned(), track.to_string());
+                }
+                None => {
+                    kept.remove(AUDIO_TRACK_KEY);
+                }
+            }
+        } else if media.dropped.contains(&MediaFile::Audio) {
             kept.remove(AUDIO_TRACK_KEY);
         }
     }
@@ -434,6 +441,37 @@ mod tests {
             let session = desk.workspace.read(cx).session(id, cx).unwrap();
             let named = with_files_on_this_computer(session.document(), &file, cx).unwrap();
             assert_eq!(hikari_workspace::saved_view(&named).audio_track, Some(0));
+
+            update_tab_media(id, cx, |media| {
+                media.set_audio("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=44100".into());
+                media.audio_track = Some(2);
+            });
+            desk.save(id, "dummy-audio", None, cx);
+            assert!(drain(cx).is_empty());
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            assert!(with_files_on_this_computer(session.document(), &file, cx).is_none());
+
+            let replacement = desk.folder.join("show/ep04.mkv");
+            update_tab_media(id, cx, |media| {
+                let replacement = replacement.to_string_lossy().into_owned();
+                media.set_audio(replacement);
+                media.audio_track = Some(1);
+            });
+            desk.save(id, "save-track-1", None, cx);
+            assert!(drain(cx).is_empty());
+            update_tab_media(id, cx, |media| {
+                media.set_audio(
+                    desk.folder
+                        .join("show/alt.mka")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                media.audio_track = None;
+            });
+            desk.save(id, "replaced-audio-no-track", None, cx);
+            assert!(drain(cx).is_empty());
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            assert!(with_files_on_this_computer(session.document(), &file, cx).is_none());
 
             update_tab_media(id, cx, |media| {
                 media.set_audio(String::new());

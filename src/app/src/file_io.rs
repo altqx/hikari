@@ -190,7 +190,12 @@ pub(crate) fn give_tab_video_or_audio(document: DocumentId, path: PathBuf, cx: &
         return;
     }
     let audio = media_path(path).to_string_lossy().into_owned();
-    update_tab_media(document, cx, |media| media.audio = audio);
+    update_tab_media(document, cx, |media| {
+        if media.audio != audio {
+            media.audio_track = None;
+        }
+        media.audio = audio;
+    });
     reopen_tab_media(document, MediaFile::Audio, cx);
 }
 

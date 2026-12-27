@@ -57,13 +57,16 @@ fn media_file_garbage(
             edits.push(edit(key, None));
         }
     }
-    if !media.opened_audio.is_empty()
-        && let Some(track) = media.audio_track.filter(|&track| track >= 0)
-    {
-        edits.push(edit(AUDIO_TRACK_KEY, Some(track.to_string().into_bytes())));
-    } else if (media.opened_audio.is_empty() && media.dropped.contains(&MediaFile::Audio))
-        || (!media.opened_audio.is_empty() && is_dummy_media(&media.opened_audio))
-    {
+    if !media.opened_audio.is_empty() {
+        let track = (!is_dummy_media(&media.opened_audio))
+            .then_some(media.audio_track)
+            .flatten()
+            .filter(|&track| track >= 0);
+        edits.push(edit(
+            AUDIO_TRACK_KEY,
+            track.map(|track| track.to_string().into_bytes()),
+        ));
+    } else if media.dropped.contains(&MediaFile::Audio) {
         edits.push(edit(AUDIO_TRACK_KEY, None));
     }
     if let Some(scroll) = grid_scroll_position(document, cx) {
@@ -273,6 +276,15 @@ mod tests {
         cx.update(|cx| {
             update_tab_media(id, cx, |media| {
                 media.set_audio("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=44100".into());
+                media.audio_track = Some(2);
+            });
+        });
+        assert!(edits(cx).contains(&edit(AUDIO_TRACK_KEY, None)));
+
+        cx.update(|cx| {
+            update_tab_media(id, cx, |media| {
+                media.set_audio("/v/other.mka".into());
+                media.audio_track = None;
             });
         });
         assert!(edits(cx).contains(&edit(AUDIO_TRACK_KEY, None)));

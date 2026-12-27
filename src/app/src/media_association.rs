@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::audio_wiring::main_dock;
 use crate::lifecycle::hss_video::with_files_on_this_computer;
 use crate::media_commands::{open_audio_with_track, open_keyframes, open_timecodes_path};
-use crate::media_tabs::{seek_shown_video, window_showing};
+use crate::media_tabs::{is_dummy_media, seek_shown_video, window_showing};
 use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
 use crate::video_open::{VideoAudio, open_video_with_track_then};
 use crate::video_wiring::ensure_video_panel_visible;
@@ -339,10 +339,17 @@ fn load_into_hidden_tab(
         if !load.audio.is_empty() {
             media.set_audio(load.audio.clone());
         }
-        if let Some(track) = audio_track
-            && (!load.audio.is_empty() || (!load.video.is_empty() && load.video_audio))
-        {
-            media.audio_track = Some(track);
+        if let Some(track) = audio_track.filter(|&track| track >= 0) {
+            let target = if !load.audio.is_empty() {
+                Some(load.audio.as_str())
+            } else if !load.video.is_empty() && load.video_audio {
+                Some(load.video.as_str())
+            } else {
+                None
+            };
+            if target.is_some_and(|path| !is_dummy_media(path)) {
+                media.audio_track = Some(track);
+            }
         }
         if !load.keyframes.is_empty() {
             media.keyframes = load.keyframes.clone();
