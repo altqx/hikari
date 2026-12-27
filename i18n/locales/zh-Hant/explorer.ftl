@@ -86,12 +86,12 @@ explorer-copy = 複製
 
 explorer-paste = 貼上
 
-explorer-duplicate = 複製一份
+explorer-duplicate = 建立副本
 
 explorer-copy-relative-path = 複製相對路徑
 
 explorer-couldn-t-paste = 無法貼上「{ $arg1 }」。
 
-explorer-couldn-t-duplicate = 無法複製「{ $arg1 }」。
+explorer-couldn-t-duplicate = 無法建立「{ $arg1 }」的副本。
 
 explorer-into-itself = 無法將「{ $arg1 }」複製或移動到自身之中。

@@ -84,13 +84,13 @@ explorer-cut = 잘라내기
 
 explorer-copy = 복사
 
-explorer-paste = 붙여넣기
+explorer-paste = 붙여 넣기
 
 explorer-duplicate = 복제
 
 explorer-copy-relative-path = 상대 경로 복사
 
-explorer-couldn-t-paste = “{ $arg1 }”(을)를 붙여넣지 못했습니다.
+explorer-couldn-t-paste = “{ $arg1 }”(을)를 붙여 넣지 못했습니다.
 
 explorer-couldn-t-duplicate = “{ $arg1 }”(을)를 복제하지 못했습니다.
 

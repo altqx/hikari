@@ -69,6 +69,7 @@ impl ExplorerGitMap {
         };
         for entry in &status.entries {
             let raw_path = entry.path.as_str();
+            let is_ignored_dir = entry.kind == FileStatusKind::Ignored && raw_path.ends_with('/');
             let rel = if prefix.is_empty() {
                 raw_path
             } else if let Some(stripped) = raw_path.strip_prefix(prefix) {
@@ -76,7 +77,6 @@ impl ExplorerGitMap {
             } else {
                 continue;
             };
-            let is_ignored_dir = entry.kind == FileStatusKind::Ignored && rel.ends_with('/');
             let trimmed = rel.trim_end_matches('/');
             if trimmed.is_empty() {
                 if is_ignored_dir {
@@ -297,6 +297,17 @@ mod tests {
         assert_eq!(
             prefixed.decoration_for(&sub_root.join("fresh.ass"), false),
             None
+        );
+
+        let ignored_root = PathBuf::from("/proj/build");
+        let ignored_prefixed = ExplorerGitMap::from_repo_status(&ignored_root, "build/", &status);
+        assert_eq!(
+            ignored_prefixed.decoration_for(&ignored_root.join("out.mkv"), false),
+            Some(RowGitDecoration::Ignored)
+        );
+        assert_eq!(
+            ignored_prefixed.decoration_for(&ignored_root.join("nested"), true),
+            Some(RowGitDecoration::Ignored)
         );
     }
 }

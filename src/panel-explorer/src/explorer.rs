@@ -1956,7 +1956,7 @@ impl ExplorerPanelView {
             model.rescan_pending();
             let renamed_row_gone = self.controller.inline_edit().is_some_and(|edit| {
                 matches!(&edit.kind, ExplorerInlineEditKind::Rename { target }
-                    if self.controller.model().row_of(target).is_none())
+                    if self.controller.model().row_of_entry(target, false).is_none())
             });
             if renamed_row_gone {
                 self.close_name_field();
@@ -2104,7 +2104,9 @@ impl ExplorerPanelView {
             input
         });
         if let ExplorerInlineEditKind::Rename { target } = &edit.kind {
-            let row = self.drawn_rows.iter().position(|row| row.path == *target);
+            let row = self.drawn_rows.iter().position(|row| {
+                row.kind != ExplorerRowKind::ProjectSettings && row.path == *target
+            });
             if let Some(row) = row {
                 let focus = input.read(cx).focus_handle(cx);
                 draw_while_focused(&self.rows, row, focus, px(ROW_MIN_HEIGHT));

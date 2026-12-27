@@ -204,7 +204,12 @@ fn disambiguated_copy_target(dst_folder: &Path, name: &str, is_dir: bool) -> Opt
     None
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> {
+fn copy_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    depth: usize,
+    reject_special: bool,
+) -> std::io::Result<()> {
     if depth > MAX_SCAN_DEPTH {
         return Err(std::io::Error::other("maximum directory depth exceeded"));
     }
@@ -213,14 +218,20 @@ fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> std::io::Result<(
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;
             let file_type = entry.file_type()?;
-            if file_type.is_symlink() {
+            if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
+                if reject_special {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "cannot copy symlink or special file across devices",
+                    ));
+                }
                 continue;
             }
             let src_path = entry.path();
             let dst_path = dst.join(entry.file_name());
             if file_type.is_dir() {
-                copy_dir_recursive(&src_path, &dst_path, depth + 1)?;
-            } else if file_type.is_file() {
+                copy_dir_recursive(&src_path, &dst_path, depth + 1, reject_special)?;
+            } else {
                 std::fs::copy(&src_path, &dst_path)?;
             }
         }
@@ -230,6 +241,39 @@ fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> std::io::Result<(
         let _ = std::fs::remove_dir_all(dst);
     }
     result
+}
+
+fn cross_device_move(
+    clean_src: &Path,
+    target: &Path,
+    file_type: std::fs::FileType,
+) -> Result<(), ExplorerOpError> {
+    if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
+        return Err(ExplorerOpError::MoveFailed);
+    }
+    let is_dir = file_type.is_dir();
+    let copy_res = if is_dir {
+        copy_dir_recursive(clean_src, target, 0, true)
+    } else {
+        std::fs::copy(clean_src, target).map(|_| ())
+    };
+    if copy_res.is_err() {
+        if is_dir {
+            let _ = std::fs::remove_dir_all(target);
+        } else {
+            let _ = std::fs::remove_file(target);
+        }
+        return Err(ExplorerOpError::MoveFailed);
+    }
+    let remove_res = if is_dir {
+        std::fs::remove_dir_all(clean_src)
+    } else {
+        std::fs::remove_file(clean_src)
+    };
+    if remove_res.is_err() {
+        return Err(ExplorerOpError::MoveFailed);
+    }
+    Ok(())
 }
 
 fn is_cross_device_error(err: &std::io::Error) -> bool {
@@ -787,10 +831,14 @@ impl ExplorerModel {
         let clean_src = absolute_clean(src);
         let clean_dst = absolute_clean(dst_folder);
         let meta = std::fs::symlink_metadata(&clean_src).map_err(|_| ExplorerOpError::NotFound)?;
+        let file_type = meta.file_type();
+        if file_type.is_symlink() || (!file_type.is_file() && !file_type.is_dir()) {
+            return Err(ExplorerOpError::CopyFailed);
+        }
         if !clean_dst.is_dir() {
             return Err(ExplorerOpError::CopyFailed);
         }
-        let is_dir = meta.is_dir();
+        let is_dir = file_type.is_dir();
         if is_dir && is_same_or_descendant(&clean_src, &clean_dst) {
             return Err(ExplorerOpError::IntoSelfOrDescendant);
         }
@@ -801,7 +849,7 @@ impl ExplorerModel {
         let target = disambiguated_copy_target(&clean_dst, name, is_dir)
             .ok_or(ExplorerOpError::CopyFailed)?;
         let copy_res = if is_dir {
-            copy_dir_recursive(&clean_src, &target, 0)
+            copy_dir_recursive(&clean_src, &target, 0, false)
         } else {
             std::fs::copy(&clean_src, &target).map(|_| ())
         };
@@ -828,7 +876,8 @@ impl ExplorerModel {
         if !clean_dst.is_dir() {
             return Err(ExplorerOpError::MoveFailed);
         }
-        let is_dir = meta.is_dir();
+        let file_type = meta.file_type();
+        let is_dir = file_type.is_dir();
         if is_dir && is_same_or_descendant(&clean_src, &clean_dst) {
             return Err(ExplorerOpError::IntoSelfOrDescendant);
         }
@@ -844,22 +893,7 @@ impl ExplorerModel {
             if !is_cross_device_error(&err) {
                 return Err(ExplorerOpError::MoveFailed);
             }
-            let copy_res = if is_dir {
-                copy_dir_recursive(&clean_src, &target, 0)
-            } else {
-                std::fs::copy(&clean_src, &target).map(|_| ())
-            };
-            if copy_res.is_err() {
-                return Err(ExplorerOpError::MoveFailed);
-            }
-            let remove_res = if is_dir {
-                std::fs::remove_dir_all(&clean_src)
-            } else {
-                std::fs::remove_file(&clean_src)
-            };
-            if remove_res.is_err() {
-                return Err(ExplorerOpError::MoveFailed);
-            }
+            cross_device_move(&clean_src, &target, file_type)?;
         }
         self.remap_paths(&clean_src, &target);
         if let Some(src_parent) = clean_src.parent().map(Path::to_path_buf) {
@@ -1364,6 +1398,60 @@ mod tests {
             parsed.document.header.seed
         });
         assert_ne!(seeds[0], seeds[1]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_entry_and_cross_device_move_refuse_symlinks_without_data_loss() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "hikari-explorer-symlink-safety-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let outside = root.join("outside.txt");
+        let project = root.join("project");
+        let dest = project.join("dest");
+        let src_dir = project.join("src_dir");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(&outside, b"secret").unwrap();
+        std::fs::write(src_dir.join("real.ass"), b"keep").unwrap();
+
+        let top_link = project.join("link.ass");
+        symlink(&outside, &top_link).unwrap();
+        let nested_link = src_dir.join("nested.ass");
+        symlink(&outside, &nested_link).unwrap();
+
+        let mut model = ExplorerModel::new();
+        model.set_folder(&project);
+
+        assert_eq!(
+            model.copy_entry(&top_link, &dest),
+            Err(ExplorerOpError::CopyFailed)
+        );
+        assert!(!dest.join("link.ass").exists());
+
+        let top_meta = std::fs::symlink_metadata(&top_link).unwrap();
+        assert_eq!(
+            cross_device_move(&top_link, &dest.join("link.ass"), top_meta.file_type()),
+            Err(ExplorerOpError::MoveFailed)
+        );
+        assert!(std::fs::symlink_metadata(&top_link).is_ok());
+        assert!(!dest.join("link.ass").exists());
+
+        let dir_meta = std::fs::symlink_metadata(&src_dir).unwrap();
+        let dir_target = dest.join("src_dir");
+        assert_eq!(
+            cross_device_move(&src_dir, &dir_target, dir_meta.file_type()),
+            Err(ExplorerOpError::MoveFailed)
+        );
+        assert!(src_dir.join("real.ass").is_file());
+        assert!(std::fs::symlink_metadata(&nested_link).is_ok());
+        assert!(!dir_target.exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }
