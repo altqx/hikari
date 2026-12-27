@@ -8,6 +8,7 @@ use crate::fs_includes::FsIncludeResolver;
 use crate::generated::is_generator;
 use crate::info::{InfoPair, reconcile_info};
 use crate::karaoke::KaraokeEdits;
+use crate::line_kinds::LineKind;
 use crate::media::{LocalPath, Media, unheld_sections};
 use crate::moved::Moved;
 use crate::project::{
@@ -216,7 +217,9 @@ impl IncludedContent {
         let blocks = resolved
             .blocks
             .into_iter()
-            .filter(|block| is_line_region(block) || is_generator(block))
+            .filter(|block| {
+                is_line_region(block) || is_generator(block) || matches!(block, HssBlock::Group(_))
+            })
             .filter_map(|block| {
                 let id = block.id()?;
                 if own.contains(id) {
@@ -720,9 +723,18 @@ impl HssBinding {
 
     fn ids_in_use(&self, new: &NewIds) -> HashSet<HssId> {
         let read = self.hss.blocks.iter().filter_map(HssBlock::id);
+        let included = self
+            .included
+            .iter()
+            .flat_map(|included| &included.blocks)
+            .filter_map(|(block, _)| block.id());
         let shown = self.opened_origins.values().map(|origin| &origin.id);
         let new = new.lines.values().chain(new.notes.values());
-        read.chain(shown).chain(new).cloned().collect()
+        read.chain(included)
+            .chain(shown)
+            .chain(new)
+            .cloned()
+            .collect()
     }
 
     fn ids_of_new_lines(
@@ -818,7 +830,16 @@ impl HssBinding {
             open_groups.resize(line.group_depth(), None);
             let group = open_groups.last().cloned().flatten();
             let orphan = group.is_none() && !open_groups.is_empty();
-            let was_group = |origin: &Origin| matches!(origin.kind, OriginKind::Group { .. });
+            let was_group = |origin: &Origin| {
+                matches!(
+                    origin.kind,
+                    OriginKind::Group { .. }
+                        | OriginKind::Included {
+                            shows: LineKind::Group,
+                            ..
+                        }
+                )
+            };
             if orphan || origin.is_some_and(|origin| was_group(origin) != names_group) {
                 problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
             }
@@ -915,11 +936,15 @@ impl HssBinding {
                     }
                     unread.own.push((line, group));
                 }
-                OriginKind::Included { .. } => {
+                OriginKind::Included { shows, .. } => {
                     if regrouped {
                         problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
                     }
-                    unread.included.push(line);
+                    if shows == LineKind::Group {
+                        open_groups.push(Some(origin.id.clone()));
+                    } else {
+                        unread.included.push((line, group));
+                    }
                 }
             }
             if !unchanged && let Some(lock) = Self::lock_of_origin(origin) {
@@ -1100,7 +1125,7 @@ fn group_name(line: &Line) -> String {
 struct UnreadLines<'a> {
     /// With the innermost group each is in.
     own: Vec<(&'a Line, Option<HssId>)>,
-    included: Vec<&'a Line>,
+    included: Vec<(&'a Line, Option<HssId>)>,
     /// The new and changed groups, with the Line that names each.
     groups: Vec<(LineId, GroupBlock)>,
     changed: HashMap<HssId, LineId>,
@@ -1119,10 +1144,18 @@ impl UnreadLines<'_> {
         for line in read.lines() {
             let line: &Line = line;
             match origins.get(&line.id) {
+                Some(origin)
+                    if matches!(
+                        origin.kind,
+                        OriginKind::Group { .. }
+                            | OriginKind::Included {
+                                shows: LineKind::Group,
+                                ..
+                            }
+                    ) => {}
                 Some(origin) if matches!(origin.kind, OriginKind::Included { .. }) => {
-                    included.push(line);
+                    included.push((line, origin.group.as_ref()));
                 }
-                Some(origin) if matches!(origin.kind, OriginKind::Group { .. }) => {}
                 origin => own.push((line, origin.and_then(|origin| origin.group.as_ref()))),
             }
         }
@@ -1153,7 +1186,9 @@ impl UnreadLines<'_> {
                 .included
                 .iter()
                 .zip(&included)
-                .all(|(line, read)| kept_line(line, read));
+                .all(|((line, group), (read, held))| {
+                    kept_line(line, read) && group.as_ref() == *held
+                });
         if !in_place {
             lost.push(UnsupportedEdit::IncludedLinesMoved);
         }

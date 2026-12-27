@@ -222,6 +222,12 @@ impl HssBinding {
     fn origin_row(&self, line: &Line, origin: Option<&Origin>, depth: usize) -> RowFacts {
         let lock = origin.and_then(Self::lock_of_origin);
         match origin.map(|origin| &origin.kind) {
+            Some(OriginKind::Included { file, .. }) if line.group == GroupMarker::Description => {
+                RowFacts {
+                    include: Some(file.clone()),
+                    ..RowFacts::line(line.id, HssRowKind::GroupHeader, lock, depth)
+                }
+            }
             _ if line.group == GroupMarker::Description => {
                 RowFacts::line(line.id, HssRowKind::GroupHeader, None, depth)
             }
