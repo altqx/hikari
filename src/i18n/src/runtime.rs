@@ -133,6 +133,7 @@ impl CardinalRule {
             || lang.eq_ignore_ascii_case("zh")
             || lang.eq_ignore_ascii_case("id")
             || lang.eq_ignore_ascii_case("vi")
+            || lang.eq_ignore_ascii_case("ja")
         {
             Some(Self::OtherOnly)
         } else {
@@ -785,6 +786,8 @@ pub fn native_name(tag: &str) -> Option<&'static str> {
         Some("English")
     } else if lang.eq_ignore_ascii_case("id") {
         Some("Bahasa Indonesia")
+    } else if lang.eq_ignore_ascii_case("ja") {
+        Some("日本語")
     } else if lang.eq_ignore_ascii_case("ko") {
         Some("한국어")
     } else if lang.eq_ignore_ascii_case("pl") {

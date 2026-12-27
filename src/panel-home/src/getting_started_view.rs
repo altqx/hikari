@@ -2937,6 +2937,7 @@ mod tests {
             ("vi", Some("vi_VN")),
             ("pt", Some("pt_BR")),
             ("pt-PT", Some("pt_PT")),
+            ("ja", None),
             ("zh-Hans", None),
             ("zh-Hant", None),
         ];

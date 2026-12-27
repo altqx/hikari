@@ -134,8 +134,8 @@ const DIALOGS: [&str; 46] = [
     "whatsNew",
 ];
 
-const LANGUAGES: [&str; 11] = [
-    "en", "id", "ko_KR", "pl", "pt", "ru", "ta", "th_TH", "vi", "zh_Hans", "zh_Hant",
+const LANGUAGES: [&str; 12] = [
+    "en", "id", "ja_JP", "ko_KR", "pl", "pt", "ru", "ta", "th_TH", "vi", "zh_Hans", "zh_Hant",
 ];
 
 const PAGES: [&str; 8] = [
@@ -1825,6 +1825,9 @@ mod tests {
             ("de", "en"),
             ("id", "id"),
             ("id-ID", "id"),
+            ("ja", "ja_JP"),
+            ("ja-JP", "ja_JP"),
+            ("ja_JP", "ja_JP"),
             ("ko-KR", "ko_KR"),
             ("pl_PL", "pl"),
             ("pt", "pt"),

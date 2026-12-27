@@ -20,7 +20,7 @@ impl PluralRule {
             "pt" => Self::ZeroOneOther,
             "pl" => Self::OneFewOther,
             "ru" => Self::OneFewManyOther,
-            "ko-KR" | "th-TH" | "zh-Hans" | "zh-Hant" | "id" | "vi" => Self::Single,
+            "ko-KR" | "th-TH" | "zh-Hans" | "zh-Hant" | "id" | "vi" | "ja" => Self::Single,
             other => panic!("unsupported locale for plural rule: {other}"),
         }
     }
@@ -408,7 +408,7 @@ mod tests {
             assert_eq!(eval("pt", &pt_ftl, "lines", Some(&args)), expected);
         }
 
-        for locale in ["zh-Hans", "zh-Hant", "id", "vi"] {
+        for locale in ["ja", "zh-Hans", "zh-Hant", "id", "vi"] {
             let rule = PluralRule::for_locale(locale);
             assert_eq!(rule, PluralRule::Single, "{locale}");
             let ftl =
