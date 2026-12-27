@@ -11,8 +11,9 @@ const QUIET_FOR: Duration = Duration::from_secs(1);
 /// Watches folders for font files that come, go or change, for as long as it is kept.
 pub(crate) struct FolderWatch {
     folders: Vec<PathBuf>,
-    _watcher: RecommendedWatcher,
+    // Drop `_task` before `_watcher`: `notify` drops `tx` on its own thread and wakes a live task.
     _task: Task<()>,
+    _watcher: RecommendedWatcher,
 }
 
 impl FolderWatch {
@@ -62,8 +63,8 @@ impl FolderWatch {
         });
         Some(Self {
             folders,
-            _watcher: watcher,
             _task: task,
+            _watcher: watcher,
         })
     }
 }

@@ -1136,8 +1136,9 @@ pub struct ExplorerPanelView {
     rows: ListState,
     drawn_rows: Vec<ExplorerRow>,
     shown_row: Option<usize>,
-    watch: Option<FolderWatch>,
+    // Drop `_rescan` before `watch`: `notify` drops `tx` on its own thread and wakes a live task.
     _rescan: Option<Task<()>>,
+    watch: Option<FolderWatch>,
     _self_sub: Subscription,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
@@ -1201,8 +1202,8 @@ impl ExplorerPanelView {
             rows: ListState::new(0, ListAlignment::Top, px(200.0)),
             drawn_rows: Vec::new(),
             shown_row: None,
-            watch: None,
             _rescan: None,
+            watch: None,
             _self_sub: cx.observe_self(|this, _| {
                 this.show_current_row();
                 this.follow_folders();
@@ -1284,8 +1285,8 @@ impl ExplorerPanelView {
         let Some((watch, changes)) = FolderWatch::new() else {
             return;
         };
-        self.watch = Some(watch);
         self._rescan = Some(Self::rescan_on_change(changes, cx));
+        self.watch = Some(watch);
         self.follow_folders();
     }
 

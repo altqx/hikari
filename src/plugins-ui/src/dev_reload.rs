@@ -92,7 +92,7 @@ pub(crate) fn waits_for_review(installer: &Installer, plugin: &str) -> bool {
 }
 
 fn watch(plugin: String, folder: PathBuf, cx: &App) -> Task<()> {
-    let (changed, mut changes) = mpsc::unbounded();
+    let (changed, changes) = mpsc::unbounded();
     let starting = cx.background_executor().spawn({
         let folder = folder.clone();
         async move { watcher(folder, changed) }
@@ -101,6 +101,8 @@ fn watch(plugin: String, folder: PathBuf, cx: &App) -> Task<()> {
         let Some(_watcher) = starting.await else {
             return;
         };
+        // Drop `changes` before `_watcher`: `notify` drops `changed` on its own thread.
+        let mut changes = changes;
         while changes.next().await.is_some() {
             loop {
                 cx.background_executor().timer(QUIET_FOR).await;
