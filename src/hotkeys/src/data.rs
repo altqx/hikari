@@ -364,6 +364,18 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionDef] = &[
         id: 3108,
     },
     HotkeyActionDef {
+        symbol: "EDITBOX_TEXT_SIZE_DECREASE",
+        id: 3128,
+    },
+    HotkeyActionDef {
+        symbol: "EDITBOX_TEXT_SIZE_INCREASE",
+        id: 3127,
+    },
+    HotkeyActionDef {
+        symbol: "EDITBOX_TEXT_SIZE_RESET",
+        id: 3129,
+    },
+    HotkeyActionDef {
         symbol: "EDITBOX_TRIGGER_COMPLETION",
         id: 3126,
     },
@@ -2290,6 +2302,9 @@ pub const HOTKEY_SYMBOLS_BY_ID: &[(i32, &str)] = &[
     (3124, "EDITBOX_REVERT_LINE"),
     (3125, "EDITBOX_INSERT_AS_IT_WAS"),
     (3126, "EDITBOX_TRIGGER_COMPLETION"),
+    (3127, "EDITBOX_TEXT_SIZE_INCREASE"),
+    (3128, "EDITBOX_TEXT_SIZE_DECREASE"),
+    (3129, "EDITBOX_TEXT_SIZE_RESET"),
     (4001, "GRID_HIDE_LAYER"),
     (4002, "GRID_HIDE_START"),
     (4004, "GRID_HIDE_END"),
@@ -2829,6 +2844,9 @@ pub const HOTKEY_NAMES: &[(i32, &str)] = &[
     (3124, "Revert the line"),
     (3125, "Insert the line as it was"),
     (3126, "Trigger completion"),
+    (3127, "Increase text size"),
+    (3128, "Decrease text size"),
+    (3129, "Reset text size"),
     (4001, "Hide layer"),
     (4002, "Hide start time"),
     (4004, "Hide end time"),
@@ -3771,6 +3789,24 @@ pub const MAIN_DEFAULTS: &[HotkeyDefaultDef] = &[
         accel: "Ctrl-Space",
     },
     HotkeyDefaultDef {
+        id: 3127,
+        window: HotkeyWindow::Editor,
+        name: "Increase text size",
+        accel: "Ctrl-=",
+    },
+    HotkeyDefaultDef {
+        id: 3128,
+        window: HotkeyWindow::Editor,
+        name: "Decrease text size",
+        accel: "Ctrl--",
+    },
+    HotkeyDefaultDef {
+        id: 3129,
+        window: HotkeyWindow::Editor,
+        name: "Reset text size",
+        accel: "Ctrl-0",
+    },
+    HotkeyDefaultDef {
         id: 3017,
         window: HotkeyWindow::Editor,
         name: "Next unconfirmed line",
@@ -4231,8 +4267,8 @@ pub const GRID_ORDER: &[i32] = &[
 pub const EDITOR_ORDER: &[i32] = &[
     3010, 3011, 3019, 3017, 3018, 3123, 3124, 3125, 3120, 3121, 3122, 3012, 3013, 3001, 3002, 3000,
     3006, 3007, 3008, 3009, 3014, 3015, 3016, 3003, 3004, 3126, 3005, 3020, 3021, 3022, 3023, 3024,
-    3025, 3026, 3027, 3028, 3029, 3100, 3101, 3102, 3103, 3104, 3105, 3106, 3107, 3108, 3109, 3110,
-    3111, 3112, 3113, 3114, 3115, 3116, 3117, 3118, 3119,
+    3025, 3026, 3027, 3028, 3029, 3127, 3128, 3129, 3100, 3101, 3102, 3103, 3104, 3105, 3106, 3107,
+    3108, 3109, 3110, 3111, 3112, 3113, 3114, 3115, 3116, 3117, 3118, 3119,
 ];
 pub const VIDEO_ORDER: &[i32] = &[
     2000, 2001, 2003, 2002, 2004, 2005, 2010, 2011, 2008, 2009, 2007, 2006, 2013, 2047, 2012, 2021,
@@ -4384,6 +4420,9 @@ pub const HOTKEY_FTL_IDS: &[(i32, &str)] = &[
     (3124, "hotkeys-revert-the-line"),
     (3125, "hotkeys-insert-the-line-as-it"),
     (3126, "hotkeys-trigger-completion"),
+    (3127, "hotkeys-increase-text-size"),
+    (3128, "hotkeys-decrease-text-size"),
+    (3129, "hotkeys-reset-text-size"),
     (4001, "hotkeys-hide-layer"),
     (4002, "hotkeys-hide-start-time"),
     (4004, "hotkeys-hide-end-time"),

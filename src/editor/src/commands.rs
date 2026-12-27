@@ -64,6 +64,27 @@ fn register_panel_action(
     });
 }
 
+fn register_panel_view_action(
+    reg: &mut CommandRegistry,
+    id: &'static str,
+    f: impl Fn(&mut EditorPanel, Option<&mut Window>, &mut gpui::Context<EditorPanel>) -> Value
+    + Send
+    + Sync
+    + 'static,
+) {
+    reg.register_handler(id, move |_args, window, cx| {
+        let panel = command_panel(window.as_deref(), cx)?;
+        Ok(panel.update(cx, |p, cx| f(p, window, cx)))
+    });
+    reg.set_availability(id, |cx| {
+        if panel_in(active_window(cx), cx).is_some() {
+            CommandAvailability::Enabled
+        } else {
+            CommandAvailability::Disabled(None)
+        }
+    });
+}
+
 fn install_caret_sources(cx: &mut App) {
     cx.set_global(EditboxSelectionSource(Rc::new(|cx: &App| {
         let panel = panel_in(active_window(cx), cx)?;
@@ -201,6 +222,15 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         register_panel_action(reg, "EDITBOX_TRIGGER_COMPLETION", |p, _, cx| {
             p.trigger_completion(cx);
             json!(true)
+        });
+        register_panel_view_action(reg, "EDITBOX_TEXT_SIZE_INCREASE", |p, _, cx| {
+            json!(p.step_text_size(1, cx))
+        });
+        register_panel_view_action(reg, "EDITBOX_TEXT_SIZE_DECREASE", |p, _, cx| {
+            json!(p.step_text_size(-1, cx))
+        });
+        register_panel_view_action(reg, "EDITBOX_TEXT_SIZE_RESET", |p, _, cx| {
+            json!(p.reset_text_size(cx))
         });
 
         let tag_button_ids: [&'static str; 20] = [

@@ -1085,3 +1085,9 @@ hotkeys-group-vector-clip-tools = திசையன் கிளிப் க�
 hotkeys-group-navigation = வழிசெலுத்தல்
 
 hotkeys-group-macros-and-plugins = குறுநிரல்களும் செருகுநிரல்களும்
+
+hotkeys-increase-text-size = உரை அளவைப் பெரிதாக்கு
+
+hotkeys-decrease-text-size = உரை அளவைச் சிறிதாக்கு
+
+hotkeys-reset-text-size = உரை அளவை மீட்டமை

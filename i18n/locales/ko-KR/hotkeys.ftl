@@ -1104,3 +1104,9 @@ hotkeys-group-vector-clip-tools = 벡터 클립 도구
 hotkeys-group-navigation = 탐색
 
 hotkeys-group-macros-and-plugins = 매크로 및 플러그인
+
+hotkeys-increase-text-size = 텍스트 크기 키우기
+
+hotkeys-decrease-text-size = 텍스트 크기 줄이기
+
+hotkeys-reset-text-size = 텍스트 크기 재설정

@@ -1104,3 +1104,9 @@ hotkeys-group-vector-clip-tools = เครื่องมือคลิปเ�
 hotkeys-group-navigation = การนำทาง
 
 hotkeys-group-macros-and-plugins = แมโครและปลั๊กอิน
+
+hotkeys-increase-text-size = เพิ่มขนาดข้อความ
+
+hotkeys-decrease-text-size = ลดขนาดข้อความ
+
+hotkeys-reset-text-size = รีเซ็ตขนาดข้อความ

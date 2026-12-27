@@ -50,25 +50,30 @@ impl MarkedRow {
     pub(crate) fn paint(&self, line_height: Pixels, roles: &Roles, window: &mut Window) {
         let colour = colour(self.severity, roles).to_hsla();
         let bottom = self.origin.y + line_height;
+        let offset = (line_height * 0.14).clamp(px(1.5), px(5.0));
+        let stroke = (f32::from(line_height) * 0.065).clamp(STROKE, 3.0);
         if self.severity != ProblemSeverity::Hint {
             window.paint_underline(
-                point(self.origin.x, bottom - px(3.0)),
+                point(self.origin.x, bottom - offset),
                 self.width,
                 &gpui::UnderlineStyle {
                     color: Some(colour),
-                    thickness: px(STROKE),
+                    thickness: px(stroke),
                     wavy: true,
                 },
             );
             return;
         }
-        let dots = (self.width / px(STROKE * 3.0)).ceil() as usize;
+        let dots = (self.width / px(stroke * 3.0)).ceil() as usize;
         for dot in 0..dots {
-            let left = self.origin.x + px(dot as f32 * STROKE * 3.0);
+            let left = self.origin.x + px(dot as f32 * stroke * 3.0);
             window.paint_quad(fill(
                 Bounds::new(
-                    point(left, bottom - px(1.0 + STROKE / 2.0)),
-                    size(px(STROKE), px(STROKE)),
+                    point(
+                        left,
+                        bottom - (offset * 0.5).max(px(1.0)) - px(stroke / 2.0),
+                    ),
+                    size(px(stroke), px(stroke)),
                 ),
                 colour,
             ));

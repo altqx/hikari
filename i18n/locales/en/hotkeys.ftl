@@ -1085,3 +1085,9 @@ hotkeys-group-vector-clip-tools = Vector clip tools
 hotkeys-group-navigation = Navigation
 
 hotkeys-group-macros-and-plugins = Macros and plugins
+
+hotkeys-increase-text-size = Increase text size
+
+hotkeys-decrease-text-size = Decrease text size
+
+hotkeys-reset-text-size = Reset text size

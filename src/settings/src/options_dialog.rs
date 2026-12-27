@@ -308,6 +308,7 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::number("video.drawingSmoothing", Video, 0, 100),
     OptionsBinding::simple("grid.splitKaraokeKeepLayout", Check, Grid),
     OptionsBinding::simple("editor.showAsItWas", Check, LineEditor),
+    OptionsBinding::number("textEditor.fontSize", LineEditor, 0, 72),
 ];
 
 const PAGE_IDS: &[(OptionsPage, &str)] = &[

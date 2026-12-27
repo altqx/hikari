@@ -1784,3 +1784,7 @@ options-resize-the-video-panel-to-match = வீடியோ தோற்ற வ
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (மெதுவானது; VSFilterMod குறிச்சொற்களுக்கு மட்டும்)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = நிரல் எழுத்துரு அளவைப் பொருத்த 0 என அமைக்கவும். உரைப் பெட்டியின் மேல் Ctrl+சக்கரம் சுழற்றுவதாலும் இதை மாற்றலாம்.

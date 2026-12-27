@@ -423,7 +423,7 @@ impl SettingsPanelView {
                     cx.notify();
                     return;
                 };
-                let n = n.clamp(spec.min, spec.max);
+                let n = clamp_number_setting(setting, spec, n);
                 let stored = self.settings.read(cx).value(setting, WindowId::YOURS);
                 if n == number_shown(setting, &stored) {
                     cx.notify();
@@ -442,7 +442,7 @@ impl SettingsPanelView {
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
         let value = self.settings.read(cx).value(setting, WindowId::YOURS);
         let current = number_shown(setting, &value);
-        let next = (current + delta).clamp(spec.min, spec.max);
+        let next = step_number_setting(setting, spec, current, delta);
         if next != current {
             let _ = self.set_setting(setting, number_setting_value(setting, next), cx);
         }
@@ -1092,6 +1092,28 @@ fn number_shown(setting: &str, stored: &SettingValue) -> i64 {
     }
 }
 
+fn clamp_number_setting(setting: &str, spec: NumberSpec, value: i64) -> i64 {
+    let clamped = value.clamp(spec.min, spec.max);
+    if setting == ids::TEXT_EDITOR_FONT_SIZE && clamped > 0 {
+        clamped.max(6)
+    } else {
+        clamped
+    }
+}
+
+fn step_number_setting(setting: &str, spec: NumberSpec, current: i64, delta: i64) -> i64 {
+    if setting == ids::TEXT_EDITOR_FONT_SIZE {
+        if current <= 0 {
+            return if delta > 0 { 6 } else { 0 };
+        }
+        if delta < 0 && current + delta < 6 {
+            return 0;
+        }
+        return (current + delta).clamp(6, spec.max);
+    }
+    (current + delta).clamp(spec.min, spec.max)
+}
+
 fn number_of(value: &SettingValue) -> i64 {
     match value {
         SettingValue::Int(n) => *n,
@@ -1196,5 +1218,27 @@ mod tests {
             panel.update(cx, |panel, cx| panel.save_typed_fields(cx));
             assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 12);
         });
+
+        let font_spec = number_spec(ids::TEXT_EDITOR_FONT_SIZE).expect("editor font size spec");
+        assert_eq!(
+            step_number_setting(ids::TEXT_EDITOR_FONT_SIZE, font_spec, 0, 1),
+            6
+        );
+        assert_eq!(
+            step_number_setting(ids::TEXT_EDITOR_FONT_SIZE, font_spec, 6, -1),
+            0
+        );
+        assert_eq!(
+            clamp_number_setting(ids::TEXT_EDITOR_FONT_SIZE, font_spec, 3),
+            6
+        );
+        assert_eq!(
+            clamp_number_setting(ids::TEXT_EDITOR_FONT_SIZE, font_spec, 0),
+            0
+        );
+        assert_eq!(
+            clamp_number_setting(ids::TEXT_EDITOR_FONT_SIZE, font_spec, 99),
+            72
+        );
     }
 }
