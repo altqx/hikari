@@ -155,6 +155,24 @@ pub(crate) fn follow_windows(cx: &mut App) {
     update(cx, |_| ());
 }
 
+pub(crate) fn retain_running(cx: &mut App) {
+    let running: BTreeSet<String> = cx
+        .try_global::<PluginRuntimeGlobal>()
+        .map(|rt| {
+            rt.with_state(|st| {
+                st.plugins
+                    .values()
+                    .filter(|plugin| st.runs(plugin))
+                    .map(|plugin| plugin.id.clone())
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    update(cx, |shown| {
+        shown.0.retain(|plugin, _| running.contains(plugin))
+    });
+}
+
 pub(crate) fn hide_status_items(plugin: &str, cx: &mut App) {
     update(cx, |shown| shown.0.remove(plugin));
 }

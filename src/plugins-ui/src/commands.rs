@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
@@ -319,14 +320,32 @@ fn submenus(plugins: &[(String, String, Manifest)]) -> Vec<MenuItem> {
         .collect()
 }
 
-/// Registers the commands of the running plugins, and places those of the window used last in the menus.
+/// Registers the commands of the running plugins, removes stale ones, and updates menus.
 pub(crate) fn refresh_plugin_commands(cx: &mut App) {
     if !cx.has_global::<PluginRuntimeGlobal>() {
         return;
     }
     let running = running_by_name(cx, PluginRuntimeState::runs);
+    let active: BTreeSet<String> = running
+        .iter()
+        .flat_map(|(plugin, _, manifest)| {
+            manifest
+                .commands
+                .iter()
+                .map(|command| command_id(plugin, &command.id))
+        })
+        .collect();
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
+            let stale: Vec<String> = registry
+                .command_ids()
+                .iter()
+                .filter(|id| id.starts_with(COMMAND_PREFIX) && !active.contains(*id))
+                .cloned()
+                .collect();
+            for id in stale {
+                registry.unregister(&id);
+            }
             for (plugin, _, manifest) in &running {
                 for command in &manifest.commands {
                     register(registry, plugin, &command.id);
@@ -338,8 +357,11 @@ pub(crate) fn refresh_plugin_commands(cx: &mut App) {
     for (location, menu) in MENUS {
         let mut rows = placed_rows(&plugins, location);
         if location == MenuLocation::MenuBar {
-            rows.push(MenuItem::Separator);
-            rows.extend(submenus(&plugins));
+            let sub = submenus(&plugins);
+            if !sub.is_empty() {
+                rows.push(MenuItem::Separator);
+                rows.extend(sub);
+            }
         }
         MenuContributions::set(cx, menu, MENU_SECTION, rows);
     }

@@ -18,7 +18,7 @@ mod view_menu;
 pub(crate) use guide::focused_guide_page;
 pub(crate) use view_menu::layout_rows;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1467,6 +1467,102 @@ pub(crate) fn close_panel(
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
     });
     stop_closed_check(dock, name, cx);
+}
+
+pub(crate) fn sync_plugin_panels_in_windows(
+    known: &BTreeSet<String>,
+    removed: Vec<String>,
+    cx: &mut App,
+) {
+    if !cx.has_global::<ShellPanels>() {
+        cx.refresh_windows();
+        return;
+    }
+    if let Some(i18n) = i18n(cx)
+        && cx.has_global::<PanelRegistrationStore>()
+    {
+        cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
+            store.bind_to_dock_registry(&i18n, cx);
+        });
+    }
+    let shared_i18n = i18n(cx);
+    for shell in windows(cx) {
+        let mut window_removed: BTreeSet<String> = removed.iter().cloned().collect();
+        if let Some(dock) = dock(shell, cx) {
+            let dock = dock.read(cx);
+            for name in dock.catalog().names() {
+                if is_plugin_panel(&name) && !known.contains(&name) {
+                    window_removed.insert(name);
+                }
+            }
+            for name in dock
+                .sidebars()
+                .left
+                .panels
+                .iter()
+                .chain(&dock.sidebars().right.panels)
+            {
+                if is_plugin_panel(name) && !known.contains(name) {
+                    window_removed.insert(name.clone());
+                }
+            }
+            if let Some(i18n) = &shared_i18n {
+                plugin_panels::name_in(dock.catalog(), i18n, cx);
+            }
+        }
+        if let Some(panels) = panels_mut(shell, cx) {
+            for name in &window_removed {
+                if let Some((_, before)) = &mut panels.before_node_effects {
+                    before.remove_panel(name);
+                }
+                if let Some(saved) = &mut panels.saved_side_bars {
+                    saved.remove_panel(name);
+                }
+            }
+        }
+        if !window_removed.is_empty() {
+            in_shell_window(shell, cx, move |dock, window, cx| {
+                for name in window_removed {
+                    if registered(&name, cx) {
+                        continue;
+                    }
+                    close_unregistered_plugin_panel(dock, &name, window, cx);
+                }
+            });
+        }
+    }
+    cx.refresh_windows();
+}
+
+fn close_unregistered_plugin_panel(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if dock.read(cx).floating_host().read(cx).is_floating(name) {
+        let host = dock.read(cx).floating_host().clone();
+        host.update(cx, |host, cx| {
+            host.close_panel_without_docking(name, cx);
+        });
+    }
+    if dock.read(cx).sidebars().contains_panel(name).is_some() {
+        dock.update(cx, |dock, cx| {
+            dock.sidebars_mut().remove_panel(name);
+            cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        });
+    }
+    if let Some(entry) = dock.read(cx).catalog().get(name) {
+        let area = dock.read(cx).dock_area().clone();
+        let panel_id = entry.panel_id(cx);
+        if find_panel_placement(area.read(cx), panel_id).is_some() {
+            area.update(cx, |area, cx| {
+                entry.remove_from_dock(area, window, cx);
+            });
+        }
+        dock.read(cx).catalog().remove(name);
+    }
+    dock.update(cx, |_, cx| cx.notify());
 }
 
 /// Closes a docked or floating panel. One in a side bar keeps its icon, as in qt-final.

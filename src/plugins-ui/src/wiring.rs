@@ -311,12 +311,14 @@ pub fn plugins_changed(cx: &mut App) {
         return;
     };
     sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
+    status_items::retain_running(cx);
     rt.sync_own_icons_to_bridge(cx);
     sync_plugin_themes(&rt, cx);
     refresh_plugin_commands(cx);
     watch_dev_plugins(cx);
     cx.update_global::<PluginRuntimeGlobal, _>(|_, _| {});
     tell_plugins_changed(cx);
+    cx.refresh_windows();
 }
 
 pub(crate) fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
@@ -916,5 +918,88 @@ mod tests {
             let key = keymap.read(cx).shortcut_for("plugin.p.go", None);
             assert_eq!(key, Some("Alt-Ctrl-K"));
         });
+    }
+
+    #[gpui::test]
+    fn disabling_and_reenabling_plugin_clears_and_restores_commands_icons_and_status_items(
+        cx: &mut TestAppContext,
+    ) {
+        let root = std::env::temp_dir().join(format!(
+            "hikari-plugin-toggle-reload-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let plugin_dir = root.join("dev-plugin");
+        let user_dir = root.join("user");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#;
+        std::fs::write(plugin_dir.join("badge.svg"), svg).unwrap();
+        std::fs::write(plugin_dir.join("plugin.wasm"), b"").unwrap();
+        std::fs::write(
+            plugin_dir.join("hikari-plugin.json"),
+            r#"{
+                "id": "org.example.toggle-test",
+                "name": "Toggle Test",
+                "version": "1.0.0",
+                "api": 1,
+                "wasm": "plugin.wasm",
+                "authors": ["Ana"],
+                "icon": "badge.svg",
+                "contributes": {
+                    "commands": [{ "id": "go", "title": "Go" }],
+                    "keybindings": [{ "command": "go", "key": "Ctrl+Alt+K" }],
+                    "icons": [{ "id": "badge", "path": "badge.svg" }],
+                    "panels": [{ "id": "inspector", "title": "Inspector", "area": "right" }],
+                    "statusItems": [{ "id": "count", "title": "Count", "text": "0" }]
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let id = "org.example.toggle-test";
+        let cmd = "plugin.org.example.toggle-test.go";
+        let icon_role = hikari_theme::plugin_icon_role(id, "own:badge");
+
+        cx.update(|cx| {
+            hikari_shell::ensure_theme_initialized(cx);
+            let keymap = cx.new(|_| KeymapEntity::with_defaults());
+            cx.set_global(KeymapHandle(keymap.clone()));
+            cx.set_global(CommandRegistry::new());
+            let rt = PluginRuntimeGlobal::new(Some(user_dir));
+            cx.set_global(rt.clone());
+            let installer = plugin_installer(cx).unwrap();
+            let review = installer.review_dev(&plugin_dir).unwrap();
+            installer.install_dev(&review, &plugin_dir).unwrap();
+            register_plugins_wiring(Arc::new(|_, _| ()), Arc::new(|_, _, _| ()), cx);
+            status_items::show_status_items(id, cx);
+
+            assert!(cx.global::<CommandRegistry>().has_handler(cmd));
+            assert_eq!(keymap.read(cx).shortcut_for(cmd, None), Some("Alt-Ctrl-K"));
+            assert!(rt.with_state(|st| st.collect_plugin_own_icons().contains_key(&icon_role)));
+            assert_eq!(crate::panels::plugin_panels(cx).len(), 1);
+            assert_eq!(
+                status_items::set_status_item(id, &json!({ "item": "count", "text": "3" }), cx),
+                StatusItemOutcome::Set
+            );
+
+            set_plugin_enabled(id, false, cx).unwrap();
+            assert!(!cx.global::<CommandRegistry>().has_handler(cmd));
+            assert!(cx.global::<CommandRegistry>().descriptor(cmd).is_none());
+            assert_eq!(keymap.read(cx).shortcut_for(cmd, None), None);
+            assert!(rt.with_state(|st| st.collect_plugin_own_icons().is_empty()));
+            assert!(crate::panels::plugin_panels(cx).is_empty());
+            assert_eq!(
+                status_items::set_status_item(id, &json!({ "item": "count", "text": "4" }), cx),
+                StatusItemOutcome::NotRunning
+            );
+
+            set_plugin_enabled(id, true, cx).unwrap();
+            assert!(cx.global::<CommandRegistry>().has_handler(cmd));
+            assert_eq!(keymap.read(cx).shortcut_for(cmd, None), Some("Alt-Ctrl-K"));
+            assert!(rt.with_state(|st| st.collect_plugin_own_icons().contains_key(&icon_role)));
+            assert_eq!(crate::panels::plugin_panels(cx).len(), 1);
+        });
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
