@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 release candidate",
+    "highlights": [
+      "Rewritten in Rust (Windows & Linux, x64/ARM64): smooth 120 fps playback, tight A/V sync and exact span audio cutoffs.",
+      "12 full interface languages (including Japanese) and 10 bundled Hunspell dictionaries, matched in Getting started.",
+      "Live Line editor text size, unified Account settings, crisp avatars, accent-button icon fix and Noto Sans default font.",
+      "Built-in Git, MKV muxing, .hss (libhss), and HarfBuzz Thai and complex-script shaping in libass and VSFilterMod.",
+      "Optional accounts sync settings, styles and plugins; opt-in Hikari AI adds studio tools, visual QA, rewind and swarms."
+    ],
+    "note": "This is a release candidate. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}

@@ -2355,6 +2355,8 @@ impl VideoPanelView {
                     if !ready && view.active_meta(cx).is_some_and(|m| m.fps > 55.0) {
                         cx.notify();
                     }
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = ready;
                     view.schedule_vsync_tick(window, cx);
                 } else {
                     view.rest_later(cx);
