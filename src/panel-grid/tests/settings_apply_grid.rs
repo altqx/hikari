@@ -6,16 +6,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, BorrowAppContext as _, Focusable as _, TestAppContext};
-use hikari_a11y::core::VirtualTableSource as _;
+use hikari_a11y::TableA11yAction;
+use hikari_a11y::core::{FoldState as A11yFoldState, VirtualTableSource as _};
 use hikari_ass::load_ass;
 use hikari_document::{
     Document, DocumentSession, DraftChange, ReloadTarget, Selection, StagedOpen, SubtitleDocument,
 };
 use hikari_grid_core::{
-    GridColumn, GridTagsMode, PasteConversion, ReadingLimits, RowKind, SplitUnit, column,
+    GridColumn, GridTagsMode, HiddenBlockKind, PasteConversion, ReadingLimits, RowKind, SplitUnit,
+    column,
 };
 use hikari_hss::{GeneratedAssLine, HssId, IncludeError, IncludeResolver};
 use hikari_hss_session::{GeneratedView, IncludeSource, SourceState, open_hss};
+use hikari_panel_grid::colors::GridPalette;
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
     ASK_BAKE, CHANGE_MADE_LINE, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference,
@@ -1724,4 +1727,131 @@ fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext
             assert_eq!(row.checked, Some(held));
         }
     });
+}
+
+#[gpui::test]
+fn clicking_group_disclosure_in_number_column_toggles_nested_groups_without_duplicate_block_marks(
+    cx: &mut TestAppContext,
+) {
+    for builtin in BuiltinTheme::ALL {
+        let theme = builtin_resolved(builtin, &ThemePicks::default());
+        let palette = GridPalette::from_theme(&theme);
+        assert!(
+            palette.text.contrast_ratio(palette.group_header_bg) >= 4.5,
+            "group header text contrast in {builtin:?}"
+        );
+        assert!(
+            palette.group_pill_ink.contrast_ratio(palette.group_pill_bg) >= 4.5,
+            "group pill contrast in {builtin:?}"
+        );
+    }
+
+    let (session, grid, _panel) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Outer\n\
+                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_opened][tree_description],0,0,0,,Inner\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened][tree_closed],0,0,0,,m1\n\
+                     Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_opened][tree_closed],0,0,0,,m2\n\
+                     Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,after\n\
+                     Dialogue: 0,0:00:04.00,0:00:05.00,Default,[hidden],0,0,0,,filtered\n\
+                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,end\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        let grid = panel.read(cx).grid().clone();
+        grid.update(cx, |grid, _| {
+            grid.set_size(900.0, 400.0);
+        });
+        (session, grid, panel)
+    });
+    cx.run_until_parked();
+
+    let shown = |cx: &mut TestAppContext| -> Vec<usize> {
+        cx.read(|cx| {
+            let grid = grid.read(cx);
+            (0..grid.row_count())
+                .map(|row| grid.model.row_of(grid.line_at_row(row).unwrap()).unwrap())
+                .collect()
+        })
+    };
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let press = |x: f32, y: f32, cx: &mut TestAppContext| {
+        window
+            .update(cx, |_, window, cx| {
+                grid.update(cx, |grid, cx| {
+                    grid.handle_press_at(x, y, gpui::Modifiers::default(), false, window, cx);
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+
+    cx.update(|cx| {
+        grid.update(cx, |g, cx| {
+            assert!(g.model.is_filtered());
+            assert_eq!(g.model.block_mark(0), HiddenBlockKind::None);
+            assert_eq!(g.model.block_mark(1), HiddenBlockKind::None);
+            assert_eq!(g.model.block_mark(4), HiddenBlockKind::Hidden);
+            assert_eq!(g.model.group_member_count(0), 2);
+            assert_eq!(g.model.group_member_count(1), 2);
+            let text_col = g.layout.text_column_index().unwrap();
+            let src = g.a11y_source(cx);
+            assert_eq!(src.fold_state(0, text_col), A11yFoldState::Expanded);
+            assert_eq!(src.fold_state(1, text_col), A11yFoldState::Collapsed);
+        });
+    });
+
+    let row_height = cx.read(grid_row_height);
+    let row_y = |row: usize| row_height * (row as f32 + 1.5);
+    let number_chevron_x = cx.read(|cx| {
+        let layout = &grid.read(cx).layout;
+        let num_col = layout.index_of(GridColumn::Number).unwrap();
+        layout.column_x(num_col) + 12.0
+    });
+
+    assert_eq!(shown(cx), [0, 1, 4, 6]);
+    press(number_chevron_x, row_y(1), cx);
+    assert_eq!(shown(cx), [0, 1, 2, 3, 4, 6]);
+    press(number_chevron_x, row_y(0), cx);
+    assert_eq!(shown(cx), [0, 4, 6]);
+    cx.update(|cx| {
+        grid.update(cx, |g, cx| {
+            assert!(g.model.group_closed(0));
+            assert_eq!(g.model.block_mark(0), HiddenBlockKind::None);
+            let text_col = g.layout.text_column_index().unwrap();
+            assert_eq!(
+                g.a11y_source(cx).fold_state(0, text_col),
+                A11yFoldState::Collapsed
+            );
+        });
+    });
+
+    let outer_id = cx.read(|cx| session.read(cx).document().lines().next().unwrap().id);
+    window
+        .update(cx, |_, window, cx| {
+            grid.update(cx, |grid, cx| {
+                grid.handle_a11y_action(
+                    TableA11yAction::SetFoldExpanded {
+                        line: hikari_a11y::core::A11yLineKey(outer_id.0),
+                        expanded: true,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown(cx), [0, 1, 2, 3, 4, 6]);
 }

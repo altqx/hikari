@@ -64,6 +64,13 @@ pub struct GridPalette {
     pub spell_wave: Colour,
     pub current_spell_fill: Colour,
     pub playing_tint: Colour,
+    pub group_header_bg: Colour,
+    pub group_header_hover_bg: Colour,
+    pub group_accent: Colour,
+    pub group_rail: Colour,
+    pub group_pill_bg: Colour,
+    pub group_pill_border: Colour,
+    pub group_pill_ink: Colour,
     pub labels: [Rgb; 4],
     pub comparison: [Rgb; 5],
     pub comparison_selection: Colour,
@@ -94,6 +101,55 @@ impl GridPalette {
         let comparison_selection = grid
             .comparison_selection
             .unwrap_or_else(|| roles.select().with_alpha(96));
+        let group_header_bg = if is_high_contrast {
+            roles.raised()
+        } else {
+            theme
+                .tint_fill(roles.accent(), if is_dark { 0.11 } else { 0.08 })
+                .composite(roles.raised())
+        };
+        let group_header_hover_bg = if is_high_contrast {
+            roles.raised()
+        } else {
+            theme
+                .tint_fill(roles.accent(), if is_dark { 0.17 } else { 0.13 })
+                .composite(roles.raised())
+        };
+        let group_accent = if is_high_contrast {
+            roles.accent()
+        } else {
+            theme
+                .tint_fill(roles.accent(), if is_dark { 0.85 } else { 0.80 })
+                .composite(group_header_bg)
+        };
+        let group_rail = if is_high_contrast {
+            roles.line()
+        } else {
+            theme
+                .tint_fill(roles.accent(), if is_dark { 0.36 } else { 0.30 })
+                .composite(roles.panel())
+        };
+        let group_pill_bg = if is_high_contrast {
+            roles.panel()
+        } else {
+            theme
+                .tint_fill(roles.accent(), if is_dark { 0.22 } else { 0.15 })
+                .composite(group_header_bg)
+        };
+        let group_pill_border = if is_high_contrast {
+            roles.text()
+        } else {
+            theme
+                .tint_fill(roles.accent(), if is_dark { 0.42 } else { 0.35 })
+                .composite(group_header_bg)
+        };
+        let group_pill_ink = if is_high_contrast {
+            roles.text()
+        } else if roles.accent().contrast_ratio(group_pill_bg) >= 4.5 {
+            roles.accent()
+        } else {
+            roles.text()
+        };
 
         Self {
             is_dark,
@@ -119,6 +175,13 @@ impl GridPalette {
             spell_wave: theme.content.spellcheck,
             current_spell_fill: theme.danger_fill(),
             playing_tint,
+            group_header_bg,
+            group_header_hover_bg,
+            group_accent,
+            group_rail,
+            group_pill_bg,
+            group_pill_border,
+            group_pill_ink,
             labels: [
                 colour_to_rgb(grid.labels[0]),
                 colour_to_rgb(grid.labels[1]),

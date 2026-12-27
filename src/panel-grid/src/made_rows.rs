@@ -7,8 +7,8 @@ use gpui::{
 };
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::{
-    FoldState, GridColumn, MadeRow, MadeRun, ShownRow, SourceTool, clipboard_rows, line_state,
-    prefix_target_width,
+    FoldState, GridColumn, MadeRow, MadeRun, RowKind, ShownRow, SourceTool, clipboard_rows,
+    line_state, prefix_target_width,
 };
 use hikari_hss::{EffectKind, GeneratedAssLine, GeneratorFailure, HssId};
 use hikari_hss_session::{
@@ -479,6 +479,13 @@ impl GridView {
 
     /// The row's own fold, or else that of the Lines made from it.
     pub(crate) fn row_fold_state(&self, row: usize) -> FoldState {
+        if self.model.row_kind(row) == RowKind::GroupHeader {
+            return if self.model.group_closed(row) {
+                FoldState::Folded
+            } else {
+                FoldState::Unfolded
+            };
+        }
         match self.model.fold_state(row) {
             FoldState::NotRunFirst => self
                 .model
@@ -862,6 +869,7 @@ impl GridView {
         }
         PreparedRow {
             text_indent,
+            group_depth: depth,
             selected: current,
             active: current,
             background: row_background(palette, proxy_row, false, current, false),

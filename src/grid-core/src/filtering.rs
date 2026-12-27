@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_subtitle::{GroupMarker, Line, LineId, LineVisibility};
+use hikari_subtitle::{Line, LineId, LineVisibility};
 
 use crate::doc_ext::{edit_line_kept, edit_line_versioned, style_names};
 
@@ -284,10 +284,14 @@ pub fn toggle_hidden_block(
     apply_visibility(session, b"Filtering", &target, false)
 }
 
+fn is_filter_hidden(line: &Line) -> bool {
+    line.visibility == LineVisibility::Hidden && !line.is_in_closed_group()
+}
+
 pub fn is_filtered(document: &SubtitleDocument) -> bool {
     document
         .lines()
-        .any(|l| l.visibility != LineVisibility::Visible && l.group == GroupMarker::None)
+        .any(|l| l.visibility != LineVisibility::Visible && !l.is_in_closed_group())
 }
 
 pub fn hidden_block_after(document: &SubtitleDocument, row: isize) -> HiddenBlockKind {
@@ -312,7 +316,7 @@ pub fn hidden_block_after(document: &SubtitleDocument, row: isize) -> HiddenBloc
     }
     let mut hidden = 0usize;
     for line in lines.iter().skip(first.max(0) as usize) {
-        if shown_flag(line.visibility) {
+        if !is_filter_hidden(line) {
             return if hidden > 0 {
                 HiddenBlockKind::Hidden
             } else {
