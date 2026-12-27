@@ -24,12 +24,13 @@ use hikari_ai::thread::{QueuedMessageMode, WorkflowMode};
 use hikari_api::ClipStore;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ButtonKind, push_button_focused};
+use hikari_shell::controls::{Button, ButtonKind};
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, FileDialogOutcome, FileDialogRole, FileDialogService,
-    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LayoutDirection, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged,
-    SettingsHandle, ToastHandle, ToastLevel, active_theme, colour_to_rgba, program_direction,
+    CommandRegistry, DialogWindowHandle, EmptyStateView, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, I18nEntity, I18nHandle, LastDirMemory, LayoutDirection,
+    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SaveFileRequest,
+    SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
+    program_direction,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use serde_json::Value;
@@ -349,15 +350,16 @@ pub struct AgentPanelView {
     side_rail_open: bool,
     inspector_open: bool,
     thread_search: Entity<InputState>,
-    renaming_thread: Option<String>,
-    rename: Entity<InputState>,
-    creating_group_for: Option<String>,
-    group_name: Entity<InputState>,
-    confirm_delete_thread: Option<(String, String)>,
+    rename_thread_dialog: Option<(Entity<popups::RenameThreadDialogView>, DialogWindowHandle)>,
+    create_group_dialog: Option<(Entity<popups::CreateGroupDialogView>, DialogWindowHandle)>,
+    delete_thread_dialog: Option<(Entity<popups::DeleteThreadDialogView>, DialogWindowHandle)>,
     model_picker: Entity<ModelPickerView>,
     model_picker_refreshes: Cell<usize>,
-    full_access_prompt: Option<bool>,
-    workflow_manager: Option<workflows::WorkflowManagerState>,
+    full_access_dialog: Option<(Entity<popups::FullAccessDialogView>, DialogWindowHandle)>,
+    workflow_manager_dialog: Option<(
+        Entity<workflows::WorkflowManagerDialogView>,
+        DialogWindowHandle,
+    )>,
     restore_checkpoint_cb: Option<RestoreCheckpointCb>,
     rewind_bar: Option<rewind::RewindBarState>,
     double_escape: DoubleEscapeTracker,
@@ -366,7 +368,7 @@ pub struct AgentPanelView {
     _controller_events: Task<()>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
-    _field_subs: [Subscription; 5],
+    _field_subs: [Subscription; 4],
 }
 
 impl EventEmitter<PanelEvent> for AgentPanelView {}
@@ -421,8 +423,7 @@ impl AgentPanelView {
                 .auto_grow(1, AGENT_COMPOSER_MAX_LINES)
                 .submit_on_enter(true)
         });
-        let [thread_search, rename, group_name] =
-            std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let thread_search = cx.new(|cx| InputState::new(window, cx));
         let anchors = Rc::new(PopupAnchors::default());
         let weak_self = cx.entity().downgrade();
         let focus_handle = cx.focus_handle();
@@ -492,33 +493,13 @@ impl AgentPanelView {
         };
         let _field_subs = [
             cx.on_focus(&focus_handle, window, |this, window, cx| {
-                if this.full_access_prompt.is_none()
-                    && this.confirm_delete_thread.is_none()
-                    && this.creating_group_for.is_none()
-                {
+                if !this.has_modal_dialog_open(cx) {
                     this.focus_field(window, cx);
                 }
             }),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
-            cx.subscribe_in(
-                &rename,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.commit_rename(window, cx);
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &group_name,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.commit_create_group(window, cx);
-                    }
-                },
-            ),
             cx.subscribe_in(&model_picker, window, Self::on_model_picker_event),
+            cx.on_release(|this: &mut Self, cx| this.close_all_dialogs(cx)),
         ];
         let _controller_events = controller_events::follow(&controller, window, cx);
         Self {
@@ -546,15 +527,13 @@ impl AgentPanelView {
             side_rail_open: true,
             inspector_open: false,
             thread_search,
-            renaming_thread: None,
-            rename,
-            creating_group_for: None,
-            group_name,
-            confirm_delete_thread: None,
+            rename_thread_dialog: None,
+            create_group_dialog: None,
+            delete_thread_dialog: None,
             model_picker,
             model_picker_refreshes: Cell::new(0),
-            full_access_prompt: None,
-            workflow_manager: None,
+            full_access_dialog: None,
+            workflow_manager_dialog: None,
             restore_checkpoint_cb: None,
             rewind_bar: None,
             double_escape: DoubleEscapeTracker::default(),
@@ -580,6 +559,45 @@ impl AgentPanelView {
         self.inspector.update(cx, |_, cx| cx.notify());
         self.swarm_overview.update(cx, |_, cx| cx.notify());
         self.swarm_board.update(cx, |_, cx| cx.notify());
+        if let Some((dialog, _)) = &self.workflow_manager_dialog {
+            dialog.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    fn has_modal_dialog_open(&self, cx: &App) -> bool {
+        self.full_access_dialog
+            .as_ref()
+            .is_some_and(|(_, h)| h.is_open(cx))
+            || self
+                .delete_thread_dialog
+                .as_ref()
+                .is_some_and(|(_, h)| h.is_open(cx))
+            || self
+                .rename_thread_dialog
+                .as_ref()
+                .is_some_and(|(_, h)| h.is_open(cx))
+            || self
+                .create_group_dialog
+                .as_ref()
+                .is_some_and(|(_, h)| h.is_open(cx))
+    }
+
+    fn close_all_dialogs(&mut self, cx: &mut App) {
+        if let Some((_, handle)) = self.workflow_manager_dialog.take() {
+            handle.reject(cx);
+        }
+        if let Some((_, handle)) = self.full_access_dialog.take() {
+            handle.reject(cx);
+        }
+        if let Some((_, handle)) = self.delete_thread_dialog.take() {
+            handle.reject(cx);
+        }
+        if let Some((_, handle)) = self.rename_thread_dialog.take() {
+            handle.reject(cx);
+        }
+        if let Some((_, handle)) = self.create_group_dialog.take() {
+            handle.reject(cx);
+        }
     }
 
     pub(super) fn sync_header(&self, cx: &mut Context<Self>) {
@@ -998,15 +1016,12 @@ impl AgentPanelView {
             cx.notify();
             return true;
         }
-        if self.workflow_manager.is_some() {
+        if self.is_workflow_manager_open(cx) {
             self.close_workflow_manager(window, cx);
             self.double_escape.reset();
             return true;
         }
-        if self.full_access_prompt.take().is_some()
-            || self.renaming_thread.take().is_some()
-            || self.creating_group_for.take().is_some()
-            || self.confirm_delete_thread.take().is_some()
+        if self.dismiss_open_modal_dialog(cx)
             || self
                 .action_dock
                 .update(cx, |dock, cx| dock.cancel_reply(cx))
@@ -1102,6 +1117,35 @@ impl AgentPanelView {
         }
     }
 
+    fn dismiss_open_modal_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut closed = false;
+        if let Some((_, handle)) = self.full_access_dialog.take()
+            && handle.is_open(cx)
+        {
+            handle.reject(cx);
+            closed = true;
+        }
+        if let Some((_, handle)) = self.rename_thread_dialog.take()
+            && handle.is_open(cx)
+        {
+            handle.reject(cx);
+            closed = true;
+        }
+        if let Some((_, handle)) = self.create_group_dialog.take()
+            && handle.is_open(cx)
+        {
+            handle.reject(cx);
+            closed = true;
+        }
+        if let Some((_, handle)) = self.delete_thread_dialog.take()
+            && handle.is_open(cx)
+        {
+            handle.reject(cx);
+            closed = true;
+        }
+        closed
+    }
+
     pub(super) fn start_rename(
         &mut self,
         thread_id: &str,
@@ -1109,24 +1153,14 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.renaming_thread = Some(thread_id.to_owned());
-        self.rename.update(cx, |rename, cx| {
-            rename.set_value(current_title.to_owned(), window, cx);
-            rename.select_all(window, cx);
-            rename.focus(window, cx);
-        });
-        cx.notify();
+        self.open_rename_thread_dialog(thread_id, current_title, window, cx);
     }
 
-    fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = self.rename.read(cx).value().trim().to_owned();
-        if title.is_empty() {
-            return;
-        }
-        if let Some(id) = self.renaming_thread.take() {
-            self.controller.rename(&id, &title);
-            self.focus_panel(window, cx);
-        }
+    pub(super) fn apply_rename_thread(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
+        self.controller.rename(id, title);
+        self.thread_rail
+            .update(cx, |rail, cx| rail.sync_from_controller(cx));
+        cx.notify();
     }
 
     pub(super) fn start_create_group_for_thread(
@@ -1135,39 +1169,48 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.creating_group_for = Some(thread_id.to_owned());
-        self.group_name.update(cx, |input, cx| {
-            input.set_value(String::new(), window, cx);
-            input.focus(window, cx);
-        });
+        self.open_create_group_dialog(thread_id, window, cx);
+    }
+
+    pub(super) fn apply_create_group(
+        &mut self,
+        thread_id: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.controller.active_project();
+        if let Some(group) = self.controller.create_group(name, &project, None, true) {
+            self.controller.assign_group(thread_id, Some(&group.id));
+        }
+        self.thread_rail
+            .update(cx, |rail, cx| rail.sync_from_controller(cx));
         cx.notify();
     }
 
-    fn commit_create_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.group_name.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return;
-        }
-        if let Some(thread_id) = self.creating_group_for.take() {
-            let project = self.controller.active_project();
-            if let Some(group) = self.controller.create_group(&name, &project, None, true) {
-                self.controller.assign_group(&thread_id, Some(&group.id));
-            }
-            self.thread_rail
-                .update(cx, |rail, cx| rail.sync_from_controller(cx));
-            self.focus_panel(window, cx);
-        }
+    pub fn request_delete_thread(
+        &mut self,
+        id: &str,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_delete_thread_dialog(id, title, window, cx);
     }
 
-    pub fn request_delete_thread(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
-        self.confirm_delete_thread = Some((id.to_owned(), title.to_owned()));
+    pub(super) fn apply_delete_thread(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.controller.remove(id);
+        self.thread_rail
+            .update(cx, |rail, cx| rail.sync_from_controller(cx));
         cx.notify();
     }
 
     pub fn confirm_delete(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some((id, _)) = self.confirm_delete_thread.take() {
-            self.controller.remove(&id);
-            cx.notify();
+        if let Some((view, handle)) = self.delete_thread_dialog.take()
+            && handle.is_open(cx)
+        {
+            let id = view.read(cx).thread_id().to_owned();
+            self.apply_delete_thread(&id, cx);
+            handle.accept(cx);
             return true;
         }
         false
@@ -1418,8 +1461,10 @@ impl AgentPanelView {
         }
     }
 
-    pub fn is_full_access_prompt_open(&self) -> bool {
-        self.full_access_prompt.is_some()
+    pub fn is_full_access_prompt_open(&self, cx: &App) -> bool {
+        self.full_access_dialog
+            .as_ref()
+            .is_some_and(|(_, handle)| handle.is_open(cx))
     }
 
     pub fn choose_mode(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1428,11 +1473,20 @@ impl AgentPanelView {
         }
         if mode == "full" && self.current_mode() != "full" && !self.controller.full_access_warned()
         {
-            self.full_access_prompt = Some(false);
-            window.focus(&self.focus_handle, cx);
+            self.open_full_access_dialog(window, cx);
         } else {
             self.controller.set_mode(mode);
         }
+        self.composer_view
+            .update(cx, |composer, cx| composer.notify_changed(cx));
+        cx.notify();
+    }
+
+    pub(super) fn apply_full_access(&mut self, dont_warn: bool, cx: &mut Context<Self>) {
+        if dont_warn {
+            self.controller.set_full_access_warned();
+        }
+        self.controller.set_mode("full");
         self.composer_view
             .update(cx, |composer, cx| composer.notify_changed(cx));
         cx.notify();
@@ -1444,17 +1498,19 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(dont_warn) = self.full_access_prompt.take() else {
+        let Some((view, handle)) = self.full_access_dialog.take() else {
             return;
         };
-        if accept {
-            if dont_warn {
-                self.controller.set_full_access_warned();
-            }
-            self.controller.set_mode("full");
+        if !handle.is_open(cx) {
+            return;
         }
-        self.composer_view
-            .update(cx, |composer, cx| composer.notify_changed(cx));
+        if accept {
+            let dont_warn = view.read(cx).dont_warn();
+            self.apply_full_access(dont_warn, cx);
+            handle.accept(cx);
+        } else {
+            handle.reject(cx);
+        }
         self.focus_composer(window, cx);
     }
 
@@ -1657,18 +1713,6 @@ impl AgentPanelView {
                 window.focus(&search_focus, cx);
             }
             true
-        } else if key == "enter"
-            && self.full_access_prompt.is_some()
-            && !push_button_focused(window, cx)
-        {
-            self.confirm_full_access(false, window, cx);
-            true
-        } else if key == "enter"
-            && !push_button_focused(window, cx)
-            && self.confirm_delete_thread.take().is_some()
-        {
-            self.focus_panel(window, cx);
-            true
         } else if (mods.control && mods.shift && !mods.alt && key.eq_ignore_ascii_case("h"))
             || (mods.control && !mods.alt && !mods.shift && key == "\\")
         {
@@ -1754,14 +1798,10 @@ impl AgentPanelView {
         self.composer_placeholder = composer.clone();
         self.composer_view
             .update(cx, |view, cx| view.set_placeholder(composer, cx));
-        for (field, text) in [
-            (&self.thread_search, "agent-search-threads"),
-            (&self.rename, "agent-thread-name"),
-            (&self.group_name, "agent-group-name"),
-        ] {
-            let text = tr_cx(cx, text);
-            field.update(cx, |field, cx| field.set_placeholder(text, window, cx));
-        }
+        let search_hint = tr_cx(cx, "agent-search-threads");
+        self.thread_search.update(cx, |field, cx| {
+            field.set_placeholder(search_hint, window, cx)
+        });
         let reply_hint = tr_cx(cx, "agent-what-should-it-do-instead");
         self.action_dock.update(cx, |dock, cx| {
             dock.set_reply_placeholder(reply_hint.clone(), window, cx)
@@ -2088,12 +2128,6 @@ impl Render for AgentPanelView {
             .composer_view
             .read(cx)
             .render_mention_popover(window, cx);
-        let full_access_prompt = self.full_access_prompt;
-        let workflow_manager_modal = self.render_workflow_manager_modal(window, cx);
-        let delete_title = self
-            .confirm_delete_thread
-            .as_ref()
-            .map(|(_, title)| title.clone());
         div()
             .id("agentView")
             .relative()
@@ -2114,19 +2148,6 @@ impl Render for AgentPanelView {
             .child(body)
             .child(self.model_picker.clone())
             .children(mention_popover)
-            .children(workflow_manager_modal)
-            .when(self.renaming_thread.is_some(), |d| {
-                d.child(self.render_rename_prompt(window, cx))
-            })
-            .when(self.creating_group_for.is_some(), |d| {
-                d.child(self.render_create_group_prompt(window, cx))
-            })
-            .when_some(delete_title, |d, title| {
-                d.child(self.render_delete_prompt(&title, window, cx))
-            })
-            .when_some(full_access_prompt, |d, dont_warn| {
-                d.child(self.render_full_access_prompt(dont_warn, window, cx))
-            })
             .into_any_element()
     }
 }
@@ -5168,11 +5189,35 @@ mod tests {
         let host = Arc::new(TestHost::new(Some(project_dir.to_str().unwrap())));
         let controller = build_ready_controller(host, user_dir.clone(), cx);
 
-        let (panel, vcx) =
-            cx.add_window_view(|window, cx| AgentPanelView::new(controller.clone(), window, cx));
+        struct PanelWithDialogs {
+            panel: Entity<AgentPanelView>,
+            dialogs: Entity<hikari_shell::DialogHost>,
+        }
+        impl Render for PanelWithDialogs {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(self.panel.clone())
+                    .child(self.dialogs.clone())
+            }
+        }
+        let i18n = cx.update(|cx| {
+            let entity = cx.new(|_| I18nEntity::new(hikari_i18n::I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+        let (root, vcx) = cx.add_window_view(|window, cx| PanelWithDialogs {
+            panel: cx.new(|cx| AgentPanelView::new(controller.clone(), window, cx)),
+            dialogs: cx.new(|_| hikari_shell::DialogHost::new(i18n.clone())),
+        });
+        let (panel, dialogs) = vcx.read(|cx| {
+            let root = root.read(cx);
+            (root.panel.clone(), root.dialogs.clone())
+        });
         let settle = |vcx: &mut VisualTestContext| {
             vcx.run_until_parked();
             vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
         };
         settle(vcx);
 
@@ -5253,51 +5298,67 @@ mod tests {
         });
         assert!(opened);
         settle(vcx);
-        assert!(vcx.read(|cx| panel.read(cx).is_workflow_manager_open()));
+        assert!(vcx.read(|cx| panel.read(cx).is_workflow_manager_open(cx)));
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some("agentWorkflowManager".to_owned())
+        );
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).dialog_windows().len()), 1);
 
         vcx.update(|window, cx| {
-            panel.update(cx, |panel, cx| {
-                let mgr = panel.workflow_manager.as_mut().expect("manager open");
-                mgr.begin_create(WorkflowScope::Project, window, cx);
-                assert!(panel.save_workflow_manager_form(cx).is_err());
+            panel.update(cx, |panel, cx| panel.open_workflow_manager(window, cx));
+        });
+        settle(vcx);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).depth()),
+            1,
+            "opening Studio workflows twice must focus the existing window instead of spawning a duplicate"
+        );
 
-                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+        let wf_dialog = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .workflow_manager_dialog
+                .as_ref()
+                .expect("workflow dialog open")
+                .0
+                .clone()
+        });
+        vcx.update(|window, cx| {
+            wf_dialog.update(cx, |mgr, cx| {
+                mgr.begin_create(WorkflowScope::Project, window, cx);
+                assert!(mgr.save_form(cx).is_err());
+
                 mgr.scope = WorkflowScope::Project;
                 mgr.mode = WorkflowMode::Honya;
-                mgr.name_input.update(cx, |i, cx| {
-                    i.set_value("Episode dialogue polish".to_owned(), window, cx)
-                });
-                mgr.desc_input.update(cx, |i, cx| {
-                    i.set_value("Honya polish pass".to_owned(), window, cx)
-                });
-                mgr.model_input.update(cx, |i, cx| {
-                    i.set_value("openai/gpt-test".to_owned(), window, cx)
-                });
-                mgr.skills_input.update(cx, |i, cx| {
-                    i.set_value("episode-swarm".to_owned(), window, cx)
-                });
-                mgr.prompt_input.update(cx, |i, cx| {
-                    i.set_value(
-                        "Polish dialogue lines for consistency.".to_owned(),
-                        window,
-                        cx,
-                    )
-                });
-                let saved = panel
-                    .save_workflow_manager_form(cx)
-                    .expect("save custom project workflow");
+                mgr.set_form_values(
+                    workflows::WorkflowFormDraft {
+                        name: Some("Episode dialogue polish"),
+                        desc: Some("Honya polish pass"),
+                        model: Some("openai/gpt-test"),
+                        skills: Some("episode-swarm"),
+                        prompt: Some("Polish dialogue lines for consistency."),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                let saved = mgr.save_form(cx).expect("save custom project workflow");
                 assert_eq!(saved.id, "episode-dialogue-polish");
 
-                let mgr = panel.workflow_manager.as_mut().expect("manager open");
                 mgr.begin_create(WorkflowScope::Project, window, cx);
-                mgr.name_input.update(cx, |i, cx| {
-                    i.set_value("Episode dialogue polish".to_owned(), window, cx)
-                });
-                mgr.prompt_input.update(cx, |i, cx| {
-                    i.set_value("Colliding slug must fail.".to_owned(), window, cx)
-                });
+                mgr.set_form_values(
+                    workflows::WorkflowFormDraft {
+                        name: Some("Episode dialogue polish"),
+                        prompt: Some("Colliding slug must fail."),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
                 assert!(
-                    panel.save_workflow_manager_form(cx).is_err(),
+                    mgr.save_form(cx).is_err(),
                     "create must not silently overwrite an existing workflow slug"
                 );
             });
@@ -5341,21 +5402,27 @@ mod tests {
         );
 
         vcx.update(|window, cx| {
-            panel.update(cx, |panel, cx| {
-                let existing = controller
-                    .workflow_template("episode-dialogue-polish")
-                    .expect("saved template");
-                let mgr = panel.workflow_manager.as_mut().expect("manager open");
+            let existing = controller
+                .workflow_template("episode-dialogue-polish")
+                .expect("saved template");
+            wf_dialog.update(cx, |mgr, cx| {
                 mgr.begin_edit(&existing, window, cx);
                 mgr.scope = WorkflowScope::User;
-                mgr.name_input.update(cx, |i, cx| {
-                    i.set_value("Episode dialogue polish v2".to_owned(), window, cx)
-                });
-                let updated = panel
-                    .save_workflow_manager_form(cx)
+                mgr.set_form_values(
+                    workflows::WorkflowFormDraft {
+                        name: Some("Episode dialogue polish v2"),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                let updated = mgr
+                    .save_form(cx)
                     .expect("edit custom workflow across scopes");
                 assert_eq!(updated.name, "Episode dialogue polish v2");
                 assert_eq!(updated.scope, WorkflowScope::User);
+            });
+            panel.update(cx, |panel, cx| {
                 assert!(
                     !project_dir
                         .join(".hikari/workflows/episode-dialogue-polish.json")
@@ -5383,12 +5450,12 @@ mod tests {
                 .is_none()
         );
 
-        vcx.update(|window, cx| {
-            panel.update(cx, |panel, cx| {
-                assert!(panel.handle_escape(window, cx));
-            });
+        vcx.update(|_, cx| {
+            assert!(dialogs.update(cx, |host, cx| host.dismiss_escape(cx)));
         });
-        assert!(!vcx.read(|cx| panel.read(cx).is_workflow_manager_open()));
+        settle(vcx);
+        assert!(!vcx.read(|cx| panel.read(cx).is_workflow_manager_open(cx)));
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
 
         let off_settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
         let off_store = cx.read(|cx| new_ai_settings_store(off_settings.read(cx)));
@@ -5477,5 +5544,222 @@ mod tests {
         let after_pseudo_renders =
             vcx.read(|cx| agent.read(cx).composer_sub_view().read(cx).render_count());
         assert!(after_pseudo_renders > after_pl_renders);
+    }
+
+    #[gpui::test]
+    fn agent_panel_modal_dialogs_open_native_dialog_windows(cx: &mut TestAppContext) {
+        struct Host {
+            panel: Entity<AgentPanelView>,
+            dialogs: Entity<hikari_shell::DialogHost>,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(self.panel.clone())
+                    .child(self.dialogs.clone())
+            }
+        }
+
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let temp = TempDir::new("agent-native-dialogs");
+        let host = Arc::new(TestHost::new(Some("/shows/ep05")));
+        let controller = build_ready_controller(host, temp.0.clone(), cx);
+        let thread_id = controller.new_thread().expect("thread");
+        controller.rename(&thread_id, "Original title");
+
+        let i18n = cx.update(|cx| {
+            let entity = cx.new(|_| I18nEntity::new(hikari_i18n::I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+        let (root, vcx) = cx.add_window_view(|window, cx| Host {
+            panel: cx.new(|cx| AgentPanelView::new(controller.clone(), window, cx)),
+            dialogs: cx.new(|_| hikari_shell::DialogHost::new(i18n.clone())),
+        });
+        let (panel, dialogs) = vcx.read(|cx| {
+            let root = root.read(cx);
+            (root.panel.clone(), root.dialogs.clone())
+        });
+        let settle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        };
+        settle(vcx);
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.choose_mode("full", window, cx));
+        });
+        settle(vcx);
+        assert!(vcx.read(|cx| panel.read(cx).is_full_access_prompt_open(cx)));
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert!(vcx.read(|cx| dialogs.read(cx).is_modal_open()));
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some("agentFullAccess".to_owned())
+        );
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).dialog_windows().len()), 1);
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.choose_mode("full", window, cx));
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+
+        vcx.update(|_, cx| {
+            assert!(dialogs.update(cx, |host, cx| host.dismiss_escape(cx)));
+        });
+        settle(vcx);
+        assert!(!vcx.read(|cx| panel.read(cx).is_full_access_prompt_open(cx)));
+        assert_ne!(vcx.read(|cx| panel.read(cx).current_mode()), "full");
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.choose_mode("full", window, cx));
+        });
+        settle(vcx);
+        let full_dialog = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .full_access_dialog
+                .as_ref()
+                .expect("full access dialog open")
+                .0
+                .clone()
+        });
+        vcx.update(|_, cx| {
+            full_dialog.update(cx, |d, cx| {
+                d.set_dont_warn(true, cx);
+                d.confirm(cx);
+            });
+        });
+        settle(vcx);
+        assert!(!vcx.read(|cx| panel.read(cx).is_full_access_prompt_open(cx)));
+        assert_eq!(vcx.read(|cx| panel.read(cx).current_mode()), "full");
+        assert!(controller.full_access_warned());
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.start_rename(&thread_id, "Original title", window, cx);
+                p.start_rename(&thread_id, "Original title", window, cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some("agentRenameThread".to_owned())
+        );
+        vcx.update(|_, cx| {
+            assert!(dialogs.update(cx, |host, cx| host.dismiss_escape(cx)));
+        });
+        settle(vcx);
+        assert_eq!(controller.thread().expect("thread").title, "Original title");
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.start_rename(&thread_id, "Original title", window, cx);
+            });
+        });
+        settle(vcx);
+        let rename_dialog = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .rename_thread_dialog
+                .as_ref()
+                .expect("rename dialog open")
+                .0
+                .clone()
+        });
+        vcx.update(|window, cx| {
+            rename_dialog.update(cx, |d, cx| {
+                d.set_draft("Renamed Episode 5".to_owned(), window, cx);
+                d.commit(cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert_eq!(
+            controller.thread().expect("thread").title,
+            "Renamed Episode 5"
+        );
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.start_create_group_for_thread(&thread_id, window, cx);
+                p.start_create_group_for_thread(&thread_id, window, cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some("agentCreateGroup".to_owned())
+        );
+        let group_dialog = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .create_group_dialog
+                .as_ref()
+                .expect("create group dialog open")
+                .0
+                .clone()
+        });
+        vcx.update(|window, cx| {
+            group_dialog.update(cx, |d, cx| {
+                d.set_draft("Episode 05".to_owned(), window, cx);
+                d.commit(cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        let group_id = controller
+            .groups()
+            .into_iter()
+            .find(|g| g.name == "Episode 05")
+            .expect("group created")
+            .id;
+        assert_eq!(
+            controller
+                .threads()
+                .into_iter()
+                .find(|t| t.id == thread_id)
+                .and_then(|t| t.group_id),
+            Some(group_id)
+        );
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.request_delete_thread(&thread_id, "Renamed Episode 5", window, cx);
+                p.request_delete_thread(&thread_id, "Renamed Episode 5", window, cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some("agentDeleteThread".to_owned())
+        );
+        vcx.update(|_, cx| {
+            assert!(dialogs.update(cx, |host, cx| host.dismiss_escape(cx)));
+        });
+        settle(vcx);
+        assert!(controller.threads().iter().any(|t| t.id == thread_id));
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.request_delete_thread(&thread_id, "Renamed Episode 5", window, cx);
+            });
+        });
+        settle(vcx);
+        vcx.update(|_, cx| {
+            assert!(panel.update(cx, |p, cx| p.confirm_delete(cx)));
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(!controller.threads().iter().any(|t| t.id == thread_id));
     }
 }
