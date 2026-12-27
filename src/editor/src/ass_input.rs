@@ -6,9 +6,9 @@ use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, Hsla, KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, TextAlign,
-    TextRun, UTF16Selection, UnderlineStyle, VisualRun, Window, WrappedLine, actions, div, fill,
-    point, prelude::*, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollDelta, ScrollEvent, SharedString,
+    Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, VisualRun, Window, WrappedLine,
+    actions, div, fill, point, prelude::*, px, relative, size,
 };
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
@@ -17,12 +17,13 @@ use hikari_shell::{
     TextMenuAction, TextMenuCapabilities, active_theme, clipboard_has_text, colour_to_rgba,
     command_of_key, note_used_text_field,
 };
-use hikari_theme::{ResolvedTheme, ThemeMetrics};
+use hikari_theme::{ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
 use smallvec::SmallVec;
 
 use crate::field_history::FieldHistory;
 use crate::problem_marks::{MarkedRow, ProblemHover, ProblemMark};
 use crate::suggestions::ProvidedHover;
+use crate::tag_popup::LINES_PER_NOTCH;
 use crate::text_steps::{
     backspace_start, next_grapheme, next_word, previous_grapheme, previous_word, word_at,
 };
@@ -281,6 +282,9 @@ pub enum AssTextInputEvent {
         offset_utf8: usize,
         offset_utf16: usize,
     },
+    ZoomFontSize {
+        steps: i32,
+    },
 }
 
 struct ShapedParagraph {
@@ -436,6 +440,8 @@ pub struct AssTextInput {
     pub(crate) kind: AssInputKind,
     line_break: &'static str,
     least_rows: f32,
+    font_size_points: Option<i32>,
+    wheel_rest: f32,
     scroll_x: Pixels,
     selecting_mouse: bool,
     double_clicked: Option<Range<usize>>,
@@ -444,7 +450,7 @@ pub struct AssTextInput {
     last_paragraphs: Vec<ShapedParagraph>,
     last_line_height: Pixels,
     last_bounds: Option<Bounds<Pixels>>,
-    ime_anchor: Option<(Point<Pixels>, Point<Pixels>)>,
+    ime_anchor: Option<(Point<Pixels>, Point<Pixels>, Pixels)>,
 }
 
 impl EventEmitter<AssTextInputEvent> for AssTextInput {}
@@ -476,6 +482,8 @@ impl AssTextInput {
             kind: AssInputKind::Paragraph,
             line_break: "\\N",
             least_rows: 2.0,
+            font_size_points: None,
+            wheel_rest: 0.0,
             scroll_x: px(0.0),
             selecting_mouse: false,
             double_clicked: None,
@@ -500,6 +508,21 @@ impl AssTextInput {
 
     pub(crate) fn set_least_rows(&mut self, rows: f32) {
         self.least_rows = rows;
+    }
+
+    pub fn set_font_size_points(&mut self, points: Option<i32>, cx: &mut Context<Self>) {
+        if self.font_size_points != points {
+            self.font_size_points = points;
+            cx.notify();
+        }
+    }
+
+    pub fn font_size_points(&self) -> Option<i32> {
+        self.font_size_points
+    }
+
+    pub fn last_line_height(&self) -> Pixels {
+        self.last_line_height
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {
@@ -1188,6 +1211,24 @@ impl AssTextInput {
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.selecting_mouse) {
             self.offer_selection(cx);
+        }
+    }
+
+    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let m = event.modifiers;
+        if !((m.secondary(cx) || m.control) && !m.alt && !m.shift) {
+            return;
+        }
+        cx.stop_propagation();
+        self.wheel_rest += match event.delta {
+            ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH * 120.0,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) * 3.0,
+        };
+        let notches = (self.wheel_rest / 120.0).trunc();
+        self.wheel_rest -= notches * 120.0;
+        let steps = notches as i32;
+        if steps != 0 {
+            cx.emit(AssTextInputEvent::ZoomFontSize { steps });
         }
     }
 
@@ -1998,7 +2039,8 @@ impl Element for AssTextElement {
         if input.kind.single_row() {
             style.size.height = line_height.into();
         } else {
-            style.min_size.height = (line_height * input.least_rows).into();
+            let base_min = UiFont::current(cx).line_height * input.least_rows;
+            style.min_size.height = base_min.min(line_height * input.least_rows).into();
             style.size.height = relative(1.0).into();
         }
         (window.request_layout(style, [], cx), ())
@@ -2052,6 +2094,15 @@ impl Element for AssTextElement {
                 if single_row {
                     for run in &mut runs {
                         run.color = style.color;
+                    }
+                } else {
+                    let scale = (f32::from(font_size) / 13.0).clamp(0.75, 2.5);
+                    if (scale - 1.0).abs() > 0.01 {
+                        for run in &mut runs {
+                            if let Some(ul) = &mut run.underline {
+                                ul.thickness = px((f32::from(ul.thickness) * scale).max(1.0));
+                            }
+                        }
                     }
                 }
                 with_selected_text(runs, &selected, theme.roles.on_accent().to_hsla())
@@ -2295,7 +2346,7 @@ impl Element for AssTextElement {
             input.last_line_height = line_height;
             input.last_bounds = Some(text_bounds);
             if focused {
-                let anchor = (bounds.origin, caret_local);
+                let anchor = (bounds.origin, caret_local, line_height);
                 input.ime_anchor.replace(anchor) != Some(anchor)
             } else {
                 input.ime_anchor = None;
@@ -2357,25 +2408,37 @@ impl Render for AssTextInput {
             .w_full();
         let container = if single_row {
             container.h_full().flex().items_center()
-        } else if !self.framed {
-            container
-                .flex_grow(1.0)
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_color(colour_to_rgba(roles.text()))
         } else {
-            container
-                .flex_grow(1.0)
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(colour_to_rgba(roles.field()))
-                .border_1()
-                .border_color(colour_to_rgba(border))
-                .when(!focused, |el| {
-                    el.hover(|style| style.border_color(colour_to_rgba(roles.text())))
-                })
-                .text_color(colour_to_rgba(roles.text()))
+            let styled = if !self.framed {
+                container
+                    .flex_grow(1.0)
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_color(colour_to_rgba(roles.text()))
+            } else {
+                container
+                    .flex_grow(1.0)
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(colour_to_rgba(roles.field()))
+                    .border_1()
+                    .border_color(colour_to_rgba(border))
+                    .when(!focused, |el| {
+                        el.hover(|style| style.border_color(colour_to_rgba(roles.text())))
+                    })
+                    .text_color(colour_to_rgba(roles.text()))
+            };
+            let styled = styled.on_scroll(cx.listener(Self::on_scroll));
+            match self.font_size_points {
+                Some(points) => {
+                    let ui_font = UiFont::current(cx);
+                    let font_size = px(points_to_px(points as f32));
+                    let line_height = ui_font.text_line_height(font_size, cx);
+                    styled.text_size(font_size).line_height(line_height)
+                }
+                None => styled,
+            }
         };
         let mut container = container
             .a11y_text_field(self.aria_label.clone(), self.content.clone(), !single_row)

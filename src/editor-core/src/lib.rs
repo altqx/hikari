@@ -99,7 +99,8 @@ pub use tag_transfer::{
 };
 pub use text_editor_prefs::{
     MAX_TEXT_EDITOR_FONT_SIZE, MIN_TEXT_EDITOR_FONT_SIZE, TextEditorPreferences,
-    apply_smart_quotes, text_editor_preferences_from_hub, text_editor_preferences_from_settings,
+    apply_smart_quotes, normalize_text_editor_font_size, step_text_editor_font_size,
+    text_editor_preferences_from_hub, text_editor_preferences_from_settings,
 };
 pub use text_projection::{
     MapRefusal, PROTECTED_MARKER, Projection, ProjectionSpan, SpanKind, display_offset,

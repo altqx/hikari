@@ -412,7 +412,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("subtitles.saveWithVideoName", ApplyMode::OnAction { owner: "hikari-workspace::file_layout" }),
     entry("tags.removeOptions", ApplyMode::Live { owner: "hikari-editor::remove_tags_options + hikari-editor::panel" }),
     entry("textEditor.changeQuotes", ApplyMode::OnAction { owner: "hikari-editor-core::text_editor_prefs" }),
-    entry("textEditor.fontSize", ApplyMode::OnAction { owner: "hikari-editor-core::text_editor_prefs" }),
+    entry("textEditor.fontSize", ApplyMode::Live { owner: "hikari-editor::panel" }),
     entry("textEditor.hideStatusBar", ApplyMode::OnAction { owner: "hikari-editor-core::text_editor_prefs" }),
     entry("textEditor.tagListOptions", ApplyMode::Live { owner: "hikari-editor::panel" }),
     entry("textImport.options", ApplyMode::OnAction { owner: "hikari-workspace::import_options" }),

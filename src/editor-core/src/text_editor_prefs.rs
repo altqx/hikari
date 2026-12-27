@@ -14,7 +14,8 @@ pub struct TextEditorPreferences {
     pub hide_status_bar: bool,
 }
 
-fn normalize_font_size(raw: i64) -> Option<i32> {
+/// Normalizes a raw `textEditor.fontSize` setting value (`<= 0` means follow the UI font size).
+pub fn normalize_text_editor_font_size(raw: i64) -> Option<i32> {
     if raw <= 0 {
         return None;
     }
@@ -25,13 +26,25 @@ fn normalize_font_size(raw: i64) -> Option<i32> {
     Some(clamped)
 }
 
+/// Steps the Line editor font size by `delta` points, starting from `fallback_points` when unset.
+pub fn step_text_editor_font_size(current: Option<i32>, fallback_points: f32, delta: i32) -> i32 {
+    let base = match current {
+        Some(points) => points,
+        None if fallback_points.is_finite() => fallback_points.round() as i32,
+        None => MIN_TEXT_EDITOR_FONT_SIZE,
+    }
+    .clamp(MIN_TEXT_EDITOR_FONT_SIZE, MAX_TEXT_EDITOR_FONT_SIZE);
+    base.saturating_add(delta)
+        .clamp(MIN_TEXT_EDITOR_FONT_SIZE, MAX_TEXT_EDITOR_FONT_SIZE)
+}
+
 /// Reads `textEditor.{changeQuotes,fontSize,hideStatusBar}` fresh from `settings`.
 pub fn text_editor_preferences_from_settings<S: SettingsStorage>(
     settings: &Settings<S>,
 ) -> TextEditorPreferences {
     TextEditorPreferences {
         change_quotes: settings.boolean(ids::TEXT_EDITOR_CHANGE_QUOTES),
-        font_size: normalize_font_size(settings.integer(ids::TEXT_EDITOR_FONT_SIZE)),
+        font_size: normalize_text_editor_font_size(settings.integer(ids::TEXT_EDITOR_FONT_SIZE)),
         hide_status_bar: settings.boolean(ids::TEXT_EDITOR_HIDE_STATUS_BAR),
     }
 }
@@ -40,7 +53,7 @@ pub fn text_editor_preferences_from_settings<S: SettingsStorage>(
 pub fn text_editor_preferences_from_hub(hub: &Hub, window: WindowId) -> TextEditorPreferences {
     TextEditorPreferences {
         change_quotes: hub.boolean(ids::TEXT_EDITOR_CHANGE_QUOTES, window),
-        font_size: normalize_font_size(hub.integer(ids::TEXT_EDITOR_FONT_SIZE, window)),
+        font_size: normalize_text_editor_font_size(hub.integer(ids::TEXT_EDITOR_FONT_SIZE, window)),
         hide_status_bar: hub.boolean(ids::TEXT_EDITOR_HIDE_STATUS_BAR, window),
     }
 }
@@ -80,8 +93,8 @@ mod tests {
 
     use super::{
         MAX_TEXT_EDITOR_FONT_SIZE, MIN_TEXT_EDITOR_FONT_SIZE, TextEditorPreferences,
-        apply_smart_quotes, text_editor_preferences_from_hub,
-        text_editor_preferences_from_settings,
+        apply_smart_quotes, normalize_text_editor_font_size, step_text_editor_font_size,
+        text_editor_preferences_from_hub, text_editor_preferences_from_settings,
     };
 
     #[test]
@@ -94,6 +107,36 @@ mod tests {
                 font_size: None,
                 hide_status_bar: false,
             }
+        );
+
+        assert_eq!(normalize_text_editor_font_size(0), None);
+        assert_eq!(normalize_text_editor_font_size(-5), None);
+        assert_eq!(
+            normalize_text_editor_font_size(3),
+            Some(MIN_TEXT_EDITOR_FONT_SIZE)
+        );
+        assert_eq!(
+            normalize_text_editor_font_size(99),
+            Some(MAX_TEXT_EDITOR_FONT_SIZE)
+        );
+        assert_eq!(step_text_editor_font_size(None, 10.0, 1), 11);
+        assert_eq!(step_text_editor_font_size(None, 10.0, -1), 9);
+        assert_eq!(step_text_editor_font_size(None, 10.4, 1), 11);
+        assert_eq!(
+            step_text_editor_font_size(Some(MIN_TEXT_EDITOR_FONT_SIZE), 10.0, -1),
+            MIN_TEXT_EDITOR_FONT_SIZE
+        );
+        assert_eq!(
+            step_text_editor_font_size(Some(MAX_TEXT_EDITOR_FONT_SIZE), 10.0, 1),
+            MAX_TEXT_EDITOR_FONT_SIZE
+        );
+        assert_eq!(
+            step_text_editor_font_size(Some(MAX_TEXT_EDITOR_FONT_SIZE), 10.0, i32::MAX),
+            MAX_TEXT_EDITOR_FONT_SIZE
+        );
+        assert_eq!(
+            step_text_editor_font_size(None, f32::NAN, 0),
+            MIN_TEXT_EDITOR_FONT_SIZE
         );
 
         settings.set(ids::TEXT_EDITOR_CHANGE_QUOTES, true).unwrap();

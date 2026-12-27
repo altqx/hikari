@@ -1784,3 +1784,7 @@ options-resize-the-video-panel-to-match = Resize the video panel to match the vi
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (slow; only for VSFilterMod tags)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = Set to 0 to match the program font size. Ctrl+wheel over the text box also changes it.

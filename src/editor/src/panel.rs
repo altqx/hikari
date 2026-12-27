@@ -16,7 +16,7 @@ use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
     LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, STATUS_CHOICES, SplitTimeMode,
     TagButton, TagButtonType, TagListOptions, TagRunInfo, TimeFieldRole, status_message,
-    utf16_range_to_utf8,
+    step_text_editor_font_size, text_editor_preferences_from_hub, utf16_range_to_utf8,
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
@@ -29,11 +29,11 @@ use hikari_shell::{
     LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
     PanelRegistration, PanelRegistrationStore, PluginContent, ProblemsChanged, ProblemsHandle,
     QuickActionContext, QuickActionsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, TextMenuAction, TextMenuCapabilities, TypingStep, WindowDocumentChanged,
-    WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
-    clipboard_has_text, colour_to_rgba, line_suggestions, menu_is_open, menu_took_press,
-    plugin_content, register_typing_history, shared_session, shell_window_of, show_context_menu,
-    window_spell_checker,
+    ShellPreferences, TextMenuAction, TextMenuCapabilities, TypingStep, UiFont,
+    WindowDocumentChanged, WindowGrammar, WindowSpelling, WorkspaceHandle, active_theme,
+    build_text_menu_rows, clipboard_has_text, colour_to_rgba, line_suggestions, menu_is_open,
+    menu_took_press, plugin_content, register_typing_history, shared_session, shell_window_of,
+    show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{DetailsChange, LineId, SubtitleFormat};
 use serde_json::json;
@@ -381,6 +381,11 @@ impl EditorPanel {
         });
         let sub_settings = cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
             if event.is_only_about("audio.") {
+                return;
+            }
+            if event.is_only_about(ids::TEXT_EDITOR_FONT_SIZE) {
+                this.load_settings(cx);
+                cx.notify();
                 return;
             }
             this.load_settings(cx);
@@ -2054,6 +2059,18 @@ impl EditorPanel {
             }
             "EDITBOX_TRIGGER_COMPLETION" => {
                 self.trigger_completion(cx);
+                true
+            }
+            "EDITBOX_TEXT_SIZE_INCREASE" => {
+                self.step_text_size(1, cx);
+                true
+            }
+            "EDITBOX_TEXT_SIZE_DECREASE" => {
+                self.step_text_size(-1, cx);
+                true
+            }
+            "EDITBOX_TEXT_SIZE_RESET" => {
+                self.reset_text_size(cx);
                 true
             }
             "EDITBOX_START_DIFFERENCE" | "EDITBOX_END_DIFFERENCE" => {
@@ -4040,6 +4057,9 @@ impl EditorPanel {
                     }
                 }
             }
+            AssTextInputEvent::ZoomFontSize { steps } => {
+                self.step_text_size(*steps, cx);
+            }
         }
     }
 
@@ -4153,6 +4173,34 @@ impl EditorPanel {
         self.reload_from_active(cx);
     }
 
+    pub fn step_text_size(&mut self, steps: i32, cx: &mut Context<Self>) -> i32 {
+        let current =
+            text_editor_preferences_from_hub(self.settings.read(cx).hub(), self.settings_window)
+                .font_size;
+        let fallback = UiFont::current(cx).points;
+        let next = step_text_editor_font_size(current, fallback, steps);
+        if steps != 0 && current != Some(next) {
+            let _ = self.settings.update(cx, |settings, cx| {
+                settings.set(ids::TEXT_EDITOR_FONT_SIZE, i64::from(next), cx)
+            });
+        }
+        next
+    }
+
+    pub fn reset_text_size(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_custom = self
+            .settings
+            .read(cx)
+            .integer(ids::TEXT_EDITOR_FONT_SIZE, self.settings_window)
+            != 0;
+        if was_custom {
+            self.settings.update(cx, |settings, cx| {
+                settings.reset(ids::TEXT_EDITOR_FONT_SIZE, cx);
+            });
+        }
+        was_custom
+    }
+
     fn load_settings(&mut self, cx: &mut Context<Self>) {
         let (
             options,
@@ -4163,6 +4211,7 @@ impl EditorPanel {
             hide_original_on_video,
             translation_glossary,
             tag_list_opts,
+            editor_font_size,
         ) = {
             let settings = self.settings.read(cx);
             self.tag_buttons
@@ -4170,6 +4219,7 @@ impl EditorPanel {
             let bits = settings
                 .integer(ids::TEXT_EDITOR_TAG_LIST_OPTIONS, self.settings_window)
                 .clamp(0, 7) as u8;
+            let text_prefs = text_editor_preferences_from_hub(settings.hub(), self.settings_window);
             (
                 editor_options_from_entity(settings, self.settings_window),
                 !settings.boolean(ids::EDITOR_HIDE_TAGS, self.settings_window),
@@ -4185,8 +4235,15 @@ impl EditorPanel {
                 ),
                 settings.text(ids::TRANSLATION_GLOSSARY, self.settings_window),
                 TagListOptions::from_bits(bits),
+                text_prefs.font_size,
             )
         };
+        self.original_input.update(cx, |input, cx| {
+            input.set_font_size_points(editor_font_size, cx)
+        });
+        self.translation_input.update(cx, |input, cx| {
+            input.set_font_size_points(editor_font_size, cx)
+        });
         self.show_tags_pref = show_tags;
         self.show_frames_pref = show_frames;
         self.hide_original_on_video = hide_original_on_video;

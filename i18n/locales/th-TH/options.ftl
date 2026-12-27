@@ -1787,3 +1787,7 @@ options-resize-the-video-panel-to-match = ปรับขนาดแผงว�
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (ช้า ใช้เฉพาะสำหรับแท็ก VSFilterMod)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = ตั้งเป็น 0 เพื่อใช้ขนาดแบบอักษรของโปรแกรม การใช้ Ctrl+ล้อเมาส์บนกล่องข้อความก็เปลี่ยนขนาดได้เช่นกัน

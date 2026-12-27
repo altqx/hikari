@@ -1787,3 +1787,7 @@ options-resize-the-video-panel-to-match = 영상의 가로 세로 비율에 맞�
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (느림, VSFilterMod 태그 전용)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = 0으로 설정하면 프로그램 글꼴 크기를 따릅니다. 텍스트 상자 위에서 Ctrl+휠로도 변경할 수 있습니다.

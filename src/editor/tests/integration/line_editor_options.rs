@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler as _, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, Modifiers,
+    ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
@@ -1045,4 +1046,178 @@ fn a_grammar_suggestion_changes_only_its_words_when_tags_are_hidden(cx: &mut Tes
     assert!(!take(vcx), "the text is no longer the one that was checked");
     assert_eq!(stored(vcx), "{\\i1}Hi{\\i0} their");
     assert!(menu_at(8, vcx).is_empty());
+}
+
+#[gpui::test]
+fn line_editor_text_size_updates_live_via_settings_ctrl_scroll_and_shortcuts(
+    cx: &mut TestAppContext,
+) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.update(|window, cx| {
+        window.activate_window();
+        window.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+
+    let (base_line_height, base_caret_height, base_ime_height, text_center, metadata_point) = vcx
+        .update(|window, cx| {
+            let input = panel.read(cx).original_input().clone();
+            let trans = panel.read(cx).translation_input().clone();
+            assert_eq!(input.read(cx).font_size_points(), None);
+            assert_eq!(trans.read(cx).font_size_points(), None);
+            let bounds = input.read(cx).last_bounds().expect("drawn text box bounds");
+            let caret = input.read(cx).caret_bounds().expect("drawn caret bounds");
+            let ime = input.update(cx, |inp, cx| {
+                inp.bounds_for_range(0..2, bounds, window, cx)
+                    .expect("IME bounds")
+            });
+            let metadata_pt = point(bounds.center().x, bounds.bottom() + px(28.0));
+            (
+                input.read(cx).last_line_height(),
+                caret.size.height,
+                ime.size.height,
+                bounds.center(),
+                metadata_pt,
+            )
+        });
+
+    vcx.update(|window, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |s, cx| {
+            s.set(ids::TEXT_EDITOR_FONT_SIZE, 24_i64, cx).unwrap();
+        });
+        window.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let input = panel.read(cx).original_input().clone();
+        let trans = panel.read(cx).translation_input().clone();
+        assert_eq!(input.read(cx).font_size_points(), Some(24));
+        assert_eq!(trans.read(cx).font_size_points(), Some(24));
+        let bounds = input.read(cx).last_bounds().expect("scaled text bounds");
+        let caret = input.read(cx).caret_bounds().expect("scaled caret bounds");
+        let ime = input.update(cx, |inp, cx| {
+            inp.bounds_for_range(0..2, bounds, window, cx)
+                .expect("scaled IME bounds")
+        });
+        assert!(input.read(cx).last_line_height() > base_line_height);
+        assert!(caret.size.height > base_caret_height);
+        assert!(ime.size.height > base_ime_height);
+        assert_eq!(caret.size.height, input.read(cx).last_line_height());
+    });
+
+    let stored_size = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            cx.global::<SettingsHandle>()
+                .0
+                .read(cx)
+                .integer(ids::TEXT_EDITOR_FONT_SIZE, WindowId(0))
+        })
+    };
+
+    vcx.simulate_event(ScrollEvent {
+        position: text_center,
+        delta: ScrollDelta::Lines(point(0.0, 3.0)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 25);
+
+    vcx.simulate_event(ScrollEvent {
+        position: text_center,
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 24);
+
+    vcx.simulate_event(ScrollEvent {
+        position: text_center,
+        delta: ScrollDelta::Lines(point(0.0, 3.0)),
+        modifiers: Modifiers::none(),
+        ..Default::default()
+    });
+    vcx.simulate_event(ScrollEvent {
+        position: metadata_point,
+        delta: ScrollDelta::Lines(point(0.0, 3.0)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 24);
+
+    vcx.update(|window, cx| {
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |inp, cx| inp.focus(window, cx));
+    });
+    vcx.simulate_keystrokes("ctrl-=");
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 25);
+
+    vcx.simulate_keystrokes("ctrl--");
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 24);
+
+    vcx.simulate_keystrokes("ctrl-0");
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 0);
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let input = panel.read(cx).original_input().clone();
+        assert_eq!(input.read(cx).font_size_points(), None);
+        assert_eq!(input.read(cx).last_line_height(), base_line_height);
+    });
+
+    vcx.simulate_keystrokes("ctrl-=");
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 11);
+
+    vcx.update(|window, cx| {
+        CommandRegistry::dispatch_global(
+            "EDITBOX_TEXT_SIZE_DECREASE",
+            &serde_json::Value::Null,
+            Some(window),
+            cx,
+        )
+        .expect("decrease command runs");
+    });
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 10);
+
+    vcx.update(|_, cx| {
+        let keymap = cx.global::<KeymapHandle>().0.clone();
+        let increase_id =
+            hikari_shell::hotkey_id_of("EDITBOX_TEXT_SIZE_INCREASE").expect("hotkey id");
+        keymap.update(cx, |km, cx| {
+            km.map_gesture(
+                increase_id,
+                "Alt-=",
+                HotkeyWindow::Editor,
+                HotkeyAnswer::SetAnyway,
+                cx,
+            );
+        });
+    });
+    vcx.simulate_keystrokes("alt-=");
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 11);
+
+    vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |s, cx| {
+            s.set(ids::TEXT_EDITOR_FONT_SIZE, 72_i64, cx).unwrap();
+        });
+    });
+    vcx.simulate_event(ScrollEvent {
+        position: text_center,
+        delta: ScrollDelta::Lines(point(0.0, 6.0)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert_eq!(stored_size(vcx), 72);
 }

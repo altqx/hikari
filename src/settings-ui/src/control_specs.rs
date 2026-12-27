@@ -21,6 +21,14 @@ const NUMBERS: &[(&str, NumberSpec)] = &[
         },
     ),
     (
+        "textEditor.fontSize",
+        NumberSpec {
+            min: 0,
+            max: 72,
+            unit: Some(ChoiceLabel::Ftl("options-pt")),
+        },
+    ),
+    (
         "autosave.maxFiles",
         NumberSpec {
             min: 2,

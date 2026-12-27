@@ -600,6 +600,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: Some("options-above-the-text-with-what"),
     },
     CatalogueRow {
+        setting: "textEditor.fontSize",
+        section: "lineEditor.display",
+        label_ftl: "options-font-size",
+        description_ftl: Some("options-set-to-0-to-match-the"),
+    },
+    CatalogueRow {
         setting: "editor.dontGoToNextLineOnTimesEdit",
         section: "lineEditor.editing",
         label_ftl: "options-stay-on-the-line-when",

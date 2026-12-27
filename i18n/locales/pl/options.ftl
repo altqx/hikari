@@ -1800,3 +1800,7 @@ options-resize-the-video-panel-to-match = Zmienia rozmiar panelu wideo, aby dopa
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (wolny; tylko dla tagów VSFilterMod)
+
+options-pt = pt
+
+options-set-to-0-to-match-the = Ustaw 0, aby dopasować do rozmiaru czcionki programu. Ctrl+kółko nad polem tekstowym również go zmienia.
