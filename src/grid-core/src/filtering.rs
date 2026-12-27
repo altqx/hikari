@@ -251,6 +251,10 @@ pub fn turn_off_filtering(session: &mut DocumentSession) -> Result<(), CommandRe
     apply_visibility(session, b"Removing filtering", &target, false)
 }
 
+fn is_closed_group_hidden(line: &Line) -> bool {
+    line.visibility == LineVisibility::Hidden && line.is_in_closed_group()
+}
+
 pub fn toggle_hidden_block(
     session: &mut DocumentSession,
     row: isize,
@@ -261,7 +265,13 @@ pub fn toggle_hidden_block(
     let mut hide = true;
     let mut started = false;
     for &line in lines.iter().skip(from) {
-        if started && line.visibility == LineVisibility::Visible {
+        if is_closed_group_hidden(line) {
+            if started {
+                break;
+            }
+            continue;
+        }
+        if line.visibility == LineVisibility::Visible {
             break;
         }
         if !shown_flag(line.visibility) {
@@ -284,10 +294,6 @@ pub fn toggle_hidden_block(
     apply_visibility(session, b"Filtering", &target, false)
 }
 
-fn is_filter_hidden(line: &Line) -> bool {
-    line.visibility == LineVisibility::Hidden && !line.is_in_closed_group()
-}
-
 pub fn is_filtered(document: &SubtitleDocument) -> bool {
     document
         .lines()
@@ -296,38 +302,25 @@ pub fn is_filtered(document: &SubtitleDocument) -> bool {
 
 pub fn hidden_block_after(document: &SubtitleDocument, row: isize) -> HiddenBlockKind {
     let lines: Vec<&Line> = document.lines().map(|l| &**l).collect();
-    let size = lines.len() as isize;
-    let first = row + 1;
-    if first >= 0
-        && first < size
-        && lines[first as usize].visibility == LineVisibility::VisibleBlock
-    {
-        if first == 0 {
-            return HiddenBlockKind::Revealed;
-        }
-        return if lines[(first - 1) as usize].visibility != LineVisibility::VisibleBlock {
-            HiddenBlockKind::Revealed
-        } else {
-            HiddenBlockKind::None
-        };
-    }
-    if row >= size {
+    let size = lines.len();
+    if row >= size as isize {
         return HiddenBlockKind::None;
     }
-    let mut hidden = 0usize;
-    for line in lines.iter().skip(first.max(0) as usize) {
-        if !is_filter_hidden(line) {
-            return if hidden > 0 {
-                HiddenBlockKind::Hidden
-            } else {
+    let first = (row + 1).max(0) as usize;
+    let Some(next) = (first..size).find(|&i| !is_closed_group_hidden(lines[i])) else {
+        return HiddenBlockKind::None;
+    };
+    match lines[next].visibility {
+        LineVisibility::VisibleBlock => {
+            let prev_is_block =
+                row >= 0 && lines[row as usize].visibility == LineVisibility::VisibleBlock;
+            if prev_is_block {
                 HiddenBlockKind::None
-            };
+            } else {
+                HiddenBlockKind::Revealed
+            }
         }
-        hidden += 1;
-    }
-    if hidden > 0 {
-        HiddenBlockKind::Hidden
-    } else {
-        HiddenBlockKind::None
+        LineVisibility::Hidden => HiddenBlockKind::Hidden,
+        LineVisibility::Visible => HiddenBlockKind::None,
     }
 }

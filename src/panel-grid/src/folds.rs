@@ -338,7 +338,7 @@ pub(crate) fn paint_group_chevron(
     window: &mut Window,
     cell: Bounds<Pixels>,
     qc_gutter: f32,
-    marks_gutter: f32,
+    right_gutter: f32,
     depth: usize,
     closed: bool,
     ink: Colour,
@@ -348,7 +348,7 @@ pub(crate) fn paint_group_chevron(
     let w = f32::from(cell.size.width);
     let h = f32::from(cell.size.height);
     let min_cx = x + qc_gutter + 12.0;
-    let max_cx = (x + w - marks_gutter - 7.0).max(min_cx.min(x + w / 2.0));
+    let max_cx = (x + w - right_gutter - 7.0).max(min_cx.min(x + w / 2.0));
     let cx = (min_cx + (depth as f32) * GROUP_DEPTH_STEP_X).min(max_cx);
     let cy = y + h / 2.0;
     paint_chevron_stroke(window, cx, cy, closed, 1.5, ink);
@@ -371,7 +371,10 @@ pub(crate) fn paint_group_text_guides(
     let rail = colour_to_hsla(palette.group_rail);
     for level in 0..depth {
         let gx = (col_x + CELL_PAD_X + fold_offset + (level as f32) * GROUP_INDENT + 4.0).round();
-        if gx >= min_x && gx + 1.0 <= col_right {
+        if gx + 1.0 > col_right {
+            break;
+        }
+        if gx >= min_x {
             window.paint_quad(fill(
                 Bounds::new(
                     point(px(gx), cell.origin.y),

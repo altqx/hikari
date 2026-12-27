@@ -2671,6 +2671,7 @@ impl GridView {
         if let Some(proxy_row) = self.current_row()
             && let Some(src) = self.filter.source_row(proxy_row)
             && self.model.row_kind(src) == RowKind::GroupHeader
+            && self.model.group_member_count(src) > 0
             && let Some(description) = self.model.line_at(src)
         {
             let matches_key = match foldable {
@@ -4266,11 +4267,17 @@ impl Element for SubtitleGridElement {
                                 } else {
                                     palette.text
                                 };
+                                let right_gutter = prepaint.marks_gutter
+                                    + if row.is_draft || (row.line_state & 3) != 0 {
+                                        11.0
+                                    } else {
+                                        0.0
+                                    };
                                 paint_group_chevron(
                                     window,
                                     cell_bounds,
                                     prepaint.qc_gutter,
-                                    prepaint.marks_gutter,
+                                    right_gutter,
                                     row.group_depth,
                                     closed,
                                     chevron_ink,

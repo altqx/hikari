@@ -18,7 +18,6 @@ use hikari_grid_core::{
 };
 use hikari_hss::{GeneratedAssLine, HssId, IncludeError, IncludeResolver};
 use hikari_hss_session::{GeneratedView, IncludeSource, SourceState, open_hss};
-use hikari_panel_grid::colors::GridPalette;
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
     ASK_BAKE, CHANGE_MADE_LINE, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference,
@@ -1733,19 +1732,6 @@ fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext
 fn clicking_group_disclosure_in_number_column_toggles_nested_groups_without_duplicate_block_marks(
     cx: &mut TestAppContext,
 ) {
-    for builtin in BuiltinTheme::ALL {
-        let theme = builtin_resolved(builtin, &ThemePicks::default());
-        let palette = GridPalette::from_theme(&theme);
-        assert!(
-            palette.text.contrast_ratio(palette.group_header_bg) >= 4.5,
-            "group header text contrast in {builtin:?}"
-        );
-        assert!(
-            palette.group_pill_ink.contrast_ratio(palette.group_pill_bg) >= 4.5,
-            "group pill contrast in {builtin:?}"
-        );
-    }
-
     let (session, grid, _panel) = cx.update(|cx| {
         install_shell_globals(cx);
         let ws = cx.new(|_| WorkspaceEntity::new());

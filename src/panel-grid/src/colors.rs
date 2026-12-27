@@ -354,3 +354,25 @@ pub fn spell_marks_adapter(checker: Arc<dyn SpellChecker>) -> SpellMarksFn {
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+    #[test]
+    fn group_header_and_pill_keep_wcag_aa_contrast_across_builtin_themes() {
+        for builtin in BuiltinTheme::ALL {
+            let theme = builtin_resolved(builtin, &ThemePicks::default());
+            let palette = GridPalette::from_theme(&theme);
+            assert!(
+                palette.text.contrast_ratio(palette.group_header_bg) >= 4.5,
+                "group header text contrast in {builtin:?}"
+            );
+            assert!(
+                palette.group_pill_ink.contrast_ratio(palette.group_pill_bg) >= 4.5,
+                "group pill contrast in {builtin:?}"
+            );
+        }
+    }
+}

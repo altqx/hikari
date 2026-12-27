@@ -391,4 +391,49 @@ fn collapsed_groups_do_not_produce_filter_hidden_block_marks_and_count_members()
     assert_eq!(hidden_block_after(&mixed, 1), HiddenBlockKind::None);
     assert_eq!(model.block_mark(3), HiddenBlockKind::Hidden);
     assert_eq!(hidden_block_after(&mixed, 3), HiddenBlockKind::Hidden);
+
+    let adjacent = load(
+        "[Events]\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Closed\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_closed],0,0,0,,m1\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_closed],0,0,0,,m2\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,[hidden],0,0,0,,f1\n\
+         Dialogue: 0,0:00:04.00,0:00:05.00,Default,[hidden],0,0,0,,f2\n\
+         Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,tail\n",
+    );
+    let mut session = DocumentSession::new(adjacent, false);
+    model.set_document(session.document(), None);
+    assert!(is_filtered(session.document()));
+    assert!(model.is_filtered());
+    assert!(model.group_closed(0));
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
+    assert_eq!(
+        hidden_block_after(session.document(), 0),
+        HiddenBlockKind::Hidden
+    );
+
+    toggle_hidden_block(&mut session, 0).expect("reveal adjacent filter block");
+    assert_eq!(hidden_str(&session), "vhhbbv");
+    model.set_document(session.document(), None);
+    assert!(model.group_closed(0));
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Revealed);
+    assert_eq!(
+        hidden_block_after(session.document(), 0),
+        HiddenBlockKind::Revealed
+    );
+    assert_eq!(model.block_mark(3), HiddenBlockKind::None);
+    assert_eq!(
+        hidden_block_after(session.document(), 3),
+        HiddenBlockKind::None
+    );
+
+    toggle_hidden_block(&mut session, 0).expect("re-hide adjacent filter block");
+    assert_eq!(hidden_str(&session), "vhhhhv");
+    model.set_document(session.document(), None);
+    assert!(model.group_closed(0));
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
+    assert_eq!(
+        hidden_block_after(session.document(), 0),
+        HiddenBlockKind::Hidden
+    );
 }

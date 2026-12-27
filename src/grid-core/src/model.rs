@@ -1398,36 +1398,52 @@ impl LineTableModel {
         self.filtered = is_filtered(document);
 
         let n = self.rows.len();
-        let mut hidden_run = vec![0usize; n + 1];
+        let mut next_non_closed = vec![n; n + 1];
         for k in (0..n).rev() {
             let line = &self.rows[k].line;
-            hidden_run[k] =
-                if line.visibility == LineVisibility::Hidden && !line.is_in_closed_group() {
-                    hidden_run[k + 1] + 1
+            next_non_closed[k] =
+                if line.visibility == LineVisibility::Hidden && line.is_in_closed_group() {
+                    next_non_closed[k + 1]
                 } else {
-                    0
+                    k
                 };
         }
         let mark_after = |rows: &[Row], row: isize| -> HiddenBlockKind {
-            let first = (row + 1) as usize;
-            if first < n && rows[first].line.visibility == LineVisibility::VisibleBlock {
-                if first == 0 || rows[first - 1].line.visibility != LineVisibility::VisibleBlock {
-                    return HiddenBlockKind::Revealed;
-                }
+            let first = (row + 1).max(0) as usize;
+            let next = next_non_closed[first];
+            if next >= n {
                 return HiddenBlockKind::None;
             }
-            if first <= n && hidden_run[first] > 0 {
-                HiddenBlockKind::Hidden
-            } else {
-                HiddenBlockKind::None
+            match rows[next].line.visibility {
+                LineVisibility::VisibleBlock => {
+                    let prev_is_block = row >= 0
+                        && rows[row as usize].line.visibility == LineVisibility::VisibleBlock;
+                    if prev_is_block {
+                        HiddenBlockKind::None
+                    } else {
+                        HiddenBlockKind::Revealed
+                    }
+                }
+                LineVisibility::Hidden => HiddenBlockKind::Hidden,
+                LineVisibility::Visible => HiddenBlockKind::None,
             }
         };
         self.header_block = mark_after(&self.rows, -1);
-        let mut open_groups: Vec<Option<usize>> = Vec::new();
+        let mut open_groups: Vec<(usize, usize)> = Vec::new();
         for r in 0..n {
             let mark = mark_after(&self.rows, r as isize);
             let depth = group_depth(&self.rows[r].line);
-            open_groups.resize(depth, None);
+            while let Some(&(top_depth, header_row)) = open_groups.last() {
+                if depth <= top_depth {
+                    open_groups.pop();
+                    let count = self.rows[header_row].group_member_count;
+                    if let Some(&(_, parent_row)) = open_groups.last() {
+                        self.rows[parent_row].group_member_count += count;
+                    }
+                } else {
+                    break;
+                }
+            }
             let group_closed = if r + 1 < n && self.rows[r].line.group == GroupMarker::Description {
                 let next = group_memberships(&self.rows[r + 1].line);
                 next.get(depth) == Some(&GroupMarker::Closed)
@@ -1437,11 +1453,15 @@ impl LineTableModel {
             self.rows[r].block_mark = mark;
             self.rows[r].group_closed = group_closed;
             if self.rows[r].line.group == GroupMarker::Description {
-                open_groups.push(Some(r));
-            } else {
-                for header_row in open_groups.iter().flatten() {
-                    self.rows[*header_row].group_member_count += 1;
-                }
+                open_groups.push((depth, r));
+            } else if let Some(&(_, header_row)) = open_groups.last() {
+                self.rows[header_row].group_member_count += 1;
+            }
+        }
+        while let Some((_, header_row)) = open_groups.pop() {
+            let count = self.rows[header_row].group_member_count;
+            if let Some(&(_, parent_row)) = open_groups.last() {
+                self.rows[parent_row].group_member_count += count;
             }
         }
 
