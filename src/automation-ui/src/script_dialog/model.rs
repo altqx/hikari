@@ -10,6 +10,7 @@ use hikari_lua_protocol::{
     initial_dialog_result,
 };
 use hikari_settings::{ClashChoice, Tier, TieredName};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::colour::{
     ScriptColour, format_colour_field, format_legacy_colour, parse_colour_input,
@@ -198,7 +199,7 @@ pub struct ParsedMnemonicLabel {
 pub fn parse_mnemonic_label(raw: &str) -> ParsedMnemonicLabel {
     let mut plain = String::with_capacity(raw.len());
     let mut mnemonic = None;
-    let mut mnemonic_range = None;
+    let mut mnemonic_start = None;
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '&'
@@ -210,7 +211,7 @@ pub fn parse_mnemonic_label(raw: &str) -> ParsedMnemonicLabel {
             } else {
                 if mnemonic.is_none() {
                     mnemonic = next.to_lowercase().next();
-                    mnemonic_range = Some(plain.len()..plain.len() + next.len_utf8());
+                    mnemonic_start = Some(plain.len());
                 }
                 plain.push(next);
             }
@@ -218,6 +219,12 @@ pub fn parse_mnemonic_label(raw: &str) -> ParsedMnemonicLabel {
             plain.push(ch);
         }
     }
+    let mnemonic_range = mnemonic_start.and_then(|start| {
+        plain
+            .grapheme_indices(true)
+            .find(|&(idx, cluster)| idx <= start && start < idx + cluster.len())
+            .map(|(idx, cluster)| idx..idx + cluster.len())
+    });
     ParsedMnemonicLabel {
         plain,
         mnemonic,
@@ -1081,5 +1088,41 @@ mod tests {
         assert_eq!(dialog.mnemonic_target('g'), Some(MnemonicTarget::Press(0)));
         assert_eq!(dialog.mnemonic_target('d'), None);
         assert_eq!(dialog.name_for(0), "R&D Name");
+    }
+
+    #[test]
+    fn mnemonic_label_range_spans_full_grapheme_cluster() {
+        let cases = [
+            ("&บันทึก", "บันทึก", Some('บ'), Some("บั")),
+            ("บันทึก&ทั้งหมด", "บันทึกทั้งหมด", Some('ท'), Some("ทั้")),
+            ("&ส่งออกเป็น…", "ส่งออกเป็น…", Some('ส'), Some("ส่")),
+            ("&ปิดแท็บ", "ปิดแท็บ", Some('ป'), Some("ปิ")),
+            ("ปิดหน้า&ต่าง", "ปิดหน้าต่าง", Some('ต'), Some("ต่")),
+            ("&คำ", "คำ", Some('ค'), Some("คำ")),
+            ("บ&ันทึก", "บันทึก", Some('\u{0E31}'), Some("บั")),
+            ("&திருத்து", "திருத்து", Some('த'), Some("தி")),
+            ("&தமிழ்", "தமிழ்", Some('த'), Some("த")),
+            (
+                "&e\u{0301}dit",
+                "e\u{0301}dit",
+                Some('e'),
+                Some("e\u{0301}"),
+            ),
+            ("Save &as…", "Save as…", Some('a'), Some("a")),
+            (
+                "Search && &Replace",
+                "Search & Replace",
+                Some('r'),
+                Some("R"),
+            ),
+            ("Trail&", "Trail&", None, None),
+        ];
+        for (raw, expected_plain, expected_key, expected_slice) in cases {
+            let parsed = parse_mnemonic_label(raw);
+            assert_eq!(parsed.plain, expected_plain, "raw={raw:?}");
+            assert_eq!(parsed.mnemonic, expected_key, "raw={raw:?}");
+            let slice = parsed.mnemonic_range.map(|range| &parsed.plain[range]);
+            assert_eq!(slice, expected_slice, "raw={raw:?}");
+        }
     }
 }
