@@ -78,8 +78,10 @@ fn language(locale: &str) -> &str {
 pub fn short_date_pattern(locale: &str) -> &'static str {
     match language(locale) {
         "ko" => "yyyy. M. d.",
-        "pl" => "dd.MM.yyyy",
+        "pl" | "ru" => "dd.MM.yyyy",
+        "id" | "pt" | "vi" => "dd/MM/yyyy",
         "ta" | "th" => "d/M/yyyy",
+        "zh" => "yyyy/M/d",
         _ => "M/d/yyyy",
     }
 }
@@ -87,7 +89,25 @@ pub fn short_date_pattern(locale: &str) -> &'static str {
 /// The weekday the locale's calendar starts on, 0 for Sunday.
 pub fn first_weekday(locale: &str) -> u8 {
     match language(locale) {
-        "pl" => 1,
+        "pl" | "ru" | "vi" => 1,
+        "zh" => {
+            let mut traditional_region = false;
+            for subtag in locale.split(['-', '_']).skip(1) {
+                if subtag.eq_ignore_ascii_case("hant") {
+                    return 0;
+                }
+                if subtag.eq_ignore_ascii_case("hans") {
+                    return 1;
+                }
+                if subtag.eq_ignore_ascii_case("tw")
+                    || subtag.eq_ignore_ascii_case("hk")
+                    || subtag.eq_ignore_ascii_case("mo")
+                {
+                    traditional_region = true;
+                }
+            }
+            u8::from(!traditional_region)
+        }
         _ => 0,
     }
 }
@@ -709,14 +729,34 @@ mod tests {
             CalendarDate::new(2024, 2, 29).unwrap(),
             CalendarDate::new(1999, 1, 5).unwrap(),
         ];
-        for locale in ["en", "ko-KR", "pl", "ta", "th-TH"] {
+        for (locale, expected_pattern, expected_first_weekday) in [
+            ("en", "M/d/yyyy", 0),
+            ("id", "dd/MM/yyyy", 0),
+            ("ko-KR", "yyyy. M. d.", 0),
+            ("pl", "dd.MM.yyyy", 1),
+            ("pt", "dd/MM/yyyy", 0),
+            ("ru", "dd.MM.yyyy", 1),
+            ("ta", "d/M/yyyy", 0),
+            ("th-TH", "d/M/yyyy", 0),
+            ("vi", "dd/MM/yyyy", 1),
+            ("zh-Hans", "yyyy/M/d", 1),
+            ("zh-Hant", "yyyy/M/d", 0),
+        ] {
             let pattern = short_date_pattern(locale);
+            assert_eq!(pattern, expected_pattern, "{locale}");
+            assert_eq!(first_weekday(locale), expected_first_weekday, "{locale}");
             for date in dates {
-                assert_eq!(parse_date(&format_date(date, pattern), pattern), Some(date));
+                assert_eq!(
+                    parse_date(&format_date(date, pattern), pattern),
+                    Some(date),
+                    "{locale}"
+                );
             }
         }
         assert_eq!(format_date(dates[0], "M/d/yyyy"), "12/14/2026");
         assert_eq!(format_date(dates[2], "dd.MM.yyyy"), "05.01.1999");
+        assert_eq!(format_date(dates[2], "dd/MM/yyyy"), "05/01/1999");
+        assert_eq!(format_date(dates[2], "yyyy/M/d"), "1999/1/5");
         assert_eq!(format_date(dates[0], "yyyy. M. d."), "2026. 12. 14.");
         assert_eq!(parse_date(" 2/29/2024 ", "M/d/yyyy"), Some(dates[1]));
         assert_eq!(parse_date("2/30/2024", "M/d/yyyy"), None);

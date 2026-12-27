@@ -134,7 +134,9 @@ const DIALOGS: [&str; 46] = [
     "whatsNew",
 ];
 
-const LANGUAGES: [&str; 5] = ["en", "ko_KR", "pl", "ta", "th_TH"];
+const LANGUAGES: [&str; 11] = [
+    "en", "id", "ko_KR", "pl", "pt", "ru", "ta", "th_TH", "vi", "zh_Hans", "zh_Hant",
+];
 
 const PAGES: [&str; 8] = [
     "language", "import", "look", "layout", "media", "editing", "ai", "updates",
@@ -1100,6 +1102,28 @@ fn resolve_language(code: &str) -> &'static str {
         }
     }
     let primary = normalized.split('_').next().unwrap_or("");
+    if primary.eq_ignore_ascii_case("zh") {
+        let mut traditional_region = false;
+        for subtag in normalized.split('_').skip(1) {
+            if subtag.eq_ignore_ascii_case("hant") {
+                return "zh_Hant";
+            }
+            if subtag.eq_ignore_ascii_case("hans") {
+                return "zh_Hans";
+            }
+            if subtag.eq_ignore_ascii_case("tw")
+                || subtag.eq_ignore_ascii_case("hk")
+                || subtag.eq_ignore_ascii_case("mo")
+            {
+                traditional_region = true;
+            }
+        }
+        return if traditional_region {
+            "zh_Hant"
+        } else {
+            "zh_Hans"
+        };
+    }
     for &lang in &LANGUAGES {
         let lang_primary = lang.split('_').next().unwrap_or("");
         if primary.eq_ignore_ascii_case(lang_primary) {
@@ -1791,5 +1815,52 @@ mod tests {
         std::fs::write(&script, "changed by the user").unwrap();
         assert_eq!(sent(&list), "user script");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn language_resolution_and_schema_cover_shipped_locales_and_chinese_scripts() {
+        for (input, expected) in [
+            ("", "en"),
+            ("en", "en"),
+            ("de", "en"),
+            ("id", "id"),
+            ("id-ID", "id"),
+            ("ko-KR", "ko_KR"),
+            ("pl_PL", "pl"),
+            ("pt", "pt"),
+            ("pt-BR", "pt"),
+            ("pt_PT", "pt"),
+            ("ru", "ru"),
+            ("ru_RU", "ru"),
+            ("ta_IN", "ta"),
+            ("th-TH", "th_TH"),
+            ("vi", "vi"),
+            ("vi-VN", "vi"),
+            ("zh", "zh_Hans"),
+            ("zh-CN", "zh_Hans"),
+            ("zh_CN", "zh_Hans"),
+            ("zh-SG", "zh_Hans"),
+            ("zh-Hans", "zh_Hans"),
+            ("zh_Hans", "zh_Hans"),
+            ("zh-Hans-CN", "zh_Hans"),
+            ("zh-TW", "zh_Hant"),
+            ("zh_TW", "zh_Hant"),
+            ("zh-HK", "zh_Hant"),
+            ("zh_HK", "zh_Hant"),
+            ("zh-MO", "zh_Hant"),
+            ("zh-Hant", "zh_Hant"),
+            ("zh_Hant", "zh_Hant"),
+            ("zh-Hant-TW", "zh_Hant"),
+        ] {
+            let resolved = resolve_language(input);
+            assert_eq!(resolved, expected, "{input}");
+            let mut props = Map::new();
+            props.insert("language".into(), Value::String(resolved.to_owned()));
+            assert!(conforms("app_started", &props), "{resolved}");
+        }
+
+        let mut unknown = Map::new();
+        unknown.insert("language".into(), Value::String("fr".to_owned()));
+        assert!(!conforms("app_started", &unknown));
     }
 }

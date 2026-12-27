@@ -103,7 +103,9 @@ impl Hasher for Fnv1aHasher {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CardinalRule {
     OneOther,
+    Portuguese,
     Polish,
+    Russian,
     OtherOnly,
 }
 
@@ -112,9 +114,26 @@ impl CardinalRule {
         let lang = language_part(tag);
         if lang.eq_ignore_ascii_case("en") || lang.eq_ignore_ascii_case("ta") {
             Some(Self::OneOther)
+        } else if lang.eq_ignore_ascii_case("pt") {
+            let is_european = tag
+                .split(['_', '-'])
+                .skip(1)
+                .any(|sub| sub.eq_ignore_ascii_case("pt"));
+            Some(if is_european {
+                Self::OneOther
+            } else {
+                Self::Portuguese
+            })
         } else if lang.eq_ignore_ascii_case("pl") {
             Some(Self::Polish)
-        } else if lang.eq_ignore_ascii_case("ko") || lang.eq_ignore_ascii_case("th") {
+        } else if lang.eq_ignore_ascii_case("ru") {
+            Some(Self::Russian)
+        } else if lang.eq_ignore_ascii_case("ko")
+            || lang.eq_ignore_ascii_case("th")
+            || lang.eq_ignore_ascii_case("zh")
+            || lang.eq_ignore_ascii_case("id")
+            || lang.eq_ignore_ascii_case("vi")
+        {
             Some(Self::OtherOnly)
         } else {
             None
@@ -130,10 +149,28 @@ impl CardinalRule {
                     "other"
                 }
             }
+            Self::Portuguese => {
+                if abs <= 1 {
+                    "one"
+                } else {
+                    "other"
+                }
+            }
             Self::Polish => {
                 let mod10 = abs % 10;
                 let mod100 = abs % 100;
                 if abs == 1 {
+                    "one"
+                } else if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
+                    "few"
+                } else {
+                    "many"
+                }
+            }
+            Self::Russian => {
+                let mod10 = abs % 10;
+                let mod100 = abs % 100;
+                if mod10 == 1 && mod100 != 11 {
                     "one"
                 } else if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
                     "few"
@@ -708,6 +745,19 @@ pub fn resolve<'a, S: AsRef<str>>(tag: &str, available: &'a [S]) -> (&'a str, bo
         }
     }
     let lang = language_part(tag);
+    if lang.eq_ignore_ascii_case("zh") {
+        let preferred = if is_traditional_chinese(tag) {
+            "zh-Hant"
+        } else {
+            "zh-Hans"
+        };
+        for candidate in available {
+            let c = candidate.as_ref();
+            if eq_normalized_tag(c, preferred) {
+                return (c, true);
+            }
+        }
+    }
     for candidate in available {
         let c = candidate.as_ref();
         if language_part(c).eq_ignore_ascii_case(lang) {
@@ -733,14 +783,28 @@ pub fn native_name(tag: &str) -> Option<&'static str> {
     let lang = language_part(tag);
     if lang.eq_ignore_ascii_case("en") {
         Some("English")
+    } else if lang.eq_ignore_ascii_case("id") {
+        Some("Bahasa Indonesia")
     } else if lang.eq_ignore_ascii_case("ko") {
         Some("한국어")
     } else if lang.eq_ignore_ascii_case("pl") {
         Some("Polski")
+    } else if lang.eq_ignore_ascii_case("pt") {
+        Some("Português")
+    } else if lang.eq_ignore_ascii_case("ru") {
+        Some("Русский")
     } else if lang.eq_ignore_ascii_case("ta") {
         Some("தமிழ்")
     } else if lang.eq_ignore_ascii_case("th") {
         Some("ไทย")
+    } else if lang.eq_ignore_ascii_case("vi") {
+        Some("Tiếng Việt")
+    } else if lang.eq_ignore_ascii_case("zh") {
+        if is_traditional_chinese(tag) {
+            Some("繁體中文")
+        } else {
+            Some("简体中文")
+        }
     } else {
         None
     }
@@ -878,6 +942,25 @@ fn format_simple<'bundle>(
 
 fn language_part(tag: &str) -> &str {
     tag.split(['_', '-']).next().unwrap_or("")
+}
+
+fn is_traditional_chinese(tag: &str) -> bool {
+    let mut traditional_region = false;
+    for subtag in tag.split(['_', '-']).skip(1) {
+        if subtag.eq_ignore_ascii_case("hant") {
+            return true;
+        }
+        if subtag.eq_ignore_ascii_case("hans") {
+            return false;
+        }
+        if subtag.eq_ignore_ascii_case("tw")
+            || subtag.eq_ignore_ascii_case("hk")
+            || subtag.eq_ignore_ascii_case("mo")
+        {
+            traditional_region = true;
+        }
+    }
+    traditional_region
 }
 
 fn eq_normalized_tag(a: &str, b: &str) -> bool {
