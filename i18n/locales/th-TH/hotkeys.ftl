@@ -4,13 +4,13 @@ hotkeys-global-shortcut = ปุ่มลัดส่วนกลาง
 
 hotkeys-grid-shortcut = ปุ่มลัดตาราง
 
-hotkeys-line-editor-shortcut = ปุ่มลัดของตัวแก้ไขบรรทัด
+hotkeys-line-editor-shortcut = ปุ่มลัดตัวแก้ไขบรรทัด
 
-hotkeys-video-shortcut = ปุ่มลัดของวิดีโอ
+hotkeys-video-shortcut = ปุ่มลัดวิดีโอ
 
-hotkeys-audio-shortcut = ปุ่มลัดของเสียง
+hotkeys-audio-shortcut = ปุ่มลัดเสียง
 
-hotkeys-node-graph-shortcut = ปุ่มลัดของกราฟโหนด
+hotkeys-node-graph-shortcut = ปุ่มลัดกราฟโหนด
 
 hotkeys-press-the-keys-bd563124 = กดปุ่ม
 
@@ -40,49 +40,55 @@ hotkeys-blur-and-glow-layers = ชั้นเบลอและเรือง�
 
 hotkeys-build-layers-with-the-last = สร้างชั้นด้วยค่าล่าสุด
 
-hotkeys-shift-click-to-set-a = Shift+คลิกเพื่อกำหนดปุ่มลัด
+hotkeys-typesetting-graph = กราฟไทป์เซ็ต…
+
+hotkeys-shift-click-to-set-a = Shift+คลิกเพื่อตั้งปุ่มลัด
+
+hotkeys-ai-actions = คำสั่ง AI
 
 hotkeys-quick-fix = แก้ไขด่วน
 
-hotkeys-this-shortcut-already-exists-for = ปุ่มลัดนี้ใช้กับ “{ $arg1 }” อยู่แล้ว ต้องการทำอย่างไร
+hotkeys-repeat-last-ai-action = เรียกใช้คำสั่ง AI ล่าสุดซ้ำ
 
-hotkeys-this-shortcut-already-exists-in-ac18e018 = ปุ่มลัดนี้ใช้กับ “{ $arg1 }” ในหน้าต่างอื่น ๆ อยู่แล้ว คุณต้องการทำอย่างไร
+hotkeys-this-shortcut-already-exists-for = ปุ่มลัดนี้กำหนดไว้ให้ “{ $arg1 }” อยู่แล้ว
 
-hotkeys-this-shortcut-already-exists-in-4ef15eff = ปุ่มลัดนี้ใช้กับ “{ $arg1 }” ในหน้าต่างอื่นอยู่แล้ว คุณต้องการทำอย่างไร
+hotkeys-this-shortcut-already-exists-in-ac18e018 = ปุ่มลัดนี้กำหนดไว้ให้ “{ $arg1 }” ในหน้าต่างอื่นอยู่แล้ว
+
+hotkeys-this-shortcut-already-exists-in-4ef15eff = ปุ่มลัดนี้กำหนดไว้ให้ “{ $arg1 }” ในอีกหน้าต่างหนึ่งอยู่แล้ว
 
 hotkeys-exit = ออก
 
-hotkeys-the-shortcut-of-view-all = นำปุ่มลัด { $arg1 } ของ “แสดงทั้งหมด” ออกแล้ว เนื่องจากเลิกใช้การจัดวางของเมนูมุมมองแล้ว ให้เลือกเค้าโครงจากตัวสลับเค้าโครงแทน
+hotkeys-the-shortcut-of-view-all = นำปุ่มลัด { $arg1 } ของ “แสดงทั้งหมด” ออกแล้ว การจัดวางมุมมองถูกยกเลิก ให้ใช้ตัวสลับเค้าโครงแทน
 
-hotkeys-the-shortcut-of-view-audio = นำปุ่มลัด { $arg1 } ของ “แสดงเสียงและคำบรรยาย” ออกแล้ว เนื่องจากเลิกใช้การจัดวางของเมนูมุมมองแล้ว ให้เลือกเค้าโครงจากตัวสลับเค้าโครงแทน
+hotkeys-the-shortcut-of-view-audio = นำปุ่มลัด { $arg1 } ของ “แสดงเสียงและคำบรรยาย” ออกแล้ว การจัดวางมุมมองถูกยกเลิก ให้ใช้ตัวสลับเค้าโครงแทน
 
-hotkeys-the-shortcut-of-view-video = นำปุ่มลัด { $arg1 } ของ “แสดงวิดีโอและคำบรรยาย” ออกแล้ว เนื่องจากเลิกใช้การจัดวางของเมนูมุมมองแล้ว ให้เลือกเค้าโครงจากตัวสลับเค้าโครงแทน
+hotkeys-the-shortcut-of-view-video = นำปุ่มลัด { $arg1 } ของ “แสดงวิดีโอและคำบรรยาย” ออกแล้ว การจัดวางมุมมองถูกยกเลิก ให้ใช้ตัวสลับเค้าโครงแทน
 
-hotkeys-the-shortcut-of-view-only-1def75e6 = นำปุ่มลัด { $arg1 } ของ “แสดงวิดีโอเท่านั้น” ออกแล้ว เนื่องจากเลิกใช้การจัดวางของเมนูมุมมองแล้ว ให้เลือกเค้าโครงจากตัวสลับเค้าโครงแทน
+hotkeys-the-shortcut-of-view-only-1def75e6 = นำปุ่มลัด { $arg1 } ของ “แสดงวิดีโอเท่านั้น” ออกแล้ว การจัดวางมุมมองถูกยกเลิก ให้ใช้ตัวสลับเค้าโครงแทน
 
-hotkeys-the-shortcut-of-view-only-ed718651 = นำปุ่มลัด { $arg1 } ของ “แสดงคำบรรยายเท่านั้น” ออกแล้ว เนื่องจากเลิกใช้การจัดวางของเมนูมุมมองแล้ว ให้เลือกเค้าโครงจากตัวสลับเค้าโครงแทน
+hotkeys-the-shortcut-of-view-only-ed718651 = นำปุ่มลัด { $arg1 } ของ “แสดงคำบรรยายเท่านั้น” ออกแล้ว การจัดวางมุมมองถูกยกเลิก ให้ใช้ตัวสลับเค้าโครงแทน
 
-hotkeys-the-shortcut-of-enable-disable = นำปุ่มลัด { $arg1 } ของ “เปิด / ปิดใช้งานตัวแก้ไข” ออกแล้ว เนื่องจากตัวแก้ไขแสดงอยู่เสมอ ให้ซ่อนแผงหรือเลือกเค้าโครงแทน
+hotkeys-the-shortcut-of-enable-disable = นำปุ่มลัด { $arg1 } ของ “เปิด / ปิดใช้งานตัวแก้ไข” ออกแล้ว ตัวแก้ไขแสดงอยู่เสมอ ให้ซ่อนแผงหรือสลับเค้าโครงแทน
 
-hotkeys-the-shortcut-of-open-shortcut = นำปุ่มลัด { $arg1 } ของ “เปิดหน้าต่างกำหนดปุ่มลัด” ออกแล้ว เนื่องจากไม่มีหน้าต่างนี้แล้ว และปุ่มลัดของแต่ละแมโครกำหนดได้ในแผงสคริปต์อัตโนมัติ
+hotkeys-the-shortcut-of-open-shortcut = นำปุ่มลัด { $arg1 } ของ “เปิดหน้าต่างกำหนดปุ่มลัด” ออกแล้ว ตั้งปุ่มลัดแมโครได้โดยตรงในแผงสคริปต์อัตโนมัติ
 
-hotkeys-the-shortcut-of-fix-minor = นำปุ่มลัด { $arg1 } ของ “แก้ไขข้อผิดพลาดเล็กน้อย (ทดลอง)” ออกแล้ว เนื่องจากนำคุณลักษณะนี้ออกแล้ว
+hotkeys-the-shortcut-of-fix-minor = นำปุ่มลัด { $arg1 } ของ “แก้ไขข้อผิดพลาดเล็กน้อย (ทดลอง)” ออกแล้ว เนื่องจากคุณสมบัตินี้ถูกนำออกแล้ว
 
-hotkeys-the-shortcut-of-convert-to-edcbaea2 = ทางลัด { $arg1 } ของ “แปลงเป็น ASS” ถูกนำออกแล้ว: ให้เลือก ASS ใน ไฟล์ › บันทึกเป็น แทน
+hotkeys-the-shortcut-of-convert-to-edcbaea2 = นำปุ่มลัด { $arg1 } ของ “แปลงเป็น ASS” ออกแล้ว เลือก ASS ใน ไฟล์ › บันทึกเป็น แทน
 
-hotkeys-the-shortcut-of-convert-to-123dd3c9 = ทางลัด { $arg1 } ของ “แปลงเป็น SRT” ถูกนำออกแล้ว: ให้ใช้ ไฟล์ › ส่งออกเป็น แทน
+hotkeys-the-shortcut-of-convert-to-123dd3c9 = นำปุ่มลัด { $arg1 } ของ “แปลงเป็น SRT” ออกแล้ว ใช้ ไฟล์ › ส่งออกเป็น แทน
 
-hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = ทางลัด { $arg1 } ของ “แปลงเป็น TMP” ถูกนำออกแล้ว: ให้ใช้ ไฟล์ › ส่งออกเป็น แทน
+hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = นำปุ่มลัด { $arg1 } ของ “แปลงเป็น TMP” ออกแล้ว ใช้ ไฟล์ › ส่งออกเป็น แทน
 
-hotkeys-the-shortcut-of-convert-to-7142edba = ทางลัด { $arg1 } ของ “แปลงเป็น MDVD” ถูกนำออกแล้ว: ให้ใช้ ไฟล์ › ส่งออกเป็น แทน
+hotkeys-the-shortcut-of-convert-to-7142edba = นำปุ่มลัด { $arg1 } ของ “แปลงเป็น MDVD” ออกแล้ว ใช้ ไฟล์ › ส่งออกเป็น แทน
 
-hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = ทางลัด { $arg1 } ของ “แปลงเป็น MPL2” ถูกนำออกแล้ว: ให้ใช้ ไฟล์ › ส่งออกเป็น แทน
+hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = นำปุ่มลัด { $arg1 } ของ “แปลงเป็น MPL2” ออกแล้ว ใช้ ไฟล์ › ส่งออกเป็น แทน
 
-hotkeys-the-shortcut-of-open-blank = นำปุ่มลัด { $arg1 } ของ “เปิดเสียงเปล่ายาว 2:30 ชั่วโมง” ออกแล้ว เนื่องจากเลิกใช้คำสั่งนี้แล้ว และวิดีโอจำลองมีเสียงเงียบมาในตัว
+hotkeys-the-shortcut-of-open-blank = นำปุ่มลัด { $arg1 } ของ “เปิดเสียงเปล่ายาว 2:30 ชั่วโมง” ออกแล้ว วิดีโอจำลองมีเสียงเงียบในตัวแล้ว
 
-hotkeys-the-shortcut-of-open-video = นำปุ่มลัด { $arg1 } ของ “เปิดวิดีโอผ่าน FFMS2” ออกแล้ว เนื่องจากเลิกใช้คำสั่งนี้แล้ว และวิดีโอจะถูกสร้างดัชนีเสมอ
+hotkeys-the-shortcut-of-open-video = นำปุ่มลัด { $arg1 } ของ “เปิดวิดีโอด้วย FFMS2” ออกแล้ว ปัจจุบันวิดีโอจะถูกสร้างดัชนีอัตโนมัติเสมอ
 
-hotkeys-shortcut-is-invalid = ปุ่มลัด “{ $arg1 }” ไม่ถูกต้อง
+hotkeys-shortcut-is-invalid = ปุ่มลัดไม่ถูกต้อง: “{ $arg1 }”
 
 hotkeys-also-on = ใช้กับ { $arg1 } ด้วย
 
@@ -144,9 +150,9 @@ hotkeys-next-untranslated-line = บรรทัดที่ยังไม่�
 
 hotkeys-hide-original = ซ่อนต้นฉบับ
 
-hotkeys-add-bold = แทรกตัวหนา
+hotkeys-add-bold = เพิ่มตัวหนา
 
-hotkeys-add-italic = แทรกตัวเอียง
+hotkeys-add-italic = เพิ่มตัวเอียง
 
 hotkeys-paste-all = วางทั้งหมด
 
@@ -158,11 +164,11 @@ hotkeys-add-line-wrap = แทรกตัวแบ่งบรรทัด
 
 hotkeys-insert-difference-from-the-start = แทรกความแตกต่างจากจุดเริ่มต้น
 
-hotkeys-first-tag-button = ปุ่มแท็กแรก
+hotkeys-first-tag-button = ปุ่มแท็กที่ 1
 
-hotkeys-second-tag-button = ปุ่มแท็กที่สอง
+hotkeys-second-tag-button = ปุ่มแท็กที่ 2
 
-hotkeys-third-tag-button = ปุ่มแท็กที่สาม
+hotkeys-third-tag-button = ปุ่มแท็กที่ 3
 
 hotkeys-4th-tag-button = ปุ่มแท็กที่ 4
 
@@ -200,13 +206,13 @@ hotkeys-20th-tag-button = ปุ่มแท็กที่ 20
 
 hotkeys-copy-columns = คัดลอกคอลัมน์
 
-hotkeys-duplicate-lines = สร้างบรรทัดซ้ำ
+hotkeys-duplicate-lines = ทำสำเนาบรรทัด
 
 hotkeys-hide-comments = ซ่อนความคิดเห็น
 
 hotkeys-show-unconfirmed = แสดงบรรทัดที่ยังไม่ยืนยัน
 
-hotkeys-turn-off-filtering = ปิดใช้งานการกรอง
+hotkeys-turn-off-filtering = ปิดการกรอง
 
 hotkeys-hide-selected-lines-now = ซ่อนบรรทัดที่เลือกทันที
 
@@ -214,15 +220,15 @@ hotkeys-hide-lines-with-styles = ซ่อนบรรทัดตามสไ�
 
 hotkeys-show-untranslated = แสดงบรรทัดที่ยังไม่ได้แปล
 
-hotkeys-set-fps-from-video = กำหนดค่า FPS จากวิดีโอ
+hotkeys-set-fps-from-video = ตั้งค่า FPS จากวิดีโอ
 
 hotkeys-filter = ตัวกรอง
 
-hotkeys-filter-after-loading-subtitles = ใช้ตัวกรองหลังจากโหลดคำบรรยาย
+hotkeys-filter-after-loading-subtitles = กรองหลังจากโหลดคำบรรยาย
 
-hotkeys-do-not-reset-previous-filtering = อย่ารีเซ็ตตัวกรองก่อนหน้า
+hotkeys-do-not-reset-previous-filtering = ไม่รีเซ็ตการกรองก่อนหน้า
 
-hotkeys-ignore-filtering-in-some-actions = ไม่ใช้ตัวกรองกับการดำเนินการบางอย่าง
+hotkeys-ignore-filtering-in-some-actions = ละเว้นการกรองในบางคำสั่ง
 
 hotkeys-reverse-filtering = กรองย้อนกลับ
 
@@ -248,25 +254,25 @@ hotkeys-hide-style = ซ่อนสไตล์
 
 hotkeys-hide-line-wraps = ซ่อนตัวแบ่งบรรทัด
 
-hotkeys-select-all-lines-visible-on = เลือกบรรทัดทั้งหมดที่ปรากฏในวิดีโอ
+hotkeys-select-all-lines-visible-on = เลือกทุกบรรทัดที่แสดงบนวิดีโอ
 
-hotkeys-insert-after = แทรกหลัง
+hotkeys-insert-after = แทรกด้านหลัง
 
-hotkeys-insert-after-with-video-time = แทรกหลังด้วยเวลาวิดีโอ
+hotkeys-insert-after-with-video-time = แทรกด้านหลังด้วยเวลาวิดีโอ
 
-hotkeys-insert-after-with-video-frame = แทรกหลังด้วยเฟรมวิดีโอ
+hotkeys-insert-after-with-video-frame = แทรกด้านหลังด้วยเวลาเฟรมวิดีโอ
 
-hotkeys-insert-before = แทรกก่อน
+hotkeys-insert-before = แทรกด้านหน้า
 
-hotkeys-insert-before-with-video-time = แทรกก่อนด้วยเวลาวิดีโอ
+hotkeys-insert-before-with-video-time = แทรกด้านหน้าด้วยเวลาวิดีโอ
 
-hotkeys-insert-before-with-video-frame = แทรกก่อนด้วยเฟรมวิดีโอ
+hotkeys-insert-before-with-video-frame = แทรกด้านหน้าด้วยเวลาเฟรมวิดีโอ
 
-hotkeys-join-lines = ต่อบรรทัด
+hotkeys-join-lines = รวมบรรทัด
 
-hotkeys-join-lines-and-keep-first = รวมบรรทัดโดยคงข้อความของบรรทัดแรก
+hotkeys-join-lines-and-keep-first = รวมบรรทัดโดยคงบรรทัดแรก
 
-hotkeys-join-lines-and-keep-last = รวมบรรทัดโดยคงข้อความของบรรทัดสุดท้าย
+hotkeys-join-lines-and-keep-last = รวมบรรทัดโดยคงบรรทัดสุดท้าย
 
 hotkeys-paste-columns = วางคอลัมน์
 
@@ -284,7 +290,7 @@ hotkeys-split-lines-into-words = แบ่งบรรทัดเป็นค�
 
 hotkeys-split-lines-by-wraps = แบ่งบรรทัดตามจุดแบ่งบรรทัด
 
-hotkeys-script-properties = คุณสมบัติของสคริปต์
+hotkeys-script-properties = คุณสมบัติสคริปต์
 
 hotkeys-check-for-updates = ตรวจหาอัปเดต
 
@@ -294,7 +300,7 @@ hotkeys-open-audio-from-video = เปิดเสียงจากวิดี
 
 hotkeys-refresh-autoload-scripts = รีเฟรชสคริปต์ที่โหลดอัตโนมัติ
 
-hotkeys-close-audio = นำเสียงออก
+hotkeys-close-audio = ปิดเสียง
 
 hotkeys-user-guide = คู่มือผู้ใช้
 
@@ -302,41 +308,41 @@ hotkeys-credits = เครดิต
 
 hotkeys-history = ประวัติ
 
-hotkeys-merge-with-previous-line = รวมกับบรรทัดก่อนหน้า
+hotkeys-merge-with-previous-line = ผสานกับบรรทัดก่อนหน้า
 
-hotkeys-merge-with-next-line = รวมกับบรรทัดถัดไป
+hotkeys-merge-with-next-line = ผสานกับบรรทัดถัดไป
 
 hotkeys-open-autosave = เปิดไฟล์บันทึกอัตโนมัติ…
 
 hotkeys-run-the-last-loaded-script = เรียกใช้สคริปต์ที่โหลดล่าสุด
 
-hotkeys-sort-all-lines-by-start = จัดเรียงทุกบรรทัดตามเวลาเริ่มต้น
+hotkeys-sort-all-lines-by-start = เรียงทุกบรรทัดตามเวลาเริ่มต้น
 
-hotkeys-sort-all-lines-by-end = จัดเรียงทุกบรรทัดตามเวลาสิ้นสุด
+hotkeys-sort-all-lines-by-end = เรียงทุกบรรทัดตามเวลาสิ้นสุด
 
-hotkeys-sort-all-lines-by-actor = จัดเรียงทุกบรรทัดตามผู้พูด
+hotkeys-sort-all-lines-by-actor = เรียงทุกบรรทัดตามผู้พูด
 
-hotkeys-sort-all-lines-by-effect = จัดเรียงทุกบรรทัดตามเอฟเฟกต์
+hotkeys-sort-all-lines-by-effect = เรียงทุกบรรทัดตามเอฟเฟกต์
 
-hotkeys-sort-all-lines-by-layer = จัดเรียงทุกบรรทัดตามชั้น
+hotkeys-sort-all-lines-by-layer = เรียงทุกบรรทัดตามชั้น
 
-hotkeys-sort-all-lines-by-text-8f9f8db6 = จัดเรียงทุกบรรทัดตามข้อความ
+hotkeys-sort-all-lines-by-text-8f9f8db6 = เรียงทุกบรรทัดตามข้อความ
 
-hotkeys-sort-all-lines-by-text-1ec74ae5 = จัดเรียงทุกบรรทัดตามข้อความที่ไม่มีแท็ก
+hotkeys-sort-all-lines-by-text-1ec74ae5 = เรียงทุกบรรทัดตามข้อความที่ไม่รวมแท็ก
 
-hotkeys-sort-selected-lines-by-start = จัดเรียงบรรทัดที่เลือกตามเวลาเริ่มต้น
+hotkeys-sort-selected-lines-by-start = เรียงบรรทัดที่เลือกตามเวลาเริ่มต้น
 
-hotkeys-sort-selected-lines-by-end = จัดเรียงบรรทัดที่เลือกตามเวลาสิ้นสุด
+hotkeys-sort-selected-lines-by-end = เรียงบรรทัดที่เลือกตามเวลาสิ้นสุด
 
-hotkeys-sort-selected-lines-by-actor = จัดเรียงบรรทัดที่เลือกตามผู้พูด
+hotkeys-sort-selected-lines-by-actor = เรียงบรรทัดที่เลือกตามผู้พูด
 
-hotkeys-sort-selected-lines-by-effect = จัดเรียงบรรทัดที่เลือกตามเอฟเฟกต์
+hotkeys-sort-selected-lines-by-effect = เรียงบรรทัดที่เลือกตามเอฟเฟกต์
 
-hotkeys-sort-selected-lines-by-layer = จัดเรียงบรรทัดที่เลือกตามชั้น
+hotkeys-sort-selected-lines-by-layer = เรียงบรรทัดที่เลือกตามชั้น
 
-hotkeys-sort-selected-lines-by-text-5f6b9152 = จัดเรียงบรรทัดที่เลือกตามข้อความ
+hotkeys-sort-selected-lines-by-text-5f6b9152 = เรียงบรรทัดที่เลือกตามข้อความ
 
-hotkeys-sort-selected-lines-by-text-a429dd8b = จัดเรียงบรรทัดที่เลือกตามข้อความที่ไม่มีแท็ก
+hotkeys-sort-selected-lines-by-text-a429dd8b = เรียงบรรทัดที่เลือกตามข้อความที่ไม่รวมแท็ก
 
 hotkeys-shift-times-with-the-last = เลื่อนเวลาด้วยค่าล่าสุด
 
@@ -348,7 +354,7 @@ hotkeys-go-to-next-keyframe = ไปยังคีย์เฟรมถัด�
 
 hotkeys-undo = เลิกทำ
 
-hotkeys-undo-to-last-save = ย้อนกลับไปยังสถานะที่บันทึกล่าสุด
+hotkeys-undo-to-last-save = เลิกทำถึงการบันทึกล่าสุด
 
 hotkeys-zoom-video = ซูมวิดีโอ
 
@@ -356,7 +362,7 @@ hotkeys-reset-zoom-and-pan = รีเซ็ตการซูมและกา
 
 hotkeys-open-new-tab = เปิดแท็บใหม่
 
-hotkeys-clean-styles-of-ass-file = ล้างสไตล์ในไฟล์ ASS
+hotkeys-clean-styles-of-ass-file = ล้างสไตล์ของไฟล์ ASS
 
 hotkeys-find-next = ค้นหาถัดไป
 
@@ -386,21 +392,21 @@ hotkeys-save = บันทึก
 
 hotkeys-select-line-at-current-video = เลือกบรรทัดที่ตำแหน่งวิดีโอปัจจุบัน
 
-hotkeys-set-audio-position-to-video = เลื่อนตำแหน่งเสียงให้ตรงกับเวลาวิดีโอ
+hotkeys-set-audio-position-to-video = ตั้งตำแหน่งเสียงตามเวลาวิดีโอ
 
 hotkeys-settings = การตั้งค่า
 
 hotkeys-paste-the-selected-text = วางข้อความที่เลือก
 
-hotkeys-make-times-continuous-with-the-0fe9aca7 = กำหนดค่าเวลาให้ต่อเนื่องกับบรรทัดถัดไป
+hotkeys-make-times-continuous-with-the-0fe9aca7 = ทำให้เวลาต่อเนื่องกับบรรทัดถัดไป
 
-hotkeys-make-times-continuous-with-the-a544fecd = กำหนดค่าเวลาให้ต่อเนื่องกับบรรทัดก่อนหน้า
+hotkeys-make-times-continuous-with-the-a544fecd = ทำให้เวลาต่อเนื่องกับบรรทัดก่อนหน้า
 
 hotkeys-filter-hides-selected-lines = ตัวกรองซ่อนบรรทัดที่เลือก
 
 hotkeys-make-line-group = สร้างกลุ่มบรรทัด
 
-hotkeys-paste-translation-from-a-file = วางคำแปลจากไฟล์…
+hotkeys-paste-translation-from-a-file = วางข้อความแปลจากไฟล์…
 
 hotkeys-translation-matching = การจับคู่การแปล…
 
@@ -410,9 +416,9 @@ hotkeys-go-to-start-time-of = ไปยังเวลาเริ่มต้�
 
 hotkeys-go-to-end-time-of = ไปยังเวลาสิ้นสุดของบรรทัด
 
-hotkeys-change-end-time-to-nearest = ปรับเวลาสิ้นสุดให้ตรงกับคีย์เฟรมที่ใกล้ที่สุด
+hotkeys-change-end-time-to-nearest = เปลี่ยนเวลาสิ้นสุดเป็นคีย์เฟรมที่ใกล้ที่สุด
 
-hotkeys-change-start-time-to-nearest = ปรับเวลาเริ่มต้นให้ตรงกับคีย์เฟรมที่ใกล้ที่สุด
+hotkeys-change-start-time-to-nearest = เปลี่ยนเวลาเริ่มต้นเป็นคีย์เฟรมที่ใกล้ที่สุด
 
 hotkeys-check-spelling = ตรวจการสะกด
 
@@ -454,17 +460,20 @@ hotkeys-save-frame-with-subtitles-as = บันทึกเฟรมพร้�
 
 hotkeys-hide-tags-in-the-line = ซ่อนแท็กในตัวแก้ไขบรรทัด
 
-hotkeys-render-cost = ต้นทุนการเรนเดอร์
+hotkeys-render-cost = ต้นทุนการแสดงผล
+
+# Goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+hotkeys-next-subtitle-renderer = ตัวแสดงผลคำบรรยายถัดไป
 
 hotkeys-tap-to-time = แตะเพื่อจัดเวลา
 
-hotkeys-slower = เล่นช้าลง
+hotkeys-slower = ช้าลง
 
-hotkeys-faster = เล่นเร็วขึ้น
+hotkeys-faster = เร็วขึ้น
 
-hotkeys-go-to-selection-start = ไปยังจุดเริ่มต้นของส่วนที่เลือก
+hotkeys-go-to-selection-start = ไปยังจุดเริ่มต้นส่วนที่เลือก
 
-hotkeys-go-to-selection-end = ไปยังจุดสิ้นสุดของส่วนที่เลือก
+hotkeys-go-to-selection-end = ไปยังจุดสิ้นสุดส่วนที่เลือก
 
 hotkeys-translation-mode = โหมดการแปล
 
@@ -532,7 +541,7 @@ hotkeys-vector-clip-add-b-zier = คลิปเวกเตอร์: เพิ
 
 hotkeys-vector-clip-add-b-spline = คลิปเวกเตอร์: เพิ่มเส้นโค้ง B-spline
 
-hotkeys-vector-clip-add-separate-point = คลิปเวกเตอร์: เพิ่มจุดแยกใหม่
+hotkeys-vector-clip-add-separate-point = คลิปเวกเตอร์: เพิ่มจุดแยก
 
 hotkeys-vector-clip-delete-point = คลิปเวกเตอร์: ลบจุด
 
@@ -550,13 +559,13 @@ hotkeys-kanji-timer = ตัวจัดเวลาคันจิ
 
 hotkeys-getting-started = เริ่มต้นใช้งาน
 
-hotkeys-shift-selected-lines-by-frames-86344581 = เลื่อนบรรทัดที่เลือกทีละเฟรม: จุดเริ่มต้นที่วิดีโอ
+hotkeys-shift-selected-lines-by-frames-86344581 = เลื่อนบรรทัดที่เลือกตามเฟรม: จุดเริ่มต้นที่วิดีโอ
 
-hotkeys-shift-selected-lines-by-frames-eaedafa5 = เลื่อนบรรทัดที่เลือกทีละเฟรม: จุดสิ้นสุดที่วิดีโอ
+hotkeys-shift-selected-lines-by-frames-eaedafa5 = เลื่อนบรรทัดที่เลือกตามเฟรม: จุดสิ้นสุดที่วิดีโอ
 
-hotkeys-shift-following-lines-by-frames-fe375ef3 = เลื่อนบรรทัดถัดไปทั้งหมดทีละเฟรม: จุดเริ่มต้นที่วิดีโอ
+hotkeys-shift-following-lines-by-frames-fe375ef3 = เลื่อนบรรทัดถัดไปตามเฟรม: จุดเริ่มต้นที่วิดีโอ
 
-hotkeys-shift-following-lines-by-frames-0be70708 = เลื่อนบรรทัดถัดไปทั้งหมดทีละเฟรม: จุดสิ้นสุดที่วิดีโอ
+hotkeys-shift-following-lines-by-frames-0be70708 = เลื่อนบรรทัดถัดไปตามเฟรม: จุดสิ้นสุดที่วิดีโอ
 
 hotkeys-plugins = ปลั๊กอิน
 
@@ -564,11 +573,13 @@ hotkeys-reload-video = โหลดวิดีโอใหม่
 
 hotkeys-reload-audio = โหลดเสียงใหม่
 
-hotkeys-centre-times-within-frames = จัดเวลาให้อยู่กลางเฟรม
+hotkeys-centre-times-within-frames = จัดเวลาให้อยู่กึ่งกลางเฟรม
 
 hotkeys-track-colour = ติดตามสี…
 
-hotkeys-find-fade = หาการจาง…
+hotkeys-find-fade = ค้นหาการเฟด…
+
+hotkeys-lock-layout = ล็อกเค้าโครง
 
 hotkeys-convert-aegisub-folds-to-line = แปลงส่วนยุบของ Aegisub เป็นกลุ่มบรรทัด
 
@@ -598,13 +609,15 @@ hotkeys-open-video = เปิดวิดีโอ…
 
 hotkeys-change-aspect-ratio = เปลี่ยนอัตราส่วนภาพ…
 
-hotkeys-show-the-line-as-it = แสดงบรรทัดก่อนแก้ไข
+hotkeys-show-the-line-as-it = แสดงบรรทัดเดิม
 
 hotkeys-revert-the-line = ย้อนกลับบรรทัด
 
-hotkeys-insert-the-line-as-it = แทรกบรรทัดก่อนแก้ไข
+hotkeys-insert-the-line-as-it = แทรกบรรทัดเดิม
 
-hotkeys-vector-clip-freehand = คลิปเวกเตอร์: วาดมือเปล่า
+hotkeys-vector-clip-freehand = คลิปเวกเตอร์: วาดอิสระ
+
+hotkeys-import-settings = นำเข้าการตั้งค่า…
 
 hotkeys-apply-motion-data = นำข้อมูลการเคลื่อนไหวไปใช้…
 
@@ -614,7 +627,7 @@ hotkeys-copy-motion-data-from-lines = คัดลอกข้อมูลกา
 
 hotkeys-extend-tracked-lines = ขยายบรรทัดที่ติดตาม…
 
-hotkeys-extrapolate-move-to-the-line = ประมาณค่า \move นอกช่วงให้เต็มบรรทัด
+hotkeys-extrapolate-move-to-the-line = ขยายช่วง \move ให้เต็มบรรทัด
 
 hotkeys-remove-tags = ลบแท็ก…
 
@@ -630,19 +643,19 @@ hotkeys-remove-breaks = ลบการขึ้นบรรทัด
 
 hotkeys-wrap-only-at-n-q2 = ตัดบรรทัดเฉพาะที่ \N (\q2)
 
-hotkeys-change-case-to-lowercase = เปลี่ยนเป็นตัวพิมพ์เล็ก
+hotkeys-change-case-to-lowercase = เปลี่ยนตัวพิมพ์เป็นตัวพิมพ์เล็ก
 
-hotkeys-change-case-to-uppercase = เปลี่ยนเป็นตัวพิมพ์ใหญ่
+hotkeys-change-case-to-uppercase = เปลี่ยนตัวพิมพ์เป็นตัวพิมพ์ใหญ่
 
-hotkeys-change-case-to-title-case = เปลี่ยนเป็นตัวพิมพ์ใหญ่ขึ้นต้นทุกคำ
+hotkeys-change-case-to-title-case = เปลี่ยนตัวพิมพ์เป็นขึ้นต้นทุกคำด้วยตัวพิมพ์ใหญ่
 
-hotkeys-change-case-to-sentence-case = เปลี่ยนเป็นตัวพิมพ์ใหญ่ขึ้นต้นประโยค
+hotkeys-change-case-to-sentence-case = เปลี่ยนตัวพิมพ์เป็นขึ้นต้นประโยคด้วยตัวพิมพ์ใหญ่
 
-hotkeys-change-text-to-full-width = เปลี่ยนข้อความเป็นแบบเต็มความกว้าง
+hotkeys-change-text-to-full-width = เปลี่ยนข้อความเป็นเต็มความกว้าง
 
-hotkeys-change-text-to-half-width = เปลี่ยนข้อความเป็นแบบครึ่งความกว้าง
+hotkeys-change-text-to-half-width = เปลี่ยนข้อความเป็นครึ่งความกว้าง
 
-hotkeys-swap-dialogue-alternatives = สลับบทพูดทางเลือก
+hotkeys-swap-dialogue-alternatives = สลับบทสนทนาทางเลือก
 
 hotkeys-change-alignment-to-bottom-left = เปลี่ยนการจัดแนวเป็นล่างซ้าย (\an1) โดยคงตำแหน่ง
 
@@ -714,13 +727,25 @@ hotkeys-add-qc-note = เพิ่มโน้ต QC…
 
 hotkeys-move-tab-to-new-window = ย้ายแท็บไปหน้าต่างใหม่
 
-hotkeys-move-tab-to-window = ย้ายแท็บไปที่หน้าต่าง
+hotkeys-move-tab-to-window = ย้ายแท็บไปยังหน้าต่าง
 
 hotkeys-close-window = ปิดหน้าต่าง
 
 hotkeys-import-lyrics = นำเข้าเนื้อเพลง…
 
 hotkeys-import-text = นำเข้าข้อความ…
+
+hotkeys-keep-ai-change = คงการเปลี่ยนแปลงของ AI ไว้
+
+hotkeys-undo-ai-change = เลิกทำการเปลี่ยนแปลงของ AI
+
+hotkeys-next-ai-change = การเปลี่ยนแปลงของ AI ถัดไป
+
+hotkeys-previous-ai-change = การเปลี่ยนแปลงของ AI ก่อนหน้า
+
+hotkeys-keep-all-ai-changes = คงการเปลี่ยนแปลงของ AI ทั้งหมดไว้
+
+hotkeys-undo-all-ai-changes = เลิกทำการเปลี่ยนแปลงของ AI ทั้งหมด
 
 hotkeys-agent-panel = แผงเอเจนต์
 
@@ -729,6 +754,52 @@ hotkeys-new-agent-thread = เธรดเอเจนต์ใหม่
 hotkeys-open-folder = เปิดโฟลเดอร์…
 
 hotkeys-close-project = ปิดโปรเจกต์
+
+hotkeys-node-effects = เอฟเฟกต์โหนด
+
+hotkeys-snap-start-to-the-previous = ดูดเวลาเริ่มต้นไปยังคีย์เฟรมก่อนหน้า
+
+hotkeys-snap-start-to-the-next = ดูดเวลาเริ่มต้นไปยังคีย์เฟรมถัดไป
+
+hotkeys-snap-end-to-the-previous = ดูดเวลาสิ้นสุดไปยังคีย์เฟรมก่อนหน้า
+
+hotkeys-snap-end-to-the-next = ดูดเวลาสิ้นสุดไปยังคีย์เฟรมถัดไป
+
+hotkeys-add-lead-in-to-the = เพิ่มช่วงนำให้บรรทัดที่เลือก
+
+hotkeys-remove-lead-in-from-the = ลบช่วงนำออกจากบรรทัดที่เลือก
+
+hotkeys-add-lead-out-to-the = เพิ่มช่วงต่อท้ายให้บรรทัดที่เลือก
+
+hotkeys-remove-lead-out-from-the = ลบช่วงต่อท้ายออกจากบรรทัดที่เลือก
+
+hotkeys-move-start-one-frame-earlier = เลื่อนเวลาเริ่มต้นเร็วขึ้น 1 เฟรม
+
+hotkeys-move-start-one-frame-later = เลื่อนเวลาเริ่มต้นช้าลง 1 เฟรม
+
+hotkeys-move-end-one-frame-earlier = เลื่อนเวลาสิ้นสุดเร็วขึ้น 1 เฟรม
+
+hotkeys-move-end-one-frame-later = เลื่อนเวลาสิ้นสุดช้าลง 1 เฟรม
+
+hotkeys-extend-the-previous-line-to = ขยายบรรทัดก่อนหน้ามาถึงจุดเริ่มต้นนี้
+
+hotkeys-extend-the-next-line-to = ขยายบรรทัดถัดไปมาถึงจุดสิ้นสุดนี้
+
+hotkeys-timing-assistant = ผู้ช่วยจัดเวลา
+
+hotkeys-accept-the-timing-assistant-s = ยอมรับคำแนะนำของผู้ช่วยจัดเวลา
+
+hotkeys-toggle-left-side-bar = สลับแถบด้านซ้าย
+
+hotkeys-toggle-right-side-bar = สลับแถบด้านขวา
+
+hotkeys-swap-side-bars = สลับแถบด้านข้าง
+
+hotkeys-quick-open = เปิดด่วน…
+
+hotkeys-command-palette = แผงคำสั่ง…
+
+hotkeys-clear-command-history = ล้างประวัติคำสั่ง
 
 hotkeys-full-screen-typesetting = ไทป์เซ็ตเต็มหน้าจอ
 
@@ -752,7 +823,7 @@ hotkeys-next-subtitle-boundary = ขอบเขตคำบรรยายถ�
 
 hotkeys-previous-subtitle-boundary = ขอบเขตคำบรรยายก่อนหน้า
 
-hotkeys-reopen-with-encoding = เปิดใหม่ด้วยการเข้ารหัสอักขระ…
+hotkeys-reopen-with-encoding = เปิดใหม่ด้วยการเข้ารหัส…
 
 hotkeys-attachments = ไฟล์แนบ…
 
@@ -782,9 +853,9 @@ hotkeys-go-into-the-group = เข้าไปในกลุ่ม
 
 hotkeys-go-out-of-the-group = ออกจากกลุ่ม
 
-hotkeys-fit-the-graph = ซูมให้พอดีกับกราฟ
+hotkeys-fit-the-graph = ซูมให้พอดีกราฟ
 
-hotkeys-frame-the-selection = ซูมให้พอดีกับส่วนที่เลือก
+hotkeys-frame-the-selection = ซูมให้พอดีส่วนที่เลือก
 
 hotkeys-zoom-to-100 = ซูม 100 %
 
@@ -808,6 +879,10 @@ hotkeys-rename = เปลี่ยนชื่อ…
 
 hotkeys-about-this-node = เกี่ยวกับโหนดนี้
 
+hotkeys-compare-with-the-source = เปรียบเทียบกับต้นทาง
+
+hotkeys-add-chapter-here = เพิ่มบทที่นี่
+
 hotkeys-global = ส่วนกลาง
 
 hotkeys-subtitles = คำบรรยาย
@@ -820,9 +895,9 @@ hotkeys-audio = เสียง
 
 hotkeys-node-graph = กราฟโหนด
 
-hotkeys-global-and-editor-shortcuts-must = ปุ่มลัดส่วนกลางและปุ่มลัดตัวแก้ไขต้องมีปุ่มปรับแต่ง (เช่น Shift, Ctrl, Alt)
+hotkeys-global-and-editor-shortcuts-must = ปุ่มลัดส่วนกลางและปุ่มลัดตัวแก้ไขต้องมีปุ่มปรับแต่ง (Ctrl, Alt หรือ Shift)
 
-hotkeys-you-cannot-use-shortcuts-for = คุณไม่สามารถใช้ปุ่มลัดสำหรับคัดลอก ตัด และวาง
+hotkeys-you-cannot-use-shortcuts-for = กำหนดปุ่มลัดคัดลอก ตัด หรือวางมาตรฐานใหม่ไม่ได้
 
 hotkeys-alt-f4-is-kept-for = Alt+F4 สงวนไว้สำหรับปิดหน้าต่าง
 
@@ -834,7 +909,7 @@ hotkeys-split-lines-every-n-frames = แบ่งบรรทัดทุก N �
 
 hotkeys-import-subtitles-from-mkv = นำเข้าคำบรรยายจาก MKV…
 
-hotkeys-set-new-fps = กำหนดค่า FPS ใหม่…
+hotkeys-set-new-fps = ตั้งค่า FPS ใหม่…
 
 hotkeys-report-an-issue = รายงานปัญหา…
 
@@ -848,13 +923,13 @@ hotkeys-hide-tags-in-the-grid = ซ่อนแท็กในตาราง
 
 hotkeys-open-keyframes = เปิดคีย์เฟรม…
 
-hotkeys-sort-all-lines-by-style = จัดเรียงทุกบรรทัดตามสไตล์
+hotkeys-sort-all-lines-by-style = เรียงทุกบรรทัดตามสไตล์
 
-hotkeys-sort-selected-lines-by-style = จัดเรียงบรรทัดที่เลือกตามสไตล์
+hotkeys-sort-selected-lines-by-style = เรียงบรรทัดที่เลือกตามสไตล์
 
 hotkeys-timing-postprocessor = โพสต์โปรเซสเซอร์การจัดเวลา…
 
-hotkeys-resample-subtitles = เปลี่ยนความละเอียดของคำบรรยาย…
+hotkeys-resample-subtitles = เปลี่ยนความละเอียดคำบรรยาย…
 
 hotkeys-close-tab = ปิดแท็บ
 
@@ -866,7 +941,7 @@ hotkeys-go-to-previous-frame = ไปยังเฟรมก่อนหน้�
 
 hotkeys-save-all = บันทึกทั้งหมด
 
-hotkeys-save-translation = บันทึกการแปล…
+hotkeys-save-translation = บันทึกข้อความแปล…
 
 hotkeys-name-new-files-after-the = ตั้งชื่อไฟล์ใหม่ตามวิดีโอ
 
@@ -874,13 +949,51 @@ hotkeys-find = ค้นหา…
 
 hotkeys-select-lines = เลือกบรรทัด…
 
-hotkeys-set-audio-mark-to-video = เลื่อนเครื่องหมายเสียงให้ตรงกับเวลาวิดีโอ
+hotkeys-set-audio-mark-to-video = ตั้งเครื่องหมายเสียงตามเวลาวิดีโอ
 
-hotkeys-set-end-time-from-video = กำหนดเวลาสิ้นสุดจากวิดีโอ
+hotkeys-set-end-time-from-video = ตั้งเวลาสิ้นสุดจากวิดีโอ
 
-hotkeys-set-start-time-from-video = กำหนดเวลาเริ่มต้นจากวิดีโอ
+hotkeys-set-start-time-from-video = ตั้งเวลาเริ่มต้นจากวิดีโอ
 
 hotkeys-export-as = ส่งออกเป็น…
+
+hotkeys-mux-to-mkv = รวมเป็น MKV…
+
+hotkeys-chapters = บท
+
+hotkeys-convert-to-hss = แปลงเป็น .hss…
+
+hotkeys-bake-generated-lines = ตรึงบรรทัดที่สร้างขึ้น
+
+hotkeys-reroll-generated-lines = สุ่มบรรทัดที่สร้างขึ้นใหม่
+
+hotkeys-reroll-with-previews = สุ่มใหม่พร้อมตัวอย่าง…
+
+hotkeys-remove-line-effect = ลบเอฟเฟกต์หรือการเคลื่อนไหวของบรรทัด
+
+hotkeys-edit-line-effect = แก้ไขเอฟเฟกต์ของบรรทัด…
+
+hotkeys-copy-line-effect = คัดลอกเอฟเฟกต์ของบรรทัด
+
+hotkeys-paste-line-effect = วางเอฟเฟกต์ลงในบรรทัดที่เลือก
+
+hotkeys-bake-all-generated-lines = ตรึงบรรทัดที่สร้างขึ้นทั้งหมด
+
+hotkeys-reroll-all-generated-lines = สุ่มบรรทัดที่สร้างขึ้นทั้งหมดใหม่
+
+hotkeys-update-generated-line-rules = อัปเดตกฎของบรรทัดที่สร้างขึ้น…
+
+hotkeys-show-generated-lines = แสดงบรรทัดที่สร้างขึ้น
+
+hotkeys-template-gallery = เทมเพลตคาราโอเกะ…
+
+hotkeys-mux-queue = คิวการรวมไฟล์
+
+hotkeys-mux-all-episodes = รวมทุกตอน
+
+hotkeys-mux-changed-episodes = รวมตอนที่เปลี่ยนแปลง
+
+hotkeys-import-mkvtoolnix-settings = นำเข้าการตั้งค่า MKVToolNix…
 
 hotkeys-apply-the-audio-selection-and = ใช้ส่วนที่เลือกของเสียงและจบบรรทัดก่อนหน้าที่จุดนั้น
 
@@ -890,7 +1003,7 @@ hotkeys-save-timecodes = บันทึกไทม์โค้ด…
 
 hotkeys-video-details = รายละเอียดวิดีโอ
 
-hotkeys-apply-power-pin-data = ใช้ข้อมูล Power-Pin…
+hotkeys-apply-power-pin-data = นำข้อมูล Power-Pin ไปใช้…
 
 hotkeys-copy-power-pin-data-from = คัดลอกข้อมูล Power-Pin จากบรรทัด
 
@@ -910,6 +1023,20 @@ hotkeys-open-dummy-video = เปิดวิดีโอจำลอง…
 
 hotkeys-run-the-last-macro-again = เรียกใช้แมโครล่าสุดอีกครั้ง
 
+hotkeys-save-audio-of-selected-lines = บันทึกเสียงของบรรทัดที่เลือก…
+
+hotkeys-commit-and-use-the-default = ยืนยันการแก้ไขและใช้เวลาเริ่มต้นสำหรับบรรทัดถัดไป
+
+hotkeys-snap-to-the-scene = ดูดให้ตรงกับฉาก
+
+hotkeys-lengthen-and-shift-what-follows = ยืดเวลาและเลื่อนบรรทัดถัดไป
+
+hotkeys-shorten-and-shift-what-follows = ย่นเวลาและเลื่อนบรรทัดถัดไป
+
+hotkeys-save-keyframes = บันทึกคีย์เฟรม…
+
+hotkeys-close-keyframes = ปิดคีย์เฟรม
+
 hotkeys-cycle-tags-in-the-grid = วนรอบการแสดงแท็กในตาราง
 
 hotkeys-show-tags-in-the-grid = แสดงแท็กในตาราง
@@ -918,11 +1045,11 @@ hotkeys-replace-tags-in-the-grid = แทนที่แท็กในตาร
 
 hotkeys-delete-text-keep-tags = ลบข้อความ คงแท็กไว้
 
-hotkeys-mark-lines-on-the-current = ทำเครื่องหมายบรรทัดในเฟรมปัจจุบัน
+hotkeys-mark-lines-on-the-current = ทำเครื่องหมายบรรทัดบนเฟรมปัจจุบัน
 
-hotkeys-move-lines-up = ย้ายบรรทัดขึ้น
+hotkeys-move-lines-up = เลื่อนบรรทัดขึ้น
 
-hotkeys-move-lines-down = ย้ายบรรทัดลง
+hotkeys-move-lines-down = เลื่อนบรรทัดลง
 
 hotkeys-split-at-the-cursor-estimating = แบ่งที่เคอร์เซอร์ โดยประมาณเวลา
 
@@ -932,4 +1059,48 @@ hotkeys-split-at-the-cursor-at = แบ่งที่เคอร์เซอ�
 
 hotkeys-split-by-karaoke-syllables = แบ่งตามพยางค์คาราโอเกะ
 
-hotkeys-join-as-karaoke = ต่อเป็นคาราโอเกะ
+hotkeys-join-as-karaoke = รวมเป็นคาราโอเกะ
+
+hotkeys-group-files-and-session = ไฟล์และเซสชัน
+
+hotkeys-group-editing-lines = การแก้ไขบรรทัด
+
+hotkeys-group-view-panels-and-layouts = มุมมอง แผง และเค้าโครง
+
+hotkeys-group-tools-and-automation = เครื่องมือและสคริปต์อัตโนมัติ
+
+hotkeys-group-duplicate-swap-and-move = ทำสำเนา สลับ และย้าย
+
+hotkeys-group-join-and-group = รวมและจัดกลุ่ม
+
+hotkeys-group-split = แบ่ง
+
+hotkeys-group-times = เวลา
+
+hotkeys-group-copy-and-paste = คัดลอกและวาง
+
+hotkeys-group-select = เลือก
+
+hotkeys-group-filtering = การกรอง
+
+hotkeys-group-apply = นำไปใช้
+
+hotkeys-group-original-line = บรรทัดเดิม
+
+hotkeys-group-split-at-cursor = แบ่งที่เคอร์เซอร์
+
+hotkeys-group-formatting = การจัดรูปแบบ
+
+hotkeys-group-insert-paste-and-complete = แทรก วาง และเติมคำ
+
+hotkeys-group-place-runs = วางช่วง
+
+hotkeys-group-capture = จับภาพ
+
+hotkeys-group-visual-tools = เครื่องมือภาพ
+
+hotkeys-group-vector-clip-tools = เครื่องมือคลิปเวกเตอร์
+
+hotkeys-group-navigation = การนำทาง
+
+hotkeys-group-macros-and-plugins = แมโครและปลั๊กอิน

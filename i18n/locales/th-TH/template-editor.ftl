@@ -8,9 +8,11 @@ template-editor-s = { $arg1 } วินาที
 
 template-editor-preview-on-the-video = แสดงตัวอย่างบนวิดีโอ
 
-template-editor-the-karaoke-templater-runs-on = ตัวประมวลผลเทมเพลตคาราโอเกะทำงานกับไฟล์คำบรรยายที่เปิดอยู่ เมื่อโหลด Karaoke Templater ในตัวแล้ว
+template-editor-the-karaoke-templater-runs-on = ทำงานกับไฟล์คำบรรยายที่เปิดอยู่เมื่อโหลดตัวประมวลผลเทมเพลตคาราโอเกะในตัวแล้ว
 
 template-editor-new = ใหม่
+
+template-editor-delete = ลบเทมเพลต
 
 template-editor-line-baa1bbac = บรรทัด { $arg1 }, { $arg2 }
 
@@ -38,7 +40,9 @@ template-editor-new-template = เทมเพลตใหม่
 
 template-editor-from-a-preset-5e9ce4ba = จากพรีเซ็ต…
 
-template-editor-templates-turn-karaoke-lines-into = เทมเพลตจะเปลี่ยนบรรทัดคาราโอเกะเป็นบรรทัดเอฟเฟกต์เมื่อคุณนำไปใช้
+template-editor-templates-turn-karaoke-lines-into = เทมเพลตจะสร้างบรรทัดเอฟเฟกต์จากบรรทัดคาราโอเกะเมื่อนำไปใช้
+
+template-editor-templates-make-effect-lines-live = เทมเพลตจะสร้างบรรทัดเอฟเฟกต์จากบรรทัดคาราโอเกะและอัปเดตโดยอัตโนมัติ
 
 template-editor-problem = ปัญหา
 
@@ -62,11 +66,11 @@ template-editor-starts-a-lua-expression-both = เริ่มนิพจน์
 
 template-editor-preview = ตัวอย่าง
 
-template-editor-kept-from-the-last-run = เก็บไว้จากการทำงานครั้งล่าสุดที่สำเร็จ
+template-editor-kept-from-the-last-run = จากการทำงานครั้งล่าสุดที่สำเร็จ
 
 template-editor-no-templates-yet-add-one = ยังไม่มีเทมเพลต เพิ่มด้วย “ใหม่” เพื่อดูตัวอย่างที่นี่
 
-template-editor-these-templates-made-the-active = เทมเพลตเหล่านี้สร้างบรรทัดปัจจุบันโดยไม่มีบรรทัดคาราโอเกะ นำเทมเพลตไปใช้กับทั้งไฟล์เพื่อดูตัวอย่าง
+template-editor-these-templates-made-the-active = บรรทัดนี้สร้างขึ้นโดยไม่มีบรรทัดคาราโอเกะต้นทาง นำเทมเพลตไปใช้กับทั้งไฟล์เพื่อดูตัวอย่าง
 
 # The preview's column: the Line's layer
 template-editor-l = ชั้น
@@ -77,15 +81,23 @@ template-editor-end = สิ้นสุด
 
 template-editor-text-4c8f9839 = ข้อความ
 
-template-editor-apply-is-off-while-a = นำไปใช้ไม่ได้ขณะที่เทมเพลตมีปัญหา
+template-editor-apply-is-off-while-a = แก้ข้อผิดพลาดของเทมเพลตก่อนนำไปใช้
 
 # After an Apply with problems: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines")
-template-editor-applied-with-problems-lines-from = นำไปใช้แล้วแต่มีปัญหา: สร้าง { $count } บรรทัดจาก { $arg1 } ล็อกแสดงรายการปัญหา เลิกทำจะลบบรรทัดเหล่านี้ในขั้นตอนเดียว
+template-editor-applied-with-problems-lines-from =
+    { $count ->
+        [1] นำไปใช้แล้วแต่มีปัญหา: 1 บรรทัดจาก { $arg1 } (ดูในล็อก) เลิกทำจะลบออกในขั้นตอนเดียว
+       *[other] นำไปใช้แล้วแต่มีปัญหา: { $count } บรรทัดจาก { $arg1 } (ดูในล็อก) เลิกทำจะลบออกในขั้นตอนเดียว
+    }
 
 # After Apply: %n the Lines written, %1 the karaoke Lines they came from ("1 karaoke line", "%n karaoke lines"), %2 the run's time
-template-editor-applied-lines-from-in-s = นำไปใช้แล้ว: สร้าง { $count } บรรทัดจาก { $arg1 } ใน { $arg2 } วินาที เลิกทำจะลบบรรทัดเหล่านี้ในขั้นตอนเดียว
+template-editor-applied-lines-from-in-s =
+    { $count ->
+        [1] นำไปใช้แล้ว: 1 บรรทัดจาก { $arg1 } ใน { $arg2 } วินาที เลิกทำจะลบออกในขั้นตอนเดียว
+       *[other] นำไปใช้แล้ว: { $count } บรรทัดจาก { $arg1 } ใน { $arg2 } วินาที เลิกทำจะลบออกในขั้นตอนเดียว
+    }
 
-template-editor-changes-not-applied = มีการเปลี่ยนแปลงที่ยังไม่ได้นำไปใช้
+template-editor-changes-not-applied = ยังไม่ได้นำการเปลี่ยนแปลงไปใช้
 
 template-editor-template-for-each-syllable = เทมเพลตสำหรับแต่ละพยางค์
 
@@ -93,7 +105,7 @@ template-editor-template-for-each-character = เทมเพลตสำหร�
 
 template-editor-template-for-each-furigana-syllable = เทมเพลตสำหรับแต่ละพยางค์ฟุริงานะ
 
-template-editor-code-run-once = โค้ดที่รันครั้งเดียว
+template-editor-code-run-once = โค้ดที่เรียกใช้ครั้งเดียว
 
 template-editor-code-for-each-syllable = โค้ดสำหรับแต่ละพยางค์
 
@@ -103,22 +115,38 @@ template-editor-from-a-preset-078db356 = จากพรีเซ็ต
 
 template-editor-1-line = 1 บรรทัด
 
-template-editor-lines = { $count } บรรทัด
+template-editor-lines =
+    { $count ->
+        [1] 1 บรรทัด
+       *[other] { $count } บรรทัด
+    }
 
 template-editor-loop-the-line = เล่นบรรทัดวนซ้ำ
 
 # The Template editor's counts: "2 template lines · 1 code line · 18 karaoke lines"
 template-editor-1-template-line = บรรทัดเทมเพลต 1 บรรทัด
 
-template-editor-template-lines = บรรทัดเทมเพลต { $count } บรรทัด
+template-editor-template-lines =
+    { $count ->
+        [1] บรรทัดเทมเพลต 1 บรรทัด
+       *[other] บรรทัดเทมเพลต { $count } บรรทัด
+    }
 
 template-editor-1-code-line = บรรทัดโค้ด 1 บรรทัด
 
-template-editor-code-lines = บรรทัดโค้ด { $count } บรรทัด
+template-editor-code-lines =
+    { $count ->
+        [1] บรรทัดโค้ด 1 บรรทัด
+       *[other] บรรทัดโค้ด { $count } บรรทัด
+    }
 
 template-editor-1-karaoke-line = บรรทัดคาราโอเกะ 1 บรรทัด
 
-template-editor-karaoke-lines = บรรทัดคาราโอเกะ { $count } บรรทัด
+template-editor-karaoke-lines =
+    { $count ->
+        [1] บรรทัดคาราโอเกะ 1 บรรทัด
+       *[other] บรรทัดคาราโอเกะ { $count } บรรทัด
+    }
 
 template-editor-code-line = บรรทัดโค้ด: { $arg1 }
 
@@ -128,13 +156,17 @@ template-editor-preview-on-line = ตัวอย่างบนบรรทั�
 
 template-editor-select-a-karaoke-line-to = เลือกบรรทัดคาราโอเกะเพื่อดูตัวอย่างเทมเพลตบนบรรทัดนั้น
 
-template-editor-running-the-templates-on-line = กำลังรันเทมเพลตบนบรรทัด { $arg1 }…
+template-editor-running-the-templates-on-line = กำลังเรียกใช้เทมเพลตบนบรรทัด { $arg1 }…
 
-template-editor-no-preview-of-line-the = ไม่มีตัวอย่างของบรรทัด { $arg1 }: เทมเพลตหยุดทำงานเพราะมีปัญหา
+template-editor-no-preview-of-line-the = แสดงตัวอย่างบรรทัด { $arg1 } ไม่ได้: เทมเพลตล้มเหลว
 
-template-editor-line-changed-since-the-last = บรรทัด { $arg1 } เปลี่ยนไปหลังการนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงเก่ากว่า
+template-editor-line-changed-since-the-last = บรรทัด { $arg1 } เปลี่ยนไปตั้งแต่การนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงล้าสมัย
 
-template-editor-template-lines-changed-since-the = บรรทัดเทมเพลต { $count } บรรทัดเปลี่ยนไปหลังการนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงเก่ากว่า
+template-editor-template-lines-changed-since-the =
+    { $count ->
+        [1] บรรทัดเทมเพลต 1 บรรทัดเปลี่ยนไปตั้งแต่การนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงล้าสมัย
+       *[other] บรรทัดเทมเพลต { $count } บรรทัดเปลี่ยนไปตั้งแต่การนำไปใช้ครั้งล่าสุด บรรทัดที่สร้างขึ้นจึงล้าสมัย
+    }
 
 template-editor-apply-to-every-karaoke-line = นำไปใช้กับทุกบรรทัดคาราโอเกะ
 
@@ -146,9 +178,13 @@ template-editor-template-before-each-line = เทมเพลตก่อนแ
 
 template-editor-code-for-each-line = โค้ดสำหรับแต่ละบรรทัด
 
-template-editor-nothing-runs-until-you-trust = จะไม่มีสิ่งใดทำงานจนกว่าคุณจะเชื่อถือ Lua ของไฟล์: เลือก “ตัวอย่าง” ในแถบด้านบน
+template-editor-uses-karaok-template-syntax-switch = ใช้ไวยากรณ์เทมเพลต karaOK สลับภาษาเทมเพลตเป็น karaOK เพื่อใช้งาน
 
-template-editor-the-new-line-goes-above = บรรทัดใหม่จะอยู่เหนือบรรทัดคาราโอเกะแรก โดยใช้สไตล์ของบรรทัดนั้น
+template-editor-nothing-runs-until-you-trust = โค้ด Lua จะไม่ทำงานจนกว่าคุณจะเชื่อถือไฟล์นี้ เลือก “ตัวอย่าง” ในแถบด้านบน
+
+template-editor-the-new-line-goes-above = แทรกเหนือบรรทัดคาราโอเกะแรกโดยใช้สไตล์ของบรรทัดนั้น
+
+template-editor-the-new-template-goes-last = เพิ่มต่อท้ายเทมเพลตที่มีอยู่โดยใช้สไตล์ของบรรทัดคาราโอเกะแรก
 
 template-editor-once = ครั้งเดียว
 
@@ -164,20 +200,20 @@ template-editor-character = อักขระ
 
 template-editor-skip-blank-syllables = ข้ามพยางค์ว่าง
 
-template-editor-every-style-not-only = ทุกสไตล์ ไม่ใช่แค่ { $arg1 }
+template-editor-every-style-not-only = ทุกสไตล์ ไม่ใช่เฉพาะ { $arg1 }
 
 template-editor-repeat = วนซ้ำ
 
 template-editor-keep-the-line-s-override = คงแท็กของบรรทัดไว้
 
-template-editor-the-effect-text-keeps-the = ข้อความเอฟเฟกต์ยังคงใช้ไวยากรณ์เทมเพลตมาตรฐาน ตัวเลือกนี้เพียงเขียนข้อความนั้นให้คุณ
+template-editor-the-effect-text-keeps-the = เขียนไวยากรณ์เทมเพลตมาตรฐานลงในช่องเอฟเฟกต์
 
 # The variables list's title: their values on the current Line's first syllable
-template-editor-syllable-variables-values-for-line = ตัวแปรพยางค์ · ค่าของบรรทัด { $arg1 } พยางค์ 1
+template-editor-syllable-variables-values-for-line = ตัวแปรพยางค์ · ค่าของบรรทัด { $arg1 } พยางค์ที่ 1
 
 template-editor-only-syllables-marked-with-an = เฉพาะพยางค์ที่มีเอฟเฟกต์กำกับ
 
-template-editor-no-text-tags-only = ไม่มีข้อความ มีแต่แท็ก
+template-editor-no-text-tags-only = ไม่มีข้อความ มีเฉพาะแท็ก
 
 template-editor-runs-for-each = ทำงานกับแต่ละ
 
@@ -206,25 +242,25 @@ template-editor-not-applied = ยังไม่ได้นำไปใช้
 
 template-editor-classic-fill = เติมสีแบบคลาสสิก
 
-template-editor-staggered-fade = ค่อยๆ ปรากฏแบบเหลื่อมกัน
+template-editor-staggered-fade = เฟดเข้าแบบเหลื่อมกัน
 
-template-editor-syllables-fade-in-one-after = พยางค์ค่อยๆ ปรากฏทีละพยางค์ สว่างขึ้นเมื่อร้องถึง แล้วจางหายไปพร้อมกัน
+template-editor-syllables-fade-in-one-after = พยางค์เฟดเข้าตามลำดับ ไฮไลต์ขณะร้อง แล้วเฟดออกพร้อมกัน
 
 template-editor-colour-sweep = กวาดสี
 
-template-editor-a-second-colour-wipes-across = สีที่สองกวาดผ่านแต่ละพยางค์จากซ้ายไปขวาขณะร้อง
+template-editor-a-second-colour-wipes-across = สีที่สองกวาดจากซ้ายไปขวาผ่านแต่ละพยางค์ขณะร้อง
 
 template-editor-scale-pop = ขยายเด้ง
 
-template-editor-each-syllable-swells-as-it = แต่ละพยางค์ขยายใหญ่ขึ้นขณะร้อง แล้วกลับสู่ขนาดตามสไตล์ในสีที่ร้องแล้ว
+template-editor-each-syllable-swells-as-it = แต่ละพยางค์ขยายใหญ่ขึ้นขณะร้อง แล้วกลับสู่ขนาดปกติในสีที่ร้องแล้ว
 
 template-editor-bounce = กระดอน
 
-template-editor-each-syllable-hops-up-and = แต่ละพยางค์กระโดดขึ้นแล้วตกลงมาขณะร้อง
+template-editor-each-syllable-hops-up-and = แต่ละพยางค์กระดอนขึ้นลงขณะร้อง
 
 template-editor-glow = เรืองแสง
 
-template-editor-a-soft-halo-flares-behind = รัศมีนุ่มนวลสว่างวาบด้านหลังแต่ละพยางค์ขณะร้อง แล้วจางหายไป
+template-editor-a-soft-halo-flares-behind = รัศมีนุ่มนวลสว่างขึ้นด้านหลังแต่ละพยางค์ขณะร้อง แล้วจางหายไป
 
 template-editor-sparkles = ประกายระยิบ
 
@@ -232,7 +268,7 @@ template-editor-small-sparks-scatter-from-each = ประกายเล็ก�
 
 template-editor-echo = เงาซ้อน
 
-template-editor-a-copy-of-each-syllable = สำเนาของแต่ละพยางค์ขยายใหญ่และจางหายไปขณะร้อง
+template-editor-a-copy-of-each-syllable = สำเนาของแต่ละพยางค์ขยายใหญ่และเฟดออกขณะร้อง
 
 template-editor-falling-letters = ตัวอักษรร่วง
 
@@ -259,7 +295,7 @@ template-editor-the-line-s-actor = ผู้พูดของบรรทัด
 
 template-editor-number-of-syllables-in-the = จำนวนพยางค์ในบรรทัด
 
-template-editor-index-of-the-line-in = ลำดับของบรรทัดในไฟล์ โดยนับรวมรายการ Script Info และสไตล์ที่อยู่ก่อนหน้า
+template-editor-index-of-the-line-in = ลำดับของบรรทัดในไฟล์ รวมรายการ Script Info และสไตล์ก่อนหน้า
 
 template-editor-x-of-the-line-s-f443a2eb = x ของขอบซ้ายบรรทัด (px)
 
@@ -291,9 +327,49 @@ template-editor-the-line-being-generated = บรรทัดที่กำล�
 
 template-editor-the-karaoke-line = บรรทัดคาราโอเกะ
 
-template-editor-lines-take-turns-through-a = บรรทัดผลัดกันใช้สีเติมจากชุดสีสั้นๆ ตามตำแหน่งในไฟล์
+template-editor-lines-take-turns-through-a = บรรทัดหมุนเวียนสีพื้นตามลำดับจากชุดสี
 
-template-editor-the-karaoke-fills-from-left = คาราโอเกะเติมสีจากซ้ายไปขวา ค่อยๆ ปรากฏพร้อมบรรทัดและค่อยๆ จางหายหลังบรรทัด
+template-editor-the-karaoke-fills-from-left = เติมสีจากซ้ายไปขวา เฟดเข้าพร้อมบรรทัดและเฟดออกหลังจบ
+
+template-editor-word-pop = คำเด้ง
+
+template-editor-each-word-swells-as-it = แต่ละคำขยายขึ้นเมื่อเริ่มและหดกลับขณะร้อง
+
+template-editor-word-wipe = กวาดสีรายคำ
+
+template-editor-the-line-shows-whole-and = แสดงทั้งบรรทัดขณะที่สีที่สองกวาดผ่านแต่ละคำขณะร้อง
+
+template-editor-letter-cascade = ตัวอักษรไล่ระดับ
+
+template-editor-letters-appear-one-after-another = ตัวอักษรปรากฏทีละตัวตามแนวบรรทัดก่อนเริ่มร้อง
+
+template-editor-letter-shimmer = ตัวอักษรวิบวับ
+
+template-editor-each-letter-tilts-and-brightens = แต่ละตัวอักษรเอียงและสว่างขึ้นขณะร้อง แล้วตั้งตรงดังเดิม
+
+template-editor-furigana-rise = ฟุริงานะลอยขึ้น
+
+template-editor-furigana-rises-into-place-over = ฟุริงานะลอยขึ้นเข้าที่เหนือแต่ละพยางค์ขณะร้อง
+
+template-editor-early-lead-in = นำจังหวะล่วงหน้า
+
+template-editor-each-syllable-lights-up-a = แต่ละพยางค์สว่างขึ้นครู่หนึ่งก่อนเริ่มร้อง
+
+template-editor-wave-bounce = เด้งตามคลื่น
+
+template-editor-each-syllable-bobs-up-and = แต่ละพยางค์ขยับขึ้นลงตามคลื่นไซน์ขณะร้อง (ln.kara)
+
+template-editor-shape-burst = ดาวกระจาย
+
+template-editor-six-stars-burst-out-of = ดาวหกดวงกระจายออกจากแต่ละพยางค์ขณะร้อง (ln.kara)
+
+template-editor-line-gradient = ไล่สีทั้งบรรทัด
+
+template-editor-the-line-s-letters-run = ตัวอักษรในบรรทัดไล่เฉดสีจากซ้ายไปขวา (ln.kara)
+
+template-editor-thai-fade = เฟดเข้าแบบภาษาไทย
+
+template-editor-each-character-cluster-fades-in = แต่ละกลุ่มอักขระเฟดเข้าขณะร้อง เพื่อให้สระและวรรณยุกต์ไทยอยู่ติดกับพยัญชนะ
 
 template-editor-syllable-duration-ms = ระยะเวลาพยางค์ (ms)
 
@@ -363,7 +439,7 @@ template-editor-sx-lx-in-a-pre = sx; lx ในเทมเพลต pre-line
 
 template-editor-sy-ly-in-a-pre = sy; ly ในเทมเพลต pre-line
 
-template-editor-runs-the-template-this-many = รันเทมเพลตตามจำนวนครั้งนี้
+template-editor-runs-the-template-this-many = เรียกใช้เทมเพลตตามจำนวนครั้งนี้
 
 template-editor-sets-the-loop-s-counter = ตั้งตัวนับและจำนวนรอบของลูป
 
@@ -381,25 +457,162 @@ template-editor-the-syllable = พยางค์
 
 template-editor-the-syllable-a-furigana-part = พยางค์ที่ส่วนฟุริงานะอยู่
 
-template-editor-the-script-s-resolution-and = ความละเอียดและคุณสมบัติของสคริปต์
+template-editor-the-script-s-resolution-and = ความละเอียดและคุณสมบัติสคริปต์
 
-template-editor-lua-s-math-library = ไลบรารีคณิตศาสตร์ของ Lua
+template-editor-lua-s-math-library = ไลบรารี math ของ Lua
 
-template-editor-lua-s-string-library = ไลบรารีสตริงของ Lua
+template-editor-lua-s-string-library = ไลบรารี string ของ Lua
 
-template-editor-every-global-karaskel-s-included = ตัวแปรส่วนกลางทั้งหมด รวมถึงของ karaskel
+template-editor-every-global-karaskel-s-included = ตัวแปรส่วนกลางทั้งหมด รวมถึง karaskel
 
-template-editor-line-45925605 = { $arg1 } บรรทัด { $arg2 }: { $arg3 }
+template-editor-line-45925605 = { $arg1 }, บรรทัด { $arg2 }: { $arg3 }
 
 # Where a template stopped: %1 the template's Effect, %2 Lua's message
 template-editor-text-ead9191f = { $arg1 }: { $arg2 }
 
-template-editor-templates-applied-with-problems-and = นำเทมเพลตไปใช้แล้วแต่มีปัญหา: { $arg1 } (และอีก { $count } รายการ)
+template-editor-templates-applied-with-problems-and =
+    { $count ->
+        [1] นำเทมเพลตไปใช้แล้วแต่มีปัญหา: { $arg1 } (และอีก 1 รายการ)
+       *[other] นำเทมเพลตไปใช้แล้วแต่มีปัญหา: { $arg1 } (และอีก { $count } รายการ)
+    }
 
 template-editor-templates-applied-with-problems = นำเทมเพลตไปใช้แล้วแต่มีปัญหา: { $arg1 }
 
 template-editor-templates-not-applied = ไม่ได้นำเทมเพลตไปใช้: { $arg1 }
 
-template-editor-the-templater-stopped-before-it-352a06ff = ตัวประมวลผลเทมเพลตหยุดก่อนทำงานเสร็จ
+template-editor-the-templater-stopped-before-it-352a06ff = ตัวประมวลผลเทมเพลตหยุดก่อนเสร็จ
 
-template-editor-the-templater-stopped-before-it-c41eae36 = ตัวประมวลผลเทมเพลตหยุดก่อนทำงานเสร็จ
+# A plugin's karaoke preset in the Template editor: the preset's title, then the plugin's name.
+template-editor-text-ff6a670c = { $arg1 } ({ $arg2 })
+
+template-editor-the-templater-stopped-before-it-c41eae36 = ตัวประมวลผลเทมเพลตหยุดก่อนเสร็จ
+
+template-editor-template-language = ภาษาเทมเพลต
+
+template-editor-binds-ln-kara-to-the = ผูก ln.kara เข้ากับสภาพแวดล้อมเทมเพลตและเพิ่มคำสั่งย่อ
+
+template-editor-the-unit-s-start-plus = จุดเริ่มหน่วยบวกสัดส่วนของระยะเวลา (ms)
+
+template-editor-this-share-of-the-unit = สัดส่วนของระยะเวลาหน่วย หรือระยะเวลาเต็มหากละไว้ (ms)
+
+template-editor-sets-a-template-variable-to = ตั้งตัวแปรเทมเพลตเป็นจำนวนเต็มสุ่มหนึ่งครั้ง
+
+template-editor-tags-and-sizes-of-the-939b118b = แท็กและขนาดของบรรทัดคาราโอเกะ
+
+template-editor-tags-and-sizes-of-the-509d0ab0 = แท็กและขนาดของหน่วยปัจจุบัน
+
+template-editor-builds-pos-move-and-t = สร้างแท็ก \pos, \move และ \t
+
+template-editor-periodic-animation-as-t-steps = แอนิเมชันเป็นคาบในรูปขั้นของ \t
+
+template-editor-colours-from-rgb-or-hsl = สีจาก RGB หรือ HSL
+
+template-editor-rounding-ranges-and-interpolation = การปัดเศษ ช่วงค่า และการประมาณค่าในช่วง
+
+template-editor-drawings-for-p1 = ภาพวาดสำหรับ \p1
+
+template-editor-the-progress-bar = แถบความคืบหน้า
+
+template-editor-the-first-of-each-named-c6c9ee3b = แท็กแรกของแต่ละชื่อในบรรทัดคาราโอเกะ
+
+template-editor-every-one-of-each-named-695d9445 = แท็กทุกตัวของแต่ละชื่อในบรรทัดคาราโอเกะ
+
+template-editor-the-karaoke-line-s-colour = สี N ของบรรทัดคาราโอเกะ หรือของสไตล์
+
+template-editor-the-karaoke-line-s-alpha = อัลฟา N ของบรรทัดคาราโอเกะ หรือของสไตล์
+
+template-editor-the-style-s-colour-n = สี N ของสไตล์
+
+template-editor-the-style-s-alpha-n = อัลฟา N ของสไตล์
+
+template-editor-lead-in-and-lead-out = ช่วงนำและช่วงต่อท้าย จาก \fad หรือพยางค์หัวท้ายที่ว่าง (ms)
+
+template-editor-characters-in-the-karaoke-line-acae9030 = อักขระในบรรทัดคาราโอเกะโดยไม่มีแท็ก
+
+template-editor-characters-in-the-karaoke-line-730714aa = อักขระในข้อความของบรรทัดคาราโอเกะ
+
+template-editor-characters-in-the-karaoke-line-c3f827cb = อักขระในบรรทัดคาราโอเกะตามที่เขียน
+
+template-editor-the-first-of-each-named-f8218a89 = แท็กแรกของแต่ละชื่อในหน่วย
+
+template-editor-every-one-of-each-named-cc2e791b = แท็กทุกตัวของแต่ละชื่อในหน่วย
+
+template-editor-the-unit-s-colour-n = สี N ของหน่วย หรือของสไตล์
+
+template-editor-the-unit-s-alpha-n = อัลฟา N ของหน่วย หรือของสไตล์
+
+template-editor-characters-in-the-unit-without = อักขระในหน่วยโดยไม่มีแท็ก
+
+template-editor-characters-in-the-unit-s = อักขระในข้อความของหน่วย
+
+template-editor-an-and-pos-at-the = \an และ \pos ที่จุดยึดของหน่วย
+
+template-editor-an-and-move-from-offsets = \an และ \move จากระยะเยื้องไปยังจุดยึดของหน่วย
+
+template-editor-vertical-placement-for-kanji-in = การวางตำแหน่งแนวตั้งสำหรับคันจิในโหมด karaOK
+
+template-editor-t-with-whole-millisecond-times = \t ที่มีเวลาเป็นจำนวนเต็มมิลลิวินาที
+
+template-editor-reads-a-t-into-a = อ่าน \t เป็นตาราง
+
+template-editor-changes-a-t-s-times = เปลี่ยนเวลาหรือแท็กของ \t
+
+template-editor-reads-a-move-into-a = อ่าน \move เป็นตาราง
+
+template-editor-a-wave-sine-square-triangle = คลื่น: sine, square, triangle, sawtooth หรือ noise
+
+template-editor-t-steps-that-follow-a = ขั้น \t ที่เปลี่ยนตามคลื่น
+
+template-editor-a-colour-from-red-green = สีจาก RGB (0–255)
+
+template-editor-a-colour-from-hue-saturation-4d6a7e23 = สีจาก HSL (0–255)
+
+template-editor-a-colour-from-hue-saturation-35e601dd = สีจากเฉดสี ความอิ่มตัว และความสว่าง (0–255)
+
+template-editor-reads-or-adds-to-a-b573b3bd = อ่านหรือชดเชยช่องสี RGB ของสี
+
+template-editor-reads-or-adds-to-a-9d4bc40f = อ่านหรือชดเชยช่องสี HSL ของสี
+
+template-editor-n-kept-between-min-and = จำกัดค่า n ให้อยู่ระหว่าง min และ max
+
+template-editor-n-wrapped-into-a-range = วนค่า n ให้อยู่ในช่วง
+
+template-editor-n-bounced-back-and-forth = สะท้อนค่า n กลับไปกลับมาในช่วง
+
+template-editor-the-logarithm-of-n-to = ลอการิทึมของ n ตามฐานที่กำหนด
+
+template-editor-1-for-a-negative-n = -1 ถ้า n เป็นลบ มิฉะนั้นเป็น 1
+
+template-editor-n-rounded-to-this-many = ปัดเศษ n ตามจำนวนตำแหน่งทศนิยมที่กำหนด
+
+template-editor-n-rounded-to-a-whole = ปัดเศษ n เป็นจำนวนเต็มที่ใกล้ที่สุด
+
+template-editor-a-random-number-to-4 = ตัวเลขสุ่มทศนิยม 4 ตำแหน่ง
+
+template-editor-between-two-numbers-colours-or = ประมาณค่าในช่วงระหว่างตัวเลข สี หรืออัลฟาสองค่า
+
+template-editor-between-two-values-with-acceleration = ประมาณค่าในช่วงระหว่างสองค่าพร้อมความเร่ง
+
+template-editor-a-drawing-moved-by-x = ภาพวาดที่เลื่อนตาม x และ y
+
+template-editor-a-rectangle-drawing = ภาพวาดสี่เหลี่ยมผืนผ้า
+
+template-editor-a-rectangle-drawing-with-round = ภาพวาดสี่เหลี่ยมผืนผ้ามุมโค้ง
+
+template-editor-a-circle-drawing = ภาพวาดวงกลม
+
+template-editor-an-equilateral-triangle-drawing = ภาพวาดสามเหลี่ยมด้านเท่า
+
+template-editor-a-regular-polygon-drawing = ภาพวาดรูปหลายเหลี่ยมด้านเท่า
+
+template-editor-a-gear-drawing = ภาพวาดฟันเฟือง
+
+template-editor-a-ready-made-drawing = ภาพวาดสำเร็จรูป
+
+template-editor-sets-the-progress-bar-0 = ตั้งค่าแถบความคืบหน้า (0–1)
+
+template-editor-sets-a-template-variable = ตั้งค่าตัวแปรเทมเพลต
+
+template-editor-n-rounded-down = ปัดค่า n ลง
+
+template-editor-karaok-s-ln-kara-library = ไลบรารี ln.kara ของ karaOK

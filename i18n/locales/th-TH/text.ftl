@@ -1,4 +1,4 @@
-text-swap-dialogue-alternatives = สลับบทพูดทางเลือก
+text-swap-dialogue-alternatives = สลับบทสนทนาทางเลือก
 
 text-line-breaks = การขึ้นบรรทัด
 

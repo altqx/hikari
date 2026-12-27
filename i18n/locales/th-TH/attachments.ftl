@@ -10,9 +10,9 @@ attachments-could-not-read-nothing-was = อ่าน “{ $arg1 }” ไม่�
 
 attachments-attachments-22ca1048 = ไฟล์แนบ…
 
-attachments-lists-the-fonts-and-graphics = แสดงรายการฟอนต์และภาพกราฟิกที่แนบกับคำบรรยาย
+attachments-lists-the-fonts-and-graphics = แสดงรายการแบบอักษรและภาพกราฟิกที่แนบกับคำบรรยาย
 
-attachments-attach-fonts = แนบฟอนต์
+attachments-attach-fonts = แนบแบบอักษร
 
 attachments-attach-graphics = แนบภาพกราฟิก
 
@@ -40,23 +40,23 @@ attachments-these-subtitles-have-no-attachments = คำบรรยายนี
 
 attachments-only-ass-subtitles-hold-attachments = มีเพียงคำบรรยาย ASS ที่เก็บไฟล์แนบได้
 
-attachments-font = ฟอนต์
+attachments-font = แบบอักษร
 
 attachments-graphic = ภาพกราฟิก
 
-attachments-attached-fonts-are-used-to = ฟอนต์ที่แนบไว้ใช้วาดคำบรรยายนี้และติดไปกับไฟล์ การแยกออกจะเขียนสำเนา คำบรรยายไม่เปลี่ยนแปลง
+attachments-attached-fonts-are-used-to = แบบอักษรที่แนบจะติดไปกับไฟล์และใช้แสดงผลคำบรรยาย การแยกออกจะเขียนสำเนาโดยไม่เปลี่ยนแปลงคำบรรยาย
 
-attachments-attach-font = แนบฟอนต์…
+attachments-attach-font = แนบแบบอักษร…
 
 attachments-attach-graphic = แนบภาพกราฟิก…
 
 attachments-extract-f61e919d = แยกออก…
 
-attachments-remove = เอาออก
+attachments-remove = นำออก
 
 attachments-close = ปิด
 
-attachments-font-files-ttf-ttc-otf = ไฟล์ฟอนต์ (*.ttf *.ttc *.otf *.otc)
+attachments-font-files-ttf-ttc-otf = ไฟล์แบบอักษร (*.ttf *.ttc *.otf *.otc)
 
 attachments-all-files = ทุกไฟล์ (*)
 

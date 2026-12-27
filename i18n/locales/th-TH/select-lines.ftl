@@ -4,15 +4,15 @@ select-lines-find = ค้นหา
 
 select-lines-select-lines = เลือกบรรทัด
 
-select-lines-with = พร้อมกับ
+select-lines-with = ที่มี
 
-select-lines-without = โดยไม่มี
+select-lines-without = ที่ไม่มี
 
 select-lines-search-text = ค้นหาข้อความ
 
 select-lines-choose-styles = เลือกสไตล์
 
-select-lines-match-case = ตรงตามตัวพิมพ์ใหญ่-เล็ก
+select-lines-match-case = ตรงตามตัวพิมพ์
 
 select-lines-regular-expressions = นิพจน์ทั่วไป
 
@@ -34,7 +34,7 @@ select-lines-dialogue = บทสนทนา
 
 select-lines-comments = ความคิดเห็น
 
-select-lines-selection = การเลือก
+select-lines-selection = ส่วนที่เลือก
 
 select-lines-add-to-selection = เพิ่มในส่วนที่เลือก
 
@@ -56,21 +56,21 @@ select-lines-copy = คัดลอก
 
 select-lines-cut = ตัด
 
-select-lines-move-to-beginning = ย้ายไปที่จุดเริ่มต้น
+select-lines-move-to-beginning = ย้ายไปจุดเริ่มต้น
 
-select-lines-move-to-end = ย้ายไปยังจุดสิ้นสุด
+select-lines-move-to-end = ย้ายไปจุดสิ้นสุด
 
-select-lines-set-as-comment = กำหนดค่าเป็นความคิดเห็น
+select-lines-set-as-comment = ตั้งเป็นความคิดเห็น
 
 select-lines-delete = ลบ
 
-select-lines-select-in-all-tabs = เลือกในแท็บทั้งหมด
+select-lines-select-in-all-tabs = เลือกในทุกแท็บ
 
 select-lines-close = ปิด
 
 select-lines-invalid-regular-expression = นิพจน์ทั่วไป “{ $arg1 }” ไม่ถูกต้อง: { $arg2 }
 
-select-lines-failed-to-find-match-for = ไม่พบรายการที่ตรงกับนิพจน์ทั่วไป: { $arg1 }
+select-lines-failed-to-find-match-for = จับคู่นิพจน์ทั่วไปไม่ได้: { $arg1 }
 
 select-lines-lines-selected = เลือกแล้ว { $arg1 } บรรทัด
 

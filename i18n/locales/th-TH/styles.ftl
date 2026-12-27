@@ -30,11 +30,19 @@ styles-encoding = การเข้ารหัส
 
 styles-copy-styles = คัดลอกสไตล์
 
-styles-of-styles-already-exist-in = สไตล์ { $arg1 } จาก { $arg2 } รายการมีอยู่แล้วใน { $arg3 }
+styles-of-styles-already-exist-in = { $arg1 } จาก { $arg2 } สไตล์มีอยู่แล้วใน { $arg3 }
 
-styles-more-are-the-same-as = อีก { $count } รายการเหมือนกับที่มีอยู่แล้ว จึงคงไว้ตามเดิม
+styles-more-are-the-same-as =
+    { $count ->
+        [1] อีก 1 รายการเหมือนกันทุกประการจึงคงไว้ตามเดิม
+       *[other] อีก { $count } รายการเหมือนกันทุกประการจึงคงไว้ตามเดิม
+    }
 
-styles-copy-style-s = คัดลอก { $count } สไตล์
+styles-copy-style-s =
+    { $count ->
+        [1] คัดลอก 1 สไตล์
+       *[other] คัดลอก { $count } สไตล์
+    }
 
 styles-style-catalogue = แคตตาล็อกสไตล์
 
@@ -72,47 +80,71 @@ styles-edit-style-c247fa55 = แก้ไขสไตล์
 
 styles-this-file-has-no-style = ไฟล์นี้ไม่มีสไตล์ชื่อ “{ $arg1 }”
 
-styles-create-it-from-default-and = สร้างจาก Default แล้วแก้ไขหรือไม่?
+styles-create-it-from-default-and = สร้างจาก Default แล้วแก้ไขหรือไม่
 
 styles-the-style-is-gone = สไตล์นี้ไม่มีอยู่แล้ว
 
-styles-apply-the-changes-to = นำการเปลี่ยนแปลงไปใช้กับ “{ $arg1 }” หรือไม่?
+styles-apply-the-changes-to = นำการเปลี่ยนแปลงไปใช้กับ “{ $arg1 }” หรือไม่
 
-styles-the-catalogue-is-shown-now = ขณะนี้แสดงแคตตาล็อก “{ $arg1 }” อยู่ การเปลี่ยนแปลงจะไปที่ “{ $arg2 }”
+styles-the-catalogue-is-shown-now = กำลังดูแคตตาล็อก “{ $arg1 }” การเปลี่ยนแปลงจะใช้กับ “{ $arg2 }”
 
-styles-discard = ละทิ้ง
+styles-discard = ทิ้ง
 
-styles-apply-the-changes-to-the = นำการเปลี่ยนแปลงไปใช้กับสไตล์ที่เลือก { $count } รายการหรือไม่?
+styles-apply-the-changes-to-the =
+    { $count ->
+        [1] นำการเปลี่ยนแปลงไปใช้กับ 1 สไตล์ที่เลือกหรือไม่
+       *[other] นำการเปลี่ยนแปลงไปใช้กับ { $count } สไตล์ที่เลือกหรือไม่
+    }
 
 styles-no-unused-styles = ไม่มีสไตล์ที่ไม่ได้ใช้
 
 styles-deleted-1-unused-style = ลบสไตล์ที่ไม่ได้ใช้ 1 รายการแล้ว
 
-styles-deleted-unused-styles = ลบสไตล์ที่ไม่ได้ใช้ { $count } รายการแล้ว
+styles-deleted-unused-styles =
+    { $count ->
+        [1] ลบสไตล์ที่ไม่ได้ใช้ 1 รายการแล้ว
+       *[other] ลบสไตล์ที่ไม่ได้ใช้ { $count } รายการแล้ว
+    }
 
-styles-every-style-is-used-by = ทุกสไตล์มีบรรทัดที่ใช้อยู่
+styles-every-style-is-used-by = ทุกสไตล์กำลังถูกใช้งาน
 
-styles-undo-puts-them-back = เลิกทำเพื่อนำกลับมา
+styles-undo-puts-them-back = คุณสามารถเลิกทำได้
 
 styles-border-618eff31 = ขอบ
 
-styles-the-styles-changed-while-this = สไตล์มีการเปลี่ยนแปลงระหว่างที่หน้าต่างนี้เปิดอยู่ ไม่ได้คัดลอกสิ่งใด
+styles-the-styles-changed-while-this = สไตล์เปลี่ยนแปลงขณะที่กล่องโต้ตอบนี้เปิดอยู่ ไม่ได้คัดลอกสิ่งใด
 
 styles-this-file-4b17f007 = ไฟล์นี้
 
 styles-the-catalogue = แคตตาล็อก
 
+styles-move-catalogue = ย้ายแคตตาล็อก
+
+styles-copy-catalogue = คัดลอกแคตตาล็อก
+
+styles-the-project-already-has-a = โปรเจกต์มีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
+
+styles-you-already-have-a-catalogue = คุณมีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
+
+styles-move = ย้าย
+
+styles-copy = คัดลอก
+
 styles-delete-catalogue = ลบแคตตาล็อก
 
-styles-delete-the-catalogue = ลบแคตตาล็อก “{ $arg1 }” หรือไม่?
+styles-delete-the-catalogue = ลบแคตตาล็อก “{ $arg1 }” หรือไม่
 
 styles-it-has-no-styles = แคตตาล็อกนี้ไม่มีสไตล์
 
-styles-its-one-style-goes-with = สไตล์เดียวในแคตตาล็อกจะถูกลบไปด้วย ไม่สามารถเลิกทำได้
+styles-its-one-style-goes-with = สไตล์ในนั้นจะถูกลบไปด้วย และเลิกทำไม่ได้
 
-styles-its-styles-go-with-it = สไตล์ทั้ง { $count } รายการในแคตตาล็อกจะถูกลบไปด้วย ไม่สามารถเลิกทำได้
+styles-its-styles-go-with-it =
+    { $count ->
+        [1] สไตล์ 1 รายการในนั้นจะถูกลบไปด้วย และเลิกทำไม่ได้
+       *[other] สไตล์ทั้ง { $count } รายการในนั้นจะถูกลบไปด้วย และเลิกทำไม่ได้
+    }
 
-styles-a-style-needs-a-name = สไตล์ต้องมีชื่อ
+styles-a-style-needs-a-name = ป้อนชื่อสไตล์
 
 styles-the-catalogue-already-has-a = แคตตาล็อกมีสไตล์ชื่อ “{ $arg1 }” อยู่แล้ว
 
@@ -122,17 +154,17 @@ styles-its-file-was-closed = ไฟล์ของสไตล์นี้ถู
 
 styles-style-not-renamed = ไม่ได้เปลี่ยนชื่อสไตล์
 
-styles-keeps-its-name-the-other = “{ $arg1 }” ยังคงใช้ชื่อเดิม การเปลี่ยนแปลงอื่นนำไปใช้แล้ว { $arg2 }
+styles-keeps-its-name-the-other = คงชื่อ “{ $arg1 }” ไว้ นำการเปลี่ยนแปลงอื่นไปใช้แล้ว { $arg2 }
 
 styles-changes-to-not-applied = ไม่ได้นำการเปลี่ยนแปลงไปใช้กับ “{ $arg1 }”
 
 styles-the-file-shown-now-uses = ไฟล์ที่แสดงอยู่ตอนนี้ใช้แคตตาล็อก “{ $arg1 }”
 
-styles-you-edited-it-in-the = คุณแก้ไขสไตล์นี้ในไฟล์ที่แสดงอยู่ก่อนหน้านี้
+styles-you-edited-it-in-the = แก้ไขในไฟล์ที่แสดงก่อนหน้า
 
 styles-reset = รีเซ็ต { $arg1 }
 
-styles-put-back-the-value-it = นำค่าเดิมกลับมา
+styles-put-back-the-value-it = คืนค่าก่อนหน้า
 
 styles-multiple-values-7270da83 = หลายค่า
 
@@ -150,17 +182,17 @@ styles-changes-not-applied = ไม่ได้นำการเปลี่ย
 
 styles-duplicate = ทำสำเนา
 
-styles-move-up = ย้ายขึ้น
+styles-move-up = เลื่อนขึ้น
 
-styles-move-down = ย้ายลง
+styles-move-down = เลื่อนลง
 
 styles-load-from-a-file = โหลดจากไฟล์…
 
 styles-more-options = ตัวเลือกเพิ่มเติม
 
-styles-move-to-top = ย้ายไปบนสุด
+styles-move-to-top = เลื่อนไปบนสุด
 
-styles-move-to-bottom = ย้ายไปล่างสุด
+styles-move-to-bottom = เลื่อนไปล่างสุด
 
 styles-sort-by-name = เรียงตามชื่อ
 
@@ -168,25 +200,51 @@ styles-filter-styles = กรองสไตล์
 
 styles-catalogue = แคตตาล็อก
 
-styles-copy-the-selected-catalogue-styles-c65f49f9 = คัดลอกสไตล์ที่เลือกในแคตตาล็อกไปยังไฟล์นี้
+styles-hidden-by-the-project-s-145959e1 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
 
-styles-copy-the-selected-file-styles = คัดลอกสไตล์ที่เลือกในไฟล์ไปยังแคตตาล็อก
+styles-hidden-by-the-project-s-3d969639 = ถูกซ่อนโดยสำเนาของโปรเจกต์
 
-styles-add-to-all-open-files = เพิ่มไปยังไฟล์ที่เปิดอยู่ทั้งหมด
+styles-this-project = โปรเจกต์นี้
 
-styles-copy-the-selected-catalogue-styles-08383949 = คัดลอกสไตล์ที่เลือกในแคตตาล็อกไปยังไฟล์ที่เปิดอยู่ทุกไฟล์
+styles-from-plugins = จากปลั๊กอิน
+
+styles-copy-to-project = คัดลอกไปยังโปรเจกต์
+
+styles-move-to-project = ย้ายไปยังโปรเจกต์
+
+styles-hidden-by-the-project-s-3e498633 = ถูกซ่อนโดยสำเนาของโปรเจกต์ คัดลอกไปยังโปรเจกต์เพื่อใช้ที่นั่น
+
+styles-this-catalogue-comes-with-a = มาจากปลั๊กอินและเป็นแบบอ่านอย่างเดียว
+
+styles-copy-to-my-catalogues = คัดลอกไปยังแคตตาล็อกของฉัน
+
+styles-copy-the-selected-catalogue-styles-c65f49f9 = คัดลอกสไตล์ในแคตตาล็อกที่เลือกไปยังไฟล์นี้
+
+styles-copy-the-selected-file-styles = คัดลอกสไตล์ในไฟล์ที่เลือกไปยังแคตตาล็อก
+
+styles-add-to-all-open-files = เพิ่มไปยังทุกไฟล์ที่เปิดอยู่
+
+styles-copy-the-selected-catalogue-styles-08383949 = คัดลอกสไตล์ในแคตตาล็อกที่เลือกไปยังทุกไฟล์ที่เปิดอยู่
 
 styles-this-file-9b623a01 = ไฟล์นี้
 
 styles-this-document-has-no-ass = เอกสารนี้ไม่มีสไตล์ ASS
 
-styles-styles-the-preview-shows = { $count } สไตล์: ตัวอย่างแสดง { $arg1 }
+styles-styles-the-preview-shows =
+    { $count ->
+        [1] 1 สไตล์: ตัวอย่างแสดง { $arg1 }
+       *[other] { $count } สไตล์: ตัวอย่างแสดง { $arg1 }
+    }
 
 styles-name = ชื่อ
 
 styles-rename-it-in-the-line = เปลี่ยนชื่อในบรรทัดที่ใช้สไตล์นี้ด้วย
 
-styles-rename-it-in-the-lines = เปลี่ยนชื่อใน { $count } บรรทัดที่ใช้สไตล์นี้ด้วย
+styles-rename-it-in-the-lines =
+    { $count ->
+        [1] เปลี่ยนชื่อใน 1 บรรทัดที่ใช้สไตล์นี้ด้วย
+       *[other] เปลี่ยนชื่อใน { $count } บรรทัดที่ใช้สไตล์นี้ด้วย
+    }
 
 styles-family = ตระกูล
 
@@ -238,7 +296,7 @@ styles-255-oem = 255 - OEM
 
 styles-apply = นำไปใช้
 
-styles-no-styles-in-this-file = ไฟล์นี้ไม่มีสไตล์ สร้างด้วย + หรือคัดลอกจากแคตตาล็อก
+styles-no-styles-in-this-file = ไฟล์นี้ไม่มีสไตล์ เพิ่มด้วย + หรือคัดลอกจากแคตตาล็อก
 
 styles-copy-to-catalogue = คัดลอกไปยังแคตตาล็อก
 
@@ -258,19 +316,31 @@ styles-no-style-chosen = ยังไม่ได้เลือกสไตล�
 
 styles-from-the-catalogue = จากแคตตาล็อก…
 
-styles-styles-60dea47b = { $count } สไตล์
+styles-styles-60dea47b =
+    { $count ->
+        [1] 1 สไตล์
+       *[other] { $count } สไตล์
+    }
 
-styles-line-s-use-it = ใช้ใน { $count } บรรทัด
+styles-line-s-use-it =
+    { $count ->
+        [1] ใช้ใน 1 บรรทัด
+       *[other] ใช้ใน { $count } บรรทัด
+    }
 
-styles-finding-fonts-reading-font-file = กำลังค้นหาแบบอักษร · กำลังอ่านไฟล์แบบอักษร { $count } ไฟล์ · { $arg1 } %
+styles-finding-fonts-reading-font-file =
+    { $count ->
+        [1] กำลังค้นหาแบบอักษร · กำลังอ่านไฟล์แบบอักษร 1 ไฟล์ · { $arg1 } %
+       *[other] กำลังค้นหาแบบอักษร · กำลังอ่านไฟล์แบบอักษร { $count } ไฟล์ · { $arg1 } %
+    }
 
 styles-revert-style = ย้อนกลับสไตล์
 
 styles-text-sample = ข้อความตัวอย่าง
 
-styles-font-not-installed = ไม่ได้ติดตั้งฟอนต์
+styles-font-not-installed = ไม่ได้ติดตั้งแบบอักษร
 
-styles-font-not-installed-shown-in = ไม่ได้ติดตั้งฟอนต์: แสดงด้วย { $arg1 }
+styles-font-not-installed-shown-in = ไม่ได้ติดตั้งแบบอักษร: แสดงด้วย { $arg1 }
 
 styles-colours-and-transparency = สีและความโปร่งใส
 
@@ -328,11 +398,20 @@ styles-catalogue-name = ชื่อแคตตาล็อก
 
 styles-choose-ass-file = เลือกไฟล์ ASS
 
+# A plugin's style catalogue in the Style manager: the catalogue's title, then the plugin's name.
+styles-text = { $arg1 } ({ $arg2 })
+
 styles-copy-of = สำเนาของ { $arg1 }
 
 styles-the-document-has-no-styles = เอกสารไม่มีสไตล์ให้แก้ไข
 
 styles-the-catalogue-no-longer-exists = แคตตาล็อก “{ $arg1 }” ไม่มีอยู่แล้ว
+
+styles-could-not-save-the-catalogue = บันทึกแคตตาล็อก “{ $arg1 }” ไม่ได้
+
+styles-could-not-delete-the-catalogue = ลบแคตตาล็อก “{ $arg1 }” ไม่ได้
+
+styles-the-project-s-copy-hides = ถูกซ่อนโดยสำเนาของโปรเจกต์ คัดลอกเพื่อแก้ไข
 
 styles-style-named-already-exists = มีสไตล์ชื่อ “{ $arg1 }” อยู่แล้ว
 
@@ -354,7 +433,7 @@ styles-filter = ตัวกรอง
 
 styles-step-through-lines = ไล่ทีละบรรทัด
 
-styles-step-through-lines-enter-applies = ไล่ทีละบรรทัด: Enter นำสไตล์ไปใช้แล้วไปบรรทัดถัดไป Shift+Enter ย้อนกลับ
+styles-step-through-lines-enter-applies = ไล่ทีละบรรทัด: Enter ใช้สไตล์และไปต่อ Shift+Enter ย้อนกลับ
 
 styles-no-styles-the-file-has = ไม่มีสไตล์: ไฟล์ไม่มีสไตล์ ASS
 
@@ -362,13 +441,17 @@ styles-no-styles = ไม่มีสไตล์
 
 styles-no-matching-styles = ไม่มีสไตล์ที่ตรงกัน
 
-styles-line-s-664cf0ab = { $count } บรรทัด
+styles-line-s-664cf0ab =
+    { $count ->
+        [1] 1 บรรทัด
+       *[other] { $count } บรรทัด
+    }
 
 styles-the-current-line-s-style = สไตล์ของบรรทัดปัจจุบัน
 
-styles-apply-to-the-selected-lines-7ee10d8f = นำไปใช้กับบรรทัดที่เลือก
+styles-apply-to-the-selected-lines-7ee10d8f = ใช้กับบรรทัดที่เลือก
 
-styles-apply-to-the-selected-lines-a39d6fd1 = นำไปใช้กับบรรทัดที่เลือก: กำหนดสไตล์ของบรรทัดเหล่านั้น (Enter หรือดับเบิลคลิกที่สไตล์)
+styles-apply-to-the-selected-lines-a39d6fd1 = ใช้สไตล์กับบรรทัดที่เลือก (Enter หรือดับเบิลคลิก)
 
 styles-new-style-83e5cf73 = สไตล์ใหม่…
 
@@ -379,9 +462,77 @@ styles-select-lines-with-this-style = เลือกบรรทัดที่
 styles-copy-to-the-catalogue = คัดลอกไปยังแคตตาล็อก…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
-styles-enter-applies-to-line-and = Enter นำ “{ $arg1 }” ไปใช้กับบรรทัด { $arg2 } แล้วไปบรรทัด { $arg3 }
+styles-enter-applies-to-line-and = Enter ใช้ “{ $arg1 }” กับบรรทัด { $arg2 } แล้วไปบรรทัด { $arg3 }
 
 # The style step's foot line at the last Line: %1 the highlighted style, %2 the active Line's number
-styles-enter-applies-to-line = Enter นำ “{ $arg1 }” ไปใช้กับบรรทัด { $arg2 }
+styles-enter-applies-to-line = Enter ใช้ “{ $arg1 }” กับบรรทัด { $arg2 }
 
 styles-choose-a-style = เลือกสไตล์
+
+styles-styles = สไตล์
+
+styles-text-direction = ทิศทางข้อความ
+
+styles-direction-automatic = อัตโนมัติ
+
+styles-direction-left-to-right = ซ้ายไปขวา
+
+styles-direction-right-to-left = ขวาไปซ้าย
+
+styles-vertical-text = ข้อความแนวตั้ง
+
+styles-change-included-style = เปลี่ยนสำหรับทุกไฟล์ที่ใช้ { $file } หรือเฉพาะไฟล์นี้
+
+styles-only-in-this-file = เฉพาะในไฟล์นี้
+
+styles-in-included-file = ใน { $file }
+
+styles-included-file-has-unsaved-changes = { $file } มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึกในแท็บอื่น บันทึกหรือปิดก่อน
+
+styles-included-file-not-editable = แก้ไข { $file } ไม่ได้ในขณะนี้
+
+styles-cloud = คลาวด์
+
+styles-cloud-quota = { $count } / { $limit }
+
+styles-cloud-offline = ออฟไลน์
+
+styles-cloud-offline-note = ออฟไลน์: แสดงสไตล์บนคลาวด์จากแคช (อ่านอย่างเดียว)
+
+styles-cloud-save-to-cloud = บันทึกไปยังคลาวด์
+
+styles-cloud-save-selected-to-cloud = บันทึกสไตล์ที่เลือกไปยังคลาวด์
+
+styles-cloud-save-catalogue-to-cloud = บันทึกสไตล์ในแคตตาล็อกที่เลือกไปยังคลาวด์
+
+styles-cloud-copy-to-catalogue = คัดลอกไปยังแคตตาล็อก
+
+styles-cloud-copy-to-catalogue-tip = คัดลอกสไตล์บนคลาวด์ที่เลือกไปยังแคตตาล็อกในเครื่องที่ใช้งานอยู่
+
+styles-cloud-limit-reached = ถึงขีดจำกัดสไตล์บนคลาวด์แล้ว ({ $count } จาก { $limit })
+
+styles-cloud-limit-reached-note = ถึงขีดจำกัดสไตล์บนคลาวด์แล้ว ({ $count } จาก { $limit }) ลบสไตล์บนคลาวด์ออกเพื่อบันทึกเพิ่ม
+
+styles-cloud-not-enough-room = เหลือพื้นที่สไตล์บนคลาวด์เพียง { $remaining } จาก { $limit } ช่อง
+
+styles-cloud-refresh = รีเฟรชสไตล์บนคลาวด์
+
+styles-cloud-empty = ยังไม่มีสไตล์บนคลาวด์ คัดลอกสไตล์มาที่นี่หรือเพิ่มด้วย +
+
+styles-cloud-referenced-fonts = แบบอักษร: { $fonts }
+
+styles-cloud-fonts-hint = ชื่อแบบอักษรจะถูกเก็บไว้กับสไตล์บนคลาวด์ ไฟล์แบบอักษรจะไม่ถูกอัปโหลด
+
+styles-cloud-sign-in-hint = ลงชื่อเข้าใช้ด้วยบัญชี HikariSub ของคุณเพื่อใช้สไตล์บนคลาวด์
+
+styles-cloud-save-failed = บันทึกสไตล์บนคลาวด์ไม่ได้
+
+styles-cloud-delete-failed = ลบสไตล์บนคลาวด์ไม่ได้
+
+styles-cloud-conflict = อัปเดตจากคอมพิวเตอร์เครื่องอื่นแล้ว โหลดใหม่จากคลาวด์แล้ว
+
+styles-cloud-pending = กำลังบันทึกไปยังคลาวด์ ลองอีกครั้งในอีกสักครู่
+
+styles-cloud-missing-extra-font = ไม่ได้ติดตั้งแบบอักษรที่อ้างอิง “{ $font }”
+
+styles-cloud-tier-tooltip = แสดงสไตล์บนคลาวด์ ({ $count } / { $limit })
