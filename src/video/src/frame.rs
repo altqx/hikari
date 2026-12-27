@@ -355,8 +355,8 @@ pub trait PictureLender: Send + Sync + 'static {
 }
 
 /// How long decoding ahead waits for lent memory before it uses its own.
-pub const LOAN_PATIENCE: Duration = Duration::from_millis(100);
-pub const LOAN_RETRY: Duration = Duration::from_millis(4);
+pub const LOAN_PATIENCE: Duration = Duration::from_millis(12);
+pub const LOAN_RETRY: Duration = Duration::from_millis(1);
 
 /// Asks `lender` until it lends or `wait` has nothing left to wait for.
 pub fn borrow_memory(
@@ -608,6 +608,11 @@ pub trait VideoDecoder: Send {
     fn metadata(&self) -> VideoMetadata;
 
     fn timecodes(&self) -> &Timecodes;
+
+    /// Exact per-frame presentation timestamps in microseconds when available.
+    fn frame_pts_us(&self) -> &[i64] {
+        &[]
+    }
 
     fn keyframes(&self) -> &[i64];
 

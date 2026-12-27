@@ -87,6 +87,9 @@ fn open<V: Render>(
             WindowKind::Normal
         },
         parent: owned.then_some(main),
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
+        thermal_frame_interval: None,
         ..Default::default()
     };
     cx.open_window(options, build)

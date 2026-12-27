@@ -232,6 +232,49 @@ impl VsyncPresenter {
         })
     }
 
+    /// Microsecond-precision variant of [`Self::tick`] using exact per-frame PTS when available.
+    pub fn tick_us(
+        &mut self,
+        clock: &PlaybackClock,
+        timecodes: &Timecodes,
+        frame_pts_us: &[i64],
+        now: Instant,
+    ) -> Option<VsyncDecision> {
+        if frame_pts_us.is_empty() {
+            return self.tick(clock, timecodes, now);
+        }
+        let count = frame_pts_us.len() as i64;
+        let pts_us = clock.position_us(now);
+        let last_idx = count - 1;
+        let default_frame_us = timecodes
+            .frames_per_second()
+            .filter(|&fps| fps.is_finite() && fps > 0.0)
+            .map_or(0, |fps| (1_000_000.0 / fps).round() as i64);
+        let last_end_us = frame_pts_us[last_idx as usize].saturating_add(default_frame_us);
+        let at_end = pts_us >= last_end_us;
+        let lookup_us = if clock.is_playing() {
+            pts_us.saturating_add(500)
+        } else {
+            pts_us
+        };
+        let target_frame = if at_end {
+            last_idx
+        } else if lookup_us <= frame_pts_us[0] {
+            0
+        } else {
+            let idx = frame_pts_us.partition_point(|&t| t <= lookup_us);
+            (idx.saturating_sub(1) as i64).clamp(0, last_idx)
+        };
+        let frame_changed = self.last_frame != Some(target_frame);
+        self.last_frame = Some(target_frame);
+        Some(VsyncDecision {
+            target_pts_us: pts_us,
+            target_frame,
+            at_end,
+            frame_changed,
+        })
+    }
+
     /// Computes the GPU upload dirty rect uniting the previously uploaded subtitle bounds with `next_bounds`.
     pub fn record_subtitle_upload(
         &mut self,
@@ -1099,6 +1142,11 @@ impl VideoSession {
     /// Video stream's own timestamp in microseconds (ignoring replaced timecodes).
     pub fn video_frame_start_us(&self, frame: i64) -> Option<i64> {
         let dec = self.decoder.as_ref()?;
+        if let Ok(idx) = usize::try_from(frame)
+            && let Some(&us) = dec.frame_pts_us().get(idx)
+        {
+            return Some(us);
+        }
         Self::timecode_ms_for(dec.timecodes(), frame).map(|ms| ms * 1_000)
     }
 
@@ -1111,6 +1159,14 @@ impl VideoSession {
             return tc.frame_at_ms(time_us / 1_000);
         }
         let dec = self.decoder.as_ref()?;
+        let pts = dec.frame_pts_us();
+        if !pts.is_empty() {
+            if time_us <= pts[0] {
+                return Some(0);
+            }
+            let idx = pts.partition_point(|&t| t <= time_us);
+            return Some(idx.saturating_sub(1).min(pts.len() - 1) as i64);
+        }
         dec.timecodes().frame_at_ms(time_us / 1_000)
     }
 
@@ -1851,8 +1907,19 @@ impl VideoSession {
     /// Whether playback went back to an earlier part, not just a frame or two to meet the sound.
     fn jumped_back(&self, previous_target: Option<i64>, target: i64) -> bool {
         let back = previous_target.map_or(0, |previous| previous - target);
-        let looping = self.clock.loop_range_us().is_some();
-        back > self.ring.capacity() as i64 || (looping && back > 0)
+        if back <= 0 {
+            return false;
+        }
+        if self.clock.loop_range_us().is_some() {
+            return true;
+        }
+        if let (Some(prev_us), Some(target_us)) = (
+            previous_target.and_then(|f| self.video_frame_start_us(f)),
+            self.video_frame_start_us(target),
+        ) {
+            return prev_us.saturating_sub(target_us) > 250_000;
+        }
+        back > self.ring.capacity() as i64
     }
 
     pub fn seek_us(&mut self, time_us: i64, now: Instant) -> Result<(), VideoDecodeError> {
@@ -1932,7 +1999,8 @@ impl VideoSession {
         let previous_target = self.presenter.last_frame();
         let decision = {
             let dec = self.decoder.as_ref().ok_or(VideoDecodeError::NotOpen)?;
-            self.presenter.tick(&self.clock, dec.timecodes(), now)
+            self.presenter
+                .tick_us(&self.clock, dec.timecodes(), dec.frame_pts_us(), now)
         };
         let Some(decision) = decision else {
             return Ok(None);
@@ -2138,5 +2206,56 @@ mod tests {
             waited += wait;
         }
         assert!(waited * 2 <= free - start, "{waited:?}");
+    }
+
+    #[test]
+    fn tick_us_tracks_120fps_exact_cadence_without_millisecond_drops() {
+        let t0 = Instant::now();
+        let frame_count = 240usize;
+        let pts_us: Vec<i64> = (0..frame_count)
+            .map(|i| (((i + 1) as i128 * 1_000_000 + 60) / 120) as i64)
+            .collect();
+        let pts_ms: Vec<i64> = pts_us.iter().map(|&us| us / 1_000).collect();
+        let timecodes = Timecodes::vfr(pts_ms, 1_000.0 / 120.0);
+
+        let mut clock = PlaybackClock::new(t0);
+        clock.play_us(pts_us[0], t0);
+        let mut presenter = VsyncPresenter::new();
+
+        for i in 0..frame_count {
+            let elapsed_us = (((i as i128) * 1_000_000 + 60) / 120) as u64;
+            let decision = presenter
+                .tick_us(
+                    &clock,
+                    &timecodes,
+                    &pts_us,
+                    t0 + Duration::from_micros(elapsed_us),
+                )
+                .expect("vsync decision");
+            assert_eq!(
+                decision.target_frame, i as i64,
+                "frame {i} missed at elapsed {elapsed_us}us"
+            );
+            assert!(decision.frame_changed);
+            assert!(!decision.at_end);
+        }
+    }
+
+    #[test]
+    fn high_fps_small_audio_pullback_does_not_flush_lookahead() {
+        use crate::sources::DummyVideoDecoder;
+
+        let t0 = Instant::now();
+        let decoder =
+            DummyVideoDecoder::from_spec("?dummy:120.000000:1200:64:36:0:0:0:").expect("dummy");
+        let mut session = VideoSession::new(t0);
+        session.open_decoder(Box::new(decoder), t0).expect("open");
+
+        assert!(!session.jumped_back(Some(120), 115));
+        assert!(!session.jumped_back(Some(120), 96));
+        assert!(session.jumped_back(Some(120), 60));
+
+        session.set_loop_range_us(Some((0, 500_000)));
+        assert!(session.jumped_back(Some(60), 59));
     }
 }

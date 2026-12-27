@@ -196,6 +196,14 @@ pub trait AudioOutputControl: Send + Sync {
     fn current_play(&self) -> Option<u64>;
     /// Where the sound being heard is, in milliseconds of the playing audio.
     fn position_ms(&self) -> Option<i64>;
+    /// Where the sound being heard is, in microseconds of the playing audio.
+    fn position_us(&self) -> Option<i64> {
+        self.position_ms().map(|ms| ms.saturating_mul(1_000))
+    }
+    /// Live heard audio position in microseconds, `None` before the audio device renders.
+    fn heard_position_us(&self) -> Option<i64> {
+        self.position_us()
+    }
 }
 
 /// The installed [`AudioOutputControl`]. Without it the panel only moves its cursor.
@@ -913,9 +921,29 @@ impl AudioPanelView {
         self.shown_video = shown;
         let next_paused = self.shown_video.and_then(|s| s.paused_frame);
         let next_followed = self.followed_video_ms();
-        if self.has_audio() && (prev_paused != next_paused || prev_followed != next_followed) {
+        if !self.has_audio() {
+            return;
+        }
+        let cursor_moved = match (prev_followed, next_followed) {
+            (Some(prev_ms), Some(next_ms)) if prev_ms != next_ms => {
+                self.video_cursor_needs_redraw(prev_ms, next_ms)
+            }
+            (a, b) => a != b,
+        };
+        if prev_paused != next_paused || cursor_moved {
             cx.notify();
         }
+    }
+
+    fn video_cursor_needs_redraw(&self, prev_ms: i64, next_ms: i64) -> bool {
+        if !self.view.has_source() || self.view.samples() <= 0 || self.view.width() <= 0 {
+            return true;
+        }
+        let prev_x = self.view.x_at_ms(prev_ms);
+        let next_x = self.view.x_at_ms(next_ms);
+        let edge = 50.0_f32;
+        let width = self.view.width() as f32;
+        prev_x.round() != next_x.round() || next_x < edge || next_x > width - edge
     }
 
     /// All of the open audio is read now.

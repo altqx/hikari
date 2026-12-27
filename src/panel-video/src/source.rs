@@ -228,6 +228,14 @@ pub trait VideoFrameSource: Send + Sync + 'static {
 
     fn on_play_pause_requested(&self) {}
 
+    /// Sets an exclusive end bound in milliseconds for bounded span playback, or `None` to play on.
+    fn set_play_end_ms(&self, _end_ms: Option<i64>) {}
+
+    /// Current playback clock position in microseconds while playing on the source's own clock.
+    fn playback_position_us(&self, _now: Instant) -> Option<i64> {
+        None
+    }
+
     fn on_stop_requested(&self) {}
 
     fn on_step_frame(&self, _delta: i64) {}

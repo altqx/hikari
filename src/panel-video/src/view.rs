@@ -525,6 +525,16 @@ impl VideoPanelView {
                     }
                     let clock_plays = media.is_playing();
                     let frame = media.current_frame();
+                    if event.frame_changed
+                        && !event.clock_changed
+                        && !event.timeline_changed
+                        && !event.preview_changed
+                        && !event.fonts_changed
+                        && frame == this.media_frame_seen
+                        && this.media_playing_seen == Some(clock_plays)
+                    {
+                        return;
+                    }
                     let clock_ms = media.position_ms(Instant::now());
                     if frame != this.media_frame_seen {
                         this.media_frame_seen = frame;
@@ -1714,7 +1724,7 @@ impl VideoPanelView {
         }
         if self.playing {
             self.playing = false;
-            self.play_on_to_the_end();
+            self.play_on_to_the_end(cx);
             self.vsync_driver = None;
             self.adopt_presented_frame(cx);
             if let Some(source) = self.active_source(cx) {
@@ -1855,18 +1865,28 @@ impl VideoPanelView {
     }
 
     pub fn toggle_play_pause_opt(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.toggle_play_pause_bounded(None, window, cx);
+    }
+
+    fn toggle_play_pause_bounded(
+        &mut self,
+        end_ms: Option<i64>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.playing && !self.has_video(cx) {
             return;
         }
         self.playing = !self.playing;
         self.stopped &= !self.playing;
-        self.play_on_to_the_end();
+        self.play_on_to_the_end(cx);
         if self.playing {
             take_playback(self.shell, cx);
         } else {
             self.adopt_presented_frame(cx);
         }
         if let Some(source) = self.active_source(cx) {
+            source.set_play_end_ms(self.playing.then_some(end_ms).flatten());
             source.on_play_pause_requested();
         }
         if self.playing
@@ -1888,15 +1908,18 @@ impl VideoPanelView {
         }
     }
 
-    fn play_on_to_the_end(&mut self) {
+    fn play_on_to_the_end(&mut self, cx: &App) {
         self.play_until_ms = None;
         self.loop_span_ms = None;
+        if let Some(source) = self.active_source(cx) {
+            source.set_play_end_ms(None);
+        }
     }
 
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         self.playing = false;
         self.stopped = true;
-        self.play_on_to_the_end();
+        self.play_on_to_the_end(cx);
         if let Some(source) = self.active_source(cx) {
             source.on_stop_requested();
         }
@@ -2109,7 +2132,7 @@ impl VideoPanelView {
             .as_ref()
             .map_or(i64::MAX, |m| m.frame_count.saturating_sub(1).max(0));
         let clamped = frame.clamp(0, max_frame);
-        self.play_on_to_the_end();
+        self.play_on_to_the_end(cx);
         self.held_back_steps = 0;
         self.current_frame = clamped;
         if let Some(ms) = self.frame_pts_ms(clamped, cx) {
@@ -2251,7 +2274,7 @@ impl VideoPanelView {
         if self.playing && self.active_source(cx).is_some_and(|s| s.ended()) {
             span_ended = true;
             self.playing = false;
-            self.play_on_to_the_end();
+            self.play_on_to_the_end(cx);
             self.adopt_presented_frame(cx);
             cx.notify();
         }
@@ -2259,9 +2282,13 @@ impl VideoPanelView {
             .shown_frame(cx)
             .and_then(|frame| self.frame_pts_ms(frame + 1, cx))
             .unwrap_or(pts_us / 1_000);
+        let source_clock_us = self
+            .active_source(cx)
+            .and_then(|source| source.playback_position_us(now));
         if let Some(end_ms) = self.play_until_ms
             && !self.is_seeking(cx)
-            && next_frame_ms >= end_ms
+            && (next_frame_ms >= end_ms
+                || source_clock_us.is_some_and(|us| us >= end_ms.saturating_mul(1_000)))
         {
             span_ended = true;
             self.play_until_ms = None;
@@ -2321,8 +2348,13 @@ impl VideoPanelView {
                 if view.released {
                     return;
                 }
-                let _ = view.poll_vsync_now(cx);
+                let ready = view.poll_vsync_now(cx);
                 if view.playing {
+                    #[cfg(target_os = "linux")]
+                    // Wayland falls back to a 60 Hz retry timer when a tick does not present.
+                    if !ready && view.active_meta(cx).is_some_and(|m| m.fps > 55.0) {
+                        cx.notify();
+                    }
                     view.schedule_vsync_tick(window, cx);
                 } else {
                     view.rest_later(cx);
@@ -3584,7 +3616,7 @@ impl VideoPanelView {
             self.toggle_play_pause_opt(None, cx);
         }
         self.seek_to_ms(start_ms, cx);
-        self.toggle_play_pause_opt(window, cx);
+        self.toggle_play_pause_bounded(Some(end_ms), window, cx);
         self.play_until_ms = Some(end_ms);
         true
     }

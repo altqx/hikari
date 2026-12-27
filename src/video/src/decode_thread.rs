@@ -119,6 +119,7 @@ pub(crate) struct DecodeThread {
     shared: Arc<Shared>,
     metadata: VideoMetadata,
     timecodes: Timecodes,
+    pts_us: Vec<i64>,
     keyframes: Vec<i64>,
 }
 
@@ -129,6 +130,7 @@ impl DecodeThread {
             shared: Arc::clone(&shared),
             metadata: decoder.metadata(),
             timecodes: decoder.timecodes().clone(),
+            pts_us: decoder.frame_pts_us().to_vec(),
             keyframes: decoder.keyframes().to_vec(),
         };
         std::thread::Builder::new()
@@ -332,6 +334,13 @@ impl DecoderSeat {
         match self {
             Self::Here(decoder) => decoder.timecodes(),
             Self::Thread(thread) => &thread.timecodes,
+        }
+    }
+
+    pub fn frame_pts_us(&self) -> &[i64] {
+        match self {
+            Self::Here(decoder) => decoder.frame_pts_us(),
+            Self::Thread(thread) => &thread.pts_us,
         }
     }
 

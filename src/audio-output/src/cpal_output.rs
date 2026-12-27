@@ -245,17 +245,17 @@ impl AudioOutputPort for CpalOutput {
             self.options.queue_seconds,
         ));
         let active = Arc::new(AtomicBool::new(false));
-
-        let cb_engine = Arc::clone(&engine);
-        let cb_active = Arc::clone(&active);
-        let err_engine = Arc::clone(&engine);
-        let err_active = Arc::clone(&active);
         let underflow = Arc::new(AtomicBool::new(false));
-        let err_underflow = Arc::clone(&underflow);
 
-        let stream = dev
-            .build_output_stream(
-                stream_config,
+        let build_stream = |config: StreamConfig| {
+            let cb_engine = Arc::clone(&engine);
+            let cb_active = Arc::clone(&active);
+            let cb_underflow = Arc::clone(&underflow);
+            let err_engine = Arc::clone(&engine);
+            let err_active = Arc::clone(&active);
+            let err_underflow = Arc::clone(&underflow);
+            dev.build_output_stream(
+                config,
                 move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     if !cb_active.load(Ordering::Acquire) {
                         data.fill(0.0);
@@ -271,7 +271,7 @@ impl AudioOutputPort for CpalOutput {
                             dac_time: if dac_s > stream_s { dac_s } else { 0.0 },
                             stream_time: stream_s,
                             monotonic: mono,
-                            output_underflow: underflow.swap(false, Ordering::AcqRel),
+                            output_underflow: cb_underflow.swap(false, Ordering::AcqRel),
                         },
                     );
                     if !ok {
@@ -289,7 +289,19 @@ impl AudioOutputPort for CpalOutput {
                 },
                 None,
             )
-            .map_err(|err| open_error(&err, device_id.is_empty()))?;
+        };
+
+        let stream = match build_stream(stream_config) {
+            Ok(stream) => stream,
+            Err(_) if !matches!(stream_config.buffer_size, cpal::BufferSize::Default) => {
+                build_stream(StreamConfig {
+                    buffer_size: cpal::BufferSize::Default,
+                    ..stream_config
+                })
+                .map_err(|err| open_error(&err, device_id.is_empty()))?
+            }
+            Err(err) => return Err(open_error(&err, device_id.is_empty())),
+        };
 
         OPEN_STREAMS.fetch_add(1, Ordering::AcqRel);
         self.engine = Some(engine);
@@ -590,12 +602,17 @@ fn negotiate_format(
         .map(Iterator::collect)
         .unwrap_or_default();
     let rate = stream_rate(&offered, req_ch, req_rate, fallback_rate);
-    let latency = (256.0 / f64::from(rate.max(1))).max(0.005);
+    let buffer_size = preferred_buffer_size(&offered, req_ch, rate, &meta.host_api);
+    let est_frames = match buffer_size {
+        cpal::BufferSize::Fixed(frames) => f64::from(frames),
+        cpal::BufferSize::Default => 256.0,
+    };
+    let latency = (est_frames / f64::from(rate.max(1))).max(0.005);
     Ok((
         StreamConfig {
             channels: req_ch,
             sample_rate: rate,
-            buffer_size: cpal::BufferSize::Default,
+            buffer_size,
         },
         OutputFormat {
             sample_rate: rate as i32,
@@ -603,6 +620,36 @@ fn negotiate_format(
         },
         latency,
     ))
+}
+
+fn preferred_buffer_size(
+    offered: &[SupportedStreamConfigRange],
+    channels: u16,
+    rate: u32,
+    host_api: &str,
+) -> cpal::BufferSize {
+    if host_api != "ALSA" || rate == 0 {
+        return cpal::BufferSize::Default;
+    }
+    // ALSA defaults can exceed 80 ms on PipeWire/PulseAudio; target ~10 ms when the range permits.
+    let target = (rate / 100).clamp(128, 1024);
+    for cfg in offered {
+        if cfg.sample_format() != SampleFormat::F32
+            || cfg.channels() != channels
+            || !(cfg.min_sample_rate()..=cfg.max_sample_rate()).contains(&rate)
+        {
+            continue;
+        }
+        if let cpal::SupportedBufferSize::Range { min, max } = *cfg.buffer_size()
+            && min <= max
+        {
+            let frames = target.clamp(min, max);
+            if frames > 0 {
+                return cpal::BufferSize::Fixed(frames);
+            }
+        }
+    }
+    cpal::BufferSize::Default
 }
 
 /// WASAPI offers only the output's own channel count, yet plays every other one.
@@ -1084,5 +1131,30 @@ mod tests {
         assert_eq!(stream_rate(&offered, 1, 44_100, 48_000), 44_100);
         assert_eq!(stream_rate(&offered, 6, 0, 48_000), 48_000);
         assert_eq!(stream_rate(&offered, 2, 96_000, 48_000), 48_000);
+    }
+
+    #[test]
+    fn alsa_targets_low_latency_buffer_within_supported_range() {
+        let range = |min, max| {
+            SupportedStreamConfigRange::new(
+                2,
+                48_000,
+                48_000,
+                cpal::SupportedBufferSize::Range { min, max },
+                SampleFormat::F32,
+            )
+        };
+        assert_eq!(
+            preferred_buffer_size(&[range(64, 4096)], 2, 48_000, "ALSA"),
+            cpal::BufferSize::Fixed(480)
+        );
+        assert_eq!(
+            preferred_buffer_size(&[range(512, 4096)], 2, 48_000, "ALSA"),
+            cpal::BufferSize::Fixed(512)
+        );
+        assert_eq!(
+            preferred_buffer_size(&[range(64, 4096)], 2, 48_000, "WASAPI"),
+            cpal::BufferSize::Default
+        );
     }
 }

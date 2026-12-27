@@ -378,6 +378,10 @@ impl VideoDecoder for Ffms2VideoDecoder {
         &self.timecodes
     }
 
+    fn frame_pts_us(&self) -> &[i64] {
+        &self.pts_us
+    }
+
     fn index(&self) -> Option<&MediaIndex> {
         self.index.as_ref()
     }

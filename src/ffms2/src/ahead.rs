@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const QUEUED_PICTURES: usize = 3;
-const FARTHEST_SKIP: i64 = 48;
+const FARTHEST_SKIP: i64 = 120;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {

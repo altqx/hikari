@@ -57,9 +57,10 @@ type AudioSlot = Arc<Mutex<Option<Arc<DisplayAudio>>>>;
 
 #[derive(Clone, Copy)]
 struct Heard {
-    ms: i64,
+    us: i64,
     at: Instant,
     speed: f64,
+    live: bool,
 }
 
 /// What the output thread tells the app.
@@ -245,12 +246,17 @@ fn publish_position(
         return;
     }
     let starting = !sound.started && silent < SOUND_STARTS_WITHIN;
-    let position = heard.or_else(|| starting.then(|| player.position()));
+    let (position, live) = match heard {
+        Some(samples) => (Some(samples), true),
+        None if starting => (Some(player.position()), false),
+        None => (None, false),
+    };
     if let Ok(mut slot) = shared.heard.lock() {
         *slot = position.map(|samples| Heard {
-            ms: samples.saturating_mul(1000) / rate,
+            us: ((i128::from(samples) * 1_000_000) / i128::from(rate)) as i64,
             at: now,
-            speed: player.speed(),
+            speed: if live { player.speed() } else { 0.0 },
+            live,
         });
     }
 }
@@ -326,13 +332,29 @@ impl AudioControl {
         (self.shared.state.load(Ordering::Acquire) != IDLE).then(|| self.last_play())
     }
 
-    fn position_ms(&self) -> Option<i64> {
+    fn position_us(&self) -> Option<i64> {
         if self.shared.state.load(Ordering::Acquire) != PLAYING {
             return None;
         }
         let heard = (*self.shared.heard.lock().ok()?)?;
-        let since = heard.at.elapsed().as_secs_f64() * 1000.0 * heard.speed;
-        Some(heard.ms + since as i64)
+        let since = (heard.at.elapsed().as_secs_f64() * 1_000_000.0 * heard.speed).round() as i64;
+        Some(heard.us.saturating_add(since))
+    }
+
+    fn heard_position_us(&self) -> Option<i64> {
+        if self.shared.state.load(Ordering::Acquire) != PLAYING {
+            return None;
+        }
+        let heard = (*self.shared.heard.lock().ok()?)?;
+        if !heard.live {
+            return None;
+        }
+        let since = (heard.at.elapsed().as_secs_f64() * 1_000_000.0 * heard.speed).round() as i64;
+        Some(heard.us.saturating_add(since))
+    }
+
+    fn position_ms(&self) -> Option<i64> {
+        self.position_us().map(|us| us / 1_000)
     }
 }
 
@@ -410,6 +432,14 @@ impl AudioOutputControl for WindowSound {
 
     fn position_ms(&self) -> Option<i64> {
         self.control.position_ms().filter(|_| self.is_heard())
+    }
+
+    fn position_us(&self) -> Option<i64> {
+        self.control.position_us().filter(|_| self.is_heard())
+    }
+
+    fn heard_position_us(&self) -> Option<i64> {
+        self.control.heard_position_us().filter(|_| self.is_heard())
     }
 }
 

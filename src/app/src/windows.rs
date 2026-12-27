@@ -275,6 +275,9 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
             expected_margins(frame_mode(cx)),
         )),
         window_decorations: Some(frame_mode(cx).decorations()),
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
+        thermal_frame_interval: None,
         ..Default::default()
     }
 }

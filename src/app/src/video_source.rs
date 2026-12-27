@@ -1108,6 +1108,7 @@ struct LiveState {
     last_polled_sub_gen: u64,
     last_polled_seeking: bool,
     last_pts_us: Option<i64>,
+    play_end_ms: Option<i64>,
     metrics: PlaybackMetrics,
 }
 
@@ -1145,6 +1146,7 @@ impl LiveState {
             last_polled_sub_gen: 0,
             last_polled_seeking: false,
             last_pts_us: None,
+            play_end_ms: None,
             metrics: PlaybackMetrics::default(),
         }
     }
@@ -1191,10 +1193,11 @@ impl LiveState {
         true
     }
 
-    fn playing_from(&self, now: Instant) -> Option<(i64, f64)> {
+    fn playing_from(&self, now: Instant) -> Option<(i64, Option<i64>, f64)> {
         self.session.is_playing().then(|| {
             (
                 self.session.clock().position_ms(now),
+                self.play_end_ms,
                 f64::from(self.volume),
             )
         })
@@ -1325,7 +1328,8 @@ impl LiveState {
 
     /// The decoder fills the memory of pictures that are no longer drawn.
     fn retire_picture(&mut self, picture: Option<Arc<VideoFrameData>>) {
-        self.shown_pictures.retire(picture);
+        let cpu_picture = picture.filter(|frame| frame.upload.is_none());
+        self.shown_pictures.retire(cpu_picture);
         self.session.give_back(self.shown_pictures.free.drain(..));
     }
 
@@ -1524,12 +1528,14 @@ struct VideoAudioOutput {
     interrupted: bool,
 }
 
-const AUDIO_DRIFT_US: i64 = 15_000;
+const AUDIO_DRIFT_SLEW_US: i64 = 2_000;
+const AUDIO_DRIFT_SNAP_US: i64 = 15_000;
+const AUDIO_MAX_SLEW_STEP_US: i64 = 1_500;
 /// How far the sound may be behind after an interruption before it starts again at the video.
 const AUDIO_CATCH_UP_US: i64 = 500_000;
 
 impl VideoAudioOutput {
-    fn play_from_ms(&mut self, ms: i64, volume: f64) {
+    fn play_from_ms(&mut self, ms: i64, end_ms: Option<i64>, volume: f64) {
         let Some(audio) = self.audio.lock().ok().and_then(|slot| slot.clone()) else {
             return;
         };
@@ -1539,7 +1545,11 @@ impl VideoAudioOutput {
             return;
         }
         let start = ms.max(0).saturating_mul(rate) / 1000;
-        let count = audio.sample_count() - start;
+        let end = match end_ms {
+            Some(end_ms) => (end_ms.max(0).saturating_mul(rate) / 1000).min(audio.sample_count()),
+            None => audio.sample_count(),
+        };
+        let count = (end - start).max(0);
         self.heard = false;
         self.interrupted = false;
         if count > 0 {
@@ -1620,18 +1630,18 @@ impl LiveVideoFrameSource {
         }
     }
 
-    fn follow_with_audio(&self, playing_from: Option<(i64, f64)>) {
+    fn follow_with_audio(&self, playing_from: Option<(i64, Option<i64>, f64)>) {
         let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
         let Some(output) = output.as_mut() else {
             return;
         };
         match playing_from {
-            Some((ms, volume)) => output.play_from_ms(ms, volume),
+            Some((ms, end_ms, volume)) => output.play_from_ms(ms, end_ms, volume),
             None => output.stop(),
         }
     }
 
-    fn move_audio_with(&self, playing_from: Option<(i64, f64)>) {
+    fn move_audio_with(&self, playing_from: Option<(i64, Option<i64>, f64)>) {
         if playing_from.is_some() {
             self.follow_with_audio(playing_from);
         }
@@ -1644,19 +1654,19 @@ impl LiveVideoFrameSource {
             .is_some_and(VideoAudioOutput::has_unplayed_audio)
     }
 
-    /// The sound's position, and whether the sound was interrupted before it.
-    fn audio_master_ms(&self) -> Option<(i64, bool)> {
+    /// The sound's position in microseconds, and whether the sound was interrupted before it.
+    fn audio_master_us(&self) -> Option<(i64, bool)> {
         let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
         let output = output.as_mut()?;
         if output.play.is_none() || output.control.current_play() != output.play {
             return None;
         }
-        let Some(ms) = output.control.position_ms() else {
+        let Some(us) = output.control.heard_position_us() else {
             output.interrupted |= output.heard;
             return None;
         };
         output.heard = true;
-        Some((ms, std::mem::take(&mut output.interrupted)))
+        Some((us, std::mem::take(&mut output.interrupted)))
     }
 
     /// The subtitle renderer the user picked.
@@ -2003,6 +2013,7 @@ impl LiveVideoFrameSource {
         s.last_overlay_gen = 0;
         s.last_window_id = None;
         s.last_pts_us = None;
+        s.play_end_ms = None;
         s.metrics.reset();
         self.window_memory.free();
     }
@@ -2102,24 +2113,31 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn poll_vsync(&self, now: Instant, pts_us: i64, playing: bool) -> bool {
-        let audio_master_ms = if playing {
-            self.audio_master_ms()
+        let audio_master_us = if playing {
+            self.audio_master_us()
         } else {
             None
         };
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((ms, interrupted)) = audio_master_ms {
-            let audio_us = ms.saturating_mul(1_000);
+        if let Some((audio_us, interrupted)) = audio_master_us {
             let video_us = s.session.clock().position_us(now);
+            let delta = audio_us - video_us;
             if interrupted && video_us - audio_us > AUDIO_CATCH_UP_US {
-                self.follow_with_audio(Some((video_us / 1_000, f64::from(s.volume))));
-            } else if (video_us - audio_us).abs() > AUDIO_DRIFT_US {
+                self.follow_with_audio(Some((
+                    video_us / 1_000,
+                    s.play_end_ms,
+                    f64::from(s.volume),
+                )));
+            } else if delta.abs() > AUDIO_DRIFT_SNAP_US {
                 s.session.sync_audio_master_us(audio_us, now);
+            } else if delta.abs() > AUDIO_DRIFT_SLEW_US {
+                let step = (delta / 4).clamp(-AUDIO_MAX_SLEW_STEP_US, AUDIO_MAX_SLEW_STEP_US);
+                s.session.sync_audio_master_us(video_us + step, now);
             }
         }
         if playing && s.session.is_playing() && self.has_unplayed_audio() {
             let video_ms = s.session.clock().position_ms(now);
-            self.follow_with_audio(Some((video_ms, f64::from(s.volume))));
+            self.follow_with_audio(Some((video_ms, s.play_end_ms, f64::from(s.volume))));
         }
         let had_ended = s.session.ended();
         let before_video_gen = s.video_generation;
@@ -2348,10 +2366,25 @@ impl VideoFrameSource for LiveVideoFrameSource {
         self.follow_with_audio(playing_from_ms);
     }
 
+    fn set_play_end_ms(&self, end_ms: Option<i64>) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .play_end_ms = end_ms;
+    }
+
+    fn playback_position_us(&self, now: Instant) -> Option<i64> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session
+            .is_playing()
+            .then(|| s.session.clock().position_us(now))
+    }
+
     fn on_stop_requested(&self) {
         self.follow_with_audio(None);
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.play_end_ms = None;
         s.finish_seek(now);
         s.session.pause(now);
         s.last_pts_us = None;
@@ -2969,13 +3002,16 @@ mod tests {
     #[derive(Default)]
     struct FakeSound {
         plays: Mutex<Vec<i64>>,
+        ranges: Mutex<Vec<(i64, i64)>>,
         position_ms: Mutex<Option<i64>>,
+        heard_us: Mutex<Option<Option<i64>>>,
     }
 
     impl AudioOutputControl for FakeSound {
-        fn play(&self, start_sample: i64, _count: i64, _volume: f64, _speed: f64) -> u64 {
+        fn play(&self, start_sample: i64, count: i64, _volume: f64, _speed: f64) -> u64 {
             let mut plays = self.plays.lock().unwrap();
             plays.push(start_sample);
+            self.ranges.lock().unwrap().push((start_sample, count));
             plays.len() as u64
         }
         fn play_clip(&self, _clip: Arc<DisplayAudio>, _volume: f64) -> u64 {
@@ -2990,6 +3026,12 @@ mod tests {
         }
         fn position_ms(&self) -> Option<i64> {
             *self.position_ms.lock().unwrap()
+        }
+        fn heard_position_us(&self) -> Option<i64> {
+            match *self.heard_us.lock().unwrap() {
+                Some(explicit) => explicit,
+                None => self.position_ms().map(|ms| ms.saturating_mul(1_000)),
+            }
         }
     }
 
@@ -3036,6 +3078,59 @@ mod tests {
         assert_eq!(
             *sound.plays.lock().unwrap(),
             [0, 2_110, 2_310, 2_000, 3_000]
+        );
+    }
+
+    #[test]
+    fn bounded_span_audio_stops_at_end_ms_and_small_drift_slews_smoothly() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        let sound = Arc::new(FakeSound::default());
+        let shown = Arc::new(Mutex::new(Some(Arc::new(DisplayAudio::new(
+            48_000,
+            48_000 * 10,
+            None,
+        )))));
+        source.attach_audio_output(Arc::clone(&sound) as _, Arc::clone(&shown));
+        let t0 = Instant::now();
+        source
+            .open_decoder(Box::new(FakeDecoder::new(250, false)), "span.mkv", t0)
+            .expect("open");
+
+        source.seek_at(25, t0);
+        source.set_play_end_ms(Some(2_500));
+        source.on_play_pause_requested();
+        assert_eq!(
+            *sound.ranges.lock().unwrap(),
+            [(48_000, 72_000)],
+            "span 1000..2500ms must bound audio count to 1500ms"
+        );
+
+        let before = source
+            .playback_position_us(t0 + Duration::from_millis(500))
+            .expect("playing");
+        *sound.heard_us.lock().unwrap() = Some(Some(before + 8_000));
+        source.poll_vsync(t0 + Duration::from_millis(500), 0, true);
+        let after = source
+            .playback_position_us(t0 + Duration::from_millis(500))
+            .expect("playing");
+        assert_eq!(
+            after - before,
+            1_500,
+            "8ms drift should slew smoothly by max step instead of hard snapping"
+        );
+
+        source.on_play_pause_requested();
+        source.set_play_end_ms(None);
+        source.on_play_pause_requested();
+        let last = *sound.ranges.lock().unwrap().last().expect("unbounded play");
+        assert!(
+            last.1 > 300_000,
+            "clearing play_end_ms must restore playback to end of file: {last:?}"
         );
     }
 

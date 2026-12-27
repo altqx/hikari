@@ -288,6 +288,10 @@ impl VideoDecoder for PlayingDecoder {
         self.exact.timecodes()
     }
 
+    fn frame_pts_us(&self) -> &[i64] {
+        self.exact.frame_pts_us()
+    }
+
     fn keyframes(&self) -> &[i64] {
         self.exact.keyframes()
     }

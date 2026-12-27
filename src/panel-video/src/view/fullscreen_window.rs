@@ -319,6 +319,9 @@ pub(super) fn open_fallback_fullscreen_window(
         is_minimizable: false,
         display_id: display.as_ref().map(|d| d.id()),
         window_decorations: Some(WindowDecorations::Client),
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
+        thermal_frame_interval: None,
         ..Default::default()
     };
     let panel_for_root = panel.clone();
