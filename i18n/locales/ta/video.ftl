@@ -32,7 +32,7 @@ video-type-a-time-such-as = 0:25:00.00 போன்ற ஒரு நேரத்
 
 video-choose-the-colour = வண்ணத்தைத் தேர்ந்தெடு
 
-video-checkerboard-pattern = செக்கர்போர்டு முறை
+video-checkerboard-pattern = செக்கர்போர்டு வடிவம்
 
 video-previous-frame = முந்தைய சட்டகம்
 
@@ -42,7 +42,7 @@ video-play-or-pause = இயக்கு அல்லது இடைநிற�
 
 video-full-screen-typesetting = முழுத் திரை டைப்செட்டிங்
 
-video-opens-the-video-full-screen = காட்சிக் கருவிகளுடன் வீடியோவை முழுத் திரையில் திறக்கும்; செயலில் உள்ள வரியும் அதன் கருவிகளும் அருகில் இருக்கும்
+video-opens-the-video-full-screen = காட்சிக் கருவிகள் மற்றும் செயலில் உள்ள வரி திருத்தியுடன் வீடியோவை முழுத் திரையில் திறக்கும்
 
 video-video-86a80ffa = வீடியோ
 
@@ -86,7 +86,7 @@ video-the-file-has-no-usable = கோப்பில் பயன்படுத
 
 video-the-media-helper-ended = ஊடக உதவிச் செயல்முறை முடிந்தது
 
-video-a-media-component-is-missing = ஒரு ஊடகக் கூறு இல்லை
+video-a-media-component-is-missing = ஓர் ஊடகக் கூறு இல்லை
 
 video-the-video-could-not-be = வீடியோவைத் திறக்க முடியவில்லை
 
@@ -97,7 +97,7 @@ video-copy-video-position = வீடியோ நிலையை நகலெ�
 video-full-screen-on = முழுத் திரை இதில்
 
 # A monitor in the Full screen on submenu; %1 is its number
-video-monitor = மானிட்டர் { $arg1 }
+video-monitor = திரை { $arg1 }
 
 video-open-video-2c15a1ed = வீடியோவைத் திற…
 
@@ -129,25 +129,33 @@ video-progress-bar = முன்னேற்றப் பட்டி
 
 video-render-cost = ரெண்டர் செலவு
 
-video-change-aspect-ratio-95545b04 = தோற்ற விகிதத்தை மாற்றவும்…
+video-change-aspect-ratio-95545b04 = தோற்ற விகிதத்தை மாற்று…
 
 video-full-screen = முழுத் திரை
 
-video-open-editor = எடிட்டரைத் திற
+video-show-generated-lines = உருவாக்கப்பட்ட வரிகளைக் காட்டு
+
+# A button beside “Show generated lines”: while it is held, the picture shows the lines the generated ones are made from, or the other way round
+video-hold-to-compare = ஒப்பிட அழுத்திப் பிடி
+
+# In a corner of the picture while it shows the lines that generated ones are made from
+video-source-lines = மூல வரிகள்
+
+video-open-editor = திருத்தியைத் திற
 
 video-open-video-2904ad10 = வீடியோவைத் திற
 
 video-open-subtitles-32f2f043 = வசன வரிகளைத் திற
 
-video-change-aspect-ratio-069a699c = தோற்ற விகிதத்தை மாற்றவும்
+video-change-aspect-ratio-069a699c = தோற்ற விகிதத்தை மாற்று
 
 video-reset-zoom-and-pan = பெரிதாக்கத்தையும் நகர்த்தலையும் மீட்டமை
 
 video-zoom-level = பெரிதாக்கம்
 
-video-unload-video = வீடியோ ஏற்றத்தை நீக்கு
+video-unload-video = வீடியோ ஏற்றம் நீக்கு
 
-video-filters = வடிப்பான்கள்
+video-filters = வடிப்பிகள்
 
 video-move-video-to-the-selected = தேர்ந்தெடுத்த வரிக்கு வீடியோவை நகர்த்து
 
@@ -167,20 +175,23 @@ video-editing = திருத்துதல்
 
 video-nothing = எதுவுமில்லை
 
-video-audio-to-the-line-end = வரி இறுதி நேரத்திற்கு ஆடியோ
+video-audio-to-the-line-end = வரி முடிவு நேரம் வரை ஆடியோ
 
-video-video-and-audio-to-the-a2e07c81 = வரி இறுதி நேரத்திற்கு வீடியோ மற்றும் ஆடியோ
+video-video-and-audio-to-the-a2e07c81 = வரி முடிவு நேரம் வரை வீடியோவும் ஆடியோவும்
 
-video-video-and-audio-to-the-b85d6599 = வீடியோ மற்றும் ஆடியோ அடுத்த வரி தொடக்க நேரத்திற்கு
+video-video-and-audio-to-the-b85d6599 = அடுத்த வரி தொடக்க நேரம் வரை வீடியோவும் ஆடியோவும்
 
 video-full-screen-video = முழுத் திரை வீடியோ
 
 video-seeking = தேடுகிறது…
 
+# The Log, when a video can't be decoded on the graphics card while it plays: %1 the technical reason
+video-plays-without-graphics-card = வரைகலை அட்டையால் இந்த வீடியோவைக் குறிவிலக்க முடியவில்லை; எனவே CPU குறிவிலக்குகிறது: { $arg1 }
+
 # Full screen, when a frame can't be decoded: %1 the frame number, %2 the video's file name
 video-can-t-decode-frame-of = { $arg2 } இல் சட்டகம் { $arg1 } ஐக் குறிவிலக்க முடியவில்லை. இயக்கம் நிறுத்தப்பட்டது.
 
-video-seek-to-another-time-or = வேறு நேரத்துக்குத் தேடவும், அல்லது முழுத் திரையிலிருந்து வெளியேற Esc அழுத்தவும்.
+video-seek-to-another-time-or = வேறொரு நேரத்திற்குத் தேடவும், அல்லது முழுத் திரையிலிருந்து வெளியேற Esc அழுத்தவும்.
 
 # Shown for two seconds on entering full screen video
 video-press-esc-to-exit-full = முழுத் திரையிலிருந்து வெளியேற Esc அழுத்தவும்
@@ -193,6 +204,9 @@ video-no-line-at-this-time = இந்த நேரத்தில் வரி 
 video-video-time = வீடியோ நேரம், { $arg1 }
 
 video-leave-full-screen = முழுத் திரையிலிருந்து வெளியேறு
+
+# The Escape key's name in menus and tips
+video-esc = Esc
 
 video-simple = எளிய
 
@@ -209,7 +223,7 @@ video-line-of = வரி { $arg1 } / { $arg2 }
 # The full-screen line box's style button: %1 the Line's style
 video-style = பாணி: { $arg1 }
 
-video-choose-the-line-s-style = வரியின் பாணியைத் தேர்ந்தெடுக்கவும்
+video-choose-the-line-s-style = வரியின் பாணியைத் தேர்வுசெய்
 
 video-enter-applies-esc-reverts = Enter பயன்படுத்தும் · Esc திரும்பப்பெறும்
 
@@ -218,9 +232,9 @@ video-line-text = வரி { $arg1 } உரை
 
 video-typeset = டைப்செட் செய்
 
-video-simple-switch-to-full-screen = எளிய: முழுத் திரையில் பார்ப்பதற்கு மாறு · சட்டகம் அதன் இடத்திலேயே இருக்கும்
+video-simple-switch-to-full-screen = எளிய: முழுத் திரை இயக்கம் · தற்போதைய சட்டகம் மாறாது
 
-video-typeset-switch-to-full-screen = டைப்செட் செய்: முழுத் திரை டைப்செட்டிங்குக்கு மாறு · சட்டகம் அதன் இடத்திலேயே இருக்கும்
+video-typeset-switch-to-full-screen = டைப்செட்: முழுத் திரை டைப்செட்டிங் · தற்போதைய சட்டகம் மாறாது
 
 video-unmute = ஒலியை இயக்கு
 
@@ -245,7 +259,7 @@ video-over-the-picture = படத்தின் மேல்
 
 video-show-bar = பட்டியைக் காட்டு
 
-video-show-it-when-the-pointer = சுட்டி நகரும்போது அல்லது ஒரு விசை அழுத்தப்படும்போது காட்டு; இயங்கும்போது 2 விநாடிகள் கழித்து மறை
+video-show-it-when-the-pointer = சுட்டி நகரும்போது அல்லது விசை அழுத்தும்போது காட்டு; இயங்கும்போது 2 விநாடிகள் கழித்து மறை
 
 video-picture-only = படம் மட்டும்
 
@@ -261,18 +275,18 @@ video-volume = ஒலியளவு
 
 video-cannot-change-ycbcr-matrix = YCbCr மேட்ரிக்சை மாற்ற முடியாது
 
-video-invalid-keyframes-format = தவறான கீஃப்ரேம்கள் வடிவம்
+video-invalid-keyframes-format = தவறான கீஃப்ரேம் வடிவம்
 
-video-indexing-error-occurred = அட்டவணைப்படுத்தலில் பிழை ஏற்பட்டது: { $arg1 }
+video-indexing-error-occurred = அட்டவணைப்படுத்தல் பிழை: { $arg1 }
 
-video-cannot-create-videosource = VideoSource ஐ உருவாக்க முடியாது.
+video-cannot-create-videosource = VideoSource ஐ உருவாக்க முடியவில்லை.
 
-video-cannot-convert-video-to-rgba = வீடியோவை RGBA ஆக மாற்ற முடியாது
+video-cannot-convert-video-to-rgba = வீடியோவை RGBA ஆக மாற்ற முடியவில்லை
 
 # Title of the notice shown when Play cannot play the video
 video-play-video = வீடியோவை இயக்கு
 
-video-no-video-is-open = எந்த வீடியோவும் திறக்கப்படவில்லை.
+video-no-video-is-open = வீடியோ எதுவும் திறக்கப்படவில்லை.
 
 video-the-keyframes-file-could-not = கீஃப்ரேம் கோப்பை எழுத முடியவில்லை.
 
@@ -323,7 +337,7 @@ video-yuv-bit-18df449a = YUV, { $arg1 }-பிட்
 
 video-yuv-bit-572a8a9f = YUV { $arg1 }, { $arg2 }-பிட்
 
-video-not-tagged-guessed-from-the = { $arg1 } (குறிக்கப்படவில்லை; அளவைக் கொண்டு ஊகிக்கப்பட்டது)
+video-not-tagged-guessed-from-the = { $arg1 } (குறிக்கப்படவில்லை; அளவிலிருந்து கணிக்கப்பட்டது)
 
 video-aspect-ratio-017109bc = தோற்ற விகிதம்: { $arg1 }
 
@@ -335,7 +349,7 @@ video-subtitles-drawn-in-ms = வசன வரிகள் { $arg1 } ms இல�
 # Over the video: %1 events shown, %2 bitmaps libass drew, %3 their area in megapixels
 video-event-s-bitmap-s-mpx = { $arg1 } நிகழ்வு(கள்), { $arg2 } பிட்மேப்(கள்), { $arg3 } Mpx
 
-# Over the video: of the shown events, %1 use lur or e and %2 a drawing clip or iclip
+# Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = { $arg1 } மங்கலுடன், { $arg2 } திசையன் கிளிப்புடன்
 
 video-open-the-next-video-in = இந்தக் கோப்புறையில் உள்ள அடுத்த வீடியோவைத் திறக்கவா?
@@ -350,11 +364,11 @@ video-open-a-video-first = முதலில் ஒரு வீடியோவ
 
 video-select-a-line-to-align = முதலில் சீரமைக்க ஒரு வரியைத் தேர்ந்தெடுக்கவும்.
 
-video-a-frame-of-the-video = வீடியோவின் ஒரு சட்டகத்தைப் படிக்க முடியவில்லை.
+video-a-frame-of-the-video = வீடியோ சட்டகத்தைப் படிக்க முடியவில்லை.
 
-video-the-subtitles-are-read-only = வசன வரிகள் படிக்க மட்டுமே.
+video-the-subtitles-are-read-only = வசன வரிகள் படிக்க மட்டும்.
 
-video-click-a-point-that-keeps = வரி தெரிய வேண்டிய வரை தன் வண்ணத்தைத் தக்கவைக்கும் ஒரு புள்ளியைக் கிளிக் செய்யவும். இந்தச் சட்டகத்தைச் சுற்றி அது அப்படியே இருக்கும் ஒவ்வொரு சட்டகத்துக்கும் வரியின் நேரம் அமைக்கப்படும்.
+video-click-a-point-that-keeps = வரி தோன்ற வேண்டிய வரை ஒரே வண்ணத்தைத் தக்கவைக்கும் ஒரு புள்ளியைச் சொடுக்கவும். பொருந்தும் அடுத்தடுத்த சட்டகங்களுக்கு வரி நேரமிடப்படும்.
 
 video-video-frame = வீடியோ சட்டகம்
 
@@ -368,7 +382,7 @@ video-colour-9778b73e = வண்ணம் { $arg1 }
 
 video-tolerance = சகிப்பளவு
 
-video-how-far-a-colour-may = ஒரு வண்ணம் எவ்வளவு மாறினாலும் அதே வண்ணமாகக் கருதப்படும் அளவு, 0 முதல் 255 வரை
+video-how-far-a-colour-may = அனுமதிக்கப்படும் வண்ண விலகல் (0–255)
 
 video-searching-frames-checked =
     { $count ->
@@ -380,27 +394,27 @@ video-align = சீரமை
 
 video-open-timecodes-file = நேரக்குறியீட்டுக் கோப்பைத் திற
 
-video-unknown-timecodes-format = அறியப்படாத நேரக்குறியீட்டு வடிவம்
+video-unknown-timecodes-format = தெரியாத நேரக்குறியீட்டு வடிவம்
 
 video-malformed-timecodes-line = தவறான நேரக்குறியீட்டு வரி
 
-video-must-have-at-least-two = குறைந்தது இரண்டு நேரக்குறியீடுகள் தேவை
+video-must-have-at-least-two = நேரக்குறியீட்டுக் கோப்பில் குறைந்தது இரண்டு உள்ளீடுகள் தேவை
 
-video-timecode-file-exceeds-the-10000000 = நேரக்குறியீட்டுக் கோப்பு 10000000 உள்ளீடுகள் வரம்பை மீறுகிறது
+video-timecode-file-exceeds-the-10000000 = நேரக்குறியீட்டுக் கோப்பு 10,000,000 உள்ளீடு வரம்பை மீறுகிறது
 
 video-timecodes-are-out-of-order = நேரக்குறியீடுகள் வரிசையில் இல்லை
 
 video-timecodes-are-all-identical = எல்லா நேரக்குறியீடுகளும் ஒன்றாகவே உள்ளன
 
-video-cannot-specify-frame-rate-for = எதிர்மறைச் சட்டகங்களுக்குச் சட்டக வீதத்தைக் குறிப்பிட முடியாது
+video-cannot-specify-frame-rate-for = எதிர்மறைச் சட்டகங்களுக்குச் சட்டக வீதத்தை அமைக்க முடியாது
 
-video-end-frame-must-be-greater = முடிவுச் சட்டகம் தொடக்கச் சட்டகத்துக்குச் சமமாகவோ அதைவிடப் பெரியதாகவோ இருக்க வேண்டும்
+video-end-frame-must-be-greater = முடிவுச் சட்டகம் தொடக்கச் சட்டகத்திற்கு முன் இருக்க முடியாது
 
-video-v1-timecode-range-exceeds-the = V1 நேரக்குறியீட்டு வரம்பு 10000000 சட்டக வரம்பை மீறுகிறது
+video-v1-timecode-range-exceeds-the = V1 நேரக்குறியீட்டு வரம்பு 10,000,000 சட்டக வரம்பை மீறுகிறது
 
-video-fps-must-be-greater-than = FPS பூஜ்ஜியத்தை விட அதிகமாக இருக்க வேண்டும்
+video-fps-must-be-greater-than = FPS 0-ஐ விட அதிகமாக இருக்க வேண்டும்
 
-video-fps-must-not-be-greater = FPS 1000-ஐ விட அதிகமாக இருக்கக் கூடாது
+video-fps-must-not-be-greater = FPS 1000-ஐ மீற முடியாது
 
 video-override-ranges-must-not-overlap = மேலெழுது வரம்புகள் ஒன்றின் மேல் ஒன்று வரக் கூடாது
 
@@ -411,13 +425,13 @@ video-line = வரி { $arg1 }: { $arg2 }
 
 video-failed-to-parse-timecodes-file = நேரக்குறியீட்டுக் கோப்பைப் பகுக்க முடியவில்லை: { $arg1 }
 
-video-could-not-open-the-timecodes = நேரக்குறியீட்டுக் கோப்பு { $arg1 }-ஐத் திறக்க முடியவில்லை
+video-could-not-open-the-timecodes = நேரக்குறியீட்டுக் கோப்பு { $arg1 } ஐத் திறக்க முடியவில்லை
 
-video-the-timecodes-file-ends-before = நேரக்குறியீட்டுக் கோப்பு காணொளிக்கு முன்பே முடிகிறது ({ $arg2 }-இல் சட்டகம் { $arg1 }). அடுத்த சட்டகங்கள் அதன் சராசரிச் சட்டக வீதத்தில் தொடர்கின்றன.
+video-the-timecodes-file-ends-before = நேரக்குறியீட்டுக் கோப்பு வீடியோவுக்கு முன்பே முடிகிறது ({ $arg2 } இல் சட்டகம் { $arg1 }). மீதமுள்ள சட்டகங்கள் அதன் சராசரிச் சட்டக வீதத்தைப் பயன்படுத்தும்.
 
 video-there-are-no-frame-times = சேமிக்கச் சட்டக நேரங்கள் இல்லை
 
-video-could-not-save-the-timecodes = நேரக்குறியீட்டுக் கோப்பு { $arg1 }-ஐச் சேமிக்க முடியவில்லை
+video-could-not-save-the-timecodes = நேரக்குறியீட்டுக் கோப்பு { $arg1 } ஐச் சேமிக்க முடியவில்லை
 
 video-video-details = வீடியோ விவரங்கள்
 
@@ -437,7 +451,7 @@ video-colour-space = வண்ண வெளி
 
 video-colour-matrix = வண்ண மேட்ரிக்ச்
 
-video-used-for-the-subtitles = வசனங்களுக்குப் பயன்படுவது
+video-used-for-the-subtitles = வசன வரிகளுக்குப் பயன்படுவது
 
 video-close = மூடு
 
@@ -447,17 +461,17 @@ video-select-the-lines-to-track = முதலில் கண்காணிக
 
 video-the-clipboard-holds-no-after = இடைநிலைப்பலகையில் After Effects கண்காணிப்புத் தரவு இல்லை.
 
-video-the-tracking-data-doesn-t-0a083b2b = கண்காணிப்புத் தரவில் செயலில் உள்ள வரியின் ஒவ்வொரு சட்டகத்துக்கும் ஒரு நிரை இல்லை.
+video-the-tracking-data-doesn-t-0a083b2b = கண்காணிப்புத் தரவு செயலில் உள்ள வரியின் சட்டக எண்ணிக்கையுடன் பொருந்தவில்லை.
 
 video-selected-lines-to-frames-frames =
     { $count ->
-        [one] { $count } தேர்ந்த வரி, { $arg1 } முதல் { $arg2 } வரை, { $arg3 } சட்டகங்கள். சட்டகங்கள் வசனங்கள் இல்லாமல் படிக்கப்படும்.
-       *[other] { $count } தேர்ந்த வரிகள், { $arg1 } முதல் { $arg2 } வரை, { $arg3 } சட்டகங்கள். சட்டகங்கள் வசனங்கள் இல்லாமல் படிக்கப்படும்.
+        [one] { $count } தேர்ந்தெடுத்த வரி, { $arg1 } முதல் { $arg2 } வரை, { $arg3 } சட்டகங்கள். சட்டகங்கள் வசன வரிகள் இல்லாமல் படிக்கப்படும்.
+       *[other] { $count } தேர்ந்தெடுத்த வரிகள், { $arg1 } முதல் { $arg2 } வரை, { $arg3 } சட்டகங்கள். சட்டகங்கள் வசன வரிகள் இல்லாமல் படிக்கப்படும்.
     }
 
 video-follow-tracking-data = கண்காணிப்புத் தரவைப் பின்தொடர்
 
-video-moves-the-point-with-after-7ff38584 = இடைநிலைப்பலகையில் உள்ள After Effects கண்காணிப்புத் தரவின்படி புள்ளியை நகர்த்தும், செயலில் உள்ள வரியின் ஒவ்வொரு சட்டகத்துக்கும் ஒரு நிரை
+video-moves-the-point-with-after-7ff38584 = இடைநிலைப்பலகையில் உள்ள After Effects கண்காணிப்புத் தரவுடன் புள்ளியை நகர்த்தும்; செயலில் உள்ள வரியின் ஒவ்வொரு சட்டகத்துக்கும் ஒரு வரிசை
 
 video-after-effects-data-frames-from =
     { $count ->
@@ -469,7 +483,7 @@ video-alpha = ஆல்ஃபா
 
 video-skip-repeated-colours = மீண்டும் வரும் வண்ணங்களைத் தவிர்
 
-video-a-frame-whose-value-is = முந்தைய சட்டகத்தின் அதே மதிப்புள்ள சட்டகம் { $arg1 } ஐ எழுதாது
+video-a-frame-whose-value-is = முந்தைய சட்டகத்துடன் பொருந்தும்போது { $arg1 } எழுதுவதைத் தவிர்க்கும்
 
 video-sign-colour = அடையாள வண்ணம்
 
@@ -491,23 +505,23 @@ video-find-fade = மங்கலைக் கண்டறி
 
 video-select-a-line-first = முதலில் ஒரு வரியைத் தேர்ந்தெடுக்கவும்.
 
-video-move-the-video-to-a = அடையாளம் முழுமையாகக் காட்டப்படும் வரியின் ஒரு சட்டகத்துக்கு வீடியோவை நகர்த்தவும்.
+video-move-the-video-to-a = அடையாளம் முழுமையாகத் தெரியும் சட்டகத்திற்குத் தாவிச் செல்லவும்.
 
-video-the-tracking-data-doesn-t-cb65e4d0 = கண்காணிப்புத் தரவில் வரியின் ஒவ்வொரு சட்டகத்துக்கும் ஒரு நிரை இல்லை.
+video-the-tracking-data-doesn-t-cb65e4d0 = கண்காணிப்புத் தரவு வரியின் சட்டக எண்ணிக்கையுடன் பொருந்தவில்லை.
 
-video-no-frame-up-to-this = இதுவரையிலான எந்தச் சட்டகத்திலும் புள்ளியின் வண்ணம் இல்லை, எனவே உள்மங்கலைக் கண்டறிய முடியாது.
+video-no-frame-up-to-this = இதுவரையிலான எந்தச் சட்டகமும் புள்ளியின் வண்ணத்துடன் பொருந்தாததால் உள்மங்கலைக் கண்டறிய முடியாது.
 
-video-the-point-keeps-its-colour = வரியின் இறுதிவரை புள்ளி தன் வண்ணத்தை வைத்திருக்கிறது, எனவே வெளிமங்கலைக் கண்டறிய முடியாது.
+video-the-point-keeps-its-colour = வரி முடியும் வரை புள்ளி தன் வண்ணத்தைத் தக்கவைப்பதால் வெளிமங்கலைக் கண்டறிய முடியாது.
 
 video-line-to-frames-the-point =
     { $count ->
-        [one] வரி { $arg1 }, { $arg2 } முதல் { $arg3 } வரை, { $count } சட்டகம். இந்தச் சட்டகத்தில் புள்ளியின் வண்ணமே முழுமையாகக் காட்டப்படும் வண்ணம்.
-       *[other] வரி { $arg1 }, { $arg2 } முதல் { $arg3 } வரை, { $count } சட்டகங்கள். இந்தச் சட்டகத்தில் புள்ளியின் வண்ணமே முழுமையாகக் காட்டப்படும் வண்ணம்.
+        [one] வரி { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } சட்டகம்). இந்தச் சட்டகத்தில் உள்ள புள்ளியின் வண்ணம் முழுமையாகத் தெரிவதாகக் கருதப்படும்.
+       *[other] வரி { $arg1 } ({ $arg2 }–{ $arg3 }, { $count } சட்டகங்கள்). இந்தச் சட்டகத்தில் உள்ள புள்ளியின் வண்ணம் முழுமையாகத் தெரிவதாகக் கருதப்படும்.
     }
 
 video-point = புள்ளி
 
-video-moves-the-point-with-after-0a37482b = இடைநிலைப்பலகையில் உள்ள After Effects கண்காணிப்புத் தரவின்படி புள்ளியை நகர்த்தும், வரியின் ஒவ்வொரு சட்டகத்துக்கும் ஒரு நிரை
+video-moves-the-point-with-after-0a37482b = இடைநிலைப்பலகையில் உள்ள After Effects கண்காணிப்புத் தரவுடன் புள்ளியை நகர்த்தும்; வரியின் ஒவ்வொரு சட்டகத்துக்கும் ஒரு வரிசை
 
 video-find = கண்டறி
 
@@ -515,7 +529,7 @@ video-fade-in = உள்மங்கல்
 
 video-fade-out = வெளிமங்கல்
 
-video-how-far-in-rgb-a = ஒரு சட்டகத்தின் வண்ணம் புள்ளியின் வண்ணத்திலிருந்து RGB இல் எவ்வளவு விலகியும் காட்டப்பட்டதாகக் கணக்கிடப்படலாம்
+video-how-far-in-rgb-a = தெரிவதாகக் கணக்கிடப் புள்ளியிலிருந்து அனுமதிக்கப்படும் அதிகபட்ச RGB வண்ணத் தொலைவு
 
 video-distance-from-the-colour-on = ஒவ்வொரு சட்டகத்திலும் வண்ணத்திலிருந்து தொலைவு
 
@@ -524,6 +538,14 @@ video-fade-in-ends-frame = உள்மங்கல் முடிவு, ச�
 video-fade-out-starts-frame = வெளிமங்கல் தொடக்கம், சட்டகம் { $arg1 }
 
 video-arrow-keys-move-the-point-5956a9e4 = அம்பு விசைகள் புள்ளியை நகர்த்தும்; Enter பயன்படுத்தும்
+
+video-save-keyframes-file = கீஃப்ரேம் கோப்பைச் சேமி
+
+video-keyframes-file-txt = கீஃப்ரேம் கோப்பு (*.txt)
+
+video-there-are-no-keyframes-to = சேமிக்கக் கீஃப்ரேம்கள் இல்லை
+
+video-could-not-save-the-keyframes = கீஃப்ரேம் கோப்பு { $arg1 } ஐச் சேமிக்க முடியவில்லை
 
 # Jump to's bad input: %1 what was typed, %2 the time shown now
 video-not-a-time-or-frame = நேரமோ சட்டகமோ அல்ல: { $arg1 }. { $arg2 } அல்லது ஒரு சட்டக எண்ணை முயலவும்.
@@ -548,3 +570,15 @@ video-100 = 100 %
 
 # A zoom level in the video zoom readout's menu
 video-200 = 200 %
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitles-drawn-by = வசன வரிகளை வரைவது { $name }.
+
+# Why “Next subtitle renderer” is off; libass is the renderer HikariSub always has
+video-only-libass-is-installed = நிறுவப்பட்ட ஒரே வசன ரெண்டரர் libass மட்டுமே.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-installed = வசன ரெண்டரர் { $name } நிறுவப்படவில்லை; அதற்குப் பதிலாக libass பயன்படுத்தப்படுகிறது.
+
+# $name is a subtitle renderer name, such as vsfiltermod_textsub; libass is the renderer HikariSub always has
+video-subtitle-renderer-not-loaded = வசன ரெண்டரர் { $name } ஐ ஏற்ற முடியவில்லை; அதற்குப் பதிலாக libass பயன்படுத்தப்படுகிறது.

@@ -10,7 +10,7 @@ home-and-more =
        *[other] மேலும் { $count }
     }
 
-home-new = புதிய
+home-new = புதியது
 
 home-new-subtitles-in-a-new = புதிய தாவலில் புதிய வசன வரிகள்
 
@@ -24,7 +24,7 @@ home-more = மேலும்
 
 home-new-files-use = புதிய கோப்புகள் பயன்படுத்துவது: { $arg1 }…
 
-home-new-files-use-no-catalogue = புதிய கோப்புகள் எந்தப் பாணிப் பட்டியலையும் பயன்படுத்தாது…
+home-new-files-use-no-catalogue = புதிய கோப்புகள் எந்தப் பட்டியலையும் பயன்படுத்தாது…
 
 home-search-files-projects-and-commands = கோப்புகள், திட்டப்பணிகள், கட்டளைகளைத் தேடு
 
@@ -32,7 +32,7 @@ home-last-session = கடைசி அமர்வு
 
 home-1-document = 1 ஆவணம்
 
-home-continue = தொடர்க: { $arg1 }
+home-continue = தொடர்: { $arg1 }
 
 home-documents =
     { $count ->
@@ -40,7 +40,7 @@ home-documents =
        *[other] { $count } ஆவணங்கள்
     }
 
-home-continue-where-you-left-off = விட்ட இடத்திலிருந்து தொடர்க
+home-continue-where-you-left-off = விட்ட இடத்திலிருந்து தொடர்
 
 home-last-tabs = கடைசித் தாவல்கள்: { $arg1 }
 
@@ -50,17 +50,17 @@ home-restore-session = அமர்வை மீட்டமை
 
 home-autosaves = தானியங்கு சேமிப்புகள்…
 
-home-restore-it-at-every-start = ஒவ்வொரு தொடக்கத்திலும் அதை மீட்டமை
+home-restore-it-at-every-start = தொடக்கத்தில் தானாக மீட்டமை
 
 home-dismiss = நிராகரி
 
-home-reopen-last-tabs = கடைசி தாவல்களை மீண்டும் திற ({ $arg1 })
+home-reopen-last-tabs = கடைசித் தாவல்களை மீண்டும் திற ({ $arg1 })
 
 home-recent-projects = சமீபத்திய திட்டப்பணிகள்
 
 home-filter-recent-projects = சமீபத்திய திட்டப்பணிகளை வடிகட்டு
 
-home-files-and-projects-you-open = நீங்கள் திறக்கும் கோப்புகளும் திட்டப்பணிகளும் இங்கே காட்டப்படும்.
+home-files-and-projects-you-open = திறந்த கோப்புகளும் திட்டப்பணிகளும் இங்கே தோன்றும்.
 
 home-nothing-matches = “{ $arg1 }” உடன் எதுவும் பொருந்தவில்லை.
 
@@ -104,7 +104,7 @@ home-updates =
        *[other] { $count } புதுப்பிப்புகள்
     }
 
-home-official-plugins-add-formats-presets = அதிகாரப்பூர்வ செருகுநிரல்கள் வடிவங்கள், முன்னமைவுகள், தீம்களைச் சேர்க்கின்றன.
+home-official-plugins-add-formats-presets = அதிகாரப்பூர்வ செருகுநிரல்கள் வடிவங்கள், முன்னமைவுகள், கருப்பொருள்களைச் சேர்க்கின்றன.
 
 home-on =
     { $count ->
@@ -114,8 +114,8 @@ home-on =
 
 home-update-s-ask-s-for =
     { $count ->
-        [one] { $count } புதுப்பிப்பு கூடுதல் அனுமதிகளைக் கேட்கிறது.
-       *[other] { $count } புதுப்பிப்புகள் கூடுதல் அனுமதிகளைக் கேட்கின்றன.
+        [one] { $count } புதுப்பிப்பு புதிய அனுமதிகளைக் கோருகிறது.
+       *[other] { $count } புதுப்பிப்புகள் புதிய அனுமதிகளைக் கோருகின்றன.
     }
 
 home-update-checks-are-off = புதுப்பிப்புச் சரிபார்ப்புகள் முடக்கத்தில் உள்ளன.
@@ -124,18 +124,18 @@ home-review = மதிப்பாய்வு செய்…
 
 home-update-all = அனைத்தையும் புதுப்பி
 
-home-manage = நிர்வகிக்கவும்
+home-manage = நிர்வகி
 
 home-marketplace = சந்தை
 
 home-ai-is-off = AI முடக்கத்தில் உள்ளது
 
-home-translation-help-review-and-the = மொழிபெயர்ப்பு உதவி, மதிப்பாய்வு, முகவர் பலகம். நீங்கள் AI ஐ இயக்கும் வரை எதுவும் அனுப்பப்படாது.
+home-translation-help-review-and-the = மொழிபெயர்ப்பு உதவி, மதிப்பாய்வு, முகவர் பலகம். நீங்கள் இயக்கும் வரை எதுவும் அனுப்பப்படாது.
 
 home-turn-on = இயக்கு…
 
 home-new-in = { $arg1 } இல் புதியவை
 
-home-close-until-the-next-version = அடுத்த பதிப்பு வரை மூடு
+home-close-until-the-next-version = அடுத்த பதிப்பு வரை மறை
 
-home-all-that-s-new = புதியவை அனைத்தும்
+home-all-that-s-new = புதியவற்றைப் பார்

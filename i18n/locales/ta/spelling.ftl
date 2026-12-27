@@ -6,15 +6,15 @@ spelling-turned-off = { $arg1 } முடக்கப்பட்டது
 
 spelling-grammar-check-no-longer-uses =
     { $count ->
-        [one] இலக்கணச் சரிபார்ப்பு இனி அதன் { $count } விதியைப் பயன்படுத்தாது. அமைப்புகள் › எழுத்துப்பிழை மற்றும் இலக்கணம் பக்கத்தில் அதை மீண்டும் இயக்கவும்.
-       *[other] இலக்கணச் சரிபார்ப்பு இனி அதன் { $count } விதிகளைப் பயன்படுத்தாது. அமைப்புகள் › எழுத்துப்பிழை மற்றும் இலக்கணம் பக்கத்தில் அதை மீண்டும் இயக்கவும்.
+        [one] இலக்கணச் சரிபார்ப்பு இனி அதன் { $count } விதியைப் பயன்படுத்தாது. அமைப்புகள் › எழுத்துப்பிழை மற்றும் இலக்கணம் என்பதில் மீண்டும் இயக்கவும்.
+       *[other] இலக்கணச் சரிபார்ப்பு இனி அதன் { $count } விதிகளைப் பயன்படுத்தாது. அமைப்புகள் › எழுத்துப்பிழை மற்றும் இலக்கணம் என்பதில் மீண்டும் இயக்கவும்.
     }
 
 spelling-undo = செயல்தவிர்
 
 spelling-grammar-settings = இலக்கண அமைப்புகள்…
 
-spelling-add-to-project-dictionary-e8d39f52 = “{ $arg1 }” ஐ திட்ட அகராதியில் சேர்
+spelling-add-to-project-dictionary-e8d39f52 = “{ $arg1 }” ஐத் திட்டப்பணி அகராதியில் சேர்
 
 spelling-add-to-my-dictionary-47a1594c = “{ $arg1 }” ஐ என் அகராதியில் சேர்
 
@@ -26,6 +26,10 @@ spelling-turns-off = { $arg1 } ஐ முடக்கும்
 
 spelling-add-to-dictionary-9899acc9 = “{ $arg1 }” ஐ அகராதியில் சேர்
 
+spelling-add-to-project-dictionary-7eb3d606 = திட்டப்பணி அகராதியில் சேர்
+
+spelling-add-to-my-dictionary-8484da3e = என் அகராதியில் சேர்
+
 spelling-fix-suggestions = திருத்தப் பரிந்துரைகள்
 
 spelling-spellchecker = எழுத்துப்பிழை சரிபார்ப்பி
@@ -34,13 +38,13 @@ spelling-no-suggestions = பரிந்துரைகள் இல்லை
 
 spelling-suggestions = பரிந்துரைகள்
 
-spelling-ignore-comments = கருத்துகளை புறக்கணிக்கவும்
+spelling-ignore-comments = கருத்துகளைப் புறக்கணி
 
 spelling-replace = மாற்று
 
-spelling-replace-all = அனைத்தையும் மாற்றவும்
+spelling-replace-all = அனைத்தையும் மாற்று
 
-spelling-checks-the-spelling-from-the = செயலில் உள்ள வரியிலிருந்து எழுத்துப்பிழைகளைச் சரிபார்க்கும்
+spelling-checks-the-spelling-from-the = செயலில் உள்ள வரியிலிருந்து எழுத்துப்பிழையைச் சரிபார்க்கிறது
 
 spelling-check-again = மீண்டும் சரிபார்
 
@@ -63,7 +67,7 @@ spelling-cancel = ரத்துசெய்
 
 spelling-grammar-check-is-off = இலக்கணச் சரிபார்ப்பு முடக்கத்தில் உள்ளது
 
-spelling-checks-the-grammar-of-the = செயலில் உள்ள வரியிலிருந்து முழுக் கோப்பின் இலக்கணத்தைச் சரிபார்க்கும்
+spelling-checks-the-grammar-of-the = செயலில் உள்ள வரியிலிருந்து கோப்பு முழுவதும் இலக்கணத்தைச் சரிபார்க்கிறது
 
 spelling-grammar-check-cancelled = இலக்கணச் சரிபார்ப்பு ரத்துசெய்யப்பட்டது
 
@@ -111,15 +115,15 @@ spelling-checking-line-of-1998db01 = சரிபார்க்கிறது 
 
 spelling-spell-checking-is-turned-off = எழுத்துப்பிழை சரிபார்ப்பு முடக்கப்பட்டுள்ளது.
 
-spelling-no-dictionary-for-was-found = { $arg1 } க்கான அகராதி எதுவும் கிடைக்கவில்லை, எனவே எதையும் சரிபார்க்க முடியாது.
+spelling-no-dictionary-for-was-found = { $arg1 } க்கான அகராதி கிடைக்கவில்லை.
 
-spelling-no-dictionary-was-found-so = அகராதி எதுவும் கிடைக்கவில்லை, எனவே எதையும் சரிபார்க்க முடியாது.
+spelling-no-dictionary-was-found-so = அகராதி கிடைக்கவில்லை.
 
 spelling-no-more-spelling-mistakes = மேலும் எழுத்துப்பிழைகள் இல்லை
 
-spelling-dictionaries-are-dic-and-aff = அகராதிகள் என்பவை “{ $arg1 }” கோப்புறையில் உள்ள .dic மற்றும் .aff கோப்புகள்.
+spelling-dictionaries-are-dic-and-aff = அகராதிகள் என்பவை “{ $arg1 }” இல் உள்ள .dic மற்றும் .aff கோப்புகள்.
 
-spelling-choose-a-language = ஒரு மொழியைத் தேர்ந்தெடு…
+spelling-choose-a-language = ஒரு மொழியைத் தேர்வுசெய்…
 
 spelling-open-settings = அமைப்புகளைத் திற…
 
@@ -129,11 +133,13 @@ spelling-line-e9c0c363 = வரி { $arg1 }
 
 spelling-replace-with = இதனுடன் மாற்று
 
-spelling-ignore = புறக்கணிக்கவும்
+spelling-ignore = புறக்கணி
 
-spelling-ignore-all = அனைத்தையும் புறக்கணிக்கவும்
+spelling-ignore-all = அனைத்தையும் புறக்கணி
 
-spelling-add-to-dictionary-756732e4 = அகராதியில் சேர்க்கவும்
+spelling-where-to-add = எங்கே சேர்ப்பது
+
+spelling-add-to-dictionary-756732e4 = அகராதியில் சேர்
 
 spelling-filter = வடிப்பி
 
@@ -151,20 +157,20 @@ spelling-remove = அகற்று
 
 spelling-close = மூடு
 
-spelling-words-added-to-dictionary-92c328ff = அகராதியில் சேர்க்கப்பட்ட வார்த்தைகள்
+spelling-words-added-to-dictionary-92c328ff = அகராதியில் சேர்த்த சொற்கள்
 
-spelling-no-dictionary-files-were-found = “{ $arg1 }” கோப்புறையில் அகராதிக் கோப்புகள் எதுவும் கிடைக்கவில்லை. எழுத்துப்பிழை சரிபார்ப்பு முடக்கப்படும்.
+spelling-no-dictionary-files-were-found = “{ $arg1 }” இல் அகராதிக் கோப்புகள் எதுவும் கிடைக்கவில்லை. எழுத்துப்பிழை சரிபார்ப்பு முடக்கப்பட்டுள்ளது.
 
-spelling-failed-to-initialise-the-spellchecker = எழுத்துப்பிழை சரிபார்ப்பைத் தொடங்குவதில் தோல்வி.
+spelling-failed-to-initialise-the-spellchecker = எழுத்துப்பிழை சரிபார்ப்பியைத் தொடங்க முடியவில்லை.
 
 # A dictionary's language and region code, as in English (US).
 spelling-text-57cffe9a = { $arg1 } ({ $arg2 })
 
-spelling-the-edited-line-cannot-be = திருத்திய வரியை கமிட் செய்ய முடியாது.
+spelling-the-edited-line-cannot-be = தற்போதைய வரியில் திருத்தத்தைப் பயன்படுத்த முடியவில்லை.
 
 spelling-proper-nouns = சிறப்புப் பெயர்கள்
 
-spelling-names-of-places-organisations-and = இடங்கள், நிறுவனங்கள், தயாரிப்புகளின் பெயர்கள் அவற்றின் வழக்கமான பெரிய எழுத்து அமைப்பில் இருக்கும்.
+spelling-names-of-places-organisations-and = இடங்கள், நிறுவனங்கள், தயாரிப்புகளின் பெயர்கள் அவற்றின் வழக்கமான பெரிய எழுத்து அமைப்பைப் பெறும்.
 
 spelling-initialisms = தலைப்பெழுத்துச் சுருக்கங்கள்
 
@@ -176,7 +182,7 @@ spelling-compound-words-written-as-one = பிரித்து எழுத�
 
 spelling-phrase-corrections = சொற்றொடர் திருத்தங்கள்
 
-spelling-common-phrase-level-mistakes-where = வழக்கமான சொல்வழக்கு விரும்பப்படும் இடங்களில் சொற்றொடர் அளவிலான பொதுவான தவறுகள்.
+spelling-common-phrase-level-mistakes-where = வழக்கமான சொல்வழக்கு விரும்பப்படும் பொதுவான சொற்றொடர் தவறுகள்.
 
 spelling-capitalisation-and-case = பெரிய எழுத்தும் எழுத்து வடிவமும்
 
@@ -184,7 +190,7 @@ spelling-personal-pronouns-titles-brands-and = தனிநபர் பிர�
 
 spelling-punctuation-and-spacing = நிறுத்தற்குறிகளும் இடைவெளியும்
 
-spelling-punctuation-marks-apostrophes-quotation = நிறுத்தற்குறிகள், அபாஸ்ட்ரோஃபிகள், மேற்கோள் குறிகள், காற்புள்ளிகள் மற்றும் இடைவெளி.
+spelling-punctuation-marks-apostrophes-quotation = நிறுத்தற்குறிகள், அபாச்ட்ரோஃபிகள், மேற்கோள் குறிகள், காற்புள்ளிகள், இடைவெளி.
 
 spelling-numbers-and-units = எண்களும் அலகுகளும்
 
@@ -200,7 +206,7 @@ spelling-multi-word-compounds-that-should = தனித்தோ, சேர்�
 
 spelling-spelling-and-orthography = எழுத்துப்பிழையும் எழுத்துமுறையும்
 
-spelling-misspellings-and-word-forms-spelled = எழுத்துப்பிழைகளும் தவறாக எழுதப்பட்ட சொல் வடிவங்களும்.
+spelling-misspellings-and-word-forms-spelled = எழுத்துப்பிழைகளும் தவறான சொல் வடிவங்களும்.
 
 spelling-style-and-redundancy = நடையும் மிகைச்சொல்லும்
 
@@ -212,15 +218,15 @@ spelling-agreement-articles-prepositions-verb-for = இயைபு, சுட�
 
 spelling-word-choice-and-usage = சொல் தேர்வும் பயன்பாடும்
 
-spelling-more-standard-or-idiomatic-wording = புரியக்கூடிய சொற்றொடர்களுக்கு மேலும் வழக்கமான அல்லது இயல்பான சொல்லாடல்.
+spelling-more-standard-or-idiomatic-wording = மிக இயல்பான அல்லது வழக்கமான சொல்லாடல்.
 
 spelling-regionalisms-and-dialect = வட்டார வழக்குகளும் கிளைமொழியும்
 
-spelling-wording-that-may-not-fit = தேர்ந்தெடுத்த ஆங்கில வகைக்குப் பொருந்தாமல் போகக்கூடிய சொல்லாடல்.
+spelling-wording-that-may-not-fit = தேர்ந்தெடுத்த ஆங்கில வகைக்குப் பொருந்தாத சொல்லாடல்.
 
 spelling-miscellaneous = இதர
 
-spelling-rules-that-fit-none-of = மேலே உள்ள எந்தக் குழுவிலும் பொருந்தாத விதிகள்.
+spelling-rules-that-fit-none-of = மேலே பட்டியலிடப்படாத பிற விதிகள்.
 
 spelling-the-grammar-checker-stopped = இலக்கணச் சரிபார்ப்பி நின்றுவிட்டது.
 
@@ -232,6 +238,6 @@ spelling-another-file-is-open-in = திருத்தியில் வே�
 
 spelling-the-line-changed-since-it = சரிபார்த்த பின் வரி மாறிவிட்டது.
 
-spelling-the-text-there-cannot-be = அங்குள்ள உரையை மாற்ற முடியாது.
+spelling-the-text-there-cannot-be = இங்கே உரையை மாற்ற முடியாது.
 
-spelling-was-not-added-to-the = “{ $arg1 }” என்ற சொல் அகராதியில் சேர்க்கப்படவில்லை.
+spelling-was-not-added-to-the = “{ $arg1 }” ஐ அகராதியில் சேர்க்க முடியவில்லை.
