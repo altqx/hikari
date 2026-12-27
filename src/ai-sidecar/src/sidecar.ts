@@ -192,7 +192,7 @@ export class Sidecar {
         });
         this.mcp = new McpServer((connection, client) => new HikariApi(peer, () => ({ connection, client: client() })),
             info, () => this.catalogue, () => [this.pluginTools.readOnlySource()], undefined,
-            { onNotify: (connection, text) => peer.notify(Method.mcpNotify, { connection, text }) });
+            { onNotify: (connection, text) => peer.notify(Method.mcpNotify, { connection, text }), externalMcp: true });
         this.sessions = new AgentSessions((id, webSearch, params) => {
             const tasks = this.taskTools(id, params);
             const focusEmitter = new FocusHintEmitter((hint) =>

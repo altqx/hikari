@@ -531,10 +531,15 @@ fn caller_for_inner(
             "The call names no MCP connection.",
         ));
     };
-    if is_change(operation) && operation != "document.apply" {
+    if is_change(operation)
+        && !matches!(
+            operation,
+            "document.apply" | "hss.patch" | "project.open_document"
+        )
+    {
         return Err(ApiError::new(
             api_errors::REFUSED,
-            "Through MCP, only document.apply writes; its edits land in the review.",
+            "Through MCP, only document.apply and hss.patch write (landing in review), and project.open_document opens tabs.",
         ));
     }
     let client_label = mcp

@@ -27,4 +27,5 @@ description: Reading, authoring, and debugging HikariSub Source (.hss v1) files,
 - Never use absolute paths or `..` escapes outside the Project root.
 - Never put generated `\k` output or `fx` lines into `@id` blocks; keep timed songs in `[karaoke id]` blocks.
 - Keep `> text` as the last item of every `@id` Line and `[change]` block.
-- For `.hss` graphs, `effects_save` recompiles automatically — do not call `effects_apply` (it returns `applies_itself`).
+- Over external MCP, `hss_patch`, `document_apply` (and `document_script`), and `project_open_document` are available (with edits landing in the review queue); direct file writes/exports (`files_write`, `document_export`) and `effects_save` require in-app agent mode or CLI.
+- For `.hss` graphs, edit `[graph]` blocks via `hss_patch` over external MCP; in in-app agent mode, `effects_save` recompiles automatically — do not call `effects_apply` (it returns `applies_itself`).

@@ -445,14 +445,39 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
     for op in reference["operations"].as_array().unwrap() {
         let name = op["name"].as_str().unwrap();
         let answer = server.caller_for(&mcp, name);
-        if op["access"] == "read" || name == "document.apply" {
-            assert!(answer.is_ok(), "{name}");
+        if op["access"] == "read"
+            || matches!(
+                name,
+                "document.apply" | "hss.patch" | "project.open_document"
+            )
+        {
+            let caller = answer.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert!(caller.reviewed, "{name}");
+            assert!(caller.all_documents, "{name}");
         } else {
-            assert_eq!(answer.unwrap_err().code, api_errors::REFUSED, "{name}");
+            let err = answer.unwrap_err();
+            assert_eq!(err.code, api_errors::REFUSED, "{name}");
+            assert_eq!(
+                err.message,
+                "Through MCP, only document.apply and hss.patch write (landing in review), and project.open_document opens tabs.",
+                "{name}"
+            );
         }
     }
-    let unknown = server.caller_for(&mcp, "documents.replace_everything");
-    assert_eq!(unknown.unwrap_err().code, api_errors::REFUSED);
+    for allowed in ["document.apply", "hss.patch", "project.open_document"] {
+        let caller = server
+            .caller_for(&mcp, allowed)
+            .unwrap_or_else(|e| panic!("{allowed}: {e:?}"));
+        assert!(caller.reviewed, "{allowed}");
+    }
+    for refused in [
+        "files.write",
+        "document.export",
+        "documents.replace_everything",
+    ] {
+        let err = server.caller_for(&mcp, refused).unwrap_err();
+        assert_eq!(err.code, api_errors::REFUSED, "{refused}");
+    }
 
     let no_conn = server
         .caller_for(&json!({}), "lines.list")

@@ -156,6 +156,47 @@ describe("ToolSet", () => {
         const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
         expect([...pixels]).toEqual([0, 30, 20, 10, 60, 50, 40, 0, 90, 80, 70, 3, 2, 1]);
     });
+
+    test("externalMcp omits blocked write tools from list and search_tools while keeping allowed writes and reads", async () => {
+        const external = new ToolSet(new FakeHa1(), undefined, [], { externalMcp: true });
+        const coreNames = external.list().map((t) => t.name);
+        expect(coreNames).toContain("documents_list");
+        expect(coreNames).toContain("document_apply");
+        expect(coreNames).toContain("document_script");
+        expect(coreNames).toContain("search_tools");
+        expect(coreNames).not.toContain("files_write");
+        expect(coreNames).not.toContain("run_command");
+        expect(coreNames).not.toContain("selection_set");
+
+        const allNames = external.list(true).map((t) => t.name);
+        expect(allNames).toContain("hss_patch");
+        expect(allNames).toContain("project_open_document");
+        expect(allNames).toContain("document_apply");
+        expect(allNames).toContain("document_script");
+        expect(allNames).not.toContain("files_write");
+        expect(allNames).not.toContain("document_export");
+        expect(allNames).not.toContain("vcs_push");
+
+        const workspace = JSON.parse(textOf(await external.call("search_tools", { group: "workspace" })))
+            .tools.map((t: { name: string }) => t.name).sort();
+        expect(workspace).toEqual(["project_list_files", "project_open_document", "project_status"]);
+
+        const hss = JSON.parse(textOf(await external.call("search_tools", { group: "hss" })))
+            .tools.map((t: { name: string }) => t.name).sort();
+        expect(hss).toEqual(["hss_check", "hss_patch"]);
+
+        const writeSearch = await external.call("search_tools", { query: "export" });
+        if (!writeSearch.isError) {
+            const names = JSON.parse(textOf(writeSearch)).tools.map((t: { name: string }) => t.name);
+            expect(names).not.toContain("document_export");
+        }
+
+        expect(external.has("files_write")).toBe(false);
+        expect(external.has("document_export")).toBe(false);
+        expect(external.has("hss_patch")).toBe(true);
+        expect(external.has("project_open_document")).toBe(true);
+        expect(external.has("document_script")).toBe(true);
+    });
 });
 
 describe("video_frame", () => {
