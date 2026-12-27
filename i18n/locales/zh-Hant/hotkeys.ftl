@@ -1085,3 +1085,9 @@ hotkeys-group-vector-clip-tools = 向量裁切工具
 hotkeys-group-navigation = 導覽
 
 hotkeys-group-macros-and-plugins = 巨集與外掛程式
+
+hotkeys-increase-text-size = 放大文字大小
+
+hotkeys-decrease-text-size = 縮小文字大小
+
+hotkeys-reset-text-size = 重設文字大小

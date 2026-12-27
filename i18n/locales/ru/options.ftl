@@ -1804,3 +1804,7 @@ options-fit-video-panel-to-video = Подгонять панель видео п
 options-resize-the-video-panel-to-match = Изменять размер панели видео в соответствии с соотношением сторон видео.
 
 options-renderer-slow-only-for-vsfiltermod = { $arg1 } (медленно; только для тегов VSFilterMod)
+
+options-pt = пт
+
+options-set-to-0-to-match-the = Установите 0, чтобы использовать размер шрифта интерфейса. Его также можно менять сочетанием Ctrl+колесо над полем текста.

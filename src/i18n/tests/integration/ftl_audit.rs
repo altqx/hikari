@@ -12,7 +12,9 @@ use hikari_i18n::id::{context_file_stem, context_slug};
 use hikari_i18n::verify::{list_ftl_files, parse_ftl_file};
 use unic_langid::LanguageIdentifier;
 
-const NON_EN_LOCALES: &[&str] = &["pl", "ko-KR", "ta", "th-TH"];
+const NON_EN_LOCALES: &[&str] = &[
+    "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

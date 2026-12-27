@@ -44,7 +44,12 @@ impl Drop for TempDir {
 #[test]
 fn bundled_catalogs_and_lazy_caching() {
     let mut i18n = I18n::bundled();
-    assert_eq!(i18n.available_languages(), &["ko-KR", "pl", "ta", "th-TH"]);
+    assert_eq!(
+        i18n.available_languages(),
+        &[
+            "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+        ]
+    );
     assert_eq!(i18n.language(), "");
     assert_eq!(i18n.locale(), "en");
     assert!(!i18n.right_to_left());
@@ -71,6 +76,26 @@ fn bundled_catalogs_and_lazy_caching() {
     assert_eq!(other.language(), "");
     assert_eq!(other.cached_locale_count(), 2, "parsed again");
     assert_ne!(other.get("grid-cut"), i18n.get("grid-cut"));
+
+    let en_file = other.get("main-window-file");
+    let en_increase = other.get("hotkeys-increase-text-size");
+    for (idx, locale) in ["id", "pt", "ru", "vi", "zh-Hans", "zh-Hant"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(i18n.set_language(locale), "set_language({locale})");
+        assert_eq!(i18n.language(), locale);
+        assert_eq!(i18n.locale(), locale);
+        assert!(!i18n.right_to_left());
+        assert_eq!(i18n.cached_locale_count(), 3 + idx);
+        let file = i18n.get("main-window-file");
+        assert!(!file.is_empty() && file != en_file, "{locale}: {file}");
+        let increase = i18n.get("hotkeys-increase-text-size");
+        assert!(
+            !increase.is_empty() && increase != en_increase,
+            "{locale}: {increase}"
+        );
+    }
 }
 
 #[test]

@@ -1084,3 +1084,9 @@ hotkeys-group-vector-clip-tools = Инструменты векторной об
 hotkeys-group-navigation = Навигация
 
 hotkeys-group-macros-and-plugins = Макросы и плагины
+
+hotkeys-increase-text-size = Увеличить размер текста
+
+hotkeys-decrease-text-size = Уменьшить размер текста
+
+hotkeys-reset-text-size = Сбросить размер текста

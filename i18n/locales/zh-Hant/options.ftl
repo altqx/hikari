@@ -1730,3 +1730,7 @@ options-resize-the-video-panel-to-match = 調整影片面板大小以配合影�
 
 # $arg1 is a subtitle renderer name, such as vsfiltermod_textsub
 options-renderer-slow-only-for-vsfiltermod = { $arg1 }（速度較慢；僅供 VSFilterMod 標籤使用）
+
+options-pt = pt
+
+options-set-to-0-to-match-the = 設為 0 即可與介面字型大小一致。在文字欄位上使用 Ctrl+滾輪也能調整。
