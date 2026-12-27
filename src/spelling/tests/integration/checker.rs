@@ -3,9 +3,10 @@ use hikari_document::{DocumentSession, Selection};
 use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
 use hikari_spelling::{
     PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
-    SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
-    append_to_project_words, append_to_word_list, available_dictionaries, line_words,
-    merge_dictionary_folder, read_user_dictionary, read_word_list, user_dictionary_entries,
+    SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
+    append_to_project_words, append_to_word_list, available_dictionaries, editor_marks,
+    legacy_spelling_text, line_words, merge_dictionary_folder, read_user_dictionary,
+    read_word_list, user_dictionary_entries,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_task_pool::TaskPool;
@@ -658,4 +659,66 @@ fn shared_spell_checker_computes_suggestions_off_ui_thread() {
         guard.as_ref().unwrap().first().map(String::as_str),
         Some("world")
     );
+}
+
+#[test]
+fn thai_spaceless_lines_work_through_checker_and_walk() {
+    let dir = TempDir::new("thai-e2e");
+    write_file(&dir.path.join("th_TH.aff"), b"SET UTF-8\n");
+    write_file(
+        &dir.path.join("th_TH.dic"),
+        "26\nคง\nเพราะ\nว่า\nแมง\nมุม\nตัว\nนี้\nที่\nเป็น\nฉัน\nยัง\nไม่\nมี\nชื่อ\nชาติ\nก่อน\nเรา\nก็\nด้วย\nนี่\nนะ\nออก\nไป\nหา\nอะไร\nกิน\nหน่อย\nละ\nกัน\n"
+            .as_bytes(),
+    );
+    let mut checker = SpellChecker::from_folder(dir.path.clone(), Some(FakeSpelling::loader(None)));
+    assert_eq!(checker.initialize("th_TH"), SpellStatus::Ready);
+    let spelling = legacy_spelling_text(false);
+
+    let marked = |checker: &mut SpellChecker, text: &str| -> Vec<String> {
+        editor_marks(text, SubtitleFormat::Ass, checker, &spelling, true)
+            .marks
+            .into_iter()
+            .filter_map(|m| match m.kind {
+                SpellMarkKind::Misspell(ms) => Some(ms.word),
+                SpellMarkKind::Bracket => None,
+            })
+            .collect()
+    };
+
+    assert_eq!(
+        marked(&mut checker, "คงเพราะว่าแมงมุมตัวนี้ที่เป็นฉันยังไม่มีชื่อ?"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        marked(&mut checker, "ออกไปหาอะไรกินหน่อยละกัน"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        marked(&mut checker, "ชาติก่อนเราก็เป็นเกมเมอร์ด้วยนี่นะ"),
+        vec!["เกมเมอร์"]
+    );
+    assert!(checker.add_word("เกมเมอร์", WordTier::Mine));
+    assert_eq!(
+        marked(&mut checker, "ชาติก่อนเราก็เป็นเกมเมอร์ด้วยนี่นะ"),
+        Vec::<String>::new()
+    );
+
+    let mut session = load_session(&format!(
+        "{HEADER}Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,คงเพราะว่าแมงมุทตัวนี้\n"
+    ));
+    let first = line_ids(&session)[0];
+    select_only(&mut session, first);
+    let mut walk = SpellCheckWalk::new(spelling);
+    let options = WalkOptions::default();
+    assert!(walk.next(&mut checker, &mut session, options));
+    let cur = walk.current().unwrap();
+    assert_eq!(cur.word, "มุท");
+    assert!(cur.suggestions.iter().any(|s| s == "มุม"));
+    assert!(
+        walk.replace(&mut checker, &mut session, "มุม", options)
+            .is_ok()
+    );
+    assert!(walk.current().is_none());
+    let updated = String::from_utf8(session.document().line(first).unwrap().text.clone()).unwrap();
+    assert_eq!(updated, "คงเพราะว่าแมงมุมตัวนี้");
 }
