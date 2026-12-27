@@ -47,7 +47,7 @@ fn bundled_catalogs_and_lazy_caching() {
     assert_eq!(
         i18n.available_languages(),
         &[
-            "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+            "id", "ja", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
         ]
     );
     assert_eq!(i18n.language(), "");
@@ -79,7 +79,7 @@ fn bundled_catalogs_and_lazy_caching() {
 
     let en_file = other.get("main-window-file");
     let en_increase = other.get("hotkeys-increase-text-size");
-    for (idx, locale) in ["id", "pt", "ru", "vi", "zh-Hans", "zh-Hant"]
+    for (idx, locale) in ["id", "ja", "pt", "ru", "vi", "zh-Hans", "zh-Hant"]
         .into_iter()
         .enumerate()
     {
@@ -96,6 +96,19 @@ fn bundled_catalogs_and_lazy_caching() {
             "{locale}: {increase}"
         );
     }
+
+    assert!(i18n.set_language("ja"));
+    assert_eq!(i18n.language(), "ja");
+    assert_eq!(i18n.locale(), "ja");
+    assert_eq!(i18n.get("main-window-file"), "ファイル(&F)");
+    assert_eq!(i18n.get("grid-cut"), "切り取り");
+    assert_eq!(i18n.cached_locale_count(), 9);
+
+    assert!(i18n.set_language("ja_JP"));
+    assert_eq!(i18n.language(), "ja");
+    assert_eq!(i18n.locale(), "ja");
+    assert_eq!(i18n.get("main-window-file"), "ファイル(&F)");
+    assert_eq!(i18n.cached_locale_count(), 9);
 }
 
 #[test]

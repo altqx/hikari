@@ -13,7 +13,7 @@ use hikari_i18n::verify::{list_ftl_files, parse_ftl_file};
 use unic_langid::LanguageIdentifier;
 
 const NON_EN_LOCALES: &[&str] = &[
-    "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+    "id", "ja", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
 ];
 
 fn repo_root() -> PathBuf {
