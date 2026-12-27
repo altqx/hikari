@@ -7,10 +7,16 @@ body:
     attributes:
       label: Language
       options:
+        - Chinese, Simplified (zh_Hans)
+        - Chinese, Traditional (zh_Hant)
+        - Indonesian (id)
         - Korean (ko_KR)
         - Polish (pl)
+        - Portuguese (pt)
+        - Russian (ru)
         - Tamil (ta)
         - Thai (th_TH)
+        - Vietnamese (vi)
         - English (en)
     validations:
       required: true

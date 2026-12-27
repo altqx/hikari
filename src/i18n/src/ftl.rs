@@ -7,7 +7,9 @@ pub enum PlaceholderMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluralRule {
     OneOther,
+    ZeroOneOther,
     OneFewOther,
+    OneFewManyOther,
     Single,
 }
 
@@ -15,16 +17,18 @@ impl PluralRule {
     pub fn for_locale(locale: &str) -> Self {
         match locale {
             "en" | "ta" => Self::OneOther,
+            "pt" => Self::ZeroOneOther,
             "pl" => Self::OneFewOther,
-            "ko-KR" | "th-TH" => Self::Single,
+            "ru" => Self::OneFewManyOther,
+            "ko-KR" | "th-TH" | "zh-Hans" | "zh-Hant" | "id" | "vi" => Self::Single,
             other => panic!("unsupported locale for plural rule: {other}"),
         }
     }
 
     pub fn expected_forms(self) -> usize {
         match self {
-            Self::OneOther => 2,
-            Self::OneFewOther => 3,
+            Self::OneOther | Self::ZeroOneOther => 2,
+            Self::OneFewOther | Self::OneFewManyOther => 3,
             Self::Single => 1,
         }
     }
@@ -32,7 +36,9 @@ impl PluralRule {
     pub fn sample_counts(self) -> &'static [i64] {
         match self {
             Self::OneOther => &[1, 2, 0],
+            Self::ZeroOneOther => &[0, 1, 2],
             Self::OneFewOther => &[1, 2, 5, 0, 12, 22],
+            Self::OneFewManyOther => &[1, 2, 5, 0, 11, 12, 21, 22, 25],
             Self::Single => &[1, 2],
         }
     }
@@ -41,6 +47,7 @@ impl PluralRule {
         match self {
             Self::Single => 0,
             Self::OneOther => usize::from(count != 1),
+            Self::ZeroOneOther => usize::from(!matches!(count.unsigned_abs(), 0 | 1)),
             Self::OneFewOther => {
                 if count == 1 {
                     0
@@ -52,6 +59,18 @@ impl PluralRule {
                     } else {
                         2
                     }
+                }
+            }
+            Self::OneFewManyOther => {
+                let abs = count.unsigned_abs();
+                let mod10 = abs % 10;
+                let mod100 = abs % 100;
+                if mod10 == 1 && mod100 != 11 {
+                    0
+                } else if (2..=4).contains(&mod10) && !(12..=14).contains(&mod100) {
+                    1
+                } else {
+                    2
                 }
             }
         }
@@ -116,8 +135,14 @@ pub fn encode_plural_message(
         return encode_single_message(id, comments, &forms[0], mode);
     }
     let variants: &[(&str, bool, usize)] = match rule {
-        PluralRule::OneOther => &[("one", false, 0), ("other", true, 1)],
+        PluralRule::OneOther | PluralRule::ZeroOneOther => &[("one", false, 0), ("other", true, 1)],
         PluralRule::OneFewOther => &[("one", false, 0), ("few", false, 1), ("other", true, 2)],
+        PluralRule::OneFewManyOther => &[
+            ("one", false, 0),
+            ("few", false, 1),
+            ("many", false, 2),
+            ("other", true, 2),
+        ],
         PluralRule::Single => unreachable!(),
     };
     let mut out = format_comment_block(comments);
@@ -332,6 +357,66 @@ mod tests {
             args.set("arg1", "A");
             args.set("count", count);
             assert_eq!(eval("pl", &ftl, "grid-lines", Some(&args)), expected);
+        }
+    }
+
+    #[test]
+    fn russian_portuguese_and_single_form_plural_rules_match_fluent() {
+        let ru_rule = PluralRule::for_locale("ru");
+        assert_eq!(ru_rule, PluralRule::OneFewManyOther);
+        let ru_forms = [
+            "%n строка".to_string(),
+            "%n строки".to_string(),
+            "%n строк".to_string(),
+        ];
+        let ru_ftl = encode_plural_message("lines", &[], &ru_forms, ru_rule, PlaceholderMode::Ui);
+        assert!(ru_ftl.contains("[many]"));
+        assert!(ru_ftl.contains("*[other]"));
+        for (count, expected, form_idx) in [
+            (0, "0 строк", 2),
+            (1, "1 строка", 0),
+            (2, "2 строки", 1),
+            (4, "4 строки", 1),
+            (5, "5 строк", 2),
+            (11, "11 строк", 2),
+            (12, "12 строк", 2),
+            (21, "21 строка", 0),
+            (22, "22 строки", 1),
+            (25, "25 строк", 2),
+            (101, "101 строка", 0),
+            (111, "111 строк", 2),
+        ] {
+            assert_eq!(ru_rule.qt_form_index(count), form_idx, "ru {count}");
+            let mut args = FluentArgs::new();
+            args.set("count", count);
+            assert_eq!(eval("ru", &ru_ftl, "lines", Some(&args)), expected);
+        }
+
+        let pt_rule = PluralRule::for_locale("pt");
+        assert_eq!(pt_rule, PluralRule::ZeroOneOther);
+        let pt_forms = ["%n linha".to_string(), "%n linhas".to_string()];
+        let pt_ftl = encode_plural_message("lines", &[], &pt_forms, pt_rule, PlaceholderMode::Ui);
+        for (count, expected, form_idx) in [
+            (0, "0 linha", 0),
+            (1, "1 linha", 0),
+            (2, "2 linhas", 1),
+            (10, "10 linhas", 1),
+        ] {
+            assert_eq!(pt_rule.qt_form_index(count), form_idx, "pt {count}");
+            let mut args = FluentArgs::new();
+            args.set("count", count);
+            assert_eq!(eval("pt", &pt_ftl, "lines", Some(&args)), expected);
+        }
+
+        for locale in ["zh-Hans", "zh-Hant", "id", "vi"] {
+            let rule = PluralRule::for_locale(locale);
+            assert_eq!(rule, PluralRule::Single, "{locale}");
+            let ftl =
+                encode_plural_message("lines", &[], &["%n".to_string()], rule, PlaceholderMode::Ui);
+            assert!(!ftl.contains("->"), "{locale}: {ftl}");
+            let mut args = FluentArgs::new();
+            args.set("count", 5);
+            assert_eq!(eval(locale, &ftl, "lines", Some(&args)), "5");
         }
     }
 }

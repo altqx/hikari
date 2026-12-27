@@ -111,6 +111,87 @@ fn language_resolution_matches_qt_final() {
     assert_eq!(native_name("th-TH"), Some("ไทย"));
     assert_eq!(native_name("th_TH"), Some("ไทย"));
     assert_eq!(native_name("de"), None);
+
+    let extended = [
+        "id", "ko-KR", "pl", "pt", "ru", "ta", "th-TH", "vi", "zh-Hans", "zh-Hant",
+    ];
+    for (tag, expected) in [
+        ("zh-Hant", "zh-Hant"),
+        ("zh_Hant", "zh-Hant"),
+        ("zh-Hant-TW", "zh-Hant"),
+        ("zh-TW", "zh-Hant"),
+        ("zh_TW", "zh-Hant"),
+        ("zh-HK", "zh-Hant"),
+        ("zh_HK", "zh-Hant"),
+        ("zh-MO", "zh-Hant"),
+        ("zh_MO", "zh-Hant"),
+        ("zh-Hans", "zh-Hans"),
+        ("zh_Hans", "zh-Hans"),
+        ("zh-Hans-CN", "zh-Hans"),
+        ("zh-CN", "zh-Hans"),
+        ("zh_CN", "zh-Hans"),
+        ("zh-SG", "zh-Hans"),
+        ("zh_SG", "zh-Hans"),
+        ("zh-MY", "zh-Hans"),
+        ("zh", "zh-Hans"),
+        ("ru", "ru"),
+        ("ru_RU", "ru"),
+        ("ru-RU", "ru"),
+        ("id", "id"),
+        ("id_ID", "id"),
+        ("vi", "vi"),
+        ("vi_VN", "vi"),
+        ("pt", "pt"),
+        ("pt_BR", "pt"),
+        ("pt_PT", "pt"),
+    ] {
+        assert_eq!(resolve(tag, &extended), (expected, true), "{tag}");
+    }
+    assert_eq!(resolve("zh-TW", &["zh-Hans"]), ("zh-Hans", true));
+    assert_eq!(resolve("zh-CN", &["zh-Hant"]), ("zh-Hant", true));
+    assert_eq!(resolve("zh-TW", &shipped), ("", false));
+
+    for tag in [
+        "zh-Hant",
+        "zh_Hant",
+        "zh-Hant-TW",
+        "zh-TW",
+        "zh_TW",
+        "zh-HK",
+        "zh_HK",
+        "zh-MO",
+        "zh_MO",
+    ] {
+        assert_eq!(native_name(tag), Some("繁體中文"), "{tag}");
+    }
+    for tag in [
+        "zh-Hans",
+        "zh_Hans",
+        "zh-Hans-CN",
+        "zh-CN",
+        "zh_CN",
+        "zh-SG",
+        "zh_SG",
+        "zh",
+    ] {
+        assert_eq!(native_name(tag), Some("简体中文"), "{tag}");
+    }
+    for (tag, expected) in [
+        ("ru", "Русский"),
+        ("ru_RU", "Русский"),
+        ("ru-RU", "Русский"),
+        ("id", "Bahasa Indonesia"),
+        ("id_ID", "Bahasa Indonesia"),
+        ("id-ID", "Bahasa Indonesia"),
+        ("vi", "Tiếng Việt"),
+        ("vi_VN", "Tiếng Việt"),
+        ("vi-VN", "Tiếng Việt"),
+        ("pt", "Português"),
+        ("pt_BR", "Português"),
+        ("pt_PT", "Português"),
+    ] {
+        assert_eq!(native_name(tag), Some(expected), "{tag}");
+    }
 }
 
 #[test]
@@ -385,9 +466,23 @@ plural =
         [many] many { $count }
        *[other] other { $count }
     }
+plural-no-zero =
+    { $count ->
+        [one] one { $count }
+        [few] few { $count }
+        [many] many { $count }
+       *[other] other { $count }
+    }
 ";
+    let mut locales: Vec<&str> = hikari_i18n::LOCALES.to_vec();
+    for extra in ["id", "pt", "pt-PT", "ru", "vi", "zh-Hans", "zh-Hant"] {
+        if !locales.contains(&extra) {
+            locales.push(extra);
+        }
+    }
+
     let dir = TempDir::new("fast-path-parity");
-    for locale in hikari_i18n::LOCALES {
+    for &locale in &locales {
         dir.write(&format!("{locale}/main.ftl"), ftl);
     }
 
@@ -395,7 +490,7 @@ plural =
     let mut args = FluentArgs::with_capacity(1);
     let mut actual = String::with_capacity(64);
 
-    for &locale in hikari_i18n::LOCALES {
+    for &locale in &locales {
         assert!(i18n.set_language(locale));
         let lang: LanguageIdentifier = locale.parse().expect("valid locale");
         let mut reference = FluentBundle::new(vec![lang]);
@@ -403,27 +498,38 @@ plural =
         reference
             .add_resource(FluentResource::try_new(ftl.to_string()).expect("parse ftl"))
             .expect("add ftl");
-        let pat = reference
-            .get_message("plural")
-            .and_then(|m| m.value())
-            .expect("plural pattern");
 
-        for count in -5_i64..=250 {
-            args.set("count", count);
-            assert!(i18n.format_into("plural", &args, &mut actual));
-            let mut errs = Vec::new();
-            let expected = reference.format_pattern(pat, Some(&args), &mut errs);
-            assert!(errs.is_empty(), "{locale} {count}: {errs:?}");
-            assert_eq!(actual, expected.as_ref(), "locale={locale} count={count}");
-        }
+        for msg_id in ["plural", "plural-no-zero"] {
+            let pat = reference
+                .get_message(msg_id)
+                .and_then(|m| m.value())
+                .expect("plural pattern");
 
-        for frac in [0.5_f64, 1.5, -2.25] {
-            args.set("count", frac);
-            assert!(i18n.format_into("plural", &args, &mut actual));
-            let mut errs = Vec::new();
-            let expected = reference.format_pattern(pat, Some(&args), &mut errs);
-            assert!(errs.is_empty(), "{locale} {frac}: {errs:?}");
-            assert_eq!(actual, expected.as_ref(), "locale={locale} count={frac}");
+            for count in -5_i64..=250 {
+                args.set("count", count);
+                assert!(i18n.format_into(msg_id, &args, &mut actual));
+                let mut errs = Vec::new();
+                let expected = reference.format_pattern(pat, Some(&args), &mut errs);
+                assert!(errs.is_empty(), "{locale} {msg_id} {count}: {errs:?}");
+                assert_eq!(
+                    actual,
+                    expected.as_ref(),
+                    "locale={locale} msg={msg_id} count={count}"
+                );
+            }
+
+            for frac in [0.5_f64, 1.5, -2.25] {
+                args.set("count", frac);
+                assert!(i18n.format_into(msg_id, &args, &mut actual));
+                let mut errs = Vec::new();
+                let expected = reference.format_pattern(pat, Some(&args), &mut errs);
+                assert!(errs.is_empty(), "{locale} {msg_id} {frac}: {errs:?}");
+                assert_eq!(
+                    actual,
+                    expected.as_ref(),
+                    "locale={locale} msg={msg_id} count={frac}"
+                );
+            }
         }
     }
 }
