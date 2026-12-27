@@ -11,6 +11,7 @@ use gpui::{
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
 use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::command_needs::Need;
@@ -65,7 +66,7 @@ pub fn menu_row_colours(theme: &ResolvedTheme, enabled: bool) -> MenuRowColours 
 pub struct ParsedLabel<'a> {
     pub text: Cow<'a, str>,
     pub mnemonic: Option<char>,
-    /// Byte range of the underlined character inside `text`.
+    /// Byte range of the underlined grapheme cluster inside `text`.
     pub mnemonic_range: Option<std::ops::Range<usize>>,
 }
 
@@ -80,7 +81,7 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
     }
     let mut out = String::with_capacity(raw.len());
     let mut mnemonic = None;
-    let mut mnemonic_range = None;
+    let mut mnemonic_start = None;
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
         if ch == '&' {
@@ -89,7 +90,7 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
                 Some(next) => {
                     if mnemonic.is_none() {
                         mnemonic = next.to_lowercase().next();
-                        mnemonic_range = Some(out.len()..out.len() + next.len_utf8());
+                        mnemonic_start = Some(out.len());
                     }
                     out.push(next);
                 }
@@ -99,6 +100,11 @@ pub fn parse_mnemonic(raw: &str) -> ParsedLabel<'_> {
             out.push(ch);
         }
     }
+    let mnemonic_range = mnemonic_start.and_then(|start| {
+        out.grapheme_indices(true)
+            .find(|&(idx, cluster)| idx <= start && start < idx + cluster.len())
+            .map(|(idx, cluster)| idx..idx + cluster.len())
+    });
     ParsedLabel {
         text: Cow::Owned(out),
         mnemonic,
@@ -1548,7 +1554,7 @@ impl Render for MenuBarHost {
 
 #[cfg(test)]
 mod tests {
-    use super::unfolded_titles;
+    use super::{parse_mnemonic, unfolded_titles};
 
     #[test]
     fn the_last_menus_fold_once_the_titles_do_not_fit() {
@@ -1562,6 +1568,43 @@ mod tests {
             (-20.0, 0),
         ] {
             assert_eq!(unfolded_titles(&titles, 24.0, room), shown, "room {room}");
+        }
+    }
+
+    #[test]
+    fn mnemonic_range_spans_full_grapheme_cluster() {
+        let cases = [
+            ("&บันทึก", "บันทึก", Some('บ'), Some("บั")),
+            ("บันทึก&ทั้งหมด", "บันทึกทั้งหมด", Some('ท'), Some("ทั้")),
+            ("&ส่งออกเป็น…", "ส่งออกเป็น…", Some('ส'), Some("ส่")),
+            ("&ปิดแท็บ", "ปิดแท็บ", Some('ป'), Some("ปิ")),
+            ("ปิดหน้า&ต่าง", "ปิดหน้าต่าง", Some('ต'), Some("ต่")),
+            ("&คำ", "คำ", Some('ค'), Some("คำ")),
+            ("บ&ันทึก", "บันทึก", Some('\u{0E31}'), Some("บั")),
+            ("&திருத்து", "திருத்து", Some('த'), Some("தி")),
+            ("&தமிழ்", "தமிழ்", Some('த'), Some("த")),
+            (
+                "&e\u{0301}dit",
+                "e\u{0301}dit",
+                Some('e'),
+                Some("e\u{0301}"),
+            ),
+            ("Save &as…", "Save as…", Some('a'), Some("a")),
+            (
+                "Search && &Replace",
+                "Search & Replace",
+                Some('r'),
+                Some("R"),
+            ),
+            ("Plain", "Plain", None, None),
+            ("A && B", "A & B", None, None),
+        ];
+        for (raw, expected_text, expected_key, expected_slice) in cases {
+            let parsed = parse_mnemonic(raw);
+            assert_eq!(parsed.text.as_ref(), expected_text, "raw={raw:?}");
+            assert_eq!(parsed.mnemonic, expected_key, "raw={raw:?}");
+            let slice = parsed.mnemonic_range.map(|range| &parsed.text[range]);
+            assert_eq!(slice, expected_slice, "raw={raw:?}");
         }
     }
 }

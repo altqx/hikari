@@ -4098,6 +4098,7 @@ dependencies = [
  "hikari-tools",
  "serde_json",
  "sha1_smol",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -5131,6 +5132,7 @@ dependencies = [
  "smallvec",
  "sys-locale",
  "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]
