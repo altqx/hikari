@@ -260,18 +260,18 @@ pub(crate) fn block_lines(block: &HssBlock, data: &LineData) -> Vec<(Line, Optio
 const MAX_GROUP_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
-enum GroupSource<'a> {
+pub(crate) enum GroupSource<'a> {
     Own(usize),
     Included(&'a str),
 }
 
-struct Groups<'a> {
+pub(crate) struct Groups<'a> {
     by_id: HashMap<&'a HssId, (GroupSource<'a>, &'a GroupBlock)>,
     open: Vec<&'a HssId>,
 }
 
 impl<'a> Groups<'a> {
-    fn of(hss: &'a HssDocument, included: Option<&'a IncludedContent>) -> Self {
+    pub(crate) fn of(hss: &'a HssDocument, included: Option<&'a IncludedContent>) -> Self {
         let mut by_id = HashMap::new();
         for (block, file) in included.map(|i| i.blocks.as_slice()).unwrap_or_default() {
             if let HssBlock::Group(group) = block {
@@ -289,8 +289,12 @@ impl<'a> Groups<'a> {
         }
     }
 
+    pub(crate) fn get(&self, id: &HssId) -> Option<(GroupSource<'a>, &'a GroupBlock)> {
+        self.by_id.get(id).copied()
+    }
+
     /// The groups around a member of `innermost`, outermost first. One the file doesn't have ends the chain.
-    fn chain(&self, innermost: Option<&HssId>) -> Vec<&'a HssId> {
+    pub(crate) fn chain(&self, innermost: Option<&HssId>) -> Vec<&'a HssId> {
         let mut chain: Vec<&HssId> = Vec::new();
         let mut next = innermost;
         while let Some((_, group)) = next.and_then(|id| self.by_id.get(id))
@@ -333,7 +337,7 @@ fn in_groups(line: &mut Line, depth: usize, names_one: bool) {
     }
 }
 
-fn group_line(group: &GroupBlock, style: &str, depth: usize) -> Line {
+pub(crate) fn group_line(group: &GroupBlock, style: &str, depth: usize) -> Line {
     let mut line = Line {
         comment: true,
         style: shown_style_name(style).into_bytes().into(),
@@ -346,7 +350,7 @@ fn group_line(group: &GroupBlock, style: &str, depth: usize) -> Line {
     line
 }
 
-fn group_origin_kind(source: GroupSource<'_>) -> OriginKind {
+pub(crate) fn group_origin_kind(source: GroupSource<'_>) -> OriginKind {
     match source {
         GroupSource::Own(block) => OriginKind::Group { block },
         GroupSource::Included(file) => OriginKind::Included {
@@ -354,6 +358,62 @@ fn group_origin_kind(source: GroupSource<'_>) -> OriginKind {
             shows: LineKind::Group,
         },
     }
+}
+
+fn emit_included_blocks<'a>(
+    groups: &mut Groups<'a>,
+    included: Option<&'a IncludedContent>,
+    push: &mut impl FnMut(Line, &HssId, OriginKind, Option<&HssId>),
+) {
+    let empty_data = LineData::new();
+    for (block, file) in included.map(|i| i.blocks.as_slice()).unwrap_or_default() {
+        let (id, group, style) = match block {
+            HssBlock::Line(line) => (&line.id, &line.group, &line.style),
+            HssBlock::Karaoke(kara) => (&kara.id, &kara.group, &kara.style),
+            _ => continue,
+        };
+        for (depth, source, group) in groups.enter(group.as_ref()) {
+            let parent = depth.checked_sub(1).map(|outer| groups.open[outer]);
+            let line = group_line(group, style, depth);
+            push(line, &group.id, group_origin_kind(source), parent);
+        }
+        let current_group = groups.open.last().copied();
+        for (mut line, part) in block_lines(block, &empty_data) {
+            in_groups(&mut line, groups.open.len(), false);
+            let shows = match (block, part) {
+                (_, Some(_)) => LineKind::KaraokePart,
+                (HssBlock::Karaoke(_), None) => LineKind::Karaoke,
+                _ if line.comment => LineKind::Comment,
+                _ => LineKind::Line,
+            };
+            let file = file.clone();
+            push(
+                line,
+                id,
+                OriginKind::Included { file, shows },
+                current_group,
+            );
+        }
+    }
+}
+
+pub(crate) fn project_included(
+    hss: &HssDocument,
+    included: Option<&IncludedContent>,
+) -> (Vec<(Line, Origin)>, Vec<HssId>) {
+    let mut groups = Groups::of(hss, included);
+    let mut rows = Vec::new();
+    emit_included_blocks(&mut groups, included, &mut |line, id, kind, group| {
+        let origin = Origin {
+            id: id.clone(),
+            kind,
+            group: group.cloned(),
+            shown: Arc::new(line.clone()),
+        };
+        rows.push((line, origin));
+    });
+    let open = groups.open.into_iter().cloned().collect();
+    (rows, open)
 }
 
 pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> Projection {
@@ -400,36 +460,7 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
     };
 
     let mut groups = Groups::of(hss, included);
-    let empty_data = LineData::new();
-    for (block, file) in included.map(|i| i.blocks.as_slice()).unwrap_or_default() {
-        let (id, group, style) = match block {
-            HssBlock::Line(line) => (&line.id, &line.group, &line.style),
-            HssBlock::Karaoke(kara) => (&kara.id, &kara.group, &kara.style),
-            _ => continue,
-        };
-        for (depth, source, group) in groups.enter(group.as_ref()) {
-            let parent = depth.checked_sub(1).map(|outer| groups.open[outer]);
-            let line = group_line(group, style, depth);
-            push(line, &group.id, group_origin_kind(source), parent);
-        }
-        let current_group = groups.open.last().copied();
-        for (mut line, part) in block_lines(block, &empty_data) {
-            in_groups(&mut line, groups.open.len(), false);
-            let shows = match (block, part) {
-                (_, Some(_)) => LineKind::KaraokePart,
-                (HssBlock::Karaoke(_), None) => LineKind::Karaoke,
-                _ if line.comment => LineKind::Comment,
-                _ => LineKind::Line,
-            };
-            let file = file.clone();
-            push(
-                line,
-                id,
-                OriginKind::Included { file, shows },
-                current_group,
-            );
-        }
-    }
+    emit_included_blocks(&mut groups, included, &mut push);
     let data = line_data(hss.blocks.iter());
     for (at, block) in hss.blocks.iter().enumerate() {
         let (id, own, group, style) = match block {
