@@ -28,14 +28,14 @@ reference-next-match = அடுத்த பொருத்தம்
 
 reference-reference-lines-protected-read-only = மேற்கோள் வரிகள் (பாதுகாக்கப்பட்டவை, படிக்க மட்டும்)
 
-reference-read-only-independent-it-moves = படிக்க மட்டும். சுயாதீனம்: அது தானாக நகரும்; இணைக்கப்பட்டது திருத்தப்படும் வரியை நேரப்படி பின்தொடரும்.
+reference-read-only-independent-it-moves = படிக்க மட்டும். சுயாதீனம் தானாக உருளும். இணைக்கப்பட்டது திருத்தப்படும் வரியை நேரப்படி பின்தொடரும்.
 
 reference-copy = நகலெடு
 
 reference-also-in = இதிலும் உள்ளது
 
-reference-no-other-occurrences = வேறு இடங்களில் இல்லை
+reference-no-other-occurrences = வேறு நிகழ்வுகள் இல்லை
 
-reference-the-reference-is-protected-read = மேற்கோள் ஆவணம் பாதுகாக்கப்பட்டுள்ளது (படிக்க மட்டும்).
+reference-the-reference-is-protected-read = மேற்கோள் பாதுகாக்கப்பட்டுள்ளது; படிக்க மட்டும்.
 
 reference-line = { $arg1 }, வரி { $arg2 }

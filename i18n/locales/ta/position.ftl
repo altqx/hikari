@@ -1,6 +1,6 @@
-position-position-to-margins = நிலையை ஓரங்களாக மாற்று
+position-position-to-margins = நிலையை விளிம்புகளாக மாற்று
 
-position-margins-to-position = ஓரங்களை நிலையாக மாற்று
+position-margins-to-position = விளிம்புகளை நிலையாக மாற்று
 
 position-top-left = மேல் இடது ({ $arg1 })
 
@@ -20,7 +20,7 @@ position-bottom-centre = கீழ் நடு ({ $arg1 })
 
 position-bottom-right = கீழ் வலது ({ $arg1 })
 
-position-change-alignment-keep-position = நிலையை வைத்து சீரமைப்பை மாற்று
+position-change-alignment-keep-position = சீரமைப்பை மாற்று, நிலையை வை
 
 position-align-and-distribute = சீரமைத்துப் பரப்பு
 
@@ -48,10 +48,10 @@ position-vertically = செங்குத்தாக
 
 position-active-line = செயலில் உள்ள வரி
 
-position-video-frame = காணொளிச் சட்டகம்
+position-video-frame = வீடியோ சட்டகம்
 
 position-phantom = மறைநகல்
 
-position-keep-the-start-aligned = தொடக்கத்தை சீராக வை
+position-keep-the-start-aligned = தொடக்கத்தைச் சீராக வை
 
-position-keep-the-end-aligned = முடிவை சீராக வை
+position-keep-the-end-aligned = முடிவைச் சீராக வை

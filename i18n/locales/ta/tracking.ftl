@@ -2,23 +2,23 @@ tracking-line = வரி { $arg1 }
 
 tracking-lines = வரிகள் { $arg1 }–{ $arg2 }
 
-tracking-paste-the-power-pin-data = After Effects அல்லது Blender இலிருந்து ஏற்றுமதி செய்த Power-Pin தரவை ஒட்டவும். பயன்படுத்து CC Power Pin இன் நான்கு மூலைகளைப் படிக்கும்.
+tracking-paste-the-power-pin-data = After Effects அல்லது Blender இலிருந்து ஏற்றுமதி செய்த Power-Pin தரவை ஒட்டவும். பயன்படுத்து நான்கு CC Power Pin மூலைகளைப் படிக்கும்.
 
-tracking-this-isn-t-power-pin = இது Power-Pin தரவு அல்ல: CC Power Pin மூலைகள் எதுவும் கிடைக்கவில்லை.
+tracking-this-isn-t-power-pin = செல்லுபடியாகும் Power-Pin தரவு அல்ல: CC Power Pin மூலைகள் எதுவும் கிடைக்கவில்லை.
 
 tracking-select-the-lines-to-track = கண்காணிக்க வேண்டிய வரிகளைத் தேர்ந்தெடுக்கவும்.
 
 tracking-the-data-has-frame-s-0ec48f10 =
     { $count ->
-        [one] தரவில் { $count } சட்டகம் உள்ளது, ஆனால் தேர்ந்தெடுத்த வரிகள் { $arg1 } சட்டகங்களை ({ $arg2 }–{ $arg3 }) உள்ளடக்குகின்றன. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும்.
-       *[other] தரவில் { $count } சட்டகங்கள் உள்ளன, ஆனால் தேர்ந்தெடுத்த வரிகள் { $arg1 } சட்டகங்களை ({ $arg2 }–{ $arg3 }) உள்ளடக்குகின்றன. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும்.
+        [one] தரவு { $count } சட்டகத்தை உள்ளடக்குகிறது, ஆனால் தேர்வு { $arg1 } ஐ ({ $arg2 }–{ $arg3 }) உள்ளடக்குகிறது. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும்.
+       *[other] தரவு { $count } சட்டகங்களை உள்ளடக்குகிறது, ஆனால் தேர்வு { $arg1 } ஐ ({ $arg2 }–{ $arg3 }) உள்ளடக்குகிறது. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும்.
     }
 
-tracking-no-selected-line-is-shown = சட்டகம் { $arg1 } இல் தேர்ந்தெடுத்த வரி எதுவும் காட்டப்படவில்லை.
+tracking-no-selected-line-is-shown = சட்டகம் { $arg1 } இல் தேர்ந்தெடுத்த வரி எதுவும் தெரியவில்லை.
 
-tracking-lines-overlap-but-line-isn = வரிகள் ஒன்றின் மேல் ஒன்று வருகின்றன, ஆனால் வரி { $arg1 } சட்டகம் { $arg2 } இல் காட்டப்படவில்லை. எல்லா வரிகளும் காட்டப்படும் சட்டகத்தைத் தேர்ந்தெடுக்கவும், அல்லது ஒவ்வொன்றாகப் பயன்படுத்தவும்.
+tracking-lines-overlap-but-line-isn = தேர்ந்தெடுத்த வரிகள் மேற்பொருந்துகின்றன, ஆனால் வரி { $arg1 } சட்டகம் { $arg2 } இல் தெரியவில்லை. எல்லா வரிகளும் தெரியும் சட்டகத்தைத் தேர்ந்தெடுக்கவும், அல்லது ஒவ்வொன்றாகப் பயன்படுத்தவும்.
 
-tracking-tracked-at-but-the-video = { $arg1 } × { $arg2 } இல் கண்காணிக்கப்பட்டது, ஆனால் வீடியோ { $arg3 } × { $arg4 }. மூலைகள் வீடியோவுக்கு ஏற்ப அளவிடப்படும்.
+tracking-tracked-at-but-the-video = { $arg1 } × { $arg2 } இல் கண்காணிக்கப்பட்டது; வீடியோ { $arg3 } × { $arg4 }. மூலைகள் பொருந்துமாறு அளவிடப்படும்.
 
 tracking-frame-s-at-fps-tracked =
     { $count ->
@@ -32,7 +32,7 @@ tracking-frame-s-covers-the-selection =
        *[other] { $count } சட்டகங்கள். தேர்வின் சட்டகங்கள் { $arg1 }–{ $arg2 } ஐ உள்ளடக்குகின்றன.
     }
 
-tracking-a-line-can-t-be = ஒரு வரியைக் கண்காணிக்க முடியாது: அதன் உரையை அளக்க முடியவில்லை அல்லது தளம் அதை மடிக்கிறது.
+tracking-a-line-can-t-be = ஒரு வரியைக் கண்காணிக்க முடியவில்லை: அதன் உரையை அளக்க முடியவில்லை அல்லது பார்வைக்கோணத் தளம் தன்மீதே மடிகிறது.
 
 tracking-power-pin-data = Power-Pin தரவு
 
@@ -40,7 +40,7 @@ tracking-relative-to-frame = சார்ந்த சட்டகம்
 
 tracking-of-video-frame = { $arg1 } இல் · வீடியோ சட்டகம் { $arg2 }
 
-tracking-origin = மூலப்புள்ளி
+tracking-origin = தொடக்கப்புள்ளி
 
 tracking-centre = மையம்
 
@@ -48,13 +48,13 @@ tracking-no = { $arg1 } இல்லை
 
 tracking-keep = தக்கவை
 
-tracking-fit-flat-lines-to-the = முதலில் தட்டையான வரிகளைத் தளத்துக்குப் பொருத்து
+tracking-fit-flat-lines-to-the = முதலில் தட்டையான வரிகளைத் தளத்திற்குப் பொருத்து
 
 tracking-move-clips-with-the-plane = கிளிப்புகளைத் தளத்துடன் நகர்த்து
 
 tracking-scale-outline-and-shadow = வெளிக்கோடு மற்றும் நிழலை அளவிடு
 
-tracking-the-plane-is-saved-with = பார்வைக்கோணக் கருவிக்கும் Derive Perspective Track-க்கும் தளம் ஒவ்வொரு வரியுடனும் சேமிக்கப்படும்.
+tracking-the-plane-is-saved-with = பார்வைக்கோணக் கருவி மற்றும் Derive Perspective Track ஆகியவற்றிற்காகத் தளம் ஒவ்வொரு வரியுடனும் சேமிக்கப்படும்.
 
 tracking-frames-3b0f5b9f = { $arg1 } · சட்டகங்கள் { $arg2 }–{ $arg3 }
 
@@ -68,11 +68,11 @@ tracking-scale = அளவீடு
 
 tracking-rotation = சுழற்சி
 
-tracking-select-two-or-more-lines-4fb3b220 = ஒரு சட்டகத்துக்கு ஒன்றாக, இரண்டு அல்லது அதற்கு மேற்பட்ட வரிகளைத் தேர்ந்தெடுக்கவும்.
+tracking-select-two-or-more-lines-4fb3b220 = தொடர்ச்சியான ஒற்றைச் சட்டக வரிகள் குறைந்தது இரண்டைத் தேர்ந்தெடுக்கவும்.
 
-tracking-line-isn-t-the-next = வரி { $arg1 } டைப்செட் உரையின் அடுத்த சட்டகம் அல்ல: ஒவ்வொரு வரியும் ஒரு சட்டகத்தை உள்ளடக்கி, அதே உரை மற்றும் அடுக்குடன் முந்தைய வரியைத் தொடர்ந்து வர வேண்டும்.
+tracking-line-isn-t-the-next = வரி { $arg1 } டைப்செட் உரையைத் தொடரவில்லை: ஒவ்வொரு வரியும் முந்தைய வரிக்கு உடனடியாகப் பிறகு ஒரு சட்டகத்தை, அதே உரை மற்றும் அடுக்குடன் கொண்டிருக்க வேண்டும்.
 
-tracking-line-is-animated-t-move = வரி { $arg1 } அசைவூட்டப்பட்டுள்ளது (\t, \move, \fad அல்லது கரோக்கி). ஒவ்வொரு சட்டகத்திலும் அசையாமல் இருக்கும் வரிகளை நீட்டிக்கவும்.
+tracking-line-is-animated-t-move = வரி { $arg1 } அசைவூட்டப்பட்டுள்ளது (\t, \move, \fad அல்லது கரோக்கி). நிலையான சட்டக வாரியான வரிகளை மட்டுமே நீட்டிக்க முடியும்.
 
 tracking-line-has-no-pos = வரி { $arg1 } இல் \pos இல்லை.
 
@@ -82,13 +82,13 @@ tracking-the-video-has-fewer-than =
        *[other] வரி { $arg1 } க்கு முன் வீடியோவில் { $count } சட்டகங்களுக்கும் குறைவாகவே உள்ளன.
     }
 
-tracking-the-lines-can-t-be = வரிகளை நீட்டிக்க முடியாது.
+tracking-the-lines-can-t-be = இந்த வரிகளை நீட்டிக்க முடியவில்லை.
 
-tracking-paste-the-after-effects-keyframe = Mocha அல்லது Blender இலிருந்து ஏற்றுமதி செய்த After Effects கீஃப்ரேம் தரவை ஒட்டவும். பயன்படுத்து அதன் நிலை, அளவீடு, சுழற்சியைப் படிக்கும்.
+tracking-paste-the-after-effects-keyframe = Mocha அல்லது Blender இலிருந்து ஏற்றுமதி செய்த After Effects கீஃப்ரேம் தரவை ஒட்டவும். பயன்படுத்து நிலை, அளவீடு மற்றும் சுழற்சியைப் படிக்கும்.
 
-tracking-this-isn-t-motion-data-6850763b = இது அசைவுத் தரவு அல்ல: நிலை, அளவீடு, சுழற்சி கொண்ட After Effects கீஃப்ரேம் தரவு எதுவும் கிடைக்கவில்லை.
+tracking-this-isn-t-motion-data-6850763b = செல்லுபடியாகும் அசைவுத் தரவு அல்ல: After Effects நிலை, அளவீடு மற்றும் சுழற்சி கீஃப்ரேம்கள் எதுவும் கிடைக்கவில்லை.
 
-tracking-the-data-starts-at-frame = தரவு சட்டகம் { $arg1 } இல் தொடங்கி, தேர்வின் கடைசிச் சட்டகத்தைத் தாண்டிச் செல்கிறது. முந்தைய தொடக்கத்தைத் தேர்ந்தெடுக்கவும்.
+tracking-the-data-starts-at-frame = தரவு சட்டகம் { $arg1 } இல் தொடங்குகிறது, இது தேர்வின் முடிவுக்கு அப்பால் உள்ளது. முந்தைய தொடக்கச் சட்டகத்தைத் தேர்வுசெய்யவும்.
 
 tracking-frame-s-of-data-for =
     { $count ->
@@ -102,13 +102,13 @@ tracking-fits-poorly-at-the-end = { $arg1 } முடிவில் சரி�
 
 tracking-the-data-has-frame-s-4298a4da =
     { $count ->
-        [one] தரவில் { $count } சட்டகம் உள்ளது, ஆனால் தேர்ந்தெடுத்த வரிகள் { $arg1 } சட்டகங்களை ({ $arg2 }–{ $arg3 }) உள்ளடக்குகின்றன. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும், அல்லது புறச்செருகவும்.
-       *[other] தரவில் { $count } சட்டகங்கள் உள்ளன, ஆனால் தேர்ந்தெடுத்த வரிகள் { $arg1 } சட்டகங்களை ({ $arg2 }–{ $arg3 }) உள்ளடக்குகின்றன. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும், அல்லது புறச்செருகவும்.
+        [one] தரவு { $count } சட்டகத்தை உள்ளடக்குகிறது, ஆனால் தேர்வு { $arg1 } ஐ ({ $arg2 }–{ $arg3 }) உள்ளடக்குகிறது. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும், அல்லது புறச்செருகலை இயக்கவும்.
+       *[other] தரவு { $count } சட்டகங்களை உள்ளடக்குகிறது, ஆனால் தேர்வு { $arg1 } ஐ ({ $arg2 }–{ $arg3 }) உள்ளடக்குகிறது. கண்காணித்த சட்டகங்களை உள்ளடக்கும் வரிகளைத் தேர்ந்தெடுக்கவும், அல்லது புறச்செருகலை இயக்கவும்.
     }
 
-tracking-paste-the-data-the-clips = கிளிப்புகள் பின்தொடர வேண்டிய தரவை ஒட்டவும்.
+tracking-paste-the-data-the-clips = கிளிப்புகளுக்குத் தனி கண்காணிப்புத் தரவை ஒட்டவும்.
 
-tracking-this-isn-t-motion-data-a6dbd2ac = இது அசைவுத் தரவு அல்ல.
+tracking-this-isn-t-motion-data-a6dbd2ac = செல்லுபடியாகும் அசைவுத் தரவு அல்ல.
 
 tracking-the-clip-data-has-frame =
     { $count ->
@@ -122,13 +122,13 @@ tracking-frame-s-moves-the-clips =
        *[other] { $count } சட்டகங்கள். சட்டகம் { $arg1 } இலிருந்து கிளிப்புகளை நகர்த்தும்.
     }
 
-tracking-the-data-doesn-t-cover = தேர்ந்தெடுத்த வரிகளின் சட்டகங்களைத் தரவு உள்ளடக்கவில்லை.
+tracking-the-data-doesn-t-cover = தேர்ந்தெடுத்த வரிகளின் எல்லாச் சட்டகங்களையும் தரவு உள்ளடக்கவில்லை.
 
-tracking-no-selected-line-has-motion = திரும்பப்பெற வேண்டிய அசைவுத் தரவு உள்ள தேர்ந்தெடுத்த வரி எதுவும் இல்லை.
+tracking-no-selected-line-has-motion = திரும்பப்பெற அசைவுத் தரவு உள்ள தேர்ந்தெடுத்த வரி எதுவும் இல்லை.
 
-tracking-open-a-video-first-motion = முதலில் ஒரு வீடியோவைத் திறக்கவும்: அசைவுத் தரவு சட்டகம் வாரியானது.
+tracking-open-a-video-first-motion = முதலில் ஒரு வீடியோவைத் திறக்கவும் (அசைவுத் தரவு சட்டகம் வாரியானது).
 
-tracking-select-two-or-more-lines-770875cd = ஒரே டைப்செட் உரையின் இரண்டு அல்லது அதற்கு மேற்பட்ட வரிகளைச் சட்டகம் சட்டகமாகத் தேர்ந்தெடுக்கவும்.
+tracking-select-two-or-more-lines-770875cd = ஒரே டைப்செட் உரையின் குறைந்தது இரண்டு சட்டகம்-வாரியான வரிகளைத் தேர்ந்தெடுக்கவும்.
 
 tracking-line-doesn-t-follow-on = வரி { $arg1 }, அதே உரை மற்றும் அடுக்குடன் உள்ள முந்தைய வரியைத் தொடர்ந்து வரவில்லை.
 
@@ -140,13 +140,13 @@ tracking-copied-frame-s-of-motion =
        *[other] அசைவுத் தரவின் { $count } சட்டகங்கள் நகலெடுக்கப்பட்டன
     }
 
-tracking-open-a-video-first-tracking = முதலில் ஒரு வீடியோவைத் திறக்கவும்: கண்காணிப்புத் தரவு சட்டகம் வாரியானது.
+tracking-open-a-video-first-tracking = முதலில் ஒரு வீடியோவைத் திறக்கவும் (கண்காணிப்புத் தரவு சட்டகம் வாரியானது).
 
 tracking-select-the-lines-to-copy = நகலெடுக்க வேண்டிய வரிகளைத் தேர்ந்தெடுக்கவும்.
 
 tracking-line-overlaps-another-selected-line = வரி { $arg1 } தேர்ந்தெடுத்த மற்றொரு வரியுடன் மேற்பொருந்துகிறது. ஒரு நேரத்தில் ஒரு டைப்செட் உரையை நகலெடுக்கவும்.
 
-tracking-line-has-move-which-a = வரி { $arg1 } இல் \move உள்ளது, அதை Power-Pin தடத்தில் வைக்க முடியாது.
+tracking-line-has-move-which-a = வரி { $arg1 } \move ஐப் பயன்படுத்துகிறது; இது Power-Pin தடத்தில் ஆதரிக்கப்படவில்லை.
 
 tracking-line-s-text-can-t = வரி { $arg1 } இன் உரையை அளக்க முடியவில்லை.
 
@@ -162,17 +162,23 @@ tracking-extrapolated-move-on-line-s =
        *[other] { $count } வரிகளில் \move புறச்செருகப்பட்டது
     }
 
-tracking-no-selected-line-has-a = தொடக்க மற்றும் முடிவு நேரங்கள் கொண்ட \move உள்ள தேர்ந்தெடுத்த வரி எதுவும் இல்லை.
+tracking-no-selected-line-has-a = நேரமிடப்பட்ட \move குறிச்சொல் உள்ள தேர்ந்தெடுத்த வரி எதுவும் இல்லை.
+
+tracking-fits-the-frames-of-the-track =
+    { $count ->
+        [one] அசைவுத் தரவின் { $count } சட்டகத்தில் நிலை, அளவீடு மற்றும் சுழற்சியைப் பொருத்துகிறது (படி { $arg1 }, பிழை { $arg2 } px).
+       *[other] அசைவுத் தரவின் { $count } சட்டகங்களில் நிலை, அளவீடு மற்றும் சுழற்சியைப் பொருத்துகிறது (படி { $arg1 }, பிழை { $arg2 } px).
+    }
 
 tracking-fits-position-scale-and-rotation =
     { $count ->
-        [one] தேர்ந்தெடுத்த { $count } வரியின் மீது நிலை, அளவீடு, சுழற்சியைப் பொருத்துகிறது (படி { $arg1 }, பிழை { $arg2 } px).
-       *[other] தேர்ந்தெடுத்த { $count } வரிகளின் மீது நிலை, அளவீடு, சுழற்சியைப் பொருத்துகிறது (படி { $arg1 }, பிழை { $arg2 } px).
+        [one] தேர்ந்தெடுத்த { $count } வரியில் நிலை, அளவீடு மற்றும் சுழற்சியைப் பொருத்துகிறது (படி { $arg1 }, பிழை { $arg2 } px).
+       *[other] தேர்ந்தெடுத்த { $count } வரிகளில் நிலை, அளவீடு மற்றும் சுழற்சியைப் பொருத்துகிறது (படி { $arg1 }, பிழை { $arg2 } px).
     }
 
 tracking-fits-poorly-error-check-the = { $arg1 } சரியாகப் பொருந்தவில்லை (பிழை { $arg2 }); புதிய சட்டகங்களைச் சரிபார்க்கவும்.
 
-tracking-the-file-is-too-large = இந்தக் கோப்பு அசைவுத் தரவாக இருக்க முடியாத அளவுக்கு மிகப் பெரியது.
+tracking-the-file-is-too-large = அசைவுத் தரவாக இருக்கக் கோப்பு மிகப் பெரியது.
 
 tracking-could-not-read-the-file = கோப்பைப் படிக்க முடியவில்லை: { $arg1 }
 
@@ -206,7 +212,7 @@ tracking-shadow = நிழல்
 
 tracking-blur = மங்கல்
 
-tracking-blur-factor-percent = மங்கல் காரணி, சதவீதத்தில்
+tracking-blur-factor-percent = மங்கல் காரணி (%)
 
 tracking-clips = கிளிப்புகள்
 
@@ -218,7 +224,7 @@ tracking-rect-to-vector = செவ்வகத்தைத் திசைய�
 
 tracking-clips-only = கிளிப்புகள் மட்டும்
 
-tracking-track-clips-with-other-data = வேறு தரவைக் கொண்டு கிளிப்புகளைக் கண்காணி
+tracking-track-clips-with-other-data = கிளிப்புகளுக்குத் தனி கண்காணிப்புத் தரவைப் பயன்படுத்து
 
 tracking-bake-transforms-and-fades = உருமாற்றங்களையும் மங்கல்களையும் நிலைப்படுத்து
 
@@ -242,7 +248,7 @@ tracking-after-the-last-line = கடைசி வரிக்குப் ப�
 
 tracking-where-to-add-them = அவற்றை எங்கே சேர்ப்பது
 
-tracking-move-the-origin = மூலப்புள்ளியை நகர்த்து ({ $arg1 })
+tracking-move-the-origin = தொடக்கப்புள்ளியை நகர்த்து ({ $arg1 })
 
 tracking-extend = நீட்டு
 
