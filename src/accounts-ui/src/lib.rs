@@ -5,7 +5,6 @@ pub mod manage_view;
 pub mod sync_ui;
 pub mod title_bar_button;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -89,7 +88,7 @@ pub struct AccountController {
     client: Arc<AccountClient>,
     state: AccountState,
     avatar_source: Option<Arc<RgbaImage>>,
-    avatar_renders: RefCell<HashMap<u32, Arc<RenderImage>>>,
+    avatar_renders: HashMap<u32, Arc<RenderImage>>,
     extensions: AccountExtensions,
     session_generation: u64,
     active_sign_in_cancel: Option<Arc<AtomicBool>>,
@@ -105,7 +104,7 @@ impl AccountController {
             client,
             state: AccountState::new(cache_dir),
             avatar_source: None,
-            avatar_renders: RefCell::new(HashMap::new()),
+            avatar_renders: HashMap::new(),
             extensions: AccountExtensions::default(),
             session_generation: 0,
             active_sign_in_cancel: None,
@@ -135,18 +134,22 @@ impl AccountController {
     }
 
     /// Returns the avatar rasterized at the surface's device-pixel size (`logical_px * scale_factor`).
-    pub fn avatar_image(&self, logical_px: f32, scale_factor: f32) -> Option<Arc<RenderImage>> {
+    pub fn avatar_image(
+        &mut self,
+        logical_px: f32,
+        scale_factor: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
         let source = self.avatar_source.as_ref()?;
         let side = avatar_device_side(logical_px, scale_factor)?;
-        if let Some(cached) = self.avatar_renders.borrow().get(&side) {
+        if let Some(cached) = self.avatar_renders.get(&side) {
             return Some(Arc::clone(cached));
         }
         let rendered = render_avatar_at(source, side)?;
-        let mut renders = self.avatar_renders.borrow_mut();
-        if renders.len() >= MAX_CACHED_AVATAR_SIZES {
-            renders.clear();
+        if self.avatar_renders.len() >= MAX_CACHED_AVATAR_SIZES {
+            self.drop_avatar_renders(cx);
         }
-        renders.insert(side, Arc::clone(&rendered));
+        self.avatar_renders.insert(side, Arc::clone(&rendered));
         Some(rendered)
     }
 
@@ -219,7 +222,7 @@ impl AccountController {
                 if let Ok(Some(session)) = loaded {
                     this.session_generation = this.session_generation.wrapping_add(1);
                     this.state.complete_sign_in(session.account.clone());
-                    this.rebuild_avatar_from_state();
+                    this.rebuild_avatar_from_state(cx);
                     cx.notify();
                     this.refresh_profile(cx);
                 }
@@ -300,7 +303,7 @@ impl AccountController {
                         let profile = tokens.account.clone();
                         let avatar_url = profile.avatar_url.clone();
                         this.state.complete_sign_in(profile.clone());
-                        this.rebuild_avatar_from_state();
+                        this.rebuild_avatar_from_state(cx);
                         cx.emit(AccountEvent::SignedIn(profile));
                         if let Some(url) = avatar_url {
                             this.fetch_avatar_async(url, cx);
@@ -350,7 +353,7 @@ impl AccountController {
         self.cancel_sign_in(cx);
         self.refresh_task = None;
         self.session_generation = self.session_generation.wrapping_add(1);
-        self.clear_avatar();
+        self.clear_avatar(cx);
         self.state.sign_out_cleanup();
         cx.emit(AccountEvent::SignedOut);
         cx.notify();
@@ -398,7 +401,7 @@ impl AccountController {
                 let _ = this.update(cx, |this, cx| {
                     this.refresh_task = None;
                     this.session_generation = this.session_generation.wrapping_add(1);
-                    this.clear_avatar();
+                    this.clear_avatar(cx);
                     this.state.sign_out_cleanup();
                     cx.emit(AccountEvent::AccountDeleted);
                     cx.notify();
@@ -442,7 +445,7 @@ impl AccountController {
                         return;
                     }
                     this.state.set_avatar_bytes(bytes);
-                    this.rebuild_avatar_from_state();
+                    this.rebuild_avatar_from_state(cx);
                     cx.notify();
                 });
             }
@@ -450,13 +453,19 @@ impl AccountController {
         .detach();
     }
 
-    fn clear_avatar(&mut self) {
-        self.avatar_source = None;
-        self.avatar_renders.borrow_mut().clear();
+    fn drop_avatar_renders(&mut self, cx: &mut Context<Self>) {
+        for (_, image) in self.avatar_renders.drain() {
+            cx.drop_image(image, None);
+        }
     }
 
-    fn rebuild_avatar_from_state(&mut self) {
-        self.avatar_renders.borrow_mut().clear();
+    fn clear_avatar(&mut self, cx: &mut Context<Self>) {
+        self.avatar_source = None;
+        self.drop_avatar_renders(cx);
+    }
+
+    fn rebuild_avatar_from_state(&mut self, cx: &mut Context<Self>) {
+        self.drop_avatar_renders(cx);
         self.avatar_source = self.state.avatar_bytes().and_then(decode_avatar_source);
     }
 }
