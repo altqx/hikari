@@ -94,7 +94,7 @@ for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LI
     licenses/luabins/LICENSE licenses/lpeg/LICENSE; do
     [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
 done
-for name in en_US pl th_TH ko_KR ta_IN; do
+for name in en_US pl th_TH ko_KR ta_IN ru_RU id_ID vi_VN pt_BR pt_PT; do
     for f in "Dictionary/$name.aff" "Dictionary/$name.dic"; do
         [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
     done

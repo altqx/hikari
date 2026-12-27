@@ -218,6 +218,27 @@ const COMPONENTS: &[(&str, &str, &str)] = &[
         "MPL 1.1",
     ),
     (
+        "ru_RU Hunspell dictionary",
+        "Alexander I. Lebedev",
+        "BSD-style",
+    ),
+    ("hunspell-id", "hunspell-id Authors", "LGPL 3"),
+    (
+        "hunspell-vi",
+        "Ivan Garcia, Nguyễn Xuân Minh and Hồ Ngọc Đức",
+        "GPL 3",
+    ),
+    (
+        "VERO pt_BR dictionary",
+        "Raimundo Santos Moura and contributors",
+        "LGPL 3 or MPL",
+    ),
+    (
+        "pt_PT Hunspell dictionary",
+        "José João de Almeida, Rui Vilela and Alberto Simões (Universidade do Minho)",
+        "GPL 2 or later, LGPL 2.1, MPL 1.1 or BSD",
+    ),
+    (
         "Sprite Fright",
         "Blender Foundation | studio.blender.org",
         "CC BY 4.0",
