@@ -111,7 +111,7 @@ node-effects-this-graph-can-t-be = อ่านกราฟนี้ไม่ไ
 
 node-effects-a-graph-turns-karaoke-lines = กราฟจะสร้างบรรทัดใหม่จากบรรทัดคาราโอเกะ โดยบันทึกเป็นบรรทัดความคิดเห็น และบรรทัดที่สร้างขึ้นจะระบุ “fx” ตามด้วยชื่อกราฟ
 
-node-effects-a-graph-in-a-hss = กราฟจะสร้างบรรทัดใหม่จากบรรทัดคาราโอเกะและบันทึกเป็นบล็อกแยกของตัวเอง บรรทัดคาราโอเกะของคุณจะไม่ถูกแก้ไข และบรรทัดที่สร้างขึ้นจะอัปเดตอัตโนมัติขณะที่คุณแก้ไข
+node-effects-a-graph-in-a-hss = กราฟจะสร้างบรรทัดใหม่จากบรรทัดคาราโอเกะและบันทึกเป็นบล็อกแยกของตัวเอง บรรทัดคาราโอเกะเดิมจะไม่ถูกแก้ไข และบรรทัดที่สร้างขึ้นจะอัปเดตอัตโนมัติขณะที่แก้ไข
 
 node-effects-new-graph = กราฟใหม่
 
@@ -163,7 +163,7 @@ node-effects-plugins = ปลั๊กอิน
 
 node-effects-this-project = โปรเจกต์นี้
 
-node-effects-yours = ของคุณ
+node-effects-yours = ส่วนตัว
 
 node-effects-snippets-cae914be = สนิปเพ็ต · { $arg1 }
 
@@ -451,7 +451,7 @@ node-effects-no-lines-to-preview-on = ไม่มีบรรทัดสำห
 
 node-effects-no-karaoke-line-of-this = ไม่มีบรรทัดคาราโอเกะที่ตรงกับสไตล์ของกราฟนี้สำหรับดูตัวอย่าง
 
-node-effects-nothing-runs-until-you-trust = จะไม่มีสิ่งใดทำงานจนกว่าคุณจะเชื่อถือโค้ด Lua ของไฟล์นี้ เลือก ตัวอย่าง ด้านบนเพื่ออนุญาต
+node-effects-nothing-runs-until-you-trust = จะไม่มีสิ่งใดทำงานจนกว่าจะเชื่อถือโค้ด Lua ของไฟล์นี้ เลือก ตัวอย่าง ด้านบนเพื่ออนุญาต
 
 node-effects-no-preview-the-graph-has = ไม่มีตัวอย่าง: กราฟมีปัญหา
 
@@ -562,7 +562,7 @@ node-effects-save-to-the-library = บันทึกลงไลบรารี
 
 node-effects-replace-in-this-project-s = แทนที่ “{ $arg1 }” ในไลบรารีของโปรเจกต์นี้หรือไม่?
 
-node-effects-replace-in-your-library = แทนที่ “{ $arg1 }” ในไลบรารีของคุณหรือไม่?
+node-effects-replace-in-your-library = แทนที่ “{ $arg1 }” ในไลบรารีส่วนตัวหรือไม่?
 
 node-effects-replace = แทนที่
 
@@ -581,7 +581,7 @@ node-effects-apply-to-the-chosen-lines = นำไปใช้กับบรร
 
 node-effects-dismiss = ปิด
 
-node-effects-keeps-a-copy-of-this = บันทึกสำเนาไว้ในโฟลเดอร์ผู้ใช้ของคุณเพื่อนำกลับมาใช้ในไฟล์อื่น
+node-effects-keeps-a-copy-of-this = บันทึกสำเนาไว้ในโฟลเดอร์ผู้ใช้เพื่อนำกลับมาใช้ในไฟล์อื่น
 
 node-effects-keeps-a-copy-in-the = บันทึกสำเนาไว้ในโฟลเดอร์ .hikari ของโปรเจกต์เพื่อแชร์กับทุกคนที่เปิดโปรเจกต์นี้
 
@@ -591,9 +591,9 @@ node-effects-adds-template-lines-after-the = เพิ่มบรรทัด�
 
 node-effects-delete-graph = ลบกราฟ
 
-node-effects-removes-the-graph-line-and = ลบบรรทัดกราฟและบรรทัดที่สร้างขึ้น คุณสามารถเลิกทำได้
+node-effects-removes-the-graph-line-and = ลบบรรทัดกราฟและบรรทัดที่สร้างขึ้น สามารถเลิกทำได้
 
-node-effects-removes-the-graph-and-its-lines = ลบกราฟและบรรทัดที่สร้างขึ้น คุณสามารถเลิกทำได้
+node-effects-removes-the-graph-and-its-lines = ลบกราฟและบรรทัดที่สร้างขึ้น สามารถเลิกทำได้
 
 node-effects-runs-on-every-karaoke-line = ทำงานกับทุกบรรทัดคาราโอเกะในสไตล์ของกราฟนี้ ไม่ว่าจะเลือกไว้หรือไม่
 
@@ -645,7 +645,7 @@ node-effects-line-e6f3ab74 = { $arg1 } · บรรทัด { $arg2 }
 node-effects-no-source-line-here = { $arg1 } · ไม่มีบรรทัดต้นทางที่นี่
 
 # Over the video: the node effects' preview waits until the file's Lua is trusted; %1 is "Preview"
-node-effects-off-until-you-trust-this = { $arg1 } ปิดอยู่จนกว่าคุณจะเชื่อถือไฟล์นี้
+node-effects-off-until-you-trust-this = { $arg1 } ปิดอยู่จนกว่าจะเชื่อถือไฟล์นี้
 
 # Over the video: the graph has problems and no earlier run worked; %1 is "Preview"
 node-effects-fix-the-problems-to-see = { $arg1 } · แก้ไขปัญหาเพื่อดูตัวอย่าง
@@ -661,7 +661,7 @@ node-effects-last-run-that-worked = การทำงานครั้งล�
 node-effects-not-applied = ยังไม่ได้นำไปใช้
 
 # In a .hss file, where a graph has no Apply: its lines follow every edit
-node-effects-applied-as-you-edit = นำไปใช้ตามที่คุณแก้ไข
+node-effects-applied-as-you-edit = นำไปใช้ขณะแก้ไข
 
 node-effects-yes = ใช่
 
@@ -812,11 +812,11 @@ node-effects-files-that-use-it-keep = ไฟล์ที่ใช้กราฟ
 
 node-effects-this-project-already-has-rename = โปรเจกต์นี้มี “{ $arg1 }” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อนย้าย
 
-node-effects-yours-already-has-rename-one = ไลบรารีของคุณมี “{ $arg1 }” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อนย้าย
+node-effects-yours-already-has-rename-one = ไลบรารีส่วนตัวมี “{ $arg1 }” อยู่แล้ว เปลี่ยนชื่อกราฟใดกราฟหนึ่งก่อนย้าย
 
 node-effects-saved-graphs = กราฟที่บันทึกไว้
 
-node-effects-move-to-yours = ย้ายไปยังของคุณ
+node-effects-move-to-yours = ย้ายไปยังไลบรารีส่วนตัว
 
 node-effects-move-to-project = ย้ายไปยังโปรเจกต์
 
@@ -824,7 +824,7 @@ node-effects-close-6ea9454a = ปิด
 
 node-effects-saved-to-this-project-s = บันทึกลงในไลบรารีของโปรเจกต์นี้แล้ว
 
-node-effects-saved-to-your-library = บันทึกลงในไลบรารีของคุณแล้ว
+node-effects-saved-to-your-library = บันทึกลงในไลบรารีส่วนตัวแล้ว
 
 node-effects-couldn-t-save-to-the = บันทึก “{ $arg1 }” ลงในไลบรารีไม่ได้
 
@@ -840,8 +840,8 @@ node-effects-saved-in-this-project-s =
 
 node-effects-saved-in-your-library-its =
     { $count ->
-        [1] บันทึกไว้ในไลบรารีของคุณ แทรก 1 โหนดเป็นกลุ่มเดียว
-       *[other] บันทึกไว้ในไลบรารีของคุณ แทรก { $count } โหนดเป็นกลุ่มเดียว
+        [1] บันทึกไว้ในไลบรารีส่วนตัว แทรก 1 โหนดเป็นกลุ่มเดียว
+       *[other] บันทึกไว้ในไลบรารีส่วนตัว แทรก { $count } โหนดเป็นกลุ่มเดียว
     }
 
 # %1 is the plugin's name

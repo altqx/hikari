@@ -18,7 +18,7 @@ fonts-manage-font-catalogues = จัดการแคตตาล็อกแ�
 
 fonts-delete = ลบ
 
-fonts-yours = ของคุณ
+fonts-yours = ส่วนตัว
 
 fonts-refresh-fonts = รีเฟรชแบบอักษร
 
@@ -64,7 +64,7 @@ fonts-copy-font-catalogue = คัดลอกแคตตาล็อกแบ�
 
 fonts-the-project-already-has-a = โปรเจกต์มีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
 
-fonts-you-already-have-a-catalogue = คุณมีแคตตาล็อกชื่อ “{ $arg1 }” อยู่แล้ว
+fonts-you-already-have-a-catalogue = มีแคตตาล็อกส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 fonts-move = ย้าย
 
@@ -128,9 +128,9 @@ fonts-load-from-a-file = โหลดจากไฟล์
 
 fonts-this-project = โปรเจกต์นี้
 
-fonts-copy-to-yours = คัดลอกไปยังของคุณ
+fonts-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
-fonts-move-to-yours = ย้ายไปยังของคุณ
+fonts-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
 fonts-hidden-by-the-project-s-bf5db5f2 = { $arg1 }, ถูกซ่อนโดยสำเนาของโปรเจกต์
 
@@ -152,7 +152,7 @@ fonts-saved = บันทึกแล้ว
 
 fonts-not-saved-the-safety-copy = ไม่ได้บันทึก: เขียนไฟล์สำรองไม่ได้
 
-fonts-catalogues-are-saved-automatically-to = แคตตาล็อกจะบันทึกโดยอัตโนมัติลงใน fonts.toml ในโฟลเดอร์ “catalogs” ของโฟลเดอร์ผู้ใช้ของคุณ
+fonts-catalogues-are-saved-automatically-to = แคตตาล็อกจะบันทึกโดยอัตโนมัติลงใน fonts.toml ในโฟลเดอร์ “catalogs” ของโฟลเดอร์ผู้ใช้
 
 fonts-catalogue-name = ชื่อแคตตาล็อก
 
@@ -678,7 +678,7 @@ fonts-added-fonts-to =
 
 fonts-the-fonts-were-added-to = เพิ่มแบบอักษรใน “{ $arg1 }” แล้ว แต่บันทึกไม่ได้
 
-fonts-fonts-toml-in-the-catalogs = เขียน fonts.toml ในโฟลเดอร์ “catalogs” ของโฟลเดอร์ผู้ใช้ของคุณไม่ได้ จะลองบันทึกอีกครั้งเมื่อออกจากโปรแกรม
+fonts-fonts-toml-in-the-catalogs = เขียน fonts.toml ในโฟลเดอร์ “catalogs” ของโฟลเดอร์ผู้ใช้ไม่ได้ จะลองบันทึกอีกครั้งเมื่อออกจากโปรแกรม
 
 fonts-from-the-styles-and-tags-54c14d91 = จากสไตล์และแท็ก { $arg1 } ของไฟล์ที่เปิดอยู่
 

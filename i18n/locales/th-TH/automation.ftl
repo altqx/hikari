@@ -10,7 +10,7 @@ automation-copy-preset = คัดลอกพรีเซ็ต
 
 automation-the-project-already-has-a = โปรเจกต์มีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
 
-automation-you-already-have-a-preset = คุณมีพรีเซ็ตชื่อ “{ $arg1 }” อยู่แล้ว
+automation-you-already-have-a-preset = มีพรีเซ็ตส่วนตัวชื่อ “{ $arg1 }” อยู่แล้ว
 
 automation-move = ย้าย
 
@@ -28,11 +28,11 @@ automation-presets = พรีเซ็ต
 
 automation-project = โปรเจกต์
 
-automation-yours = ของคุณ
+automation-yours = ส่วนตัว
 
-automation-copy-to-yours = คัดลอกไปยังของคุณ
+automation-copy-to-yours = คัดลอกไปยังรายการส่วนตัว
 
-automation-move-to-yours = ย้ายไปยังของคุณ
+automation-move-to-yours = ย้ายไปยังรายการส่วนตัว
 
 automation-hidden-by-the-project-s = ถูกซ่อนโดยสำเนาของโปรเจกต์
 
@@ -64,7 +64,7 @@ automation-at-least = อย่างน้อย { $arg1 }
 
 automation-at-most = ไม่เกิน { $arg1 }
 
-automation-becomes-when-you-leave-the = { $arg1 } จะกลายเป็น { $arg2 } เมื่อคุณออกจากช่อง
+automation-becomes-when-you-leave-the = { $arg1 } จะกลายเป็น { $arg2 } เมื่อออกจากช่อง
 
 automation-type-to-filter = พิมพ์เพื่อกรอง
 
@@ -136,7 +136,7 @@ automation-log = ล็อก
 
 automation-loading-a-script-runs-its = การโหลดสคริปต์จะเรียกใช้โค้ดของสคริปต์นั้น
 
-automation-not-installed-by-dependencycontrol-remov = ไม่ได้ติดตั้งผ่าน DependencyControl ลบไฟล์ออกจากโฟลเดอร์โหลดอัตโนมัติของคุณ
+automation-not-installed-by-dependencycontrol-remov = ไม่ได้ติดตั้งผ่าน DependencyControl ลบไฟล์ออกจากโฟลเดอร์โหลดอัตโนมัติ
 
 automation-installed-4baa4f31 = ติดตั้งแล้ว
 
@@ -154,7 +154,7 @@ automation-uninstall-script = ถอนการติดตั้งสคร�
 
 automation-uninstall-ef25ddde = ถอนการติดตั้ง { $arg1 } หรือไม่?
 
-automation-dependencycontrol-deletes-its-files-from = DependencyControl จะลบไฟล์ของสคริปต์นี้ออกจากโฟลเดอร์ผู้ใช้ของคุณ ส่วนโมดูลที่ใช้ร่วมกันจะยังคงอยู่สำหรับสคริปต์อื่น
+automation-dependencycontrol-deletes-its-files-from = DependencyControl จะลบไฟล์ของสคริปต์นี้ออกจากโฟลเดอร์ผู้ใช้ ส่วนโมดูลที่ใช้ร่วมกันจะยังคงอยู่สำหรับสคริปต์อื่น
 
 automation-uninstall-4641d045 = ถอนการติดตั้ง
 
@@ -320,17 +320,17 @@ automation-reassign = กำหนดใหม่
 
 automation-keep-both = เก็บไว้ทั้งสอง
 
-automation-this-subtitle-file-wants-to = ไฟล์คำบรรยายนี้ต้องการเรียกใช้สคริปต์ { $count } รายการบนคอมพิวเตอร์ของคุณ
+automation-this-subtitle-file-wants-to = ไฟล์คำบรรยายนี้ต้องการเรียกใช้สคริปต์ { $count } รายการบนเครื่องนี้
 
-automation-scripts-can-read-change-and = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ของคุณได้ โหลดเฉพาะเมื่อคุณเชื่อถือแหล่งที่มาของไฟล์คำบรรยายนี้
+automation-scripts-can-read-change-and = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ในเครื่องได้ โหลดเฉพาะเมื่อเชื่อถือแหล่งที่มาของไฟล์คำบรรยายนี้
 
 automation-always-load-this-script = โหลดสคริปต์นี้เสมอ
 
 automation-always-load-these-scripts = โหลดสคริปต์เหล่านี้เสมอ
 
-automation-this-project-wants-to-run = โปรเจกต์นี้ต้องการเรียกใช้สคริปต์ใหม่หรือที่เปลี่ยนแปลง { $count } รายการบนคอมพิวเตอร์ของคุณ
+automation-this-project-wants-to-run = โปรเจกต์นี้ต้องการเรียกใช้สคริปต์ใหม่หรือที่เปลี่ยนแปลง { $count } รายการบนเครื่องนี้
 
-automation-load-project-scripts-only-if = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ของคุณได้ โหลดเฉพาะเมื่อคุณเชื่อถือแหล่งที่มาของโปรเจกต์นี้
+automation-load-project-scripts-only-if = สคริปต์สามารถอ่าน แก้ไข และลบไฟล์ในเครื่องได้ โหลดเฉพาะเมื่อเชื่อถือแหล่งที่มาของโปรเจกต์นี้
 
 automation-don-t-load = ไม่โหลด
 
@@ -413,11 +413,11 @@ automation-this-dialog-has-changed-since-b36a51dc = กล่องโต้ต�
 
 automation-repeat-last-run-asks-questions = “เรียกใช้ครั้งล่าสุดซ้ำ” จะแสดงกล่องถามอีกครั้งแทนการตอบอัตโนมัติ
 
-automation-an-earlier-dialog-of-this = กล่องโต้ตอบก่อนหน้าในการเรียกใช้นี้เปลี่ยนไป กล่องโต้ตอบนี้จึงแสดงพร้อมคำตอบล่าสุดของคุณ
+automation-an-earlier-dialog-of-this = กล่องโต้ตอบก่อนหน้าในการเรียกใช้นี้เปลี่ยนไป กล่องโต้ตอบนี้จึงแสดงพร้อมค่าที่กรอกไว้ล่าสุด
 
-automation-this-dialog-has-changed-since-1433fe59 = กล่องโต้ตอบนี้เปลี่ยนไปตั้งแต่การเรียกใช้ครั้งล่าสุด จึงแสดงพร้อมคำตอบล่าสุดของคุณ
+automation-this-dialog-has-changed-since-1433fe59 = กล่องโต้ตอบนี้เปลี่ยนไปตั้งแต่การเรียกใช้ครั้งล่าสุด จึงแสดงพร้อมค่าที่กรอกไว้ล่าสุด
 
-automation-the-last-run-did-not = การเรียกใช้ครั้งล่าสุดไม่ได้แสดงกล่องโต้ตอบนี้ จึงแสดงพร้อมคำตอบล่าสุดของคุณ
+automation-the-last-run-did-not = การเรียกใช้ครั้งล่าสุดไม่ได้แสดงกล่องโต้ตอบนี้ จึงแสดงพร้อมค่าที่กรอกไว้ล่าสุด
 
 automation-this-window-s-project-doesn = สคริปต์นี้ไม่ได้อยู่ในโปรเจกต์ปัจจุบัน
 
@@ -506,7 +506,7 @@ automation-dependencycontrol-s-updater-is-turned = ตัวอัปเดต�
 
 automation-dependencycontrol-is-busy-with-another = DependencyControl กำลังทำการอัปเดตอื่นอยู่ ลองอีกครั้งในภายหลัง
 
-automation-its-feed-has-no-release = ไม่มีรุ่นในฟีดนี้ที่ตรงกับระบบของคุณ
+automation-its-feed-has-no-release = ไม่มีรุ่นในฟีดนี้ที่ตรงกับระบบนี้
 
 automation-couldn-t-read-the-feed = อ่านฟีดไม่ได้: ไม่มีการเชื่อมต่อเครือข่าย
 
@@ -572,9 +572,9 @@ automation-automation-folder-reset = รีเซ็ตโฟลเดอร์�
 
 automation-automation-folder-not-reset = ไม่ได้รีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติ
 
-automation-the-karaoke-templater-and-several = ตัวประมวลผลเทมเพลตคาราโอเกะและสคริปต์หลายตัวมีอยู่ในตัว HikariSub แล้ว สำเนาเก่าอาจแทนที่หรือทำให้ทำงานผิดพลาด จึงรีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติของคุณแล้ว
+automation-the-karaoke-templater-and-several = ตัวประมวลผลเทมเพลตคาราโอเกะและสคริปต์หลายตัวมีอยู่ในตัว HikariSub แล้ว สำเนาเก่าอาจแทนที่หรือทำให้ทำงานผิดพลาด จึงรีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติแล้ว
 
-automation-your-automation-folder-wasn-t = รีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติของคุณไม่ได้: { $arg1 } ไม่มีการย้ายหรือลบใด ๆ HikariSub จะลองอีกครั้งเมื่อเริ่มโปรแกรมคราวหน้า
+automation-your-automation-folder-wasn-t = รีเซ็ตโฟลเดอร์สคริปต์อัตโนมัติไม่ได้: { $arg1 } ไม่มีการย้ายหรือลบใด ๆ HikariSub จะลองอีกครั้งเมื่อเริ่มโปรแกรมคราวหน้า
 
 automation-moved = ย้ายแล้ว
 
@@ -586,7 +586,7 @@ automation-use = { $arg1 }: ใช้ { $arg2 }
 
 automation-text-5b9e02a8 = { $arg1 }: { $arg2 }
 
-automation-scripts-you-copied-in-by = สคริปต์ที่คุณคัดลอกมาวางเองจะไม่ถูกติดตั้งใหม่ แต่ยังคงอยู่ในโฟลเดอร์สำรอง
+automation-scripts-you-copied-in-by = สคริปต์ที่คัดลอกมาวางเองจะไม่ถูกติดตั้งใหม่ แต่ยังคงอยู่ในโฟลเดอร์สำรอง
 
 automation-reinstall-script-s = ติดตั้งสคริปต์ใหม่ { $count } รายการ
 

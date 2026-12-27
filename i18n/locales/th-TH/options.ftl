@@ -166,7 +166,7 @@ options-privacy = ความเป็นส่วนตัว
 
 options-send-anonymous-usage-data = ส่งข้อมูลการใช้งานแบบไม่ระบุตัวตน
 
-options-which-features-are-used-errors = ฟีเจอร์ที่ใช้ ข้อผิดพลาด การขัดข้อง และเวลาเริ่มทำงาน ไม่ส่งไฟล์ ชื่อไฟล์ หรือเนื้อหาคำบรรยายของคุณเด็ดขาด
+options-which-features-are-used-errors = ฟีเจอร์ที่ใช้ ข้อผิดพลาด การขัดข้อง และเวลาเริ่มทำงาน ไม่ส่งไฟล์ ชื่อไฟล์ หรือเนื้อหาคำบรรยายเด็ดขาด
 
 options-what-is-sent = สิ่งที่ส่ง
 
@@ -266,7 +266,7 @@ options-grammar = ไวยากรณ์
 
 options-grammar-check = ตรวจไวยากรณ์
 
-options-harper-checks-the-text-field = Harper ตรวจช่องข้อความ (หรือข้อความแปลในโหมดการแปล) หลังจากคุณหยุดพิมพ์ โดยทำงานเป็นโปรแกรมแยกต่างหากเฉพาะขณะเปิดตรวจไวยากรณ์เท่านั้น
+options-harper-checks-the-text-field = Harper ตรวจช่องข้อความ (หรือข้อความแปลในโหมดการแปล) หลังจากหยุดพิมพ์ โดยทำงานเป็นโปรแกรมแยกต่างหากเฉพาะขณะเปิดตรวจไวยากรณ์เท่านั้น
 
 options-off = ปิด
 
@@ -316,7 +316,7 @@ options-discord = Discord
 
 options-show-the-line-as-it = แสดงบรรทัดเดิม
 
-options-above-the-text-with-what = แสดงการแก้ไขของคุณในบรรทัดปัจจุบันเหนือช่องข้อความ
+options-above-the-text-with-what = แสดงการแก้ไขในบรรทัดปัจจุบันเหนือช่องข้อความ
 
 options-glossary = อภิธานศัพท์
 
@@ -463,9 +463,9 @@ options-built-in-default = Default ในตัว
 # Settings > Audio > Device, while the system's output devices are first listed
 options-looking-for-devices = กำลังค้นหาอุปกรณ์…
 
-options-a-project-can-t-set-06448a36 = โปรเจกต์ตั้งค่า “{ $arg1 }” ไม่ได้ จึงเปิดในแท็บของคุณ
+options-a-project-can-t-set-06448a36 = โปรเจกต์ตั้งค่า “{ $arg1 }” ไม่ได้ จึงเปิดในแท็บส่วนตัว
 
-options-this-window-has-no-project = หน้าต่างนี้ไม่มีโปรเจกต์ ลิงก์จึงเปิดในแท็บของคุณ
+options-this-window-has-no-project = หน้าต่างนี้ไม่มีโปรเจกต์ ลิงก์จึงเปิดในแท็บส่วนตัว
 
 options-waits-for-trust = รอการเชื่อถือ
 
@@ -671,7 +671,7 @@ options-script-dialogs = กล่องโต้ตอบสคริปต์
 
 options-fill-in-my-last-answers = กรอกคำตอบล่าสุดของฉัน
 
-options-script-dialogs-open-with-the = เปิดกล่องโต้ตอบสคริปต์พร้อมคำตอบล่าสุดของคุณ โดยคงค่าที่สคริปต์คำนวณเองไว้ เมื่อปิด กล่องโต้ตอบจะใช้ค่าเริ่มต้นของสคริปต์และ ⋯ › ใช้ล่าสุด จะกรอกคำตอบของคุณ
+options-script-dialogs-open-with-the = เปิดกล่องโต้ตอบสคริปต์พร้อมค่าที่กรอกไว้ล่าสุด โดยคงค่าที่สคริปต์คำนวณเองไว้ เมื่อปิด กล่องโต้ตอบจะใช้ค่าเริ่มต้นของสคริปต์และ ⋯ › ใช้ล่าสุด จะกรอกค่าล่าสุดให้
 
 options-kept-answers-and-presets = คำตอบและพรีเซ็ตที่เก็บไว้
 
@@ -777,9 +777,9 @@ options-installing = การติดตั้ง
 
 options-install-updates-automatically = ติดตั้งอัปเดตโดยอัตโนมัติ
 
-options-downloads-the-update-in-the = ดาวน์โหลดอัปเดตในเบื้องหลังและติดตั้งเมื่อคุณออกจาก HikariSub
+options-downloads-the-update-in-the = ดาวน์โหลดอัปเดตในเบื้องหลังและติดตั้งเมื่อออกจาก HikariSub
 
-options-you-installed-hikarisub-from-the = คุณติดตั้ง HikariSub จาก AUR ตัวจัดการแพ็กเกจของคุณจึงเป็นผู้ติดตั้งอัปเดต
+options-you-installed-hikarisub-from-the = HikariSub นี้ติดตั้งจาก AUR ตัวจัดการแพ็กเกจจึงเป็นผู้ติดตั้งอัปเดต
 
 options-this-copy-does-not-install = รุ่นนี้ไม่ติดตั้งอัปเดตอัตโนมัติ หน้าต่างอัปเดตจะเปิดหน้าดาวน์โหลดแทน
 
@@ -795,11 +795,11 @@ options-128 = { $arg1 }/128
 
 options-show-what-i-am-doing = แสดงสิ่งที่ฉันกำลังทำใน Discord
 
-options-your-discord-status-shows-what = แสดงเฉพาะสิ่งที่คุณเลือกด้านล่างใน Discord ไม่แสดงชื่อโฟลเดอร์ คำบรรยาย วิดีโอ หรือจำนวนบรรทัดเด็ดขาด
+options-your-discord-status-shows-what = แสดงเฉพาะสิ่งที่เลือกด้านล่างใน Discord ไม่แสดงชื่อโฟลเดอร์ คำบรรยาย วิดีโอ หรือจำนวนบรรทัดเด็ดขาด
 
 options-what-shows = สิ่งที่แสดง
 
-options-the-mode-follows-your-layout = เปลี่ยนตามเค้าโครงปัจจุบันของคุณ หรือแสดงงานที่กำลังทำด้านล่างแทน
+options-the-mode-follows-your-layout = เปลี่ยนตามเค้าโครงปัจจุบัน หรือแสดงงานที่กำลังทำด้านล่างแทน
 
 options-unticked-activities-show-the-layout = กิจกรรมที่ไม่ได้เลือกจะกลับไปใช้โหมดของเค้าโครง เค้าโครงกำหนดเองจะสืบทอดโหมดจากเค้าโครงต้นแบบ
 
@@ -819,7 +819,7 @@ options-insert = แทรก
 
 options-text-from-plugin = ข้อความจากปลั๊กอิน
 
-options-shows-only-where-you-put = แสดงเฉพาะตำแหน่งที่คุณใส่ {"{"}plugin{"}"} ในข้อความของคุณเอง
+options-shows-only-where-you-put = แสดงเฉพาะตำแหน่งที่ใส่ {"{"}plugin{"}"} ในข้อความที่กำหนดเอง
 
 options-time = เวลา
 
@@ -853,7 +853,7 @@ options-buttons = ปุ่ม
 
 options-get-hikarisub = “รับ HikariSub”
 
-options-a-link-of-your-own = ลิงก์ของคุณเอง
+options-a-link-of-your-own = ลิงก์ที่กำหนดเอง
 
 options-label = ป้ายกำกับ
 
@@ -867,7 +867,7 @@ options-nothing-is-shown-in-discord = ไม่มีสิ่งใดแสด
 
 options-12-34-elapsed = ผ่านไป 12:34
 
-options-roughly-how-discord-shows-it = ตัวอย่างคร่าวๆ ของสิ่งที่คนอื่นเห็นบน Discord ปุ่มจะมองเห็นได้เฉพาะคนอื่น ไม่แสดงให้คุณเห็น
+options-roughly-how-discord-shows-it = ตัวอย่างคร่าวๆ ของสิ่งที่คนอื่นเห็นบน Discord ปุ่มจะแสดงให้คนอื่นเห็นเท่านั้น
 
 options-let-plugins-connect-to-the = อนุญาตให้ปลั๊กอินเชื่อมต่ออินเทอร์เน็ต
 
@@ -923,8 +923,8 @@ options-no-script-shortcuts-were-added = ไม่ได้เพิ่มปุ
 
 options-kept-the-keys-you-gave =
     { $count ->
-        [1] 1 รายการคงปุ่มที่คุณกำหนดไว้
-       *[other] { $count } รายการคงปุ่มที่คุณกำหนดไว้
+        [1] 1 รายการคงปุ่มที่กำหนดไว้เอง
+       *[other] { $count } รายการคงปุ่มที่กำหนดไว้เอง
     }
 
 options-skipped-their-keys-are-taken =
@@ -1005,7 +1005,7 @@ options-success = สำเร็จ
 
 options-always-send-crash-reports = ส่งรายงานการขัดข้องเสมอ
 
-options-after-a-crash-or-a = ส่งรายงานการขัดข้องและการค้างอัตโนมัติโดยไม่ถาม: รายละเอียดการขัดข้อง ข้อมูลระบบ การตั้งค่า และบรรทัดล่าสุดของล็อก ไม่ส่งคำบรรยาย ไฟล์ หรือชื่อไฟล์ของคุณเด็ดขาด
+options-after-a-crash-or-a = ส่งรายงานการขัดข้องและการค้างอัตโนมัติโดยไม่ถาม: รายละเอียดการขัดข้อง ข้อมูลระบบ การตั้งค่า และบรรทัดล่าสุดของล็อก ไม่ส่งคำบรรยาย ไฟล์ หรือชื่อไฟล์เด็ดขาด
 
 options-primary-language = ภาษาหลัก
 
@@ -1043,7 +1043,7 @@ options-openrouter-ai-refused-the-sign = openrouter.ai ปฏิเสธกา�
 
 options-auth-openai-com-refused-the = auth.openai.com ปฏิเสธการลงชื่อเข้าใช้ อนุมัติคำขอของ HikariSub ด้วยบัญชี ChatGPT ที่ต้องการ แล้วลองอีกครั้ง
 
-options-your-chatgpt-workspace-turns-off = พื้นที่ทำงาน ChatGPT ของคุณปิดการใช้รหัสลงชื่อเข้าใช้ ลงชื่อเข้าใช้ผ่านเบราว์เซอร์แทน
+options-your-chatgpt-workspace-turns-off = พื้นที่ทำงาน ChatGPT ปิดการใช้รหัสลงชื่อเข้าใช้ ลงชื่อเข้าใช้ผ่านเบราว์เซอร์แทน
 
 options-the-code-expired-before-it = รหัสหมดอายุก่อนที่จะป้อน
 
@@ -1227,9 +1227,9 @@ options-a-key-from-google-ai = คีย์จาก Google AI Studio ไม่�
 
 options-sign-in-opens-openrouter-ai = เปิด openrouter.ai ในเบราว์เซอร์เพื่อสร้างคีย์สำหรับ HikariSub และบันทึกไว้ในพวงกุญแจ
 
-options-sign-out-deletes-the-key = การออกจากระบบจะลบคีย์ออกจากคอมพิวเตอร์นี้ แต่คีย์ยังคงอยู่ใน { $arg1 } จนกว่าคุณจะเพิกถอนที่นั่น
+options-sign-out-deletes-the-key = การออกจากระบบจะลบคีย์ออกจากคอมพิวเตอร์นี้ แต่คีย์ยังคงอยู่ใน { $arg1 } จนกว่าจะเพิกถอนที่นั่น
 
-options-your-openrouter-keys = คีย์ OpenRouter ของคุณ
+options-your-openrouter-keys = รายการคีย์ OpenRouter
 
 options-waiting-for-openrouter-ai-in = กำลังรอ openrouter.ai ในเบราว์เซอร์
 
@@ -1241,7 +1241,7 @@ options-your-first-provider-downloads-the-89b9c29a = การเพิ่มผ
 
 options-your-first-provider-downloads-the-0f4a36f6 = การเพิ่มผู้ให้บริการรายแรกจะดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว
 
-options-test-connection-and-add-download = “ทดสอบการเชื่อมต่อ” และ “เพิ่ม” จะเริ่มการดาวน์โหลด โดยจะทำงานเฉพาะเมื่อคุณใช้ฟีเจอร์ AI และไม่ทำงานขณะปิด AI
+options-test-connection-and-add-download = “ทดสอบการเชื่อมต่อ” และ “เพิ่ม” จะเริ่มการดาวน์โหลด โดยจะทำงานเฉพาะเมื่อใช้ฟีเจอร์ AI และไม่ทำงานขณะปิด AI
 
 options-of-mb = { $arg1 } จาก { $arg2 } MB
 
@@ -1269,9 +1269,9 @@ options-turn-off-all-ai-features = ปิดฟีเจอร์ AI ทั้�
 
 options-kept-while-ai-is-off = สิ่งที่เก็บไว้ขณะปิด AI
 
-options-your-providers-and-their-keys = ผู้ให้บริการของคุณและคีย์ในพวงกุญแจ
+options-your-providers-and-their-keys = ผู้ให้บริการและคีย์ในพวงกุญแจ
 
-options-your-agent-threads = เธรดเอเจนต์ของคุณ
+options-your-agent-threads = เธรดเอเจนต์
 
 options-downloaded-ai-component = คอมโพเนนต์ AI ที่ดาวน์โหลดไว้
 
@@ -1285,7 +1285,7 @@ options-mcp-server-which-stops-listening = เซิร์ฟเวอร์ MCP
 
 options-providers = ผู้ให้บริการ
 
-options-no-providers-yet-ai-sends = ยังไม่มีผู้ให้บริการ AI จะไม่ส่งสิ่งใดจนกว่าคุณจะเพิ่มผู้ให้บริการ
+options-no-providers-yet-ai-sends = ยังไม่มีผู้ให้บริการ AI จะไม่ส่งสิ่งใดจนกว่าจะเพิ่มผู้ให้บริการ
 
 options-not-tested-model-s =
     { $count ->
@@ -1357,11 +1357,11 @@ options-open-auth-openai-com-sign = เปิด auth.openai.com ลงชื่
 
 options-copy = คัดลอก
 
-options-nothing-was-saved-because-hikarisub = ไม่ได้บันทึกสิ่งใดเนื่องจากโฟลเดอร์คีย์ของ HikariSub จำกัดสิทธิ์เฉพาะผู้ใช้ของคุณไม่ได้ (เช่น บน FAT32 หรือ exFAT)
+options-nothing-was-saved-because-hikarisub = ไม่ได้บันทึกสิ่งใดเนื่องจากโฟลเดอร์คีย์ของ HikariSub จำกัดสิทธิ์เฉพาะบัญชีผู้ใช้ปัจจุบันไม่ได้ (เช่น บน FAT32 หรือ exFAT)
 
 options-not-offered-hikarisub-can-t = ไม่พร้อมใช้งาน: HikariSub เปิดช่องทางเครื่องมือส่วนตัวบนระบบนี้ไม่ได้
 
-options-on-windows-this-agent-runs = บน Windows เอเจนต์นี้ทำงานด้วยสิทธิ์ที่จำกัดลง ยังคงอ่านไฟล์ของคุณและรหัสผ่านที่บันทึกไว้ของแอปอื่นได้ แต่เข้าถึงคีย์ของ HikariSub ไม่ได้
+options-on-windows-this-agent-runs = บน Windows เอเจนต์นี้ทำงานด้วยสิทธิ์ที่จำกัดลง ยังคงอ่านไฟล์ในเครื่องและรหัสผ่านที่บันทึกไว้ของแอปอื่นได้ แต่เข้าถึงคีย์ของ HikariSub ไม่ได้
 
 options-is-older-than-the-oldest-031309b8 = { $arg1 } เก่ากว่าเวอร์ชันต่ำสุดที่ HikariSub รองรับ ({ $arg2 }) เรียกใช้คำสั่งนี้ในเทอร์มินัล:
 
@@ -1415,7 +1415,7 @@ options-mcp = MCP
 
 options-let-agents-outside-hikarisub-edit = อนุญาตให้เอเจนต์ภายนอก HikariSub แก้ไขผ่าน MCP
 
-options-claude-code-codex-and-other = Claude Code, Codex และเอเจนต์ภายนอกอื่นสามารถอ่านเอกสารที่เปิดอยู่ การแก้ไขจะรออยู่ในการตรวจทานจนกว่าคุณจะคงไว้หรือเลิกทำ
+options-claude-code-codex-and-other = Claude Code, Codex และเอเจนต์ภายนอกอื่นสามารถอ่านเอกสารที่เปิดอยู่ การแก้ไขจะรออยู่ในการตรวจทานจนกว่าจะกดคงไว้หรือเลิกทำ
 
 options-mcp-needs-the-ai-component-0339b2b6 = MCP ต้องดาวน์โหลดคอมโพเนนต์ AI ครั้งเดียว ({ $arg1 } MB)
 
@@ -1433,11 +1433,11 @@ options-also-listen-on-http-127-a88a4a78 = รับการเชื่อม�
 
 options-also-listen-on-http-127-33704542 = รับการเชื่อมต่อที่ http://127.0.0.1:{ $arg1 } ด้วย
 
-options-for-agents-that-connect-over = สำหรับเอเจนต์ที่เชื่อมต่อผ่าน HTTP เข้าถึงได้จากคอมพิวเตอร์เครื่องนี้เท่านั้นด้วยโทเค็นของคุณ
+options-for-agents-that-connect-over = สำหรับเอเจนต์ที่เชื่อมต่อผ่าน HTTP เข้าถึงได้จากคอมพิวเตอร์เครื่องนี้เท่านั้นเมื่อใช้โทเค็น
 
-options-let-them-read-your-skills = อนุญาตให้อ่านทักษะของคุณ
+options-let-them-read-your-skills = อนุญาตให้อ่านทักษะ
 
-options-yours-this-project-s-and = รวมทักษะของคุณ ทักษะของโปรเจกต์นี้ และทักษะในตัว ทักษะช่วยแนะนำเอเจนต์โดยไม่เพิ่มสิทธิ์ใดๆ
+options-yours-this-project-s-and = รวมทักษะส่วนตัว ทักษะของโปรเจกต์นี้ และทักษะในตัว ทักษะช่วยแนะนำเอเจนต์โดยไม่เพิ่มสิทธิ์ใดๆ
 
 options-copy-setup = คัดลอกการตั้งค่า
 
@@ -1455,9 +1455,9 @@ options-codex-config-toml = Codex config.toml
 
 options-json-with-the-address-and = JSON พร้อมที่อยู่และโทเค็น
 
-options-holds-your-token-keep-it = มีโทเค็นของคุณ เก็บไว้เป็นความลับ
+options-holds-your-token-keep-it = มีโทเค็นอยู่ข้างใน เก็บไว้เป็นความลับ
 
-options-reset-token-makes-a-new = สร้างโทเค็นใหม่ เอเจนต์เดิมจะหยุดทำงานจนกว่าคุณจะอัปเดตการตั้งค่า
+options-reset-token-makes-a-new = สร้างโทเค็นใหม่ เอเจนต์เดิมจะหยุดทำงานจนกว่าจะอัปเดตการตั้งค่า
 
 options-the-json-setup-is-for = การตั้งค่า JSON ใช้ HTTP และต้องเปิด “รับการเชื่อมต่อที่ http://127.0.0.1 ด้วย”
 
@@ -1477,7 +1477,7 @@ options-cost-cap-per-day = วงเงินค่าใช้จ่ายต�
 
 options-no-cap = ไม่จำกัด
 
-options-at-a-cap-the-turn = เมื่อถึงวงเงิน รอบนี้จะหยุดหลังจบขั้นตอนปัจจุบัน มีเพียงคุณที่เพิ่มวงเงินได้
+options-at-a-cap-the-turn = เมื่อถึงวงเงิน รอบนี้จะหยุดหลังจบขั้นตอนปัจจุบัน ต้องเพิ่มวงเงินด้วยตัวเองเท่านั้น
 
 options-show-the-cost-meter = แสดงมาตรวัดค่าใช้จ่าย
 
@@ -1555,7 +1555,7 @@ options-your-administrator-turned-automatic-upda = ผู้ดูแลระ�
 
 options-hikarisub-checks-every-hour-while = ตรวจสอบทุกชั่วโมงขณะเปิด AI อัปเดตจะดาวน์โหลดในเบื้องหลังและสลับหลัง AI ว่าง 2 นาที โดยย้อนกลับอัตโนมัติหากรุ่นใหม่เริ่มทำงานไม่ได้
 
-options-hikarisub-still-checks-every-hour = ยังคงตรวจสอบทุกชั่วโมง แต่จะดาวน์โหลดเฉพาะเมื่อคุณคลิก อัปเดตตอนนี้
+options-hikarisub-still-checks-every-hour = ยังคงตรวจสอบทุกชั่วโมง แต่จะดาวน์โหลดเฉพาะเมื่อคลิก อัปเดตตอนนี้
 
 options-use-prompt-caching = ใช้การแคชพรอมต์
 
@@ -1563,15 +1563,15 @@ options-the-provider-keeps-the-start = ให้ผู้ให้บริก�
 
 options-what-is-sent-to-providers = สิ่งที่ส่งไปยังผู้ให้บริการ
 
-options-requests-go-only-to-the-d1a0e4e2 = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มเท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
+options-requests-go-only-to-the-d1a0e4e2 = คำขอส่งไปยังผู้ให้บริการที่เพิ่มไว้เท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
 
-options-requests-go-only-to-the-2298355f = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มเท่านั้น คอมโพเนนต์ AI ไม่ได้อยู่ในแซนด์บ็อกซ์บนระบบนี้
+options-requests-go-only-to-the-2298355f = คำขอส่งไปยังผู้ให้บริการที่เพิ่มไว้เท่านั้น คอมโพเนนต์ AI ไม่ได้อยู่ในแซนด์บ็อกซ์บนระบบนี้
 
 options-web-search = การค้นหาเว็บ
 
 options-let-ai-search-the-web = อนุญาตให้ AI ค้นหาเว็บ
 
-options-the-agent-can-look-up = ให้เอเจนต์ค้นหาชื่อ คำศัพท์ เนื้อเพลง และข้อมูลอ้างอิงพร้อมระบุแหล่งที่มา คำค้นและหน้าเว็บที่เปิดจะถูกส่งไปยังผู้ให้บริการหรือบริการค้นหาของคุณ
+options-the-agent-can-look-up = ให้เอเจนต์ค้นหาชื่อ คำศัพท์ เนื้อเพลง และข้อมูลอ้างอิงพร้อมระบุแหล่งที่มา คำค้นและหน้าเว็บที่เปิดจะถูกส่งไปยังผู้ให้บริการหรือบริการค้นหาที่ตั้งค่าไว้
 
 options-google-search-and-reads-pages = Google Search และอ่านหน้าเว็บ
 
@@ -1611,23 +1611,23 @@ options-search-service-error = ข้อผิดพลาดของบริ�
 
 options-not-tested = ยังไม่ได้ทดสอบ
 
-options-saved-in-the-keychain-hikarisub = บันทึกในพวงกุญแจ ส่งเฉพาะคำค้นของเอเจนต์ ไม่ส่งไฟล์ของคุณเด็ดขาด การทดสอบการเชื่อมต่อจะค้นหา 1 ครั้งในแพ็กเกจ { $arg1 } ของคุณ
+options-saved-in-the-keychain-hikarisub = บันทึกในพวงกุญแจ ส่งเฉพาะคำค้นของเอเจนต์ ไม่ส่งไฟล์ในเครื่องเด็ดขาด การทดสอบการเชื่อมต่อจะค้นหา 1 ครั้งโดยใช้โควตาแพ็กเกจ { $arg1 }
 
-options-refused-the-key-paste-a = { $arg1 } ปฏิเสธคีย์ วางคีย์ใหม่จากแดชบอร์ด { $arg1 } ของคุณ
+options-refused-the-key-paste-a = { $arg1 } ปฏิเสธคีย์ วางคีย์ใหม่จากแดชบอร์ด { $arg1 }
 
-options-your-plan-has-no-searches = แพ็กเกจ { $arg1 } ของคุณหมดโควตาการค้นหาแล้ว จนกว่าจะรีเซ็ต ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะตอบโดยไม่ค้นหาและแจ้งให้คุณทราบ
+options-your-plan-has-no-searches = แพ็กเกจ { $arg1 } หมดโควตาการค้นหาแล้ว จนกว่าจะรีเซ็ต ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะตอบโดยไม่ค้นหาและแจ้งให้ทราบ
 
-options-the-key-is-in-the = บันทึกในพวงกุญแจ การค้นหาในตัวของผู้ให้บริการจะคิดค่าบริการแยกจากโทเค็น ส่วน { $arg1 } คิดค่าการค้นหาตามแพ็กเกจ { $arg1 } ของคุณ
+options-the-key-is-in-the = บันทึกในพวงกุญแจ การค้นหาในตัวของผู้ให้บริการจะคิดค่าบริการแยกจากโทเค็น ส่วน { $arg1 } คิดค่าการค้นหาตามแพ็กเกจ { $arg1 }
 
 options-remove-the-key = นำคีย์ { $arg1 } ออกหรือไม่
 
-options-it-is-deleted-from-the = ลบคีย์ออกจากพวงกุญแจ ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะไม่ค้นหาจนกว่าคุณจะเพิ่มคีย์ใหม่
+options-it-is-deleted-from-the = ลบคีย์ออกจากพวงกุญแจ ผู้ให้บริการที่ไม่มีระบบค้นหาในตัวจะไม่ค้นหาจนกว่าจะเพิ่มคีย์ใหม่
 
-options-your-actions-appear-in-the = คำสั่งของคุณจะแสดงในเมนู AI โดยใช้โหมดสำหรับเธรดใหม่และเปลี่ยนแปลงเฉพาะข้อความ
+options-your-actions-appear-in-the = คำสั่งที่สร้างเองจะแสดงในเมนู AI โดยใช้โหมดสำหรับเธรดใหม่และเปลี่ยนแปลงเฉพาะข้อความ
 
-options-requests-go-only-to-the-15d279b8 = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มและ { $arg1 } เท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
+options-requests-go-only-to-the-15d279b8 = คำขอส่งไปยังผู้ให้บริการที่เพิ่มไว้และ { $arg1 } เท่านั้น คอมโพเนนต์ AI ทำงานในแซนด์บ็อกซ์และเชื่อมต่อเครือข่ายผ่าน HikariSub เท่านั้น
 
-options-requests-go-only-to-the-85134a7b = คำขอส่งไปยังผู้ให้บริการที่คุณเพิ่มและ { $arg1 } เท่านั้น คอมโพเนนต์ AI ไม่ได้อยู่ในแซนด์บ็อกซ์บนระบบนี้
+options-requests-go-only-to-the-85134a7b = คำขอส่งไปยังผู้ให้บริการที่เพิ่มไว้และ { $arg1 } เท่านั้น คอมโพเนนต์ AI ไม่ได้อยู่ในแซนด์บ็อกซ์บนระบบนี้
 
 options-cycle-values = ค่าวนรอบ
 
@@ -1655,7 +1655,7 @@ options-failed-c85abb4c = ล้มเหลว
 
 options-starts-when-the-agent-needs = เริ่มเมื่อเอเจนต์ต้องใช้งาน
 
-options-yours = ของคุณ
+options-yours = ส่วนตัว
 
 options-add-an-mcp-server = เพิ่มเซิร์ฟเวอร์ MCP
 
@@ -1711,7 +1711,7 @@ options-only-reads-never-asks = { $arg1 } · อ่านอย่างเด�
 
 options-asks-every-time = { $arg1 } · ถามทุกครั้ง
 
-options-servers-run-as-you-outside = เซิร์ฟเวอร์ทำงานด้วยสิทธิ์ผู้ใช้ของคุณนอกแซนด์บ็อกซ์ AI เครื่องมือที่แก้ไขหรือลบข้อมูลได้จะถามก่อนเสมอ การเปลี่ยนแปลงมีผลทันที
+options-servers-run-as-you-outside = เซิร์ฟเวอร์ทำงานด้วยสิทธิ์ผู้ใช้ปัจจุบันนอกแซนด์บ็อกซ์ AI เครื่องมือที่แก้ไขหรือลบข้อมูลได้จะถามก่อนเสมอ การเปลี่ยนแปลงมีผลทันที
 
 options-compact-long-conversations-automatically = บีบอัดการสนทนายาวโดยอัตโนมัติ
 
@@ -1751,7 +1751,7 @@ options-changed = เปลี่ยนแปลงแล้ว
 
 options-reset-980860cb = รีเซ็ต { $arg1 }
 
-options-use-yours = ใช้ของคุณ
+options-use-yours = ใช้ค่าส่วนตัว
 
 options-reset-to-the-default = รีเซ็ตเป็นค่าเริ่มต้น
 

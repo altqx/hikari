@@ -287,7 +287,7 @@ audio-16-beeps-at-100-bpm = เสียงบี๊บ 16 ครั้งที
 # The latency calibration's progress; %1 the beeps heard
 audio-of-16-beeps = เสียงบี๊บ { $arg1 } จาก 16 ครั้ง
 
-audio-your-presses-in-ms-after = การกดของคุณ เป็นมิลลิวินาทีหลังเสียงบี๊บแต่ละครั้ง
+audio-your-presses-in-ms-after = จังหวะการกด เป็นมิลลิวินาทีหลังเสียงบี๊บแต่ละครั้ง
 
 audio-latency = ความหน่วง
 

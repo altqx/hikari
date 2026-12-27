@@ -56,7 +56,7 @@ plugins-read-git-repositories = อ่านที่เก็บ Git ที่�
 
 plugins-change-git-repositories = แก้ไขที่เก็บ Git ที่เปิดอยู่ (สเตจ คอมมิต สลับสาขา สแตช ดึง และพุช) HikariSub จะถามก่อนละทิ้งหรือพุช: { $arg1 }
 
-plugins-use-git-sites = ใช้บัญชีโฮสต์ Git ของคุณเพื่ออ่าน Pull Request และเมื่อคุณอนุมัติในแต่ละครั้ง สามารถแสดงความเห็น รีวิว สร้าง และผสานได้ โดยไม่เห็นโทเค็นของคุณ: { $arg1 }
+plugins-use-git-sites = ใช้บัญชีโฮสต์ Git เพื่ออ่าน Pull Request และเมื่อได้รับอนุมัติในแต่ละครั้ง สามารถแสดงความเห็น รีวิว สร้าง และผสานได้ โดยไม่เห็นโทเค็น: { $arg1 }
 
 plugins-git-question = { $plugin } ต้องการรันคำสั่ง Git นี้ เนื้อหาภายใต้ “ข้อความ”, “ชื่อเรื่อง”, “ข้อความเนื้อหา”, “สแตช” และ “เธรด” มาจากปลั๊กอินหรือผู้อื่น
 
@@ -64,11 +64,11 @@ plugins-git-allow = อนุญาตครั้งนี้
 
 plugins-git-deny = ไม่อนุญาต
 
-plugins-set-text-in-your-discord = ตั้งข้อความในสถานะ Discord ของคุณ: { $arg1 }
+plugins-set-text-in-your-discord = ตั้งข้อความในสถานะ Discord: { $arg1 }
 
-plugins-ask-you-for-a-folder-e5a4d263 = ขอโฟลเดอร์จากคุณเพื่ออ่านและเขียน, { $arg1 }: { $arg2 }
+plugins-ask-you-for-a-folder-e5a4d263 = ขอเลือกโฟลเดอร์เพื่ออ่านและเขียน, { $arg1 }: { $arg2 }
 
-plugins-ask-you-for-a-folder-4e2cf5f0 = ขอโฟลเดอร์จากคุณเพื่ออ่าน, { $arg1 }: { $arg2 }
+plugins-ask-you-for-a-folder-4e2cf5f0 = ขอเลือกโฟลเดอร์เพื่ออ่าน, { $arg1 }: { $arg2 }
 
 plugins-the-marketplace-revoked-this-version = มาร์เก็ตเพลสเพิกถอนเวอร์ชันนี้แล้ว ติดตั้งเวอร์ชันอื่นเพื่อเปิดใช้งาน
 
@@ -114,9 +114,9 @@ plugins-from-the-marketplace = จากมาร์เก็ตเพลส
 
 plugins-ok = ตกลง
 
-plugins-the-signing-key-changed-the = คีย์ลงนามเปลี่ยนจาก { $arg1 } เป็น { $arg2 } ติดตั้งเฉพาะเมื่อคุณแน่ใจว่าผู้สร้างเปลี่ยนคีย์จริง
+plugins-the-signing-key-changed-the = คีย์ลงนามเปลี่ยนจาก { $arg1 } เป็น { $arg2 } ติดตั้งเฉพาะเมื่อแน่ใจว่าผู้สร้างเปลี่ยนคีย์จริง
 
-plugins-this-package-isn-t-signed = แพ็กเกจนี้ไม่ได้ลงนาม ขณะที่สำเนาที่ติดตั้งไว้ลงนามด้วยคีย์ { $arg1 } ติดตั้งเฉพาะเมื่อคุณเชื่อถือแหล่งที่มา
+plugins-this-package-isn-t-signed = แพ็กเกจนี้ไม่ได้ลงนาม ขณะที่สำเนาที่ติดตั้งไว้ลงนามด้วยคีย์ { $arg1 } ติดตั้งเฉพาะเมื่อเชื่อถือแหล่งที่มา
 
 plugins-unverified-source-signed-by-key = แหล่งที่มาที่ยังไม่ยืนยัน ลงนามด้วยคีย์ { $arg1 } การอัปเดตต้องลงนามด้วยคีย์เดียวกัน
 
@@ -150,7 +150,7 @@ plugins-it-asks-for-these-permissions = สิทธิ์ที่ร้อง�
 
 plugins-it-asks-for-no-permissions = ไม่ขอสิทธิ์เพิ่มเติมนอกเหนือจากไฟล์คำบรรยายที่ใช้งานอยู่
 
-plugins-install-it-only-if-trusted = ติดตั้งเฉพาะเมื่อคุณเชื่อถือ { $arg1 } ปลั๊กอินนี้แสดงแผงเว็บของตัวเองภายใน HikariSub ได้
+plugins-install-it-only-if-trusted = ติดตั้งเฉพาะเมื่อเชื่อถือ { $arg1 } ปลั๊กอินนี้แสดงแผงเว็บของตัวเองภายใน HikariSub ได้
 
 plugins-signed-by-and-checked-against = ลงนามโดย { $arg1 } และตรวจสอบกับมาร์เก็ตเพลสแล้ว
 
@@ -180,7 +180,7 @@ plugins-uninstall-plugin = ถอนการติดตั้งปลั๊�
 
 plugins-uninstall-75389a99 = ถอนการติดตั้ง “{ $arg1 }” หรือไม่?
 
-plugins-it-has-saved-data-in = ข้อมูลที่บันทึกไว้อยู่ในโฟลเดอร์ผู้ใช้ เก็บไว้หากคุณวางแผนจะติดตั้งใหม่ภายหลัง
+plugins-it-has-saved-data-in = ข้อมูลที่บันทึกไว้อยู่ในโฟลเดอร์ผู้ใช้ เก็บไว้หากวางแผนจะติดตั้งใหม่ภายหลัง
 
 plugins-plugin-not-uninstalled = ไม่ได้ถอนการติดตั้งปลั๊กอิน
 
@@ -220,7 +220,7 @@ plugins-full-trust = เชื่อถือเต็มที่
 
 plugins-revoked = ถูกเพิกถอน
 
-plugins-waits-for-you = { $arg1 } รอคุณอยู่
+plugins-waits-for-you = { $arg1 } รอการตอบกลับ
 
 plugins-by-hikarisub = โดย HikariSub
 
@@ -292,7 +292,7 @@ plugins-the-marketplace-revoked-version-so = มาร์เก็ตเพล�
 
 plugins-install-cdc12bbe = ติดตั้ง { $arg1 }
 
-plugins-asks-for-more-than-does = { $arg1 } ขอสิทธิ์มากกว่า { $arg2 } และต้องได้รับการอนุมัติจากคุณ
+plugins-asks-for-more-than-does = { $arg1 } ขอสิทธิ์มากกว่า { $arg2 } และต้องได้รับการอนุมัติ
 
 plugins-review = ตรวจทาน…
 
@@ -373,7 +373,7 @@ plugins-marks-line-s-in =
 
 plugins-check-for-plugin-updates = ตรวจหาอัปเดตปลั๊กอิน
 
-plugins-at-start-and-once-a = ตอนเริ่มโปรแกรมและวันละครั้ง ดาวน์โหลดดัชนีทั้งหมดโดยไม่ส่งรายชื่อปลั๊กอินที่คุณติดตั้งไว้
+plugins-at-start-and-once-a = ตอนเริ่มโปรแกรมและวันละครั้ง ดาวน์โหลดดัชนีทั้งหมดโดยไม่ส่งรายชื่อปลั๊กอินที่ติดตั้งไว้
 
 plugins-only-for-marketplace-plugins-once = เฉพาะปลั๊กอินจากมาร์เก็ตเพลสเมื่อไม่ได้ใช้งาน การอัปเดตที่ขอสิทธิ์ใหม่จะรอการอนุมัติ
 
@@ -419,7 +419,7 @@ plugins-about = เกี่ยวกับ { $arg1 }
 
 plugins-rolled-back-to = ย้อน { $arg1 } กลับเป็น { $arg2 } แล้ว
 
-plugins-automatic-updates-skip-the-version = การอัปเดตอัตโนมัติจะข้ามเวอร์ชันที่คุณย้อนกลับออกมา
+plugins-automatic-updates-skip-the-version = การอัปเดตอัตโนมัติจะข้ามเวอร์ชันที่ย้อนกลับออกมา
 
 plugins-undo = เลิกทำ
 
@@ -435,7 +435,7 @@ plugins-loading-the-panel = กำลังโหลดแผง…
 
 plugins-the-panel-couldn-t-load = โหลดแผงไม่ได้
 
-plugins-its-panels-stay-closed-until = แผงจะปิดไว้จนกว่าคุณจะเลือกโหลดอีกครั้ง
+plugins-its-panels-stay-closed-until = แผงจะปิดไว้จนกว่าจะเลือกโหลดอีกครั้ง
 
 plugins-load-again = โหลดอีกครั้ง
 
@@ -489,7 +489,7 @@ plugins-choose-a-file = { $arg1 }: เลือกไฟล์
 
 plugins-all-files = ไฟล์ทั้งหมด (*)
 
-plugins-hikarisub-closed-while-its-panel = HikariSub ปิดไปขณะที่แผงเปิดอยู่ แผงจึงจะปิดไว้จนกว่าคุณจะเลือกโหลดอีกครั้ง
+plugins-hikarisub-closed-while-its-panel = HikariSub ปิดไปขณะที่แผงเปิดอยู่ แผงจึงจะปิดไว้จนกว่าจะเลือกโหลดอีกครั้ง
 
 plugins-its-panel-couldn-t-load = โหลดแผง “{ $arg1 }” ไม่ได้: { $arg2 }
 
@@ -514,7 +514,7 @@ plugins-runs-programs-that-come-with-0586728c = รันโปรแกรม�
 
 plugins-connects-to-the-internet = เชื่อมต่ออินเทอร์เน็ต
 
-plugins-can-read-your-files = อ่านไฟล์ของคุณได้
+plugins-can-read-your-files = อ่านไฟล์ในเครื่องได้
 
 plugins-hikari-plugin-json-names-the = hikari-plugin.json อ้างถึงคำสั่งที่ไม่ได้ประกาศ “{ $arg1 }” ที่ { $arg2 }
 
@@ -586,7 +586,7 @@ plugins-it-couldn-t-be-kept = เก็บไฟล์ไว้ไม่ได�
 
 plugins-the-plugin-is-the-program = ปลั๊กอินนี้คือโปรแกรม { $arg1 } ซึ่งไม่พร้อมใช้งานบนคอมพิวเตอร์เครื่องนี้
 
-plugins-offers-mcp-servers-in-settings = มีเซิร์ฟเวอร์ MCP ในการตั้งค่า › AI โดยปิดอยู่จนกว่าคุณจะเปิด: { $arg1 }
+plugins-offers-mcp-servers-in-settings = มีเซิร์ฟเวอร์ MCP ในการตั้งค่า › AI โดยปิดอยู่จนกว่าจะเปิดใช้งาน: { $arg1 }
 
 plugins-text-71d2fba9 = { $arg1 } ({ $arg2 })
 
@@ -598,7 +598,7 @@ plugins-icon-theme = ธีมไอคอน: { $arg1 }
 
 plugins-a-theme-can-t-be = ใช้ธีมไม่ได้: { $arg1 }
 
-plugins-it-asks-for-more-than-f7459256 = ขอสิทธิ์ใหม่ รอให้คุณตรวจทาน
+plugins-it-asks-for-more-than-f7459256 = ขอสิทธิ์ใหม่ รอการตรวจทาน
 
 # The badge on a plugin run from a folder while its author works on it
 plugins-dev = Dev

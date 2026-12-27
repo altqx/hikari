@@ -1,6 +1,6 @@
 agent-turn-on-ai-2d9447b4 = เปิด AI…
 
-agent-shows-the-agent-panel-where = แสดงแผงเอเจนต์เพื่อให้คุณเปิดใช้งาน AI ได้
+agent-shows-the-agent-panel-where = แสดงแผงเอเจนต์เพื่อเปิดใช้งาน AI
 
 agent-agent = เอเจนต์
 
@@ -84,7 +84,7 @@ agent-message = ข้อความ
 
 agent-stop = หยุด
 
-agent-needs-you = รอคุณ
+agent-needs-you = รอการตอบกลับ
 
 agent-done = เสร็จแล้ว
 
@@ -106,7 +106,7 @@ agent-back-to-the-parent-thread = กลับไปยังเธรดหล�
 
 agent-sub-agent-of-read-only = เอเจนต์ย่อยของ “{ $arg1 }” (อ่านอย่างเดียว) ส่งข้อความผ่านเธรดหลัก
 
-agent-nothing-is-sent-until-you = จะไม่มีการส่งข้อมูลจนกว่าคุณจะเพิ่มผู้ให้บริการ
+agent-nothing-is-sent-until-you = จะไม่มีการส่งข้อมูลจนกว่าจะเพิ่มผู้ให้บริการ
 
 agent-capped-by-the-parent = { $arg1 } · จำกัดโดยเธรดหลัก
 
@@ -144,7 +144,7 @@ agent-settings-ai = การตั้งค่า › AI…
 
 agent-you-approve-each-subtitle-edit = ถามก่อนทุกการแก้ไขหรือเปลี่ยนแปลง การอ่านอย่างเดียวจะทำงานอัตโนมัติ
 
-agent-the-judge-model-approves-each = โมเดลผู้ตัดสินจะตรวจทานแต่ละการกระทำและถามคุณเมื่อไม่แน่ใจ โดยเห็นเฉพาะการกระทำและแชต ไม่เห็นไฟล์ของคุณ
+agent-the-judge-model-approves-each = โมเดลผู้ตัดสินจะตรวจทานแต่ละการกระทำและสอบถามเมื่อไม่แน่ใจ โดยเห็นเฉพาะการกระทำและแชต ไม่เห็นไฟล์ในเครื่อง
 
 agent-nothing-asks-except-the-always = ทำงานโดยไม่ถามยกเว้นคำสั่งที่ได้รับการป้องกัน การแก้ไขมีผลทันทีและยังเลิกทำได้
 
@@ -154,7 +154,7 @@ agent-thread-name = ชื่อเธรด
 
 agent-brief-written-by-the-agent = คำสั่งงานที่เอเจนต์เขียน
 
-agent-results-from-your-sub-agents = ผลลัพธ์จากเอเจนต์ย่อยของคุณ
+agent-results-from-your-sub-agents = ผลลัพธ์จากเอเจนต์ย่อย
 
 agent-steered = ปรับทิศทางแล้ว
 
@@ -186,7 +186,7 @@ agent-plan = แผน
 
 agent-proposes = { $arg1 } เสนอ: { $arg2 }
 
-agent-asks-you = { $arg1 } ถามคุณ
+agent-asks-you = { $arg1 } สอบถาม
 
 agent-asks-in-every-mode = ถามในทุกโหมด
 
@@ -194,7 +194,7 @@ agent-sub-agent-asks-in-every = เอเจนต์ย่อย · ถาม�
 
 agent-sub-agent-c2b47f19 = เอเจนต์ย่อย
 
-agent-only-you-can-answer-the = มีเพียงคุณที่ตอบได้ เอเจนต์หลักตอบแทนไม่ได้
+agent-only-you-can-answer-the = ต้องตอบด้วยตัวเอง เอเจนต์หลักตอบแทนไม่ได้
 
 agent-why = เหตุผล: { $arg1 }
 
@@ -206,19 +206,19 @@ agent-allow-in-this-thread = อนุญาตในเธรดนี้
 
 agent-deny = ปฏิเสธ
 
-agent-withdrawn-the-agent-stopped-waiting = ถอนคำขอแล้ว: เอเจนต์หยุดรอคำตอบของคุณ
+agent-withdrawn-the-agent-stopped-waiting = ถอนคำขอแล้ว: เอเจนต์หยุดรอคำตอบแล้ว
 
-agent-withdrawn-the-turn-ended-before = ถอนคำขอแล้ว: รอบนี้จบลงก่อนที่คุณจะตอบ
+agent-withdrawn-the-turn-ended-before = ถอนคำขอแล้ว: รอบนี้จบลงก่อนได้รับคำตอบ
 
-agent-withdrawn-you-stopped-the-turn = ถอนคำขอแล้ว: คุณหยุดรอบนี้
+agent-withdrawn-you-stopped-the-turn = ถอนคำขอแล้ว: สั่งหยุดรอบนี้แล้ว
 
-agent-withdrawn-you-signed-out-of = ถอนคำขอแล้ว: คุณออกจากระบบ Codex
+agent-withdrawn-you-signed-out-of = ถอนคำขอแล้ว: ออกจากระบบ Codex แล้ว
 
 agent-withdrawn-the-cost-cap-stopped = ถอนคำขอแล้ว: วงเงินค่าใช้จ่ายหยุดรอบนี้
 
-agent-the-signing-key-changed-the = คีย์ลงนามเปลี่ยนจาก { $arg1 } เป็น { $arg2 } ติดตั้งเฉพาะเมื่อคุณทราบว่าผู้สร้างเปลี่ยนคีย์
+agent-the-signing-key-changed-the = คีย์ลงนามเปลี่ยนจาก { $arg1 } เป็น { $arg2 } ติดตั้งเฉพาะเมื่อทราบว่าผู้สร้างเปลี่ยนคีย์
 
-agent-this-package-isn-t-signed = แพ็กเกจนี้ไม่ได้ลงนาม แต่สำเนาที่ติดตั้งไว้ลงนามด้วยคีย์ { $arg1 } ติดตั้งเฉพาะเมื่อคุณเชื่อถือแหล่งที่มา
+agent-this-package-isn-t-signed = แพ็กเกจนี้ไม่ได้ลงนาม แต่สำเนาที่ติดตั้งไว้ลงนามด้วยคีย์ { $arg1 } ติดตั้งเฉพาะเมื่อเชื่อถือแหล่งที่มา
 
 agent-unverified-source-signed-by-key = แหล่งที่มาที่ยังไม่ได้ยืนยัน ลงนามด้วยคีย์ { $arg1 } การอัปเดตต้องลงนามด้วยคีย์เดียวกัน
 
@@ -248,7 +248,7 @@ agent-show-all-files =
        *[other] แสดงทั้ง { $count } ไฟล์
     }
 
-agent-installs-as-install-from-file = ติดตั้งและเปิดใช้งานปลั๊กอิน คุณสามารถปิดหรือถอนการติดตั้งได้ในปลั๊กอิน
+agent-installs-as-install-from-file = ติดตั้งและเปิดใช้งานปลั๊กอิน สามารถปิดหรือถอนการติดตั้งได้ในปลั๊กอิน
 
 agent-install = ติดตั้ง
 
@@ -278,7 +278,7 @@ agent-ai-component-is-ready = คอมโพเนนต์ AI พร้อม�
 
 agent-getting-the-ai-component-of = กำลังดาวน์โหลดคอมโพเนนต์ AI: { $arg1 } จาก { $arg2 } MB
 
-agent-the-ai-component-is-ready = คอมโพเนนต์ AI พร้อมแล้ว ส่งข้อความของคุณอีกครั้ง
+agent-the-ai-component-is-ready = คอมโพเนนต์ AI พร้อมแล้ว ส่งข้อความอีกครั้ง
 
 agent-the-ai-component-didn-t = ดาวน์โหลดคอมโพเนนต์ AI ไม่สำเร็จ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง
 
@@ -302,8 +302,8 @@ agent-running-3d4def93 =
 
 agent-need-s-you =
     { $count ->
-        [1] รอคุณ 1 ตัว
-       *[other] รอคุณ { $count } ตัว
+        [1] รอการตอบกลับ 1 ตัว
+       *[other] รอการตอบกลับ { $count } ตัว
     }
 
 agent-stop-all = หยุดทั้งหมด
@@ -394,7 +394,7 @@ agent-delete-thread-039099ac = ลบเธรด…
 
 agent-delete-46175a0d = ลบ “{ $arg1 }” หรือไม่
 
-agent-its-messages-are-deleted-changes = ลบข้อความในเธรดนี้ การแก้ไขคำบรรยายจะยังคงอยู่ในเอกสารและการตรวจทานของคุณ
+agent-its-messages-are-deleted-changes = ลบข้อความในเธรดนี้ การแก้ไขคำบรรยายจะยังคงอยู่ในเอกสารและการตรวจทาน
 
 agent-default-for-new-threads = ค่าเริ่มต้นสำหรับเธรดใหม่
 
@@ -468,7 +468,7 @@ agent-git-about-resolves = ทำเครื่องหมายว่าแ�
 
 agent-git-about-resolves-one-side = แก้ข้อขัดแย้งด้วยฉบับของฝั่งเดียวใน
 
-agent-git-about-rebases-onto = วางคอมมิตของคุณต่อจาก
+agent-git-about-rebases-onto = วางคอมมิตต่อจาก
 
 agent-git-about-from = จาก
 
@@ -550,7 +550,7 @@ agent-ai-component-stopped = คอมโพเนนต์ AI หยุดท�
 
 agent-turn-failed = รอบนี้ล้มเหลว
 
-agent-you-stopped-the-turn = คุณหยุดรอบนี้แล้ว
+agent-you-stopped-the-turn = สั่งหยุดรอบนี้แล้ว
 
 agent-the-parent-thread-stopped-this = เธรดหลักหยุดเอเจนต์ย่อยนี้แล้ว
 
@@ -574,7 +574,7 @@ agent-the-parent-s-cost-cap = หยุดโดยวงเงินค่า�
 
 agent-the-sub-agent-was-interrupted = เอเจนต์ย่อยถูกขัดจังหวะ ส่งคืนผลลัพธ์บางส่วนให้เธรดหลักแล้ว การเปลี่ยนแปลงยังคงอยู่ในการตรวจทาน
 
-agent-every-thread-stops-until-tomorrow = ทุกเธรดหยุดชั่วคราวจนถึงพรุ่งนี้ หรือจนกว่าคุณจะเพิ่มวงเงินในการตั้งค่า › AI
+agent-every-thread-stops-until-tomorrow = ทุกเธรดหยุดชั่วคราวจนถึงพรุ่งนี้ หรือจนกว่าจะเพิ่มวงเงินในการตั้งค่า › AI
 
 agent-the-turn-was-interrupted-and = รอบนี้ถูกขัดจังหวะและจะไม่ลองใหม่โดยอัตโนมัติ การเปลี่ยนแปลงยังคงอยู่ในการตรวจทาน
 

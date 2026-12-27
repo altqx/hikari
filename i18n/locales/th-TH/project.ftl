@@ -18,7 +18,7 @@ project-this-tab-now-uses-the = แท็บนี้ใช้โปรเจก
 
 project-this-project-has-its-own-5d10113c = โปรเจกต์นี้มีสคริปต์ การตั้งค่าปลั๊กอิน หรือคีย์ AI ของตัวเอง เชื่อถือ “{ $arg1 }” เพื่อใช้งาน
 
-project-this-project-has-its-own-b13f822f = โปรเจกต์นี้มีคีย์ AI ของตัวเอง เชื่อถือ “{ $arg1 }” เพื่อใช้งาน ระหว่างนี้ Hikari AI จะใช้คีย์ของคุณ
+project-this-project-has-its-own-b13f822f = โปรเจกต์นี้มีคีย์ AI ของตัวเอง เชื่อถือ “{ $arg1 }” เพื่อใช้งาน ระหว่างนี้ Hikari AI จะใช้คีย์ส่วนตัวแทน
 
 project-project-toml-holds-an-ai-0513fb6b = ข้ามคีย์ AI สำหรับ { $arg1 } ใน project.toml ให้ใส่คีย์ไว้ใน .hikari/credentials.toml ซึ่ง Git จะไม่คอมมิต
 
@@ -28,9 +28,9 @@ project-this-file-is-in-the = ไฟล์นี้อยู่ในโปร�
 
 project-open-project = เปิดโปรเจกต์
 
-project-yours = ของคุณ
+project-yours = ส่วนตัว
 
-project-uses-yours = ใช้ของคุณ
+project-uses-yours = ใช้ค่าส่วนตัว
 
 project-set-in-this-project = ตั้งไว้ในโปรเจกต์นี้
 
@@ -40,7 +40,7 @@ project-project-a2805ad3 = โปรเจกต์: { $arg1 }
 
 project-not-set = ไม่ได้ตั้งค่า
 
-project-use-yours = ใช้ของคุณ
+project-use-yours = ใช้ค่าส่วนตัว
 
 project-source-language = ภาษาต้นทาง
 
@@ -66,35 +66,35 @@ project-trust-folder-ask = เชื่อถือโฟลเดอร์…
 
 project-trust-title = เชื่อถือโฟลเดอร์นี้หรือไม่?
 
-project-trust-question = เชื่อถือ { $folder } เฉพาะเมื่อคุณทราบแหล่งที่มาของไฟล์ภายใน
+project-trust-question = เชื่อถือ { $folder } เฉพาะเมื่อทราบแหล่งที่มาของไฟล์ภายใน
 
-project-trust-runs = โค้ด Lua ในเทมเพลตและกราฟ สคริปต์ของโปรเจกต์ รวมถึงฮุกและตัวกรองของ Git จะทำงานด้วยสิทธิ์ของคุณโดยไม่ถาม
+project-trust-runs = โค้ด Lua ในเทมเพลตและกราฟ สคริปต์ของโปรเจกต์ รวมถึงฮุกและตัวกรองของ Git จะทำงานด้วยสิทธิ์ผู้ใช้ปัจจุบันโดยไม่ถาม
 
 project-trust-uses = จะใช้การตั้งค่าปลั๊กอินและคีย์ AI ของโปรเจกต์นี้ด้วย
 
 project-trust-wide = โฟลเดอร์นี้มีโฟลเดอร์ย่อยจำนวนมาก ทุกอย่างที่อยู่ข้างในรวมถึงไฟล์ที่เพิ่มภายหลังจะได้รับความเชื่อถือด้วย
 
-project-trust-change-later = คุณเปลี่ยนได้ใน การตั้งค่า › ทั่วไป › โฟลเดอร์ที่เชื่อถือ
+project-trust-change-later = เปลี่ยนได้ใน การตั้งค่า › ทั่วไป › โฟลเดอร์ที่เชื่อถือ
 
 project-from = จาก { $arg1 }
 
 project-from-the-credentials-file = จากไฟล์ข้อมูลรับรอง
 
-project-yours-project-not-trusted = ของคุณ โปรเจกต์ยังไม่เชื่อถือ
+project-yours-project-not-trusted = ส่วนตัว โปรเจกต์ยังไม่เชื่อถือ
 
-project-no-credentials-file-uses-yours = ไม่มีไฟล์ข้อมูลรับรอง ใช้ของคุณ
+project-no-credentials-file-uses-yours = ไม่มีไฟล์ข้อมูลรับรอง ใช้ค่าส่วนตัว
 
-project-not-found-uses-yours = ไม่พบ ใช้ของคุณ
+project-not-found-uses-yours = ไม่พบ ใช้ค่าส่วนตัว
 
 project-needs-no-key = ไม่ต้องใช้คีย์
 
-project-project-toml-holds-an-ai-088e0148 = ข้ามคีย์ AI สำหรับ { $arg1 } ใน project.toml ให้ใส่คีย์ไว้ในไฟล์ข้อมูลรับรองแทน หากเคยคอมมิตหรือแชร์ project.toml แล้ว ควรหมุนเวียนคีย์ใหม่กับผู้ให้บริการของคุณ
+project-project-toml-holds-an-ai-088e0148 = ข้ามคีย์ AI สำหรับ { $arg1 } ใน project.toml ให้ใส่คีย์ไว้ในไฟล์ข้อมูลรับรองแทน หากเคยคอมมิตหรือแชร์ project.toml แล้ว ควรหมุนเวียนคีย์ใหม่กับผู้ให้บริการ
 
 project-move-to-credentials-file = ย้ายไปไฟล์ข้อมูลรับรอง
 
-project-isn-t-trusted-so-its = “{ $arg1 }” ยังไม่ได้รับความเชื่อถือ จึงไม่ใช้คีย์ของโปรเจกต์ Hikari AI จะใช้คีย์ของคุณในหน้าต่างนี้
+project-isn-t-trusted-so-its = “{ $arg1 }” ยังไม่ได้รับความเชื่อถือ จึงไม่ใช้คีย์ของโปรเจกต์ Hikari AI จะใช้คีย์ส่วนตัวในหน้าต่างนี้
 
-project-a-key-from-this-machine = ตัวแปรสภาพแวดล้อมหรือไฟล์ข้อมูลรับรองของโปรเจกต์นี้จะแทนที่คีย์ของคุณภายในหน้าต่างของโปรเจกต์ (ตัวแปรสภาพแวดล้อมมีลำดับความสำคัญสูงสุด) URL ฐาน ขีดจำกัด และการตั้งค่าเปิด/ปิดยังคงเป็นของคุณ
+project-a-key-from-this-machine = ตัวแปรสภาพแวดล้อมหรือไฟล์ข้อมูลรับรองของโปรเจกต์นี้จะแทนที่คีย์ส่วนตัวภายในหน้าต่างของโปรเจกต์ (ตัวแปรสภาพแวดล้อมมีลำดับความสำคัญสูงสุด) URL ฐาน ขีดจำกัด และการตั้งค่าเปิด/ปิดยังคงใช้ค่าส่วนตัว
 
 project-provider = ผู้ให้บริการ
 
@@ -132,6 +132,6 @@ project-in-this-project = ในโปรเจกต์นี้
 
 project-show-name = แสดงชื่อ
 
-project-an-empty-line-uses-yours = เว้นว่างไว้เพื่อใช้ของคุณ สถานะของคุณเองจะแสดงจนกว่าคุณจะเชื่อถือโฟลเดอร์นี้
+project-an-empty-line-uses-yours = เว้นว่างไว้เพื่อใช้ค่าส่วนตัว สถานะส่วนตัวจะแสดงจนกว่าจะเชื่อถือโฟลเดอร์นี้
 
-project-what-shows-stays-yours-a = การตั้งค่าการแสดงผลยังคงเป็นของคุณ โปรเจกต์ไม่สามารถเปิดเผยชื่อไฟล์หรือชื่อโปรเจกต์ได้
+project-what-shows-stays-yours-a = การตั้งค่าการแสดงผลยังคงใช้ค่าส่วนตัว โปรเจกต์ไม่สามารถเปิดเผยชื่อไฟล์หรือชื่อโปรเจกต์ได้

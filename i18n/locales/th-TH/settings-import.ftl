@@ -40,7 +40,7 @@ settings-import-import-settings = นำเข้าการตั้งค่�
 
 settings-import-they-take-effect-the-next = การเปลี่ยนแปลงจะมีผลเมื่อเริ่มโปรแกรมครั้งถัดไป ไฟล์ต้นทางจะไม่ถูกแก้ไข
 
-settings-import-these-settings-you-changed-since = การตั้งค่าที่คุณเปลี่ยนหลังจากการนำเข้าจะถูกย้อนกลับด้วย: { $arg1 } ไฟล์ต้นทางจะไม่ถูกแก้ไข
+settings-import-these-settings-you-changed-since = การตั้งค่าที่เปลี่ยนหลังจากการนำเข้าจะถูกย้อนกลับด้วย: { $arg1 } ไฟล์ต้นทางจะไม่ถูกแก้ไข
 
 settings-import-choose-a-hikarisub-0-0 = เลือกโฟลเดอร์ติดตั้ง HikariSub 0.0.x หรือโฟลเดอร์การตั้งค่า Aegisub
 
@@ -56,7 +56,7 @@ settings-import-files-that-are-not-utf = การเข้ารหัสสำ
 
 settings-import-choose = เลือก…
 
-settings-import-an-import-waits-for-the-b8014ecb = จัดคิวการนำเข้าไว้สำหรับการเริ่มโปรแกรมครั้งถัดไปแล้ว การตั้งค่าที่คุณเปลี่ยนตั้งแต่นั้นจะคงค่าของคุณไว้: { $arg1 }
+settings-import-an-import-waits-for-the-b8014ecb = จัดคิวการนำเข้าไว้สำหรับการเริ่มโปรแกรมครั้งถัดไปแล้ว การตั้งค่าที่เปลี่ยนตั้งแต่นั้นจะคงค่าที่ตั้งไว้: { $arg1 }
 
 settings-import-the-last-import-is-in = การนำเข้าครั้งล่าสุดมีผลอยู่
 
@@ -64,7 +64,7 @@ settings-import-roll-back-fc487af3 = ย้อนกลับ…
 
 settings-import-review-what-to-import = ตรวจทานสิ่งที่จะนำเข้า
 
-settings-import-a-conflict-is-a-setting = ความขัดแย้งคือการตั้งค่าที่ต่างจากค่าปัจจุบันของคุณ รายการที่แนะนำจะถูกเลือกไว้ เอาเครื่องหมายออกหากต้องการคงค่าเดิม
+settings-import-a-conflict-is-a-setting = ความขัดแย้งคือการตั้งค่าที่ต่างจากค่าปัจจุบัน รายการที่แนะนำจะถูกเลือกไว้ เอาเครื่องหมายออกหากต้องการคงค่าเดิม
 
 settings-import-every-record-read-with-its = การตั้งค่าทั้งหมดที่สแกนและสถานะ นำเข้าได้เฉพาะรายการที่ขัดแย้ง
 
@@ -88,7 +88,7 @@ settings-import-status = สถานะ
 
 settings-import-settings-to-review = การตั้งค่าที่ต้องตรวจทาน
 
-settings-import-no-conflicts-the-legacy-settings = ไม่มีความขัดแย้ง การตั้งค่ารุ่นเดิมทั้งหมดตรงกับของคุณแล้วหรือไม่ต้องเปลี่ยนแปลง
+settings-import-no-conflicts-the-legacy-settings = ไม่มีความขัดแย้ง การตั้งค่ารุ่นเดิมทั้งหมดตรงกับค่าปัจจุบันแล้วหรือไม่ต้องเปลี่ยนแปลง
 
 settings-import-nothing-matches = ไม่มีรายการที่ตรงกัน
 
@@ -128,16 +128,16 @@ settings-import-nothing-to-import-was-found = ไม่พบรายการ�
 
 settings-import-holds-no-legacy-settings-no = ไม่พบการตั้งค่ารุ่นเดิมใน { $arg1 } (ไม่มีโฟลเดอร์ “Config” หรือ “Dictionary”)
 
-settings-import-imported-the-settings-take-effect = นำเข้าแล้ว การเปลี่ยนแปลงจะมีผลเมื่อเริ่มโปรแกรมครั้งถัดไป การตั้งค่าที่คุณเปลี่ยนก่อนหน้านั้นจะคงค่าของคุณไว้ และไฟล์รุ่นเดิมจะไม่ถูกแก้ไข
+settings-import-imported-the-settings-take-effect = นำเข้าแล้ว การเปลี่ยนแปลงจะมีผลเมื่อเริ่มโปรแกรมครั้งถัดไป การตั้งค่าที่เปลี่ยนก่อนหน้านั้นจะคงค่าที่ตั้งไว้ และไฟล์รุ่นเดิมจะไม่ถูกแก้ไข
 
-settings-import-nothing-to-import-the-chosen = ไม่มีสิ่งที่ต้องนำเข้า: การตั้งค่าที่เลือกตรงกับของคุณอยู่แล้ว
+settings-import-nothing-to-import-the-chosen = ไม่มีสิ่งที่ต้องนำเข้า: การตั้งค่าที่เลือกตรงกับค่าปัจจุบันอยู่แล้ว
 
 settings-import-the-legacy-files-changed-since = ไฟล์รุ่นเดิมเปลี่ยนไปหลังจากสแกน สแกนอีกครั้งเพื่อตรวจทาน
 
-settings-import-the-current-settings-changed-since = การตั้งค่าของคุณเปลี่ยนไประหว่างตรวจทาน สแกนอีกครั้งเพื่อตรวจทานการนำเข้าใหม่
+settings-import-the-current-settings-changed-since = การตั้งค่าปัจจุบันเปลี่ยนไประหว่างตรวจทาน สแกนอีกครั้งเพื่อตรวจทานการนำเข้าใหม่
 
-settings-import-the-import-could-not-be = เตรียมการนำเข้าไม่ได้ การตั้งค่าปัจจุบันของคุณไม่เปลี่ยนแปลง
+settings-import-the-import-could-not-be = เตรียมการนำเข้าไม่ได้ การตั้งค่าปัจจุบันไม่เปลี่ยนแปลง
 
 settings-import-there-is-no-earlier-generation = ไม่มีข้อมูลสำรองการตั้งค่าก่อนหน้าให้กู้คืน
 
-settings-import-the-settings-before-the-import = การตั้งค่าก่อนหน้าของคุณจะมีผลเมื่อเริ่มโปรแกรมครั้งถัดไป
+settings-import-the-settings-before-the-import = การตั้งค่าก่อนหน้าจะมีผลเมื่อเริ่มโปรแกรมครั้งถัดไป

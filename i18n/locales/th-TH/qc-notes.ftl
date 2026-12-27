@@ -117,7 +117,7 @@ qc-notes-delete-all-qc-note-s =
        *[other] ลบโน้ต QC ทั้งหมด { $count } รายการออกจากไฟล์นี้หรือไม่
     }
 
-qc-notes-undo-brings-them-back = คุณสามารถเลิกทำได้
+qc-notes-undo-brings-them-back = สามารถเลิกทำได้
 
 qc-notes-delete-all = ลบทั้งหมด
 

@@ -6,8 +6,11 @@ so a user moving from HikariSub legacy sees the same words.
 
 ## Conventions
 
-- **Register:** short, polite, neutral UI Thai, as Windows and macOS write it in Thai. No ครับ/ค่ะ, and no particles
-  such as นะ or เลย in labels. Address the user as คุณ only where the English says "you".
+- **Tone & Register:** short, polite, neutral UI Thai, as Windows and macOS write it in Thai. No ครับ/ค่ะ, and no
+  particles such as นะ or เลย in labels. Omit the second-person pronoun คุณ / ของคุณ whenever the subject or owner is
+  implied (use direct verbs, ส่วนตัว / ค่าส่วนตัว for personal tiers and presets, or specific nouns such as เครื่องนี้),
+  keeping คุณ only where omitting it would create genuine ambiguity (such as 3-way merge conflict labels contrasting
+  ของคุณ with ของอีกฝั่ง). Keep compound words where คุณ is a root (คุณสมบัติ, คุณภาพ, คุณลักษณะ, ขอบคุณ, คุณค่า) intact.
 - **Spaces:** Thai has no spaces between words. A space separates clauses or sentences, and goes around Latin words,
   numbers and placeholders (`บรรทัด %1 จาก %2`). The English full stop between sentences becomes a space; a single
   sentence ends without a full stop.

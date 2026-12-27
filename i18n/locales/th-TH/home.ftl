@@ -110,7 +110,7 @@ home-marketplace = มาร์เก็ตเพลส
 
 home-ai-is-off = AI ปิดอยู่
 
-home-translation-help-review-and-the = ช่วยแปล ตรวจทาน และแผงเอเจนต์ จะไม่มีการส่งข้อมูลจนกว่าคุณจะเปิดใช้งาน
+home-translation-help-review-and-the = ช่วยแปล ตรวจทาน และแผงเอเจนต์ จะไม่มีการส่งข้อมูลจนกว่าจะเปิดใช้งาน
 
 home-turn-on = เปิด…
 

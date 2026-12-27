@@ -2,7 +2,7 @@ reports-as-a-zip-to-drag = { $arg1 } เป็นไฟล์บีบอัด�
 
 reports-a-crash-report-was-sent = ส่งรายงานการขัดข้องแล้ว
 
-reports-a-report-helps-find-the = รายงานช่วยให้เราหาสาเหตุได้ คุณตรวจสอบข้อมูลทั้งหมดก่อนส่งได้
+reports-a-report-helps-find-the = รายงานช่วยให้เราหาสาเหตุได้ ตรวจสอบข้อมูลทั้งหมดก่อนส่งได้
 
 reports-a-short-summary = สรุปสั้น ๆ
 
@@ -14,7 +14,7 @@ reports-always-included = แนบเสมอ
 
 reports-always-send-crash-reports = ส่งรายงานการขัดข้องเสมอ
 
-reports-ask-away-name-the-panel = ระบุแผงหรือคำสั่งที่เกี่ยวกับคำถามของคุณ
+reports-ask-away-name-the-panel = ระบุแผงหรือคำสั่งที่เกี่ยวกับคำถาม
 
 reports-attached = แนบแล้ว
 
@@ -50,7 +50,7 @@ reports-drag-the-zip-into-the = ลากไฟล์บีบอัดไปใ
 
 reports-feature-request = ขอฟีเจอร์
 
-reports-file-names-become-file1-file2 = ชื่อไฟล์จะถูกแทนที่ด้วย file1, file2… ไฟล์คำบรรยาย ข้อความในไฟล์ และเส้นทางโฟลเดอร์ของคุณจะไม่ถูกรวมไปด้วยเด็ดขาด
+reports-file-names-become-file1-file2 = ชื่อไฟล์จะถูกแทนที่ด้วย file1, file2… ไฟล์คำบรรยาย ข้อความในไฟล์ และเส้นทางโฟลเดอร์จะไม่ถูกรวมไปด้วยเด็ดขาด
 
 reports-finish-on-github = ทำต่อให้เสร็จบน GitHub
 
@@ -86,7 +86,7 @@ reports-log-excerpt = ส่วนของล็อก
 
 reports-note = หมายเหตุ
 
-reports-nothing-is-sent-until-you = จะไม่มีการส่งสิ่งใดจนกว่าคุณจะกดส่งรายงาน
+reports-nothing-is-sent-until-you = จะไม่มีการส่งสิ่งใดจนกว่าจะกดส่งรายงาน
 
 reports-open-github-issue = เปิดปัญหาบน GitHub
 
@@ -120,7 +120,7 @@ reports-subtitle-file = ไฟล์คำบรรยาย
 
 reports-system-and-settings = ระบบและการตั้งค่า
 
-reports-the-form-opened-in-your = เปิดแบบฟอร์ม { $arg1 } ที่กรอกไว้ล่วงหน้าในเบราว์เซอร์ของคุณแล้ว
+reports-the-form-opened-in-your = เปิดแบบฟอร์ม { $arg1 } ที่กรอกไว้ล่วงหน้าในเบราว์เซอร์แล้ว
 
 reports-the-crash-report-could-not-042f03f0 = ส่งรายงานการขัดข้องไม่ได้
 
@@ -136,7 +136,7 @@ reports-title = หัวข้อ
 
 reports-try-again = ลองอีกครั้ง
 
-reports-what-are-you-trying-to = คุณกำลังพยายามทำอะไร?
+reports-what-are-you-trying-to = กำลังพยายามทำอะไรอยู่?
 
 reports-what-happened = เกิดอะไรขึ้น
 
@@ -144,17 +144,17 @@ reports-what-it-would-help-with = จะช่วยในเรื่องใ�
 
 reports-what-the-report-contains = สิ่งที่อยู่ในรายงาน
 
-reports-what-were-you-doing-when-fd8d0970 = คุณกำลังทำอะไรอยู่ตอนที่โปรแกรมปิด? (ไม่บังคับ)
+reports-what-were-you-doing-when-fd8d0970 = กำลังทำอะไรอยู่ตอนที่โปรแกรมปิด? (ไม่บังคับ)
 
-reports-what-were-you-doing-when-0eeebbe4 = คุณกำลังทำอะไรอยู่ตอนที่โปรแกรมค้าง? (ไม่บังคับ)
+reports-what-were-you-doing-when-0eeebbe4 = กำลังทำอะไรอยู่ตอนที่โปรแกรมค้าง? (ไม่บังคับ)
 
-reports-what-you-expected = สิ่งที่คุณคาดหวัง
+reports-what-you-expected = ผลลัพธ์ที่คาดหวัง
 
-reports-what-you-d-like = สิ่งที่คุณต้องการ
+reports-what-you-d-like = สิ่งที่ต้องการ
 
-reports-your-question = คำถามของคุณ
+reports-your-question = คำถาม
 
-reports-your-work = งานของคุณ
+reports-your-work = ไฟล์งาน
 
 reports-crash-record-system-settings-last = บันทึกการขัดข้อง ระบบ การตั้งค่า ล็อก 200 บรรทัดล่าสุด
 

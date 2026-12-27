@@ -179,7 +179,7 @@ gettext-error-initializing-lua-script =
 
     %s.
 
-gettext-you-are-trying-to-load = คุณกำลังพยายามโหลดสคริปต์ Automation 3 ในฐานะสคริปต์ Automation 4 ซึ่งไม่รองรับ Automation 3 แล้ว
+gettext-you-are-trying-to-load = กำลังพยายามโหลดสคริปต์ Automation 3 ในฐานะสคริปต์ Automation 4 ซึ่งไม่รองรับ Automation 3 แล้ว
 
 gettext-macro-named-is-already-defined = มาโครชื่อ '%s' ได้ถูกกำหนดไว้แล้วในสคริปต์ '%s'
 
@@ -1441,9 +1441,9 @@ gettext-please-enter-a-hotkey-for = ป้อนปุ่มลัดสำห�
 
 gettext-global-and-editor-shortcuts-must = ปุ่มลัดส่วนกลางและปุ่มลัดตัวแก้ไขต้องมีปุ่มปรับแต่ง เช่น Shift, Ctrl หรือ Alt
 
-gettext-you-cannot-use-shortcuts-for = คุณไม่สามารถใช้ปุ่มลัดที่ใช้สำหรับการคัดลอก การตัด และการวาง
+gettext-you-cannot-use-shortcuts-for = ไม่สามารถใช้ปุ่มลัดสำหรับการคัดลอก การตัด และการวางได้
 
-gettext-you-cannot-use-the-program = คุณไม่สามารถใช้ปุ่มลัดที่ใช้สำหรับปิดโปรแกรม
+gettext-you-cannot-use-the-program = ไม่สามารถใช้ปุ่มลัดสำหรับปิดโปรแกรมได้
 
 gettext-first-tag-button = ปุ่มแท็กแรก
 
@@ -2647,7 +2647,7 @@ gettext-the-maximum-shift-to-a-d9e3a22b =
 
 gettext-there-is-no-selected-profile = ยังไม่ได้เลือกโปรไฟล์ที่จะลบในรายการ
 
-gettext-do-you-want-to-remove = คุณแน่ใจหรือไม่ว่าต้องการลบโปรไฟล์ที่ชื่อ "%s"
+gettext-do-you-want-to-remove = ต้องการลบโปรไฟล์ชื่อ "%s" หรือไม่
 
 gettext-no-dictionary-files-were-found =
     ไม่พบแฟ้มพจนานุกรมในโฟลเดอร์ "%s\Dictionary"
@@ -3093,7 +3093,7 @@ gettext-incompatible-resolution = ความละเอียดไม่ต�
 
 gettext-the-video-and-subtitle-resolutions =
     ความละเอียดวิดีโอและคำบรรยายไม่ตรงกัน
-    คุณสามารถปรับตอนนี้หรือใช้ 'เปลี่ยนความละเอียดคำบรรยาย' ภายหลัง
+    ปรับตอนนี้หรือใช้ 'เปลี่ยนความละเอียดคำบรรยาย' ภายหลังได้
 
     ความละเอียดวิดีโอ: %i x %i
     ความละเอียดคำบรรยาย: %i x %i
@@ -3325,7 +3325,7 @@ gettext-on-top = ด้านบน
 
 gettext-toolbar-alignment = การจัดวางตำแหน่งแถบเครื่องมือ
 
-gettext-you-have-the-latest-stable = คุณใช้เวอร์ชันเสถียรล่าสุดอยู่แล้ว แต่มีเวอร์ชันทดสอบที่ใหม่กว่า (%s) ให้ใช้งาน
+gettext-you-have-the-latest-stable = ใช้เวอร์ชันเสถียรล่าสุดอยู่แล้ว แต่มีเวอร์ชันทดสอบที่ใหม่กว่า (%s) ให้ใช้งาน
 
 gettext-update = อัปเดต
 
@@ -3333,13 +3333,13 @@ gettext-open-the-download-page = เปิดหน้าดาวน์โห�
 
 gettext-a-new-version-is-available = มีเวอร์ชันใหม่ให้ใช้งาน
 
-gettext-you-have-version-version-is = คุณใช้เวอร์ชัน %s อยู่ และมีเวอร์ชัน %s ให้ใช้งาน
+gettext-you-have-version-version-is = กำลังใช้เวอร์ชัน %s และมีเวอร์ชัน %s ให้ใช้งาน
 
 gettext-remind-me-in-a-week = เตือนอีกครั้งในหนึ่งสัปดาห์
 
 gettext-cannot-check-for-updates = ไม่สามารถตรวจหาอัปเดตได้
 
-gettext-you-already-have-the-latest = คุณใช้เวอร์ชันล่าสุดอยู่แล้ว
+gettext-you-already-have-the-latest = ใช้เวอร์ชันล่าสุดอยู่แล้ว
 
 gettext-unable-to-retrieve-information-about = ไม่สามารถดึงข้อมูลจอภาพได้
 
@@ -3461,7 +3461,7 @@ gettext-scale-height = ขนาดความสูง
 gettext-set-a-custom-rectangle-for =
     กำหนดกรอบสี่เหลี่ยมสำหรับขนาดปัจจุบันด้วยตนเอง
     หากการคำนวณขนาดอัตโนมัติไม่ถูกต้อง
-    คุณสามารถกำหนดกรอบสำหรับขนาดต้นฉบับได้
+    สามารถกำหนดกรอบสำหรับขนาดต้นฉบับได้
 
 gettext-change-all-scale-tags = เปลี่ยนแท็กขนาดทั้งหมด
 
