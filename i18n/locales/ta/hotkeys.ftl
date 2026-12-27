@@ -1,10 +1,10 @@
-hotkeys-keys-for = “{ $arg1 }” க்கான விசைகள்
+hotkeys-keys-for = “{ $arg1 }”-க்கான விசைகள்
 
-hotkeys-global-shortcut = பொது குறுக்குவிசை
+hotkeys-global-shortcut = உலகளாவிய குறுக்குவிசை
 
 hotkeys-grid-shortcut = கட்டக் குறுக்குவிசை
 
-hotkeys-line-editor-shortcut = வரி திருத்தி குறுக்குவிசை
+hotkeys-line-editor-shortcut = வரி திருத்திக் குறுக்குவிசை
 
 hotkeys-video-shortcut = வீடியோ குறுக்குவிசை
 
@@ -20,13 +20,13 @@ hotkeys-in = இதில்
 
 hotkeys-window = சாளரம்
 
-hotkeys-is-already-used-by = { $arg1 } ஏற்கனவே { $arg2 } ஆல் பயன்படுத்தப்படுகிறது.
+hotkeys-is-already-used-by = { $arg1 } ஏற்கெனவே { $arg2 }-ஆல் பயன்படுத்தப்படுகிறது.
 
-hotkeys-swap-with = { $arg1 } உடன் இடமாற்று
+hotkeys-swap-with = { $arg1 }-உடன் இடமாற்று
 
 hotkeys-swap = இடமாற்று
 
-hotkeys-take-it-from = { $arg1 } இடமிருந்து எடு
+hotkeys-take-it-from = { $arg1 }-இடமிருந்து எடு
 
 hotkeys-take-it = எடுத்துக்கொள்
 
@@ -36,57 +36,63 @@ hotkeys-clear = அழி
 
 hotkeys-cancel = ரத்துசெய்
 
-hotkeys-blur-and-glow-layers = மங்கல் மற்றும் ஒளிர்வு அடுக்குகள்…
+hotkeys-blur-and-glow-layers = மங்கல் மற்றும் ஒளிவீச்சு அடுக்குகள்…
 
 hotkeys-build-layers-with-the-last = கடைசி மதிப்புகளுடன் அடுக்குகளை உருவாக்கு
 
+hotkeys-typesetting-graph = டைப்செட்டிங் வரைபடம்…
+
 hotkeys-shift-click-to-set-a = குறுக்குவிசையை அமைக்க Shift+சொடுக்கு
 
-hotkeys-quick-fix = விரைவாகச் சரிசெய்
+hotkeys-ai-actions = AI செயல்கள்
 
-hotkeys-this-shortcut-already-exists-for = இந்தக் குறுக்குவிசை ஏற்கனவே “{ $arg1 }” க்கு உள்ளது. என்ன செய்வது?
+hotkeys-quick-fix = விரைவுத் திருத்தம்
 
-hotkeys-this-shortcut-already-exists-in-ac18e018 = இந்தக் குறுக்குவிசை ஏற்கனவே பிற சாளரங்களில் “{ $arg1 }” க்கான குறுக்குவிசையாக உள்ளது. என்ன செய்ய விரும்புகிறீர்கள்?
+hotkeys-repeat-last-ai-action = கடைசி AI செயலை மீண்டும் செய்
 
-hotkeys-this-shortcut-already-exists-in-4ef15eff = இந்தக் குறுக்குவிசை ஏற்கனவே வேறொரு சாளரத்தில் “{ $arg1 }” க்கான குறுக்குவிசையாக உள்ளது. என்ன செய்ய விரும்புகிறீர்கள்?
+hotkeys-this-shortcut-already-exists-for = இந்தக் குறுக்குவிசை ஏற்கெனவே “{ $arg1 }”-க்கு ஒதுக்கப்பட்டுள்ளது.
+
+hotkeys-this-shortcut-already-exists-in-ac18e018 = இந்தக் குறுக்குவிசை ஏற்கெனவே பிற சாளரங்களில் “{ $arg1 }”-க்கு ஒதுக்கப்பட்டுள்ளது.
+
+hotkeys-this-shortcut-already-exists-in-4ef15eff = இந்தக் குறுக்குவிசை ஏற்கெனவே வேறொரு சாளரத்தில் “{ $arg1 }”-க்கு ஒதுக்கப்பட்டுள்ளது.
 
 hotkeys-exit = வெளியேறு
 
-hotkeys-the-shortcut-of-view-all = “அனைத்தையும் காண்க” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: காட்சி ஏற்பாடுகள் நிறுத்தப்பட்டன; பதிலாக தளவமைப்பு மாற்றியில் ஒரு தளவமைப்பைத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-view-all = “அனைத்தையும் காட்டு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. காட்சி அமைப்புகள் நிறுத்தப்பட்டன; அதற்குப் பதிலாகத் தளவமைப்பு மாற்றியைப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-view-audio = “ஆடியோ மற்றும் வசன வரிகள் காண்க” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: காட்சி ஏற்பாடுகள் நிறுத்தப்பட்டன; பதிலாக தளவமைப்பு மாற்றியில் ஒரு தளவமைப்பைத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-view-audio = “ஆடியோ மற்றும் வசன வரிகளைக் காட்டு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. காட்சி அமைப்புகள் நிறுத்தப்பட்டன; அதற்குப் பதிலாகத் தளவமைப்பு மாற்றியைப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-view-video = “வீடியோ மற்றும் வசனங்களைக் காண்க” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: காட்சி ஏற்பாடுகள் நிறுத்தப்பட்டன; பதிலாக தளவமைப்பு மாற்றியில் ஒரு தளவமைப்பைத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-view-video = “வீடியோ மற்றும் வசன வரிகளைக் காட்டு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. காட்சி அமைப்புகள் நிறுத்தப்பட்டன; அதற்குப் பதிலாகத் தளவமைப்பு மாற்றியைப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-view-only-1def75e6 = “வீடியோ மட்டும் காண்க” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: காட்சி ஏற்பாடுகள் நிறுத்தப்பட்டன; பதிலாக தளவமைப்பு மாற்றியில் ஒரு தளவமைப்பைத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-view-only-1def75e6 = “வீடியோ மட்டும் காட்டு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. காட்சி அமைப்புகள் நிறுத்தப்பட்டன; அதற்குப் பதிலாகத் தளவமைப்பு மாற்றியைப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-view-only-ed718651 = “வசன வரிகள் மட்டுமே காண்க” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: காட்சி ஏற்பாடுகள் நிறுத்தப்பட்டன; பதிலாக தளவமைப்பு மாற்றியில் ஒரு தளவமைப்பைத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-view-only-ed718651 = “வசன வரிகள் மட்டும் காட்டு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. காட்சி அமைப்புகள் நிறுத்தப்பட்டன; அதற்குப் பதிலாகத் தளவமைப்பு மாற்றியைப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-enable-disable = “எடிட்டரை இயக்கவும் / முடக்கவும்” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: திருத்தி எப்போதும் காட்டப்படும்; பதிலாகப் பலகங்களை மறைக்கவும் அல்லது ஒரு தளவமைப்பைத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-enable-disable = “திருத்தியை இயக்கு / முடக்கு”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. திருத்தி எப்போதும் தெரியும்; அதற்குப் பதிலாகப் பலகங்களை மறைக்கவும் அல்லது தளவமைப்புகளை மாற்றவும்.
 
-hotkeys-the-shortcut-of-open-shortcut = “குறுக்குவிசை மேப்பிங் சாளரத்தைத் திறக்கவும்” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: அந்தச் சாளரம் இனி இல்லை; ஒவ்வொரு குறுநிரலின் குறுக்குவிசையும் தானியங்கு பலகத்தில் அமைக்கப்படும்.
+hotkeys-the-shortcut-of-open-shortcut = “குறுக்குவிசை ஒதுக்கீட்டுச் சாளரத்தைத் திற”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. அதற்குப் பதிலாகத் தானியங்கு பலகத்தில் குறுநிரல் குறுக்குவிசைகளை நேரடியாக அமைக்கவும்.
 
-hotkeys-the-shortcut-of-fix-minor = “சிறு பிழைகளைச் சரிசெய் (சோதனை)” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: இந்த அம்சம் அகற்றப்பட்டது.
+hotkeys-the-shortcut-of-fix-minor = அந்த அம்சம் அகற்றப்பட்டதால் “சிறு பிழைகளைச் சரிசெய் (சோதனை)”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது.
 
-hotkeys-the-shortcut-of-convert-to-edcbaea2 = “ASS ஆக மாற்றவும்” இன் குறுக்குவிசை { $arg1 } நீக்கப்பட்டது: அதற்குப் பதிலாக கோப்பு › எனச் சேமி இல் ASS ஐத் தேர்ந்தெடுக்கவும்.
+hotkeys-the-shortcut-of-convert-to-edcbaea2 = “ASS ஆக மாற்று”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. அதற்குப் பதிலாக கோப்பு › எனச் சேமி-இல் ASS-ஐத் தேர்ந்தெடுக்கவும்.
 
-hotkeys-the-shortcut-of-convert-to-123dd3c9 = “SRT க்கு மாற்றவும்” இன் குறுக்குவிசை { $arg1 } நீக்கப்பட்டது: அதற்குப் பதிலாக கோப்பு › வேறு வடிவில் ஏற்றுமதி ஐப் பயன்படுத்தவும்.
+hotkeys-the-shortcut-of-convert-to-123dd3c9 = “SRT ஆக மாற்று”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. அதற்குப் பதிலாக கோப்பு › என ஏற்றுமதி செய்-ஐப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = “TMP க்கு மாற்றவும்” இன் குறுக்குவிசை { $arg1 } நீக்கப்பட்டது: அதற்குப் பதிலாக கோப்பு › வேறு வடிவில் ஏற்றுமதி ஐப் பயன்படுத்தவும்.
+hotkeys-the-shortcut-of-convert-to-0b1b6ce6 = “TMP ஆக மாற்று”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. அதற்குப் பதிலாக கோப்பு › என ஏற்றுமதி செய்-ஐப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-convert-to-7142edba = “MDVD ஆக மாற்றவும்” இன் குறுக்குவிசை { $arg1 } நீக்கப்பட்டது: அதற்குப் பதிலாக கோப்பு › வேறு வடிவில் ஏற்றுமதி ஐப் பயன்படுத்தவும்.
+hotkeys-the-shortcut-of-convert-to-7142edba = “MDVD ஆக மாற்று”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. அதற்குப் பதிலாக கோப்பு › என ஏற்றுமதி செய்-ஐப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = “MPL2 ஆக மாற்றவும்” இன் குறுக்குவிசை { $arg1 } நீக்கப்பட்டது: அதற்குப் பதிலாக கோப்பு › வேறு வடிவில் ஏற்றுமதி ஐப் பயன்படுத்தவும்.
+hotkeys-the-shortcut-of-convert-to-5f0a0ca9 = “MPL2 ஆக மாற்று”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. அதற்குப் பதிலாக கோப்பு › என ஏற்றுமதி செய்-ஐப் பயன்படுத்தவும்.
 
-hotkeys-the-shortcut-of-open-blank = “வெற்று 2h30m ஆடியோவைத் திறக்கவும்” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: அந்தக் கட்டளை நிறுத்தப்பட்டது; போலி வீடியோ தன்னுடைய ஒலியற்ற ஆடியோவைக் கொண்டுவரும்.
+hotkeys-the-shortcut-of-open-blank = “வெற்று 2h30m ஆடியோவைத் திற”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. போலி வீடியோக்களில் இப்போது ஒலியற்ற ஆடியோ சேர்க்கப்பட்டுள்ளது.
 
-hotkeys-the-shortcut-of-open-video = “FFMS2 உடன் வீடியோவைத் திறக்கவும்” கட்டளையின் குறுக்குவிசை { $arg1 } அகற்றப்பட்டது: அந்தக் கட்டளை நிறுத்தப்பட்டது; வீடியோக்கள் எப்போதும் அட்டவணைப்படுத்தப்படும்.
+hotkeys-the-shortcut-of-open-video = “FFMS2-உடன் வீடியோவைத் திற”-க்கான { $arg1 } குறுக்குவிசை அகற்றப்பட்டது. வீடியோக்கள் இப்போது எப்போதும் தானாக அட்டவணைப்படுத்தப்படுகின்றன.
 
-hotkeys-shortcut-is-invalid = “{ $arg1 }” குறுக்குவிசை செல்லாதது
+hotkeys-shortcut-is-invalid = தவறான குறுக்குவிசை: “{ $arg1 }”
 
-hotkeys-also-on = { $arg1 } இலும் உள்ளது
+hotkeys-also-on = { $arg1 }-இலும் உள்ளது
 
-hotkeys-takes-it = { $arg1 } அதைப் பெறுகிறது
+hotkeys-takes-it = { $arg1 } அதைப் பெறும்
 
 hotkeys-apply-changes-alt = மாற்றங்களைப் பயன்படுத்து (மாற்று வழி)
 
@@ -124,7 +130,7 @@ hotkeys-border-colour = எல்லை வண்ணம்
 
 hotkeys-primary-colour = முதன்மை வண்ணம்
 
-hotkeys-secondary-colour-for-karaoke = கரோக்கிக்கு இரண்டாம் நிலை வண்ணம்
+hotkeys-secondary-colour-for-karaoke = கரோக்கிக்கான இரண்டாம் நிலை வண்ணம்
 
 hotkeys-shadow-colour = நிழல் வண்ணம்
 
@@ -152,7 +158,7 @@ hotkeys-paste-all = அனைத்தையும் ஒட்டு
 
 hotkeys-insert-difference-to-the-end = வேறுபாட்டை இறுதியில் செருகு
 
-hotkeys-mark-as-unconfirmed-and-go = உறுதிப்படுத்தப்படாதது எனக் குறித்து அடுத்த வரிக்குச் செல்
+hotkeys-mark-as-unconfirmed-and-go = உறுதிப்படுத்தப்படவில்லை எனக் குறித்து அடுத்த வரிக்குச் செல்
 
 hotkeys-add-line-wrap = வரி மடக்கு சேர்
 
@@ -214,9 +220,9 @@ hotkeys-hide-lines-with-styles = பாணிகளுடன் வரிகள�
 
 hotkeys-show-untranslated = மொழிபெயர்க்கப்படாதவற்றைக் காட்டு
 
-hotkeys-set-fps-from-video = வீடியோவிலிருந்து FPS ஐ அமை
+hotkeys-set-fps-from-video = வீடியோவிலிருந்து FPS-ஐ அமை
 
-hotkeys-filter = வடிப்பி
+hotkeys-filter = வடிகட்டு
 
 hotkeys-filter-after-loading-subtitles = வசன வரிகளை ஏற்றிய பின் வடிகட்டு
 
@@ -280,17 +286,17 @@ hotkeys-split-lines-into-frames = வரிகளைச் சட்டகங்
 
 hotkeys-split-lines-into-characters = வரிகளை எழுத்துகளாகப் பிரி
 
-hotkeys-split-lines-into-words = வரிகளைச் சொற்களாகப் பிரிக்கவும்
+hotkeys-split-lines-into-words = வரிகளைச் சொற்களாகப் பிரி
 
-hotkeys-split-lines-by-wraps = வரி மடக்குகளின்படி வரிகளைப் பிரிக்கவும்
+hotkeys-split-lines-by-wraps = வரி மடக்குகளின்படி வரிகளைப் பிரி
 
-hotkeys-script-properties = ஸ்கிரிப்ட் பண்புகள்
+hotkeys-script-properties = ச்கிரிப்ட் பண்புகள்
 
 hotkeys-check-for-updates = புதுப்பிப்புகளைச் சரிபார்
 
 hotkeys-about = பற்றி
 
-hotkeys-open-audio-from-video = வீடியோவிலிருந்து ஆடியோவைத் திறக்கவும்
+hotkeys-open-audio-from-video = வீடியோவிலிருந்து ஆடியோவைத் திற
 
 hotkeys-refresh-autoload-scripts = தானியங்கு ஏற்ற ச்கிரிப்ட்களைப் புதுப்பி
 
@@ -302,9 +308,9 @@ hotkeys-credits = நன்றியுரை
 
 hotkeys-history = வரலாறு
 
-hotkeys-merge-with-previous-line = முந்தைய வரியுடன் ஒன்றிணைக்கவும்
+hotkeys-merge-with-previous-line = முந்தைய வரியுடன் ஒன்றிணை
 
-hotkeys-merge-with-next-line = அடுத்த வரியுடன் ஒன்றிணைக்கவும்
+hotkeys-merge-with-next-line = அடுத்த வரியுடன் ஒன்றிணை
 
 hotkeys-open-autosave = தானியங்கு சேமிப்பைத் திற…
 
@@ -336,15 +342,15 @@ hotkeys-sort-selected-lines-by-layer = தேர்ந்தெடுத்த �
 
 hotkeys-sort-selected-lines-by-text-5f6b9152 = தேர்ந்தெடுத்த வரிகளை உரைப்படி வரிசைப்படுத்து
 
-hotkeys-sort-selected-lines-by-text-a429dd8b = தேர்ந்தெடுத்த வரிகளை குறிச்சொற்கள் இல்லாத உரைப்படி வரிசைப்படுத்து
+hotkeys-sort-selected-lines-by-text-a429dd8b = தேர்ந்தெடுத்த வரிகளைக் குறிச்சொற்கள் இல்லாத உரைப்படி வரிசைப்படுத்து
 
 hotkeys-shift-times-with-the-last = கடைசி மதிப்புகளுடன் நேரங்களை நகர்த்து
 
 hotkeys-timing-postprocessor-with-the-last = கடைசி மதிப்புகளுடன் நேரப் பின்செயலாக்கி
 
-hotkeys-go-to-previous-keyframe = முந்தைய கீஃப்ரேமுக்குச் செல்லவும்
+hotkeys-go-to-previous-keyframe = முந்தைய கீஃப்ரேமுக்குச் செல்
 
-hotkeys-go-to-next-keyframe = அடுத்த கீஃப்ரேமுக்குச் செல்லவும்
+hotkeys-go-to-next-keyframe = அடுத்த கீஃப்ரேமுக்குச் செல்
 
 hotkeys-undo = செயல்தவிர்
 
@@ -354,15 +360,15 @@ hotkeys-zoom-video = வீடியோவைப் பெரிதாக்க�
 
 hotkeys-reset-zoom-and-pan = பெரிதாக்கத்தையும் நகர்த்தலையும் மீட்டமை
 
-hotkeys-open-new-tab = புதிய தாவலைத் திறக்கவும்
+hotkeys-open-new-tab = புதிய தாவலைத் திற
 
 hotkeys-clean-styles-of-ass-file = ASS கோப்பின் பாணிகளைச் சுத்தம் செய்
 
-hotkeys-find-next = அடுத்ததை தேடு
+hotkeys-find-next = அடுத்ததைக் கண்டுபிடி
 
-hotkeys-find-previous = முந்தையதைத் தேடு
+hotkeys-find-previous = முந்தையதைக் கண்டுபிடி
 
-hotkeys-load-last-session = கடைசி அமர்வை ஏற்றவும்
+hotkeys-load-last-session = கடைசி அமர்வை ஏற்று
 
 hotkeys-next-tab = அடுத்த தாவல்
 
@@ -384,9 +390,9 @@ hotkeys-delete-text = உரையை நீக்கு
 
 hotkeys-save = சேமி
 
-hotkeys-select-line-at-current-video = தற்போதைய வீடியோ நிலையில் உள்ள வரியைத் தேர்ந்தெடுக்கவும்
+hotkeys-select-line-at-current-video = தற்போதைய வீடியோ நிலையில் உள்ள வரியைத் தேர்ந்தெடு
 
-hotkeys-set-audio-position-to-video = வீடியோ நேரத்துடன் ஆடியோவை அமைக்கவும்
+hotkeys-set-audio-position-to-video = வீடியோ நேரத்திற்கு ஆடியோ நிலையை அமை
 
 hotkeys-settings = அமைப்புகள்
 
@@ -396,33 +402,33 @@ hotkeys-make-times-continuous-with-the-0fe9aca7 = அடுத்த வரி�
 
 hotkeys-make-times-continuous-with-the-a544fecd = முந்தைய வரியுடன் நேரங்களைத் தொடர்ச்சியாக்கு
 
-hotkeys-filter-hides-selected-lines = வடிகட்டி தேர்ந்தெடுத்த வரிகளை மறைக்கும்
+hotkeys-filter-hides-selected-lines = வடிப்பி தேர்ந்தெடுத்த வரிகளை மறைக்கும்
 
 hotkeys-make-line-group = வரிக் குழுவை உருவாக்கு
 
-hotkeys-paste-translation-from-a-file = கோப்பிலிருந்து மொழிபெயர்ப்பை ஒட்டவும்…
+hotkeys-paste-translation-from-a-file = கோப்பிலிருந்து மொழிபெயர்ப்பை ஒட்டு…
 
 hotkeys-translation-matching = மொழிபெயர்ப்புப் பொருத்தம்…
 
 hotkeys-save-as = எனச் சேமி…
 
-hotkeys-go-to-start-time-of = வரியின் தொடக்க நேரத்திற்குச் செல்லுங்கள்
+hotkeys-go-to-start-time-of = வரியின் தொடக்க நேரத்திற்குச் செல்
 
-hotkeys-go-to-end-time-of = வரியின் இறுதி நேரத்திற்குச் செல்லுங்கள்
+hotkeys-go-to-end-time-of = வரியின் இறுதி நேரத்திற்குச் செல்
 
-hotkeys-change-end-time-to-nearest = இறுதி நேரத்தை அருகிலுள்ள கீஃப்ரேமுக்கு மாற்றவும்
+hotkeys-change-end-time-to-nearest = இறுதி நேரத்தை அருகிலுள்ள கீஃப்ரேமுக்கு மாற்று
 
-hotkeys-change-start-time-to-nearest = தொடக்க நேரத்தை அருகிலுள்ள கீஃப்ரேமுக்கு மாற்றவும்
+hotkeys-change-start-time-to-nearest = தொடக்க நேரத்தை அருகிலுள்ள கீஃப்ரேமுக்கு மாற்று
 
-hotkeys-check-spelling = எழுத்துப்பிழை சரிபார்ப்பு
+hotkeys-check-spelling = எழுத்துப்பிழை சரிபார்
 
 hotkeys-style-manager = பாணி மேலாளர்
 
-hotkeys-copy-frame-to-clipboard = சட்டகத்தை இடைநிலைப்பலகைக்கு நகலெடுக்கவும்
+hotkeys-copy-frame-to-clipboard = சட்டகத்தை இடைநிலைப்பலகைக்கு நகலெடு
 
-hotkeys-unload-video = வீடியோ ஏற்றத்தை நீக்கு
+hotkeys-unload-video = வீடியோவை இறக்கு
 
-hotkeys-save-frame-as-png = சட்டகத்தை PNG ஆகச் சேமிக்கவும்
+hotkeys-save-frame-as-png = சட்டகத்தை PNG ஆகச் சேமி
 
 hotkeys-5-seconds-backward = 5 விநாடிகள் பின்னோக்கி
 
@@ -442,7 +448,7 @@ hotkeys-previous-chapter = முந்தைய அத்தியாயம்
 
 hotkeys-previous-file = முந்தைய கோப்பு
 
-hotkeys-copy-frame-with-subtitles-to = வசன வரிகளுடன் சட்டகத்தை இடைநிலைப்பலகைக்கு நகலெடுக்கவும்
+hotkeys-copy-frame-with-subtitles-to = வசன வரிகளுடன் சட்டகத்தை இடைநிலைப்பலகைக்கு நகலெடு
 
 hotkeys-full-screen = முழுத் திரை
 
@@ -450,11 +456,14 @@ hotkeys-volume-up = ஒலியளவைக் கூட்டு
 
 hotkeys-volume-down = ஒலியளவைக் குறை
 
-hotkeys-save-frame-with-subtitles-as = வசன வரிகளுடன் சட்டகத்தை PNG ஆகச் சேமிக்கவும்
+hotkeys-save-frame-with-subtitles-as = வசன வரிகளுடன் சட்டகத்தை PNG ஆகச் சேமி
 
 hotkeys-hide-tags-in-the-line = வரி திருத்தியில் குறிச்சொற்களை மறை
 
 hotkeys-render-cost = ரெண்டர் செலவு
+
+# Goes to the next installed subtitle renderer (libass, vsfiltermod_textsub), and after the last one to the first
+hotkeys-next-subtitle-renderer = அடுத்த வசன வரி ரெண்டரர்
 
 hotkeys-tap-to-time = தட்டி நேரமிடு
 
@@ -462,7 +471,7 @@ hotkeys-slower = மெதுவாக
 
 hotkeys-faster = வேகமாக
 
-hotkeys-go-to-selection-start = தேர்வின் தொடக்கத்துக்குச் செல்
+hotkeys-go-to-selection-start = தேர்வின் தொடக்கத்திற்குச் செல்
 
 hotkeys-go-to-selection-end = தேர்வின் முடிவுக்குச் செல்
 
@@ -470,31 +479,31 @@ hotkeys-translation-mode = மொழிபெயர்ப்பு பயன்�
 
 hotkeys-insert-hard-space = நிலையான இடைவெளியைச் செருகு
 
-hotkeys-place-run-1 = தொகுதி 1 ஐ வை
+hotkeys-place-run-1 = தொகுதி 1-ஐ வை
 
-hotkeys-place-run-2 = தொகுதி 2 ஐ வை
+hotkeys-place-run-2 = தொகுதி 2-ஐ வை
 
-hotkeys-place-run-3 = தொகுதி 3 ஐ வை
+hotkeys-place-run-3 = தொகுதி 3-ஐ வை
 
-hotkeys-place-run-4 = தொகுதி 4 ஐ வை
+hotkeys-place-run-4 = தொகுதி 4-ஐ வை
 
-hotkeys-place-run-5 = தொகுதி 5 ஐ வை
+hotkeys-place-run-5 = தொகுதி 5-ஐ வை
 
-hotkeys-place-run-6 = தொகுதி 6 ஐ வை
+hotkeys-place-run-6 = தொகுதி 6-ஐ வை
 
-hotkeys-place-run-7 = தொகுதி 7 ஐ வை
+hotkeys-place-run-7 = தொகுதி 7-ஐ வை
 
-hotkeys-place-run-8 = தொகுதி 8 ஐ வை
+hotkeys-place-run-8 = தொகுதி 8-ஐ வை
 
-hotkeys-place-run-9 = தொகுதி 9 ஐ வை
+hotkeys-place-run-9 = தொகுதி 9-ஐ வை
 
 hotkeys-place-the-next-run = அடுத்த தொகுதியை வை
 
-hotkeys-trigger-completion = தானியங்கு நிறைவைத் தொடங்கு
+hotkeys-trigger-completion = நிறைவைத் தூண்டு
 
 hotkeys-split-syllable-at-the-cursor = கர்சரில் அசையைப் பிரி
 
-hotkeys-switch-long-syllables-between-k = நீண்ட அசைகளை \k, \kf இடையே மாற்று
+hotkeys-switch-long-syllables-between-k = நீண்ட அசைகளை \k மற்றும் \kf இடையே மாற்று
 
 hotkeys-position-pointer = நிலைச் சுட்டி
 
@@ -512,7 +521,7 @@ hotkeys-rectangle-clipping = செவ்வகக் கிளிப்
 
 hotkeys-vector-clipping = திசையன் கிளிப்
 
-hotkeys-vector-drawing = திசையன் வரைதல்
+hotkeys-vector-drawing = திசையன் வரைபடம்
 
 hotkeys-position-shifter = நிலை நகர்த்தி
 
@@ -538,9 +547,9 @@ hotkeys-vector-clip-delete-point = திசையன் கிளிப்: ப
 
 hotkeys-vector-clip-invert = திசையன் கிளிப்: தலைகீழாக்கு
 
-hotkeys-copy-subtitles-to-clipboard = வசன வரிகளை இடைநிலைப்பலகைக்கு நகலெடுக்கவும்
+hotkeys-copy-subtitles-to-clipboard = வசன வரிகளை இடைநிலைப்பலகைக்கு நகலெடு
 
-hotkeys-save-subtitles-as-png = வசன வரிகளை PNG ஆகச் சேமிக்கவும்
+hotkeys-save-subtitles-as-png = வசன வரிகளை PNG ஆகச் சேமி
 
 hotkeys-check-karaoke = கரோக்கியைச் சரிபார்
 
@@ -550,13 +559,13 @@ hotkeys-kanji-timer = காஞ்சி நேரமிடுபவர்
 
 hotkeys-getting-started = தொடங்குதல்
 
-hotkeys-shift-selected-lines-by-frames-86344581 = தேர்ந்தெடுத்த வரிகளைச் சட்டகங்களாக நகர்த்து: தொடக்கம் வீடியோவில்
+hotkeys-shift-selected-lines-by-frames-86344581 = தேர்ந்தெடுத்த வரிகளைச் சட்டகங்களால் நகர்த்து: தொடக்கம் வீடியோவில்
 
-hotkeys-shift-selected-lines-by-frames-eaedafa5 = தேர்ந்தெடுத்த வரிகளைச் சட்டகங்களாக நகர்த்து: முடிவு வீடியோவில்
+hotkeys-shift-selected-lines-by-frames-eaedafa5 = தேர்ந்தெடுத்த வரிகளைச் சட்டகங்களால் நகர்த்து: இறுதி வீடியோவில்
 
-hotkeys-shift-following-lines-by-frames-fe375ef3 = அடுத்து வரும் வரிகளைச் சட்டகங்களாக நகர்த்து: தொடக்கம் வீடியோவில்
+hotkeys-shift-following-lines-by-frames-fe375ef3 = அடுத்து வரும் வரிகளைச் சட்டகங்களால் நகர்த்து: தொடக்கம் வீடியோவில்
 
-hotkeys-shift-following-lines-by-frames-0be70708 = அடுத்து வரும் வரிகளைச் சட்டகங்களாக நகர்த்து: முடிவு வீடியோவில்
+hotkeys-shift-following-lines-by-frames-0be70708 = அடுத்து வரும் வரிகளைச் சட்டகங்களால் நகர்த்து: இறுதி வீடியோவில்
 
 hotkeys-plugins = செருகுநிரல்கள்
 
@@ -570,6 +579,8 @@ hotkeys-track-colour = வண்ணத்தைக் கண்காணி…
 
 hotkeys-find-fade = மங்கலைக் கண்டறி…
 
+hotkeys-lock-layout = தளவமைப்பைப் பூட்டு
+
 hotkeys-convert-aegisub-folds-to-line = Aegisub மடிப்புகளை வரிக் குழுக்களாக மாற்று
 
 hotkeys-close-timecodes = நேரக்குறியீடுகளை மூடு
@@ -578,13 +589,13 @@ hotkeys-next-qc-note = அடுத்த QC குறிப்பு
 
 hotkeys-previous-qc-note = முந்தைய QC குறிப்பு
 
-hotkeys-play-before-the-mark = குறிக்கு முன் இயக்கு
+hotkeys-play-before-the-mark = குறிப்பானுக்கு முன் இயக்கு
 
-hotkeys-play-after-the-mark = குறிக்குப் பின் இயக்கு
+hotkeys-play-after-the-mark = குறிப்பானுக்குப் பின் இயக்கு
 
-hotkeys-play-the-first-500-ms = முதல் 500 ms ஐ இயக்கு
+hotkeys-play-the-first-500-ms = முதல் 500 ms-ஐ இயக்கு
 
-hotkeys-play-the-last-500-ms = கடைசி 500 ms ஐ இயக்கு
+hotkeys-play-the-last-500-ms = கடைசி 500 ms-ஐ இயக்கு
 
 hotkeys-play-500-ms-before-the = தொடக்கத்துக்கு 500 ms முன் இயக்கு
 
@@ -596,7 +607,7 @@ hotkeys-open-subtitles = வசன வரிகளைத் திற…
 
 hotkeys-open-video = வீடியோவைத் திற…
 
-hotkeys-change-aspect-ratio = தோற்ற விகிதத்தை மாற்றவும்…
+hotkeys-change-aspect-ratio = தோற்ற விகிதத்தை மாற்று…
 
 hotkeys-show-the-line-as-it = முன்பு இருந்தபடி வரியைக் காட்டு
 
@@ -606,6 +617,8 @@ hotkeys-insert-the-line-as-it = முன்பு இருந்தபடி �
 
 hotkeys-vector-clip-freehand = திசையன் கிளிப்: கையால் வரைதல்
 
+hotkeys-import-settings = அமைப்புகளை இறக்குமதி செய்…
+
 hotkeys-apply-motion-data = அசைவுத் தரவைப் பயன்படுத்து…
 
 hotkeys-revert-motion-data = அசைவுத் தரவைத் திரும்பப்பெறு
@@ -614,33 +627,33 @@ hotkeys-copy-motion-data-from-lines = வரிகளிலிருந்து
 
 hotkeys-extend-tracked-lines = கண்காணித்த வரிகளை நீட்டு…
 
-hotkeys-extrapolate-move-to-the-line = \move ஐ வரி முழுவதற்கும் புறச்செருகு
+hotkeys-extrapolate-move-to-the-line = \move-ஐ வரி முழுவதற்கும் நீட்டி
 
 hotkeys-remove-tags = குறிச்சொற்களை நீக்கு…
 
-hotkeys-interpolate-across-lines = வரிகளுக்கு இடையே இடைக்கணிப்பு…
+hotkeys-interpolate-across-lines = வரிகளுக்கு இடையே இடைச்செருகு…
 
-hotkeys-insert-balanced-break = சமநிலை வரி முறிவைச் செருகு
+hotkeys-insert-balanced-break = சமநிலை முறிவைச் செருகு
 
 hotkeys-move-break-left = முறிவை இடப்புறம் நகர்த்து
 
 hotkeys-move-break-right = முறிவை வலப்புறம் நகர்த்து
 
-hotkeys-remove-breaks = வரி முறிவுகளை நீக்கு
+hotkeys-remove-breaks = முறிவுகளை நீக்கு
 
-hotkeys-wrap-only-at-n-q2 = \N இல் மட்டும் மடி (\q2)
+hotkeys-wrap-only-at-n-q2 = \N-இல் மட்டும் மடக்கு (\q2)
 
-hotkeys-change-case-to-lowercase = சிற்றெழுத்துக்கு மாற்று
+hotkeys-change-case-to-lowercase = எழுத்து வடிவை சிற்றெழுத்தாக மாற்று
 
-hotkeys-change-case-to-uppercase = பேரெழுத்துக்கு மாற்று
+hotkeys-change-case-to-uppercase = எழுத்து வடிவை பேரெழுத்தாக மாற்று
 
-hotkeys-change-case-to-title-case = தலைப்பு வடிவத்துக்கு மாற்று
+hotkeys-change-case-to-title-case = எழுத்து வடிவை தலைப்பு வடிவமாக மாற்று
 
-hotkeys-change-case-to-sentence-case = வாக்கிய வடிவத்துக்கு மாற்று
+hotkeys-change-case-to-sentence-case = எழுத்து வடிவை வாக்கிய வடிவமாக மாற்று
 
-hotkeys-change-text-to-full-width = உரையை முழு அகலத்துக்கு மாற்று
+hotkeys-change-text-to-full-width = உரையை முழு அகலமாக மாற்று
 
-hotkeys-change-text-to-half-width = உரையை அரை அகலத்துக்கு மாற்று
+hotkeys-change-text-to-half-width = உரையை அரை அகலமாக மாற்று
 
 hotkeys-swap-dialogue-alternatives = உரையாடல் மாற்றுகளை இடமாற்று
 
@@ -662,29 +675,29 @@ hotkeys-change-alignment-to-top-centre = சீரமைப்பை மேல�
 
 hotkeys-change-alignment-to-top-right = சீரமைப்பை மேல் வலது (\an9) ஆக மாற்று, நிலையை வை
 
-hotkeys-align-left-edges = இடது விளிம்புகளை சீரமை
+hotkeys-align-left-edges = இடது ஓரங்களைச் சீரமை
 
-hotkeys-align-centres = மையங்களை சீரமை
+hotkeys-align-centres = மையங்களைச் சீரமை
 
-hotkeys-align-right-edges = வலது விளிம்புகளை சீரமை
+hotkeys-align-right-edges = வலது ஓரங்களைச் சீரமை
 
-hotkeys-align-top-edges = மேல் விளிம்புகளை சீரமை
+hotkeys-align-top-edges = மேல் ஓரங்களைச் சீரமை
 
-hotkeys-align-middles = செங்குத்து மையங்களை சீரமை
+hotkeys-align-middles = செங்குத்து மையங்களைச் சீரமை
 
-hotkeys-align-bottom-edges = கீழ் விளிம்புகளை சீரமை
+hotkeys-align-bottom-edges = கீழ் ஓரங்களைச் சீரமை
 
 hotkeys-distribute-horizontally = கிடைமட்டமாகப் பரப்பு
 
 hotkeys-distribute-vertically = செங்குத்தாகப் பரப்பு
 
-hotkeys-position-to-margins = நிலையை ஓரங்களாக மாற்று
+hotkeys-position-to-margins = நிலையை விளிம்புகளாக மாற்று
 
-hotkeys-margins-to-position = ஓரங்களை நிலையாக மாற்று
+hotkeys-margins-to-position = விளிம்புகளை நிலையாக மாற்று
 
-hotkeys-phantom-keep-the-start-aligned = மறைநகல்: தொடக்கத்தை சீராக வை
+hotkeys-phantom-keep-the-start-aligned = மறைநகல்: தொடக்கத்தைச் சீராக வை
 
-hotkeys-phantom-keep-the-end-aligned = மறைநகல்: முடிவை சீராக வை
+hotkeys-phantom-keep-the-end-aligned = மறைநகல்: முடிவைச் சீராக வை
 
 hotkeys-cycle-blur = \blur சுழற்சி
 
@@ -712,15 +725,27 @@ hotkeys-cycle-fsp-back = \fsp பின்னோக்கிச் சுழற�
 
 hotkeys-add-qc-note = QC குறிப்பைச் சேர்…
 
-hotkeys-move-tab-to-new-window = தாவலை புதிய சாளரத்திற்கு நகர்த்து
+hotkeys-move-tab-to-new-window = தாவலைப் புதிய சாளரத்திற்கு நகர்த்து
 
-hotkeys-move-tab-to-window = தாவலை சாளரத்திற்கு நகர்த்து
+hotkeys-move-tab-to-window = தாவலைச் சாளரத்திற்கு நகர்த்து
 
 hotkeys-close-window = சாளரத்தை மூடு
 
 hotkeys-import-lyrics = பாடல் வரிகளை இறக்குமதி செய்…
 
 hotkeys-import-text = உரையை இறக்குமதி செய்…
+
+hotkeys-keep-ai-change = AI மாற்றத்தைத் தக்கவை
+
+hotkeys-undo-ai-change = AI மாற்றத்தைச் செயல்தவிர்
+
+hotkeys-next-ai-change = அடுத்த AI மாற்றம்
+
+hotkeys-previous-ai-change = முந்தைய AI மாற்றம்
+
+hotkeys-keep-all-ai-changes = அனைத்து AI மாற்றங்களையும் தக்கவை
+
+hotkeys-undo-all-ai-changes = அனைத்து AI மாற்றங்களையும் செயல்தவிர்
 
 hotkeys-agent-panel = முகவர் பலகம்
 
@@ -729,6 +754,52 @@ hotkeys-new-agent-thread = புதிய முகவர் இழை
 hotkeys-open-folder = கோப்புறையைத் திற…
 
 hotkeys-close-project = திட்டப்பணியை மூடு
+
+hotkeys-node-effects = கணு விளைவுகள்
+
+hotkeys-snap-start-to-the-previous = தொடக்கத்தை முந்தைய கீஃப்ரேமுக்கு ஒட்டிப் பொருத்து
+
+hotkeys-snap-start-to-the-next = தொடக்கத்தை அடுத்த கீஃப்ரேமுக்கு ஒட்டிப் பொருத்து
+
+hotkeys-snap-end-to-the-previous = முடிவை முந்தைய கீஃப்ரேமுக்கு ஒட்டிப் பொருத்து
+
+hotkeys-snap-end-to-the-next = முடிவை அடுத்த கீஃப்ரேமுக்கு ஒட்டிப் பொருத்து
+
+hotkeys-add-lead-in-to-the = தேர்ந்தெடுத்த வரிகளுக்கு லீட்-இன் சேர்
+
+hotkeys-remove-lead-in-from-the = தேர்ந்தெடுத்த வரிகளிலிருந்து லீட்-இன் நீக்கு
+
+hotkeys-add-lead-out-to-the = தேர்ந்தெடுத்த வரிகளுக்கு லீட்-அவுட் சேர்
+
+hotkeys-remove-lead-out-from-the = தேர்ந்தெடுத்த வரிகளிலிருந்து லீட்-அவுட் நீக்கு
+
+hotkeys-move-start-one-frame-earlier = தொடக்கத்தை ஒரு சட்டகம் முன்னால் நகர்த்து
+
+hotkeys-move-start-one-frame-later = தொடக்கத்தை ஒரு சட்டகம் பின்னால் நகர்த்து
+
+hotkeys-move-end-one-frame-earlier = முடிவை ஒரு சட்டகம் முன்னால் நகர்த்து
+
+hotkeys-move-end-one-frame-later = முடிவை ஒரு சட்டகம் பின்னால் நகர்த்து
+
+hotkeys-extend-the-previous-line-to = முந்தைய வரியை இந்தத் தொடக்கம் வரை நீட்டு
+
+hotkeys-extend-the-next-line-to = அடுத்த வரியை இந்த முடிவு வரை நீட்டு
+
+hotkeys-timing-assistant = நேரமிடல் உதவியாளர்
+
+hotkeys-accept-the-timing-assistant-s = நேரமிடல் உதவியாளரின் பரிந்துரையை ஏற்றுக்கொள்
+
+hotkeys-toggle-left-side-bar = இடது பக்கப் பட்டியை நிலைமாற்று
+
+hotkeys-toggle-right-side-bar = வலது பக்கப் பட்டியை நிலைமாற்று
+
+hotkeys-swap-side-bars = பக்கப் பட்டிகளை இடமாற்று
+
+hotkeys-quick-open = விரைவுத் திறப்பு…
+
+hotkeys-command-palette = கட்டளைப் பலகை…
+
+hotkeys-clear-command-history = கட்டளை வரலாற்றை அழி
 
 hotkeys-full-screen-typesetting = முழுத் திரை டைப்செட்டிங்
 
@@ -766,17 +837,17 @@ hotkeys-paste = ஒட்டு
 
 hotkeys-duplicate = நகலாக்கு
 
-hotkeys-select-all = அனைத்தையும் தெரிவுசெய்
+hotkeys-select-all = அனைத்தையும் தேர்ந்தெடு
 
 hotkeys-delete = நீக்கு
 
-hotkeys-bypass = தவிர்
+hotkeys-bypass = புறக்கணி
 
 hotkeys-collapse = சுருக்கு
 
 hotkeys-group = குழுவாக்கு
 
-hotkeys-put-in-a-frame = சட்டகத்தில் இடு
+hotkeys-put-in-a-frame = சட்டகத்தில் வை
 
 hotkeys-go-into-the-group = குழுவுக்குள் செல்
 
@@ -788,17 +859,17 @@ hotkeys-frame-the-selection = தேர்வைப் பொருத்து
 
 hotkeys-zoom-to-100 = பெரிதாக்கம் 100 %
 
-hotkeys-select-the-nearest-node-left = இடப்பக்கம் அருகிலுள்ள கணுவைத் தெரிவுசெய்
+hotkeys-select-the-nearest-node-left = இடப்பக்கம் அருகிலுள்ள கணுவைத் தேர்ந்தெடு
 
-hotkeys-select-the-nearest-node-right = வலப்பக்கம் அருகிலுள்ள கணுவைத் தெரிவுசெய்
+hotkeys-select-the-nearest-node-right = வலப்பக்கம் அருகிலுள்ள கணுவைத் தேர்ந்தெடு
 
-hotkeys-select-the-nearest-node-up = மேலே அருகிலுள்ள கணுவைத் தெரிவுசெய்
+hotkeys-select-the-nearest-node-up = மேலே அருகிலுள்ள கணுவைத் தேர்ந்தெடு
 
-hotkeys-select-the-nearest-node-down = கீழே அருகிலுள்ள கணுவைத் தெரிவுசெய்
+hotkeys-select-the-nearest-node-down = கீழே அருகிலுள்ள கணுவைத் தேர்ந்தெடு
 
-hotkeys-move-the-selection-left = தேர்வை இடப்பக்கம் நகர்த்து
+hotkeys-move-the-selection-left = தேர்வை இடப்புறம் நகர்த்து
 
-hotkeys-move-the-selection-right = தேர்வை வலப்பக்கம் நகர்த்து
+hotkeys-move-the-selection-right = தேர்வை வலப்புறம் நகர்த்து
 
 hotkeys-move-the-selection-up = தேர்வை மேலே நகர்த்து
 
@@ -807,6 +878,9 @@ hotkeys-move-the-selection-down = தேர்வைக் கீழே நக�
 hotkeys-rename = மறுபெயரிடு…
 
 hotkeys-about-this-node = இந்தக் கணுவைப் பற்றி
+
+hotkeys-compare-with-the-source = மூலத்துடன் ஒப்பிடு
+hotkeys-add-chapter-here = இங்கே அத்தியாயத்தைச் சேர்
 
 hotkeys-global = உலகளாவிய
 
@@ -820,9 +894,9 @@ hotkeys-audio = ஆடியோ
 
 hotkeys-node-graph = கணு வரைபடம்
 
-hotkeys-global-and-editor-shortcuts-must = உலகளாவிய, திருத்திக் குறுக்குவிசைகளில் மாற்றி விசைகள் (எ.கா. Shift, Ctrl, Alt) இருக்க வேண்டும்.
+hotkeys-global-and-editor-shortcuts-must = உலகளாவிய மற்றும் திருத்திக் குறுக்குவிசைகளில் ஒரு மாற்றி விசை (Ctrl, Alt அல்லது Shift) இருக்க வேண்டும்.
 
-hotkeys-you-cannot-use-shortcuts-for = நகலெடுத்தல், வெட்டுதல், ஒட்டுதல் ஆகியவற்றுக்குக் குறுக்குவிசைகளைப் பயன்படுத்த முடியாது.
+hotkeys-you-cannot-use-shortcuts-for = நிலையான நகலெடு, வெட்டு அல்லது ஒட்டு குறுக்குவிசைகளை மாற்றி அமைக்க முடியாது.
 
 hotkeys-alt-f4-is-kept-for = Alt+F4 சாளரத்தை மூடுவதற்காக ஒதுக்கப்பட்டுள்ளது.
 
@@ -830,11 +904,11 @@ hotkeys-align-to-video = வீடியோவுடன் சீரமை…
 
 hotkeys-split-lines-at-tag-blocks = குறிச்சொல் தொகுதிகளில் வரிகளைப் பிரி
 
-hotkeys-split-lines-every-n-frames = ஒவ்வொரு N சட்டகம் அல்லது வினாடிக்கும் வரிகளைப் பிரி…
+hotkeys-split-lines-every-n-frames = ஒவ்வொரு N சட்டகம் அல்லது விநாடிக்கும் வரிகளைப் பிரி…
 
-hotkeys-import-subtitles-from-mkv = MKV இலிருந்து வசன வரிகளை இறக்குமதி செய்…
+hotkeys-import-subtitles-from-mkv = MKV-இலிருந்து வசன வரிகளை இறக்குமதி செய்…
 
-hotkeys-set-new-fps = புதிய FPS ஐ அமைக்கவும்…
+hotkeys-set-new-fps = புதிய FPS-ஐ அமை…
 
 hotkeys-report-an-issue = சிக்கலைப் புகாரளி…
 
@@ -848,9 +922,9 @@ hotkeys-hide-tags-in-the-grid = கட்டத்தில் குறிச�
 
 hotkeys-open-keyframes = கீஃப்ரேம்களைத் திற…
 
-hotkeys-sort-all-lines-by-style = அனைத்து வரிகளையும் பாணியின்படி வரிசைப்படுத்து
+hotkeys-sort-all-lines-by-style = அனைத்து வரிகளையும் பாணிப்படி வரிசைப்படுத்து
 
-hotkeys-sort-selected-lines-by-style = தேர்ந்தெடுத்த வரிகளைப் பாணியின்படி வரிசைப்படுத்து
+hotkeys-sort-selected-lines-by-style = தேர்ந்தெடுத்த வரிகளைப் பாணிப்படி வரிசைப்படுத்து
 
 hotkeys-timing-postprocessor = நேரப் பின்செயலாக்கி…
 
@@ -858,11 +932,11 @@ hotkeys-resample-subtitles = வசன வரிகளை மறுமாதி�
 
 hotkeys-close-tab = தாவலை மூடு
 
-hotkeys-go-to-next-frame = அடுத்த சட்டகத்திற்குச் செல்லுங்கள்
+hotkeys-go-to-next-frame = அடுத்த சட்டகத்திற்குச் செல்
 
 hotkeys-open-audio = ஆடியோவைத் திற…
 
-hotkeys-go-to-previous-frame = முந்தைய சட்டகத்திற்குச் செல்லுங்கள்
+hotkeys-go-to-previous-frame = முந்தைய சட்டகத்திற்குச் செல்
 
 hotkeys-save-all = அனைத்தையும் சேமி
 
@@ -874,15 +948,35 @@ hotkeys-find = கண்டுபிடி…
 
 hotkeys-select-lines = வரிகளைத் தேர்ந்தெடு…
 
-hotkeys-set-audio-mark-to-video = வீடியோ நேரத்துடன் ஆடியோ மார்க்கரை அமை
+hotkeys-set-audio-mark-to-video = வீடியோ நேரத்திற்கு ஆடியோ குறிப்பானை அமை
 
 hotkeys-set-end-time-from-video = வீடியோவிலிருந்து இறுதி நேரத்தை அமை
 
 hotkeys-set-start-time-from-video = வீடியோவிலிருந்து தொடக்க நேரத்தை அமை
 
-hotkeys-export-as = வேறு வடிவில் ஏற்றுமதி…
+hotkeys-export-as = என ஏற்றுமதி செய்…
+hotkeys-mux-to-mkv = MKV-இல் இணை…
+hotkeys-chapters = அத்தியாயங்கள்
+hotkeys-convert-to-hss = .hss ஆக மாற்று…
+hotkeys-bake-generated-lines = உருவாக்கப்பட்ட வரிகளை நிலைப்படுத்து
+hotkeys-reroll-generated-lines = உருவாக்கப்பட்ட வரிகளை மீண்டும் உருவாக்கு
+hotkeys-reroll-with-previews = முன்னோட்டங்களுடன் மீண்டும் உருவாக்கு…
+hotkeys-remove-line-effect = வரியின் விளைவு அல்லது அசைவை நீக்கு
+hotkeys-edit-line-effect = வரியின் விளைவைத் திருத்து…
+hotkeys-copy-line-effect = வரியின் விளைவை நகலெடு
+hotkeys-paste-line-effect = தேர்ந்தெடுத்த வரிகளில் விளைவை ஒட்டு
+hotkeys-bake-all-generated-lines = அனைத்து உருவாக்கப்பட்ட வரிகளையும் நிலைப்படுத்து
+hotkeys-reroll-all-generated-lines = அனைத்து உருவாக்கப்பட்ட வரிகளையும் மீண்டும் உருவாக்கு
+hotkeys-update-generated-line-rules = உருவாக்கப்பட்ட வரிகளின் விதிகளைப் புதுப்பி…
+hotkeys-show-generated-lines = உருவாக்கப்பட்ட வரிகளைக் காட்டு
 
-hotkeys-apply-the-audio-selection-and = ஆடியோ தேர்வைப் பயன்படுத்தி, முந்தைய வரியை அங்கே முடி
+hotkeys-template-gallery = கரோக்கி வார்ப்புருக்கள்…
+hotkeys-mux-queue = இணைப்பு வரிசை (Mux)
+hotkeys-mux-all-episodes = அனைத்து அத்தியாயங்களையும் இணை (Mux)
+hotkeys-mux-changed-episodes = மாறிய அத்தியாயங்களை இணை (Mux)
+hotkeys-import-mkvtoolnix-settings = MKVToolNix அமைப்புகளை இறக்குமதி செய்…
+
+hotkeys-apply-the-audio-selection-and = ஆடியோ தேர்வைப் பயன்படுத்தி முந்தைய வரியை அங்கே முடி
 
 hotkeys-open-timecodes = நேரக்குறியீடுகளைத் திற…
 
@@ -898,7 +992,7 @@ hotkeys-qc-notes = QC குறிப்புகள்
 
 hotkeys-show-in-review-panel = மதிப்பாய்வு பலகத்தில் காட்டு
 
-hotkeys-explorer = எக்ஸ்ப்ளோரர்
+hotkeys-explorer = உலாவி
 
 hotkeys-load-session-from-file = கோப்பிலிருந்து அமர்வை ஏற்று…
 
@@ -910,13 +1004,27 @@ hotkeys-open-dummy-video = போலி வீடியோவைத் திற
 
 hotkeys-run-the-last-macro-again = கடைசி குறுநிரலை மீண்டும் இயக்கு
 
+hotkeys-save-audio-of-selected-lines = தேர்ந்தெடுத்த வரிகளின் ஆடியோவைச் சேமி…
+
+hotkeys-commit-and-use-the-default = கமிட் செய்து அடுத்த வரிக்கு இயல்புநிலை நேரமிடலைப் பயன்படுத்து
+
+hotkeys-snap-to-the-scene = காட்சிக்கு ஒட்டிப் பொருத்து
+
+hotkeys-lengthen-and-shift-what-follows = நீட்டித்து அடுத்து வருபவற்றை நகர்த்து
+
+hotkeys-shorten-and-shift-what-follows = சுருக்கி அடுத்து வருபவற்றை நகர்த்து
+
+hotkeys-save-keyframes = கீஃப்ரேம்களைச் சேமி…
+
+hotkeys-close-keyframes = கீஃப்ரேம்களை மூடு
+
 hotkeys-cycle-tags-in-the-grid = கட்டத்தில் குறிச்சொற்களைச் சுழற்று
 
 hotkeys-show-tags-in-the-grid = கட்டத்தில் குறிச்சொற்களைக் காட்டு
 
-hotkeys-replace-tags-in-the-grid = கட்டத்தில் குறிச்சொற்களை அடையாளத்தால் மாற்று
+hotkeys-replace-tags-in-the-grid = கட்டத்தில் குறிச்சொற்களைக் குறியீட்டால் மாற்று
 
-hotkeys-delete-text-keep-tags = உரையை நீக்கு, குறிச்சொற்களைத் தக்கவை
+hotkeys-delete-text-keep-tags = உரையை நீக்கு, குறிச்சொற்களை வை
 
 hotkeys-mark-lines-on-the-current = தற்போதைய சட்டகத்திலுள்ள வரிகளைக் குறி
 
@@ -926,10 +1034,54 @@ hotkeys-move-lines-down = வரிகளைக் கீழே நகர்த�
 
 hotkeys-split-at-the-cursor-estimating = கர்சரில் பிரி, நேரங்களை மதிப்பிடு
 
-hotkeys-split-at-the-cursor-keeping = கர்சரில் பிரி, நேரங்களை வைத்திரு
+hotkeys-split-at-the-cursor-keeping = கர்சரில் பிரி, நேரங்களை வை
 
 hotkeys-split-at-the-cursor-at = கர்சரில் பிரி, வீடியோ சட்டகத்தில்
 
-hotkeys-split-by-karaoke-syllables = கரோக்கி அசைகளின்படி பிரி
+hotkeys-split-by-karaoke-syllables = கரோக்கி அசைகளால் பிரி
 
 hotkeys-join-as-karaoke = கரோக்கியாக இணை
+
+hotkeys-group-files-and-session = கோப்புகளும் அமர்வும்
+
+hotkeys-group-editing-lines = வரிகளைத் திருத்துதல்
+
+hotkeys-group-view-panels-and-layouts = காட்சி, பலகங்கள் மற்றும் தளவமைப்புகள்
+
+hotkeys-group-tools-and-automation = கருவிகளும் தானியங்கும்
+
+hotkeys-group-duplicate-swap-and-move = நகலாக்கு, இடமாற்று மற்றும் நகர்த்து
+
+hotkeys-group-join-and-group = இணை மற்றும் குழுவாக்கு
+
+hotkeys-group-split = பிரி
+
+hotkeys-group-times = நேரங்கள்
+
+hotkeys-group-copy-and-paste = நகலெடு மற்றும் ஒட்டு
+
+hotkeys-group-select = தேர்ந்தெடு
+
+hotkeys-group-filtering = வடிகட்டல்
+
+hotkeys-group-apply = பயன்படுத்து
+
+hotkeys-group-original-line = முன்பு இருந்த வரி
+
+hotkeys-group-split-at-cursor = கர்சரில் பிரி
+
+hotkeys-group-formatting = வடிவமைப்பு
+
+hotkeys-group-insert-paste-and-complete = செருகு, ஒட்டு மற்றும் நிறைவு
+
+hotkeys-group-place-runs = தொகுதிகளை வை
+
+hotkeys-group-capture = பிடிப்பு
+
+hotkeys-group-visual-tools = காட்சிக் கருவிகள்
+
+hotkeys-group-vector-clip-tools = திசையன் கிளிப் கருவிகள்
+
+hotkeys-group-navigation = வழிசெலுத்தல்
+
+hotkeys-group-macros-and-plugins = குறுநிரல்களும் செருகுநிரல்களும்

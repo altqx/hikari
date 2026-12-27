@@ -13,33 +13,33 @@ translation-type-the-translation-pastes-the = மொழிபெயர்ப்�
 
 translation-type-the-translation = மொழிபெயர்ப்பைத் தட்டச்சு செய்யவும்.
 
-translation-karaoke-line-the-tags-before = கரோக்கி வரி: அதன் உரைக்கு முன் உள்ள குறிச்சொற்கள் கொண்டுசெல்லப்படும், கரோக்கி நேரமிடல் கொண்டுசெல்லப்படாது.
+translation-karaoke-line-the-tags-before = கரோக்கி வரி: தொடக்கக் குறிச்சொற்கள் நகலெடுக்கப்படும், ஆனால் கரோக்கி நேரமிடல் நகலெடுக்கப்படாது.
 
 translation-choose-subtitle-file = வசனக் கோப்பைத் தேர்ந்தெடு
 
-translation-subtitle-files-ass-srt-sub = வசனக் கோப்புகள் (*.ass *.srt *.sub *.txt)
+translation-subtitle-files-ass-srt-sub = வசனக் கோப்புகள் (*.hss *.ass *.srt *.sub *.txt)
 
 translation-translation-matching-options = மொழிபெயர்ப்புப் பொருத்த விருப்பங்கள்
 
-translation-original-the-text = அசல்: சரியான நேரமிடல் கொண்ட உரை. ஒட்டப்பட்ட உரையாடல் இதனுடன் பொருத்தப்படும், பின்னர் இது நீக்கப்படும்.
+translation-original-the-text = அசல்: நேரமிடப்பட்ட வரிகள். ஒட்டப்பட்ட மொழிபெயர்ப்பு இவற்றுடன் பொருத்தப்பட்டு, பின்னர் அசல் வரிகள் நீக்கப்படும்.
 
-translation-translation-the-text = மொழிபெயர்ப்பு: ஒட்டப்பட்ட உரை; ஒவ்வொரு வரியும் அதன் அசலுக்கு அருகில் அமையும் வரை வரி வரியாக நகர்த்தப்படும்.
+translation-translation-the-text = மொழிபெயர்ப்பு: ஒட்டப்பட்ட வரிகள்; அசலுடன் ஒத்துப்போக வரி வரியாக நகர்த்தப்படும்.
 
 translation-original = அசல்
 
-translation-add-line = வரி சேர்க்கவும்
+translation-add-line = வரியைச் சேர்
 
-translation-a-blank-line-before-the-11cb1d2d = தேர்ந்தெடுத்த வரிக்கு முன் ஒரு வெற்று வரி; அசல் கீழே நகரும். புதிய வரிக்கு நேரமிடவும்.
+translation-a-blank-line-before-the-11cb1d2d = தேர்வுக்கு முன் ஒரு வெற்று வரியைச் செருகி அசல் வரிகளைக் கீழே நகர்த்துகிறது. புதிய வரிக்கு நேரமிடவும்.
 
-translation-a-blank-line-before-the-0cd0ed9a = தேர்ந்தெடுத்த வரிக்கு முன் ஒரு வெற்று வரி; மொழிபெயர்ப்பு கீழே நகரும்.
+translation-a-blank-line-before-the-0cd0ed9a = தேர்வுக்கு முன் ஒரு வெற்று வரியைச் செருகி மொழிபெயர்ப்பு வரிகளைக் கீழே நகர்த்துகிறது.
 
-translation-joins-the-selected-line-with-eb842ff7 = தேர்ந்தெடுத்த வரியை அடுத்த வரியுடன் இணைக்கிறது; அசல் மேலே நகரும்.
+translation-joins-the-selected-line-with-eb842ff7 = தேர்ந்தெடுத்த வரியை அடுத்த வரியுடன் இணைத்து அசல் வரிகளை மேலே நகர்த்துகிறது.
 
-translation-joins-the-selected-line-with-15047200 = தேர்ந்தெடுத்த வரியை அடுத்த வரியுடன் இணைக்கிறது; மொழிபெயர்ப்பு மேலே நகரும்.
+translation-joins-the-selected-line-with-15047200 = தேர்ந்தெடுத்த வரியை அடுத்த வரியுடன் இணைத்து மொழிபெயர்ப்பு வரிகளை மேலே நகர்த்துகிறது.
 
-translation-deletes-the-selected-line-the-44dab858 = தேர்ந்தெடுத்த வரியை நீக்குகிறது; அசல் மேலே நகரும்.
+translation-deletes-the-selected-line-the-44dab858 = தேர்ந்தெடுத்த வரியை நீக்கி அசல் வரிகளை மேலே நகர்த்துகிறது.
 
-translation-deletes-the-selected-line-the-9eb70e2e = தேர்ந்தெடுத்த வரியை நீக்குகிறது; மொழிபெயர்ப்பு மேலே நகரும்.
+translation-deletes-the-selected-line-the-9eb70e2e = தேர்ந்தெடுத்த வரியை நீக்கி மொழிபெயர்ப்பு வரிகளை மேலே நகர்த்துகிறது.
 
 translation-close = மூடு
 
@@ -57,9 +57,9 @@ translation-tags-from-original-the-translation = அசலிலிருந்�
 
 translation-paste-translation = மொழிபெயர்ப்பை ஒட்டு
 
-translation-could-not-open-nothing-was = { $arg1 } ஐத் திறக்க முடியவில்லை; எதுவும் மாற்றப்படவில்லை.
+translation-could-not-open-nothing-was = { $arg1 }-ஐத் திறக்க முடியவில்லை. எதுவும் மாற்றப்படவில்லை.
 
-translation-translation-needs-an-ass-file = மொழிபெயர்ப்புக்கு ASS கோப்பு தேவை: வெற்று உரையில் அதைச் சேமிக்க முடியாது.
+translation-translation-needs-an-ass-file = மொழிபெயர்ப்பு பயன்முறைக்கு ASS கோப்பு தேவை; வெற்று உரையில் இரு உரைகளையும் சேமிக்க முடியாது.
 
 translation-run-24e38ab7 = தொகுதி { $arg1 }: { $arg2 }, { $arg3 }
 
@@ -67,7 +67,7 @@ translation-placed = வைக்கப்பட்டது
 
 translation-not-placed = வைக்கப்படவில்லை
 
-translation-select-text-in-the-translation-fede8f9c = மொழிபெயர்ப்பில் உரையைத் தேர்ந்தெடுத்து, பின் { $arg1 } ஐ அழுத்தவும் அல்லது சொடுக்கவும்.
+translation-select-text-in-the-translation-fede8f9c = மொழிபெயர்ப்பில் உரையைத் தேர்ந்தெடுத்து, பின் { $arg1 }-ஐ அழுத்தவும் அல்லது சொடுக்கவும்.
 
 translation-select-text-in-the-translation-bd09a35e = மொழிபெயர்ப்பில் உரையைத் தேர்ந்தெடுத்து, பின் சொடுக்கவும்.
 
@@ -75,7 +75,7 @@ translation-run-f9be9553 = தொகுதி { $arg1 }: { $arg2 } ({ $arg3 })
 
 translation-turn-on-translation-mode-for = இந்தக் கோப்புக்கு மொழிபெயர்ப்பு பயன்முறையை இயக்கவா?
 
-translation-each-line-keeps-its-text = ஒவ்வொரு வரியும் தன் உரையை அசல் உரையாக வைத்துக்கொண்டு, அதன் அருகே ஒரு மொழிபெயர்த்த உரையைப் பெறும். நீங்கள் பயன்முறையை முடக்கும் வரை கோப்பு இரண்டையும் சேமிக்கும்.
+translation-each-line-keeps-its-text = ஒவ்வொரு வரியின் தற்போதைய உரையையும் அசல் உரையாக வைத்து, அதன் அருகே மொழிபெயர்த்த உரைப் புலத்தைச் சேர்க்கும். மொழிபெயர்ப்பு பயன்முறையை முடக்கும் வரை இரண்டும் சேமிக்கப்படும்.
 
 translation-turn-on = இயக்கு
 
@@ -83,7 +83,7 @@ translation-not-now = இப்போது வேண்டாம்
 
 translation-turn-off-translation-mode = மொழிபெயர்ப்பு பயன்முறையை முடக்கவா?
 
-translation-each-translated-line-keeps-its = மொழிபெயர்க்கப்பட்ட ஒவ்வொரு வரியும் தன் மொழிபெயர்த்த உரையை வைத்திருக்கும்; அதன் அசல் உரை நீக்கப்படும்.
+translation-each-translated-line-keeps-its = மொழிபெயர்க்கப்பட்ட ஒவ்வொரு வரியிலும் அதன் மொழிபெயர்த்த உரையை வைத்து, அசல் உரையை நீக்கும்.
 
 translation-turn-off = முடக்கு
 
@@ -129,7 +129,7 @@ translation-tra-nslation-mode = மொழிபெயர்ப்பு பய�
 
 translation-shows-and-saves-the-original = ஒவ்வொரு வரியின் அசல் உரையையும் மொழிபெயர்ப்பையும் காட்டிச் சேமிக்கிறது
 
-translation-ai-translation-stopped = AI மொழிபெயர்ப்பு நின்றுவிட்டது.
+translation-ai-translation-stopped = AI மொழிபெயர்ப்பு நின்றது.
 
 translation-ai-translation-of-line-s =
     { $count ->
