@@ -1,6 +1,8 @@
 //! `hikarisub compile`, which makes a subtitle file of a `.hss` without a window or a display.
 
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
@@ -9,9 +11,10 @@ use std::rc::Rc;
 use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
-use hikari_hss::{GeneratorFailure, HssDiagnosticKind};
+use hikari_hss::{GeneratorFailure, HssDiagnosticKind, ReadOnlyReason, describe_problem};
 use hikari_hss_compile::{
-    CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_file, own_fonts,
+    CompileFailure, CompileJob, Problem, ProblemKind, Target, compile_file,
+    describe_problem_with_hint, own_fonts, source_excerpt,
 };
 use hikari_hss_generate::Stop;
 use hikari_hss_session::HSS_EXTENSION;
@@ -19,6 +22,7 @@ use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
 use hikari_tools_ui::{problem_text, read_only_text};
 use hikari_workspace::nearest_project_root;
+use serde::Serialize;
 
 use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::line_generators::{SavedFileGenerators, install_for_command};
@@ -34,13 +38,15 @@ fn is_warning(kind: &ProblemKind) -> bool {
 
 const USAGE: &str = "\
 hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts]
-                  [--trust]
+                  [--trust] [--json] [--english]
 
   -o, --output <out>   The file to write. An existing one is replaced, but never the .hss or a file it uses.
   --format <format>    The format. Without it, the ending of <out> says which.
   --include-sources    Also write karaoke as Aegisub reads it. Only for ASS.
   --embed-fonts        Put the fonts and graphics of the .hss into the file. Only for ASS.
   --trust              Run the Lua in the .hss. Without it, that needs a folder that HikariSub trusts.
+  --json               Write a single JSON result object to stdout in English.
+  --english            Write CLI diagnostics in English instead of the app locale.
 
 When a template, graph, effect or motion can't make its lines, nothing is written.
 
@@ -62,6 +68,33 @@ enum Ended {
     Failed = 2,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct CommandOutput {
+    ended: Ended,
+    stdout: String,
+    stderr: String,
+}
+
+#[derive(Serialize)]
+struct CompileJson {
+    ok: bool,
+    output: Option<String>,
+    warnings: Vec<DiagnosticJson>,
+    errors: Vec<DiagnosticJson>,
+}
+
+#[derive(Serialize)]
+struct DiagnosticJson {
+    file: String,
+    line: Option<usize>,
+    column: Option<usize>,
+    severity: &'static str,
+    code: &'static str,
+    message: String,
+    excerpt: Option<String>,
+    hint: Option<String>,
+}
+
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let args = args.to_vec();
     let ended = Rc::new(Cell::new(Ended::Failed));
@@ -77,39 +110,149 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 }
 
 fn compile(args: &[String], cx: &App) -> Ended {
+    let lc_all = std::env::var("LC_ALL").ok();
+    let lang = std::env::var("LANG").ok();
+    let out = compile_with_env(args, lc_all.as_deref(), lang.as_deref(), cx);
+    if !out.stderr.is_empty() {
+        eprint!("{}", out.stderr);
+    }
+    if !out.stdout.is_empty() {
+        print!("{}", out.stdout);
+    }
+    out.ended
+}
+
+fn compile_with_env(
+    args: &[String],
+    lc_all: Option<&str>,
+    lang: Option<&str>,
+    cx: &App,
+) -> CommandOutput {
+    let env_english = prefers_english_from_env(lc_all, lang);
     let wanted = match Wanted::parse(args) {
         Ok(Some(wanted)) => wanted,
         Ok(None) => {
-            println!("{USAGE}");
-            return Ended::Done;
+            return CommandOutput {
+                ended: Ended::Done,
+                stdout: format!("{USAGE}\n"),
+                stderr: String::new(),
+            };
         }
         Err(why) => {
-            eprintln!("{}\n\n{USAGE}", why.text(cx));
-            return Ended::Failed;
+            if args.iter().any(|arg| arg == "--json") {
+                let payload = CompileJson {
+                    ok: false,
+                    output: None,
+                    warnings: Vec::new(),
+                    errors: vec![DiagnosticJson {
+                        file: String::new(),
+                        line: None,
+                        column: None,
+                        severity: "error",
+                        code: "bad_arguments",
+                        message: why.english(),
+                        excerpt: None,
+                        hint: None,
+                    }],
+                };
+                return CommandOutput {
+                    ended: Ended::Failed,
+                    stdout: format!("{}\n", serde_json::to_string(&payload).unwrap_or_default()),
+                    stderr: String::new(),
+                };
+            }
+            let english = env_english || args.iter().any(|arg| arg == "--english");
+            let reason = if english {
+                why.english()
+            } else {
+                why.text(cx).to_string()
+            };
+            return CommandOutput {
+                ended: Ended::Failed,
+                stdout: String::new(),
+                stderr: format!("{reason}\n\n{USAGE}\n"),
+            };
         }
     };
-    match wanted.write(cx) {
-        Ok(warnings) => {
-            for warning in &warnings {
-                let text = problem_text(&warning.kind, cx).to_string();
-                let text = tr_args(cx, "hss-compile-warning", &[("text", text)]);
-                eprintln!("{}: {text}", place(warning));
+
+    let use_english = wanted.english || env_english;
+    match wanted.execute(cx) {
+        Ok(ok) => {
+            let ended = if ok.warnings.is_empty() {
+                Ended::Done
+            } else {
+                Ended::WithWarnings
+            };
+            if wanted.json {
+                let warnings = ok
+                    .warnings
+                    .iter()
+                    .map(|warning| {
+                        diagnostic_json_of_problem(warning, "warning", &wanted.input, &ok.source)
+                    })
+                    .collect();
+                let payload = CompileJson {
+                    ok: true,
+                    output: Some(wanted.output.display().to_string()),
+                    warnings,
+                    errors: Vec::new(),
+                };
+                return CommandOutput {
+                    ended,
+                    stdout: format!("{}\n", serde_json::to_string(&payload).unwrap_or_default()),
+                    stderr: String::new(),
+                };
             }
-            println!("{}", wanted.output.display());
-            match warnings.is_empty() {
-                true => Ended::Done,
-                false => Ended::WithWarnings,
+            let mut stderr = String::new();
+            for warning in &ok.warnings {
+                let line = format_warning_line(warning, &wanted.input, &ok.source, use_english, cx);
+                let _ = writeln!(stderr, "{line}");
+            }
+            CommandOutput {
+                ended,
+                stdout: format!("{}\n", wanted.output.display()),
+                stderr,
             }
         }
-        Err(messages) => {
-            for message in messages {
-                eprintln!("{message}");
+        Err(error) => {
+            if wanted.json {
+                let payload = CompileJson {
+                    ok: false,
+                    output: None,
+                    warnings: Vec::new(),
+                    errors: wanted.error_diagnostics_json(&error),
+                };
+                return CommandOutput {
+                    ended: Ended::Failed,
+                    stdout: format!("{}\n", serde_json::to_string(&payload).unwrap_or_default()),
+                    stderr: String::new(),
+                };
             }
-            Ended::Failed
+            let mut stderr = String::new();
+            for message in wanted.format_error_messages(&error, use_english, cx) {
+                let _ = writeln!(stderr, "{message}");
+            }
+            CommandOutput {
+                ended: Ended::Failed,
+                stdout: String::new(),
+                stderr,
+            }
         }
     }
 }
 
+fn prefers_english_from_env(lc_all: Option<&str>, lang: Option<&str>) -> bool {
+    let is_c_or_posix = |value: &str| {
+        let base = value.split('.').next().unwrap_or(value);
+        base.eq_ignore_ascii_case("C") || base.eq_ignore_ascii_case("POSIX")
+    };
+    match lc_all.filter(|value| !value.is_empty()) {
+        Some(value) => is_c_or_posix(value),
+        None => lang.is_some_and(is_c_or_posix),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct Wanted {
     input: PathBuf,
     output: PathBuf,
@@ -117,6 +260,26 @@ struct Wanted {
     include_sources: bool,
     embed_fonts: bool,
     trust: bool,
+    json: bool,
+    english: bool,
+}
+
+struct CompiledOk {
+    warnings: Vec<Problem>,
+    source: Vec<u8>,
+}
+
+enum CompileError {
+    OverItsSource,
+    OutputNamedHss,
+    NotWritten,
+    Problems {
+        problems: Vec<Problem>,
+        source: Vec<u8>,
+    },
+    ReadOnly(Vec<ReadOnlyReason>),
+    ExportRefused(String),
+    Unreadable,
 }
 
 #[derive(Debug, PartialEq)]
@@ -151,6 +314,20 @@ impl BadArguments {
         };
         tr_args(cx, key, &[(name, value)])
     }
+
+    fn english(&self) -> String {
+        match self {
+            Self::Unknown(argument) => format!("Unknown argument {argument}"),
+            Self::MissingAfter(after) => format!("Missing value after {after}"),
+            Self::NoFormat(output) => {
+                format!(
+                    "Can't infer format from {}. Pass --format.",
+                    output.display()
+                )
+            }
+            Self::OnlyForAss(option) => format!("{option} works only for ASS."),
+        }
+    }
 }
 
 impl Wanted {
@@ -164,6 +341,7 @@ impl Wanted {
         };
         let (mut input, mut output, mut format) = (None, None, None);
         let (mut include_sources, mut embed_fonts, mut trust) = (false, false, false);
+        let (mut json, mut english) = (false, false);
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -178,6 +356,8 @@ impl Wanted {
                 "--include-sources" => include_sources = true,
                 "--embed-fonts" => embed_fonts = true,
                 "--trust" => trust = true,
+                "--json" => json = true,
+                "--english" => english = true,
                 other if other.starts_with('-') || input.is_some() => return Err(unknown(other)),
                 file => input = Some(PathBuf::from(file)),
             }
@@ -203,16 +383,15 @@ impl Wanted {
             include_sources,
             embed_fonts,
             trust,
+            json,
+            english,
         }))
     }
 
-    /// Writes the output and gives the warnings, or writes nothing and gives the messages that say why.
-    fn write(&self, cx: &App) -> Result<Vec<Problem>, Vec<String>> {
-        let of_file = |file: &Path, why: SharedString| vec![format!("{}: {why}", file.display())];
-        let not_written = |key: &str| of_file(&self.output, tr(cx, key));
+    fn execute(&self, cx: &App) -> Result<CompiledOk, CompileError> {
         let output = SaveTarget::of(&self.output);
         if output == SaveTarget::of(&self.input) {
-            return Err(not_written("hss-compile-over-its-source"));
+            return Err(CompileError::OverItsSource);
         }
         let is_hss = |file: &Path| {
             let ending = file.extension();
@@ -220,7 +399,7 @@ impl Wanted {
         };
         let real = fs::canonicalize(&self.output);
         if is_hss(&self.output) || real.is_ok_and(|file| is_hss(&file)) {
-            return Err(not_written("export-is-named-hss"));
+            return Err(CompileError::OutputNamedHss);
         }
 
         let target = match self.format {
@@ -254,45 +433,201 @@ impl Wanted {
         });
         let compiled = compiled.map_err(|why| match why {
             CompileFailure::Refused { problems, .. } if !problems.is_empty() => {
-                self.messages(&problems, &source, cx)
+                CompileError::Problems {
+                    problems,
+                    source: source.clone(),
+                }
             }
-            CompileFailure::Refused { reasons, .. } => {
-                of_file(&self.input, read_only_text(&reasons, cx))
-            }
-            CompileFailure::ExportRefused(reason) => {
-                of_file(&self.input, refusal_text(&reason, cx).into())
-            }
+            CompileFailure::Refused { reasons, .. } => CompileError::ReadOnly(reasons),
+            CompileFailure::ExportRefused(reason) => CompileError::ExportRefused(reason),
             CompileFailure::Unreadable(_)
             | CompileFailure::NotHss
-            | CompileFailure::NotSaveable(_) => {
-                of_file(&self.input, tr(cx, "hss-problem-unreadable"))
-            }
+            | CompileFailure::NotSaveable(_) => CompileError::Unreadable,
         })?;
         if (compiled.parts.iter()).any(|part| SaveTarget::of(part) == output) {
-            return Err(not_written("hss-compile-over-its-source"));
+            return Err(CompileError::OverItsSource);
         }
         self.replace(&compiled.bytes)
-            .ok_or_else(|| not_written("hss-compile-not-written"))?;
+            .ok_or(CompileError::NotWritten)?;
         let mut warnings = compiled.warnings;
         warnings.extend(font_problems);
         warnings.extend(generators.font_problems(&self.input, &source));
         warnings.retain(|warning| is_warning(&warning.kind));
-        Ok(warnings)
+        Ok(CompiledOk { warnings, source })
     }
 
-    fn messages(&self, problems: &[Problem], source: &[u8], cx: &App) -> Vec<String> {
+    #[cfg(test)]
+    fn write(&self, cx: &App) -> Result<Vec<Problem>, Vec<String>> {
+        self.execute(cx)
+            .map(|ok| ok.warnings)
+            .map_err(|error| self.format_error_messages(&error, self.english, cx))
+    }
+
+    fn format_error_messages(&self, error: &CompileError, english: bool, cx: &App) -> Vec<String> {
+        let of_file = |file: &Path, why: String| vec![format!("{}: {why}", file.display())];
+        match error {
+            CompileError::OverItsSource => of_file(
+                &self.output,
+                if english {
+                    "Output path matches a source file of this .hss; nothing written. Choose another name."
+                        .to_owned()
+                } else {
+                    tr(cx, "hss-compile-over-its-source").to_string()
+                },
+            ),
+            CompileError::OutputNamedHss => of_file(
+                &self.output,
+                if english {
+                    "Exported files can't use the .hss extension. Choose another name.".to_owned()
+                } else {
+                    tr(cx, "export-is-named-hss").to_string()
+                },
+            ),
+            CompileError::NotWritten => of_file(
+                &self.output,
+                if english {
+                    "Couldn't write file. Any existing file is unchanged.".to_owned()
+                } else {
+                    tr(cx, "hss-compile-not-written").to_string()
+                },
+            ),
+            CompileError::Problems { problems, source } => {
+                self.format_problem_messages(problems, source, english, cx)
+            }
+            CompileError::ReadOnly(reasons) => of_file(
+                &self.input,
+                if english {
+                    english_read_only(&self.input, reasons)
+                } else {
+                    read_only_text(reasons, cx).to_string()
+                },
+            ),
+            CompileError::ExportRefused(reason) => of_file(
+                &self.input,
+                if english {
+                    reason.clone()
+                } else {
+                    refusal_text(reason, cx)
+                },
+            ),
+            CompileError::Unreadable => of_file(
+                &self.input,
+                if english {
+                    "This file can't be read.".to_owned()
+                } else {
+                    tr(cx, "hss-problem-unreadable").to_string()
+                },
+            ),
+        }
+    }
+
+    fn format_problem_messages(
+        &self,
+        problems: &[Problem],
+        source: &[u8],
+        english: bool,
+        cx: &App,
+    ) -> Vec<String> {
         let no_times = ProblemKind::Generator(GeneratorFailure::NoFrameTimes);
-        let text = |kind: &ProblemKind| {
-            if *kind != no_times {
-                return problem_text(kind, cx);
-            }
-            match NamedVideo::of(&open_saved_hss(source, &self.input), &self.input) {
-                Some(video) => tr_args(cx, "hss-compile-video-unread", &[("video", video.name)]),
-                None => tr(cx, "hss-compile-names-no-video"),
-            }
+        problems
+            .iter()
+            .map(|problem| {
+                let source_bytes = source_for_problem(problem, &self.input, source);
+                let text = if problem.kind == no_times {
+                    match NamedVideo::of(&open_saved_hss(source, &self.input), &self.input) {
+                        Some(video) if english => format!(
+                            "Can't read {} for frame times. Fix the \"video:\" header in the .hss, or export from HikariSub.",
+                            video.name
+                        ),
+                        Some(video) => {
+                            tr_args(cx, "hss-compile-video-unread", &[("video", video.name)])
+                                .to_string()
+                        }
+                        None if english => {
+                            "This block needs video frame times. Set \"video: ep01.mkv\" in the .hss header, or export from HikariSub."
+                                .to_owned()
+                        }
+                        None => tr(cx, "hss-compile-names-no-video").to_string(),
+                    }
+                } else if english {
+                    let (_, base, hint) =
+                        describe_problem_with_hint(problem, source_bytes.as_deref());
+                    if matches!(problem.kind, ProblemKind::Source(HssDiagnosticKind::SyntaxError)) {
+                        let excerpt = source_bytes
+                            .as_deref()
+                            .and_then(|bytes| source_excerpt(bytes, problem.line));
+                        format_with_hint_and_excerpt(&base, hint.as_deref(), excerpt.as_deref())
+                    } else {
+                        base
+                    }
+                } else {
+                    let base = problem_text(&problem.kind, cx).to_string();
+                    if matches!(problem.kind, ProblemKind::Source(HssDiagnosticKind::SyntaxError)) {
+                        let (_, _, hint) =
+                            describe_problem_with_hint(problem, source_bytes.as_deref());
+                        let excerpt = source_bytes
+                            .as_deref()
+                            .and_then(|bytes| source_excerpt(bytes, problem.line));
+                        format_with_hint_and_excerpt(&base, hint.as_deref(), excerpt.as_deref())
+                    } else {
+                        base
+                    }
+                };
+                format!("{}: {text}", place(problem))
+            })
+            .collect()
+    }
+
+    fn error_diagnostics_json(&self, error: &CompileError) -> Vec<DiagnosticJson> {
+        let single = |file: &Path, code: &'static str, message: String| {
+            vec![DiagnosticJson {
+                file: file.display().to_string(),
+                line: None,
+                column: None,
+                severity: "error",
+                code,
+                message,
+                excerpt: None,
+                hint: None,
+            }]
         };
-        let message = |it: &Problem| format!("{}: {}", place(it), text(&it.kind));
-        problems.iter().map(message).collect()
+        match error {
+            CompileError::OverItsSource => single(
+                &self.output,
+                "output_overwrites_source",
+                "Output path matches a source file of this .hss; nothing written. Choose another name."
+                    .to_owned(),
+            ),
+            CompileError::OutputNamedHss => single(
+                &self.output,
+                "output_named_hss",
+                "Exported files can't use the .hss extension. Choose another name.".to_owned(),
+            ),
+            CompileError::NotWritten => single(
+                &self.output,
+                "write_failed",
+                "Couldn't write file. Any existing file is unchanged.".to_owned(),
+            ),
+            CompileError::Problems { problems, source } => problems
+                .iter()
+                .map(|problem| {
+                    diagnostic_json_of_problem(problem, "error", &self.input, source)
+                })
+                .collect(),
+            CompileError::ReadOnly(reasons) => single(
+                &self.input,
+                "cannot_compile",
+                english_read_only(&self.input, reasons),
+            ),
+            CompileError::ExportRefused(reason) => {
+                single(&self.input, "export_refused", reason.clone())
+            }
+            CompileError::Unreadable => single(
+                &self.input,
+                "unreadable",
+                "This file can't be read.".to_owned(),
+            ),
+        }
     }
 
     fn replace(&self, bytes: &[u8]) -> Option<()> {
@@ -308,6 +643,81 @@ impl Wanted {
     }
 }
 
+fn format_warning_line(
+    warning: &Problem,
+    input: &Path,
+    source: &[u8],
+    english: bool,
+    cx: &App,
+) -> String {
+    if english {
+        let source_bytes = source_for_problem(warning, input, source);
+        let (_, text, _) = describe_problem_with_hint(warning, source_bytes.as_deref());
+        format!("{}: Warning: {text}", place(warning))
+    } else {
+        let text = problem_text(&warning.kind, cx).to_string();
+        let text = tr_args(cx, "hss-compile-warning", &[("text", text)]);
+        format!("{}: {text}", place(warning))
+    }
+}
+
+fn diagnostic_json_of_problem(
+    problem: &Problem,
+    severity: &'static str,
+    input: &Path,
+    source: &[u8],
+) -> DiagnosticJson {
+    let source_bytes = source_for_problem(problem, input, source);
+    let (code, message, hint) = describe_problem_with_hint(problem, source_bytes.as_deref());
+    let excerpt = source_bytes
+        .as_deref()
+        .and_then(|bytes| source_excerpt(bytes, problem.line));
+    DiagnosticJson {
+        file: problem.file.display().to_string(),
+        line: Some(problem.line),
+        column: Some(problem.column),
+        severity,
+        code,
+        message,
+        excerpt,
+        hint,
+    }
+}
+
+fn english_read_only(file: &Path, reasons: &[ReadOnlyReason]) -> String {
+    let problem = Problem {
+        file: file.to_path_buf(),
+        line: 1,
+        column: 1,
+        kind: ProblemKind::CannotCompile(reasons.to_vec()),
+    };
+    describe_problem(&problem).1
+}
+
+fn source_for_problem<'a>(
+    problem: &Problem,
+    input: &Path,
+    input_source: &'a [u8],
+) -> Option<Cow<'a, [u8]>> {
+    if problem.file == input {
+        Some(Cow::Borrowed(input_source))
+    } else {
+        fs::read(&problem.file).ok().map(Cow::Owned)
+    }
+}
+
+fn format_with_hint_and_excerpt(base: &str, hint: Option<&str>, excerpt: Option<&str>) -> String {
+    let mut out = base.to_owned();
+    if let Some(hint) = hint {
+        out.push(' ');
+        out.push_str(hint);
+    }
+    if let Some(excerpt) = excerpt {
+        let _ = write!(out, " (near: {excerpt:?})");
+    }
+    out
+}
+
 fn place(problem: &Problem) -> String {
     let file = problem.file.display();
     format!("{file}:{}:{}", problem.line, problem.column)
@@ -321,10 +731,11 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_export::export_document;
     use hikari_ffms2::Ffms2DecoderFactory;
+    use hikari_i18n::I18n;
     use hikari_settings::Defaults;
-    use hikari_shell::{CommandRegistry, SettingsEntity, SettingsHandle};
+    use hikari_shell::{CommandRegistry, I18nEntity, I18nHandle, SettingsEntity, SettingsHandle};
     use hikari_tools_ui::hss_export::{AssContents, HssExport};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::sync::Arc;
 
     const EPISODE: &str = "HikariSub Source 1
@@ -359,6 +770,137 @@ style: Song
 body:
   {}
 ";
+    const BROKEN_KARAOKE: &str = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+[karaoke cccccccc] 0:01.000 0:03.000
+style: Default
+~ 0 ka
+/
+  + 53
+";
+
+    #[test]
+    fn wanted_parse_handles_json_english_and_locale_env_detection() {
+        let parsed = Wanted::parse(&[
+            "in.hss".into(),
+            "-o".into(),
+            "out.ass".into(),
+            "--json".into(),
+            "--english".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert!(parsed.json);
+        assert!(parsed.english);
+        assert_eq!(parsed.format, ExportFormat::Ass);
+
+        assert!(prefers_english_from_env(Some("C"), Some("ja_JP.UTF-8")));
+        assert!(prefers_english_from_env(Some("POSIX"), Some("th_TH.UTF-8")));
+        assert!(prefers_english_from_env(Some("C.UTF-8"), None));
+        assert!(prefers_english_from_env(None, Some("C")));
+        assert!(prefers_english_from_env(Some(""), Some("POSIX")));
+        assert!(!prefers_english_from_env(Some("ja_JP.UTF-8"), Some("C")));
+        assert!(!prefers_english_from_env(None, Some("th_TH.UTF-8")));
+        assert!(!prefers_english_from_env(None, None));
+    }
+
+    #[gpui::test]
+    fn compile_json_and_english_locale_modes_report_karaoke_syntax_hint(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let desk = Desk::new("compile-json-hints", cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let mut japanese = I18n::bundled();
+            assert!(japanese.set_language("ja"));
+            let i18n = cx.new(|_| I18nEntity::new(japanese));
+            cx.set_global(I18nHandle(i18n));
+
+            let valid_in = desk.folder.join("valid.hss");
+            let valid_out = desk.folder.join("valid.ass");
+            fs::write(&valid_in, OP).unwrap();
+            let valid_args = vec![
+                valid_in.display().to_string(),
+                "-o".into(),
+                valid_out.display().to_string(),
+                "--json".into(),
+            ];
+            let valid_res = compile_with_env(&valid_args, None, None, cx);
+            assert_eq!(valid_res.ended, Ended::Done);
+            assert!(valid_res.stderr.is_empty());
+            let valid_json: Value = serde_json::from_str(valid_res.stdout.trim()).unwrap();
+            assert_eq!(valid_json["ok"], json!(true));
+            assert_eq!(valid_json["output"], json!(valid_out.display().to_string()));
+            assert_eq!(valid_json["warnings"], json!([]));
+            assert_eq!(valid_json["errors"], json!([]));
+
+            let broken_in = desk.folder.join("OP2v1.hss");
+            let broken_out = desk.folder.join("OP2v1.ass");
+            fs::write(&broken_in, BROKEN_KARAOKE).unwrap();
+            let base_args = vec![
+                broken_in.display().to_string(),
+                "-o".into(),
+                broken_out.display().to_string(),
+            ];
+
+            let mut json_args = base_args.clone();
+            json_args.push("--json".into());
+            let json_res = compile_with_env(&json_args, None, None, cx);
+            assert_eq!(json_res.ended, Ended::Failed);
+            assert!(json_res.stderr.is_empty());
+            let payload: Value = serde_json::from_str(json_res.stdout.trim()).unwrap();
+            assert_eq!(payload["ok"], json!(false));
+            assert_eq!(payload["output"], Value::Null);
+            assert_eq!(payload["warnings"], json!([]));
+            let errors = payload["errors"].as_array().unwrap();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0]["file"], json!(broken_in.display().to_string()));
+            assert_eq!(errors[0]["line"], json!(10));
+            assert_eq!(errors[0]["column"], json!(1));
+            assert_eq!(errors[0]["severity"], json!("error"));
+            assert_eq!(errors[0]["code"], json!("syntax_error"));
+            assert_eq!(errors[0]["message"], json!("Syntax error in .hss source."));
+            assert_eq!(errors[0]["excerpt"], json!("+ 53"));
+            assert_eq!(
+                errors[0]["hint"],
+                json!("Highlight '+' must immediately follow a '~' syllable before a '/' word break.")
+            );
+
+            let localized_res = compile_with_env(&base_args, None, Some("ja_JP.UTF-8"), cx);
+            assert_eq!(localized_res.ended, Ended::Failed);
+            assert!(localized_res.stdout.is_empty());
+            assert!(
+                !localized_res.stderr.contains("Syntax error in .hss source."),
+                "localized mode should use GUI locale base text: {}",
+                localized_res.stderr
+            );
+            assert!(
+                localized_res.stderr.contains(
+                    "Highlight '+' must immediately follow a '~' syllable before a '/' word break. (near: \"+ 53\")"
+                ),
+                "{}",
+                localized_res.stderr
+            );
+
+            let mut english_args = base_args.clone();
+            english_args.push("--english".into());
+            let english_res = compile_with_env(&english_args, None, Some("ja_JP.UTF-8"), cx);
+            assert_eq!(english_res.ended, Ended::Failed);
+            assert_eq!(
+                english_res.stderr.trim(),
+                format!(
+                    "{}:10:1: Syntax error in .hss source. Highlight '+' must immediately follow a '~' syllable before a '/' word break. (near: \"+ 53\")",
+                    broken_in.display()
+                )
+            );
+
+            let lc_all_res = compile_with_env(&base_args, Some("C"), Some("ja_JP.UTF-8"), cx);
+            assert_eq!(lc_all_res.ended, Ended::Failed);
+            assert_eq!(lc_all_res.stderr, english_res.stderr);
+        });
+    }
 
     #[gpui::test]
     fn a_compiled_file_has_the_bytes_of_an_export_and_its_sources_stay(cx: &mut TestAppContext) {
