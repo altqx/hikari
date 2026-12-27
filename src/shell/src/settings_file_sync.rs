@@ -28,8 +28,9 @@ struct SettingsFileChanges {
 }
 
 struct SettingsFileSync {
-    _watcher: Option<RecommendedWatcher>,
+    // Drop `_reload` before `_watcher`: `notify` drops `tx` on its own thread and wakes a live task.
     _reload: Option<Task<()>>,
+    _watcher: Option<RecommendedWatcher>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -80,8 +81,8 @@ fn sync_settings_file(
         None => (None, None),
     };
     cx.set_global(SettingsFileSync {
-        _watcher: watcher,
         _reload: reload,
+        _watcher: watcher,
         _subscriptions: vec![flush_on_change, flush_on_quit],
     });
 }
