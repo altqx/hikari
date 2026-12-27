@@ -36,6 +36,6 @@ reference-also-in = พบใน
 
 reference-no-other-occurrences = ไม่พบที่อื่น
 
-reference-the-reference-is-protected-read = คำบรรยายอ้างอิงถูกป้องกันไว้ (อ่านอย่างเดียว)
+reference-the-reference-is-protected-read = คำบรรยายอ้างอิงถูกป้องกันไว้และอ่านได้อย่างเดียว
 
 reference-line = { $arg1 } บรรทัด { $arg2 }

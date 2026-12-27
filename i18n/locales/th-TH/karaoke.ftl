@@ -8,15 +8,15 @@ karaoke-a-karaoke-tag-has-no = แท็กคาราโอเกะไม่�
 
 karaoke-not-read-by-the-audio = ตัวแก้ไขเสียงอ่านไม่ได้
 
-karaoke-no-karaoke-tag-s-duration = ไม่มีแท็กคาราโอเกะใดที่ระยะเวลาขึ้นต้นด้วยตัวเลข เช่น \k50 ตัวแก้ไขเสียงจึงแบ่งบรรทัดใหม่
+karaoke-no-karaoke-tag-s-duration = ไม่มีแท็กคาราโอเกะใดที่ขึ้นต้นด้วยตัวเลขระยะเวลา (เช่น \k50) ตัวแก้ไขเสียงจึงแบ่งบรรทัดใหม่
 
-karaoke-other-syllables-in-the-audio = ตัวแก้ไขเสียงแบ่งพยางค์ต่างออกไป
+karaoke-other-syllables-in-the-audio = พยางค์อื่นในตัวแก้ไขเสียง
 
-karaoke-the-audio-editor-splits-at = ตัวแก้ไขเสียงแบ่งที่แท็ก \k ทุกแท็กและอ่านตัวเลขในแบบของตัวเอง แท็กอย่าง \keep, \kfo50 หรือ \k(50) จึงทำให้ได้พยางค์ต่างจากตอนเล่น
+karaoke-the-audio-editor-splits-at = ตัวแก้ไขเสียงแบ่งที่แท็ก \k ทุกแท็กและอ่านระยะเวลาต่างออกไป แท็กอย่าง \keep, \kfo50 หรือ \k(50) จึงไม่ตรงกับตอนเล่น
 
 karaoke-syllables-don-t-match-the = พยางค์ไม่ตรงกับบรรทัด
 
-karaoke-the-syllables-last-s-the = พยางค์ยาว { $arg1 } วินาที แต่บรรทัดยาว { $arg2 } วินาที
+karaoke-the-syllables-last-s-the = พยางค์รวมยาว { $arg1 } วินาที บรรทัดยาว { $arg2 } วินาที
 
 karaoke-zero-length-syllable = พยางค์ความยาวศูนย์
 
@@ -36,7 +36,11 @@ karaoke-line-f27821f9 = บรรทัด { $arg1 }: { $arg2 } { $arg3 }
 
 karaoke-1-more-problem-not-listed = ยังมีอีก 1 ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
 
-karaoke-more-problems-not-listed-fix = ยังมีอีก { $count } ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
+karaoke-more-problems-not-listed-fix =
+    { $count ->
+        [1] ยังมีอีก 1 ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
+       *[other] ยังมีอีก { $count } ปัญหาที่ไม่ได้แสดง แก้ไขรายการเหล่านี้แล้วตรวจอีกครั้ง
+    }
 
 karaoke-re-check = ตรวจอีกครั้ง
 
@@ -48,9 +52,13 @@ karaoke-the-kanji-timing-could-not = ไม่สามารถนำการ�
 
 karaoke-the-subtitles-are-read-only = คำบรรยายเป็นแบบอ่านอย่างเดียว
 
-karaoke-apply-the-kanji-timing-of = นำการจัดเวลาคันจิของ { $count } บรรทัดไปใช้หรือไม่?
+karaoke-apply-the-kanji-timing-of =
+    { $count ->
+        [1] นำการจัดเวลาคันจิของ 1 บรรทัดไปใช้หรือไม่?
+       *[other] นำการจัดเวลาคันจิของ { $count } บรรทัดไปใช้หรือไม่?
+    }
 
-karaoke-they-are-done-but-not = จัดเสร็จแล้วแต่ยังไม่ได้ใส่ลงในคำบรรยาย
+karaoke-they-are-done-but-not = บรรทัดเหล่านี้จัดเวลาเสร็จแล้วแต่ยังไม่ได้เขียนลงในคำบรรยาย
 
 karaoke-apply = นำไปใช้
 
@@ -84,13 +92,13 @@ karaoke-suggest-groupings = แนะนำการจัดกลุ่ม
 
 karaoke-multi-highlight = ไฮไลต์หลายส่วน (#)
 
-karaoke-write-each-further-syllable-of = เขียนพยางค์ถัดๆ ไปของกลุ่มเป็นพยางค์ # สำหรับเอฟเฟกต์ multi ของเทมเพลต
+karaoke-write-each-further-syllable-of = เขียนพยางค์เพิ่มเติมในกลุ่มเป็นพยางค์ # สำหรับเทมเพลตไฮไลต์หลายส่วน
 
 karaoke-furigana = ฟุริงานะ
 
-karaoke-write-each-kanji-s-reading = เขียนคำอ่านของคันจิแต่ละตัวต่อท้ายตัวนั้น (漢|かん) ตามที่โรมาจิร้อง
+karaoke-write-each-kanji-s-reading = เพิ่มคำอ่านของคันจิแต่ละตัวจากโรมาจิ (漢|かん)
 
-karaoke-no-reading-dictionary-readings-come = ไม่มีพจนานุกรมคำอ่าน: คำอ่านมาจากโรมาจิเท่านั้น
+karaoke-no-reading-dictionary-readings-come = ไม่ได้โหลดพจนานุกรมคำอ่าน คำอ่านจึงมาจากโรมาจิเท่านั้น
 
 karaoke-dictionary = พจนานุกรม: { $arg1 }
 
@@ -132,9 +140,9 @@ karaoke-groups = กลุ่ม
 
 karaoke-up-and-down-syllables-right = ขึ้นและลง: พยางค์ ขวาและซ้าย: คันจิ Enter เชื่อม Backspace ยกเลิกการเชื่อม
 
-karaoke-has-no-kanji-left-enter = “{ $arg1 }” ไม่มีคันจิเหลือแล้ว Enter จะเชื่อมพยางค์นี้แยกเดี่ยว (กลุ่มว่าง) ส่วน Backspace จะเปิดกลุ่มก่อนหน้าอีกครั้ง ซึ่ง ↑ จะดึงพยางค์นี้เข้าไป
+karaoke-has-no-kanji-left-enter = ไม่มีคันจิเหลือสำหรับ “{ $arg1 }” กด Enter เพื่อเชื่อมเป็นกลุ่มว่าง หรือกด Backspace เพื่อเปิดกลุ่มก่อนหน้าอีกครั้งแล้วเพิ่มด้วย ↑
 
-karaoke-click-a-kanji-the-current = คลิกคันจิ: กลุ่มปัจจุบันจะสิ้นสุดที่ตัวนั้น คลิกพยางค์: โรมาจิของกลุ่มจะสิ้นสุดที่พยางค์นั้น
+karaoke-click-a-kanji-the-current = คลิกคันจิเพื่อจบกลุ่มปัจจุบันที่ตัวนั้น คลิกพยางค์เพื่อจบโรมาจิของกลุ่มที่พยางค์นั้น
 
 karaoke-blank-cs = ว่าง ← { $arg1 } · { $arg2 } cs
 

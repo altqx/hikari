@@ -1,4 +1,9 @@
-tags-changed-line-s = เปลี่ยน { $count } บรรทัด
+tags-changed-line-s =
+    { $count ->
+        [0] ไม่มีบรรทัดที่เปลี่ยน
+        [1] เปลี่ยน 1 บรรทัด
+       *[other] เปลี่ยน { $count } บรรทัด
+    }
 
 tags-no-line-changes-9f5a60aa = ไม่มีบรรทัดที่เปลี่ยน
 
@@ -16,9 +21,9 @@ tags-shadow = เงา
 
 tags-blur = เบลอ
 
-tags-font = ฟอนต์
+tags-font = แบบอักษร
 
-tags-scale = สเกล
+tags-scale = มาตราส่วน
 
 tags-spacing = ระยะห่าง
 
@@ -62,19 +67,19 @@ tags-becomes = { $arg1 } กลายเป็น { $arg2 }
 
 tags-drop-overridden-tags = ลบแท็กที่ถูกแทนที่
 
-tags-a-tag-a-later-one = แท็กที่แท็กถัดไปในบล็อกเดียวกันแทนที่ และ { $arg1 }, { $arg2 }, { $arg3 } และ { $arg4 } ที่ซ้ำ
+tags-a-tag-a-later-one = แท็กที่ถูกแท็กถัดไปในบล็อกเดียวกันแทนที่ รวมถึง { $arg1 }, { $arg2 }, { $arg3 } และ { $arg4 } ที่ซ้ำกัน
 
 tags-clean-tags-rules = กฎของ Clean Tags
 
-tags-what-the-bundled-clean-tags = สิ่งที่สคริปต์ Clean Tags ที่มาพร้อมโปรแกรมทำ: รวมบล็อก ย้ายแท็กที่ใช้กับทั้งบรรทัดไปไว้ต้นบรรทัด และลบบล็อกว่าง
+tags-what-the-bundled-clean-tags = ตรงกับสคริปต์ Clean Tags ที่มาพร้อมโปรแกรม: รวมบล็อก ย้ายแท็กที่ใช้กับทั้งบรรทัดไปไว้ต้นบรรทัด และลบบล็อกว่าง
 
-tags-delete-lines-left-empty = ลบบรรทัดที่ว่างเปล่า
+tags-delete-lines-left-empty = ลบบรรทัดที่เหลือว่าง
 
 tags-lines = บรรทัด
 
 tags-selected-lines = บรรทัดที่เลือก
 
-tags-whole-file-without-comment-lines = ทั้งไฟล์ ยกเว้นบรรทัดความคิดเห็น
+tags-whole-file-without-comment-lines = ทั้งไฟล์ (ไม่รวมความคิดเห็น)
 
 tags-blocks = บล็อก
 
@@ -102,11 +107,25 @@ tags-line-deleted = ลบบรรทัดแล้ว
 
 tags-no-line-changes-2e08c4d7 = ไม่มีบรรทัดที่เปลี่ยน
 
-tags-line-s-change = เปลี่ยน { $count } บรรทัด
+tags-line-s-change =
+    { $count ->
+        [0] ไม่มีบรรทัดที่เปลี่ยน
+        [1] เปลี่ยน 1 บรรทัด
+       *[other] เปลี่ยน { $count } บรรทัด
+    }
 
-tags-deleted-e9409ff6 = ลบ { $count } บรรทัด
+tags-deleted-e9409ff6 =
+    { $count ->
+        [0] ไม่มีรายการที่ลบ
+        [1] ลบ 1 บรรทัด
+       *[other] ลบ { $count } บรรทัด
+    }
 
-tags-first-shown = แสดง { $count } บรรทัดแรก
+tags-first-shown =
+    { $count ->
+        [1] แสดง 1 บรรทัดแรก
+       *[other] แสดง { $count } บรรทัดแรก
+    }
 
 tags-remove = ลบ
 
