@@ -521,13 +521,6 @@ impl AssTextInput {
         self.font_size_points
     }
 
-    pub fn effective_font_size_px(&self, cx: &App) -> Pixels {
-        match self.font_size_points {
-            Some(points) if !self.kind.single_row() => px(points_to_px(points as f32)),
-            _ => UiFont::current(cx).size,
-        }
-    }
-
     pub fn last_line_height(&self) -> Pixels {
         self.last_line_height
     }

@@ -1102,16 +1102,17 @@ fn clamp_number_setting(setting: &str, spec: NumberSpec, value: i64) -> i64 {
 }
 
 fn step_number_setting(setting: &str, spec: NumberSpec, current: i64, delta: i64) -> i64 {
+    let next = current.saturating_add(delta);
     if setting == ids::TEXT_EDITOR_FONT_SIZE {
         if current <= 0 {
             return if delta > 0 { 6 } else { 0 };
         }
-        if delta < 0 && current + delta < 6 {
+        if delta < 0 && next < 6 {
             return 0;
         }
-        return (current + delta).clamp(6, spec.max);
+        return next.clamp(6, spec.max);
     }
-    (current + delta).clamp(spec.min, spec.max)
+    next.clamp(spec.min, spec.max)
 }
 
 fn number_of(value: &SettingValue) -> i64 {

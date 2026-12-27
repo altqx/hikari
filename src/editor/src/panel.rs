@@ -383,6 +383,11 @@ impl EditorPanel {
             if event.is_only_about("audio.") {
                 return;
             }
+            if event.is_only_about(ids::TEXT_EDITOR_FONT_SIZE) {
+                this.load_settings(cx);
+                cx.notify();
+                return;
+            }
             this.load_settings(cx);
             this.reload_from_active(cx);
         });
