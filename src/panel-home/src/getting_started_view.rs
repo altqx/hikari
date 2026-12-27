@@ -278,6 +278,7 @@ pub struct GettingStartedView {
     values: OptionsState,
     opened: OptionsState,
     touched: BTreeSet<String>,
+    dictionary_chosen_by_user: bool,
     lists: OptionsLists,
     renderer_labels: Vec<String>,
     sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
@@ -380,6 +381,7 @@ impl GettingStartedView {
             values: opened.clone(),
             opened,
             touched: BTreeSet::new(),
+            dictionary_chosen_by_user: false,
             importing: imported.is_some(),
             imported,
             lists,
@@ -711,6 +713,9 @@ impl GettingStartedView {
     }
 
     fn choose(&mut self, setting: &'static str, index: usize, cx: &mut Context<Self>) {
+        if setting == "editor.dictionaryLanguage" {
+            self.dictionary_chosen_by_user = true;
+        }
         self.put(setting, SettingValue::Int(index as i64), cx);
     }
 
@@ -718,7 +723,29 @@ impl GettingStartedView {
         self.languages_scroll.scroll_to_item(index);
         if self.int("program.language") != index as i64 {
             self.autosave_files = None;
+            self.sync_dictionary_for_language(index);
             self.put("program.language", SettingValue::Int(index as i64), cx);
+        }
+    }
+
+    fn sync_dictionary_for_language(&mut self, language_index: usize) {
+        if self.dictionary_chosen_by_user {
+            return;
+        }
+        let Some(tag) = self.lists.language_tags.get(language_index) else {
+            return;
+        };
+        let Some(dict_index) = best_matching_dictionary(tag, &self.lists.dictionary_symbols) else {
+            return;
+        };
+        let dict_value = dict_index as i64;
+        self.touched.insert("editor.dictionaryLanguage".to_owned());
+        if self.int("editor.dictionaryLanguage") != dict_value {
+            self.values.insert(
+                "editor.dictionaryLanguage".to_owned(),
+                SettingValue::Int(dict_value),
+            );
+            *self.sample_marks.borrow_mut() = None;
         }
     }
 
@@ -2755,4 +2782,284 @@ fn reads_right_to_left(text: &str) -> bool {
     text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| {
         matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
     })
+}
+
+fn normalize_locale_key(tag: &str) -> String {
+    tag.trim().replace('-', "_").to_ascii_lowercase()
+}
+
+fn primary_language_subtag(normalized: &str) -> &str {
+    normalized.split('_').next().unwrap_or("")
+}
+
+fn preferred_regional_dictionaries(normalized_tag: &str) -> &'static [&'static str] {
+    match normalized_tag {
+        "en" => &["en_us"],
+        "pt" => &["pt_br", "pt_pt"],
+        "ta" => &["ta_in"],
+        "ru" => &["ru_ru"],
+        "id" => &["id_id"],
+        "vi" => &["vi_vn"],
+        _ => &[],
+    }
+}
+
+fn best_matching_dictionary(tag: &str, dictionary_symbols: &[String]) -> Option<usize> {
+    let trimmed = tag.trim();
+    let key = if trimmed.is_empty() {
+        "en".to_owned()
+    } else {
+        normalize_locale_key(trimmed)
+    };
+    let normalized: Vec<String> = dictionary_symbols
+        .iter()
+        .map(|symbol| normalize_locale_key(symbol))
+        .collect();
+
+    if let Some(index) = normalized.iter().position(|symbol| symbol == &key) {
+        return Some(index);
+    }
+    for &preferred in preferred_regional_dictionaries(&key) {
+        if let Some(index) = normalized.iter().position(|symbol| symbol == preferred) {
+            return Some(index);
+        }
+    }
+    let primary = primary_language_subtag(&key);
+    if primary.is_empty() {
+        return None;
+    }
+    normalized
+        .iter()
+        .position(|symbol| primary_language_subtag(symbol) == primary)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use gpui::TestAppContext;
+    use hikari_i18n::I18n;
+    use hikari_settings::{Defaults, WindowId};
+    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    fn symbols(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn test_dictionaries() -> Vec<(String, String)> {
+        [
+            ("en_GB", "English (United Kingdom)"),
+            ("en_US", "English (United States)"),
+            ("ko_KR", "Korean (South Korea)"),
+            ("pl", "Polish"),
+            ("ta_IN", "Tamil (India)"),
+            ("th_TH", "Thai (Thailand)"),
+        ]
+        .into_iter()
+        .map(|(sym, name)| (sym.to_owned(), name.to_owned()))
+        .collect()
+    }
+
+    fn create_view(
+        cx: &mut TestAppContext,
+        spelling_calls: Arc<Mutex<Vec<(String, String)>>>,
+    ) -> (Entity<GettingStartedView>, Entity<SettingsEntity>) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(i18n));
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings.clone()));
+            let calls = spelling_calls;
+            let setup = GettingStartedSetup {
+                due: true,
+                desktop: Desktop::Unsupported,
+                output_devices: Vec::new(),
+                dictionaries: test_dictionaries(),
+                renderers: vec!["libass".to_owned()],
+                renderer_labels: vec!["libass".to_owned()],
+                macro_problem: Arc::new(|_| String::new()),
+                open_anything_keys: "Ctrl+K".to_owned(),
+                sample_frames: Vec::new(),
+                sample_spelling: Box::new(move |text, symbol| {
+                    calls
+                        .lock()
+                        .unwrap()
+                        .push((symbol.to_owned(), text.to_owned()));
+                    Vec::new()
+                }),
+            };
+            let view = cx.new(|cx| {
+                let mut view = GettingStartedView::new(setup, cx);
+                view.importing = false;
+                view.imported = None;
+                view
+            });
+            (view, settings)
+        })
+    }
+
+    fn language_index(view: &GettingStartedView, tag: &str) -> usize {
+        view.lists
+            .language_tags
+            .iter()
+            .position(|candidate| candidate == tag)
+            .unwrap_or_else(|| panic!("missing language tag {tag:?}"))
+    }
+
+    fn dictionary_index(view: &GettingStartedView, symbol: &str) -> usize {
+        view.lists
+            .dictionary_symbols
+            .iter()
+            .position(|candidate| candidate == symbol)
+            .unwrap_or_else(|| panic!("missing dictionary symbol {symbol:?}"))
+    }
+
+    #[test]
+    fn best_matching_dictionary_resolves_bundled_locales_and_fallbacks() {
+        let bundled = symbols(&[
+            "en_GB", "en_US", "id_ID", "ko_KR", "pl", "pt_PT", "pt_BR", "ru_RU", "ta_IN", "th_TH",
+            "vi_VN",
+        ]);
+        let expected = [
+            ("", Some("en_US")),
+            ("en", Some("en_US")),
+            ("en-GB", Some("en_GB")),
+            ("pl", Some("pl")),
+            ("ko-KR", Some("ko_KR")),
+            ("ta", Some("ta_IN")),
+            ("th-TH", Some("th_TH")),
+            ("ru", Some("ru_RU")),
+            ("id", Some("id_ID")),
+            ("vi", Some("vi_VN")),
+            ("pt", Some("pt_BR")),
+            ("pt-PT", Some("pt_PT")),
+            ("zh-Hans", None),
+            ("zh-Hant", None),
+        ];
+        for (tag, want) in expected {
+            let got = best_matching_dictionary(tag, &bundled).map(|i| bundled[i].as_str());
+            assert_eq!(got, want, "locale tag {tag:?}");
+        }
+
+        let pt_without_br = symbols(&["en_US", "pt_AO", "pt_PT"]);
+        assert_eq!(best_matching_dictionary("pt", &pt_without_br), Some(2));
+        let pt_only_ao = symbols(&["en_US", "pt_AO"]);
+        assert_eq!(best_matching_dictionary("pt", &pt_only_ao), Some(1));
+        let en_without_us = symbols(&["en_GB", "pl"]);
+        assert_eq!(best_matching_dictionary("", &en_without_us), Some(0));
+        let pl_regional = symbols(&["en_US", "pl_PL"]);
+        assert_eq!(best_matching_dictionary("pl", &pl_regional), Some(1));
+        let non_matching_prefix = symbols(&["eo", "eng", "ido"]);
+        assert_eq!(best_matching_dictionary("en", &non_matching_prefix), None);
+        assert_eq!(best_matching_dictionary("id", &non_matching_prefix), None);
+        assert_eq!(best_matching_dictionary("en", &[]), None);
+    }
+
+    #[gpui::test]
+    fn choosing_language_syncs_dictionary_and_commits_on_finish(cx: &mut TestAppContext) {
+        let spelling_calls = Arc::new(Mutex::new(Vec::new()));
+        let (view, settings) = create_view(cx, spelling_calls.clone());
+
+        view.update(cx, |view, cx| {
+            let en_us = dictionary_index(view, "en_US") as i64;
+            assert_eq!(view.int("editor.dictionaryLanguage"), en_us);
+
+            let pl_lang = language_index(view, "pl");
+            let pl_dict = dictionary_index(view, "pl") as i64;
+            view.choose_language(pl_lang, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), pl_dict);
+            let pl_sample = tr("getting-started-she-has-seen-teh-last", cx);
+            let _ = view.marked_spelling_sample(true, cx);
+            assert_eq!(
+                spelling_calls.lock().unwrap().last().cloned(),
+                Some(("pl".to_owned(), pl_sample))
+            );
+
+            let ko_lang = language_index(view, "ko-KR");
+            let ko_dict = dictionary_index(view, "ko_KR") as i64;
+            view.choose_language(ko_lang, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), ko_dict);
+            let ko_sample = tr("getting-started-she-has-seen-teh-last", cx);
+            let _ = view.marked_spelling_sample(true, cx);
+            assert_eq!(
+                spelling_calls.lock().unwrap().last().cloned(),
+                Some(("ko_KR".to_owned(), ko_sample))
+            );
+
+            view.finish(None, cx);
+            let outcome = view.outcome(cx);
+            assert_eq!(
+                outcome,
+                GettingStartedOutcome::Finished {
+                    layout: "",
+                    ai_on: false,
+                    setting_shown: None,
+                    pages_changed: BTreeSet::from(["editing", "language"]),
+                }
+            );
+        });
+
+        cx.read(|cx| {
+            let live = settings.read(cx);
+            assert_eq!(live.text("program.language", WindowId::YOURS), "ko-KR");
+            assert_eq!(
+                live.text("editor.dictionaryLanguage", WindowId::YOURS),
+                "ko_KR"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn manual_dictionary_override_unmatched_locale_and_skip_preserve_state(
+        cx: &mut TestAppContext,
+    ) {
+        let spelling_calls = Arc::new(Mutex::new(Vec::new()));
+        let (view, settings) = create_view(cx, spelling_calls);
+
+        view.update(cx, |view, cx| {
+            view.lists.language_tags.push("zh-Hans".to_owned());
+            view.lists.language_names.push("简体中文".to_owned());
+
+            let en_us = dictionary_index(view, "en_US") as i64;
+            let en_gb = dictionary_index(view, "en_GB");
+            let pl_dict = dictionary_index(view, "pl") as i64;
+            let zh_lang = language_index(view, "zh-Hans");
+            let pl_lang = language_index(view, "pl");
+            let ta_lang = language_index(view, "ta");
+
+            view.choose_language(zh_lang, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), en_us);
+
+            view.choose_language(pl_lang, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), pl_dict);
+
+            view.choose_language(zh_lang, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), pl_dict);
+
+            view.choose("editor.dictionaryLanguage", en_gb, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), en_gb as i64);
+
+            view.choose_language(ta_lang, cx);
+            assert_eq!(view.int("editor.dictionaryLanguage"), en_gb as i64);
+
+            assert_eq!(
+                view.outcome(cx),
+                GettingStartedOutcome::Skipped { due: true }
+            );
+        });
+
+        cx.read(|cx| {
+            let live = settings.read(cx);
+            assert_eq!(live.text("program.language", WindowId::YOURS), "");
+            assert_eq!(
+                live.text("editor.dictionaryLanguage", WindowId::YOURS),
+                "en_US"
+            );
+            assert_eq!(cx.global::<I18nHandle>().0.read(cx).language(), "");
+        });
+    }
 }
