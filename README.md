@@ -15,7 +15,7 @@
 </picture>
 <p align="center"><sub><i>Sprite Fright</i> © Blender Foundation, <a href="https://studio.blender.org/films/sprite-fright/">studio.blender.org</a>, CC BY 4.0 · Subtitles: Wikimedia Commons TimedText contributors, CC BY-SA 4.0</sub></p>
 
-The `main` branch holds HikariSub 0.1 (currently `0.1.0-beta.9`, rewritten in Rust on GPUI). The latest published release is [0.1.0-beta.8](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.8). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
+The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.1`, rewritten in Rust on GPUI). The latest published release is [0.1.0-beta.9](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.9). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
 
 ## Features
 
@@ -246,12 +246,13 @@ Position, positioning in a rectangle, move, scale, Z rotation, X/Y rotation, per
 
 ## Download
 
-Get the latest published release ([0.1.0-beta.8](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.8)) on the [releases page](https://github.com/altqx/hikari/releases):
+Get the latest published release ([0.1.0-beta.9](https://github.com/altqx/hikari/releases/tag/v0.1.0-beta.9)) on the [releases page](https://github.com/altqx/hikari/releases):
 
 | System | Download |
 | --- | --- |
 | Windows 10 (1809) or 11, x64 | `HikariSub-<version>-windows-x64-setup.exe` installer (per-user or all-users) or `.zip` portable |
-| Linux x86_64, glibc 2.34 or later | `.AppImage`, `.flatpak`, `.deb`, `.rpm` or `.tar.gz` portable (AUR: `hikarisub-stable-bin`, `hikarisub-beta-bin`) |
+| Windows 11, ARM64 | `HikariSub-<version>-windows-arm64-setup.exe` installer (per-user or all-users) or `.zip` portable |
+| Linux x86_64 or ARM64 (`aarch64`), glibc 2.34 or later | `.AppImage`, `.flatpak`, `.deb`, `.rpm` or `.tar.gz` portable (x86_64 AUR: `hikarisub-stable-bin`, `hikarisub-beta-bin`) |
 
 Nothing is code-signed. Each release lists SHA-256 sums in `SHA256SUMS`, signed with HikariSub's release key (minisign) in `SHA256SUMS.minisig`; [Checking a download](https://hikarisub.org/en/docs/get-started/install#checking-a-download) has the key and the commands. HikariSub legacy users are offered the update; moving is optional. [docs/distribution.md](docs/distribution.md) covers each package.
 
@@ -282,7 +283,7 @@ HikariSub checks for updates only when you choose **Help > Check for updates**, 
 
 ## Build from source
 
-HikariSub `0.1.0-beta.9` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
+HikariSub `0.1.0-rc.1` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```bash
 git clone https://github.com/altqx/hikari.git
