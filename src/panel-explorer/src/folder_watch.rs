@@ -8,6 +8,8 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher as _};
 pub(crate) enum FolderChange {
     /// Something at this path was added, renamed or removed.
     At(PathBuf),
+    /// File contents changed inside the watched tree (e.g. saved edit for Git status refresh).
+    ContentChanged,
     /// The system lost events, so any folder may have changed.
     Anywhere,
 }
@@ -77,6 +79,12 @@ fn folder_changes(event: Event) -> Vec<FolderChange> {
             | EventKind::Modify(ModifyKind::Name(_))
     );
     if !listing_changed {
+        if matches!(
+            event.kind,
+            EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any)
+        ) {
+            return vec![FolderChange::ContentChanged];
+        }
         return Vec::new();
     }
     event.paths.into_iter().map(FolderChange::At).collect()

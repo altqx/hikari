@@ -62,8 +62,12 @@ fn stem(name: &str) -> &str {
     }
 }
 
-fn hidden_name(name: &str, hidden: bool) -> bool {
-    hidden || name.starts_with('.')
+fn is_internal_hidden(name: &str) -> bool {
+    name == ".git" || name.eq_ignore_ascii_case(".DS_Store") || name.starts_with("._")
+}
+
+fn is_visible_dotfile(name: &str) -> bool {
+    name.starts_with('.') && name != "." && name != ".." && !is_internal_hidden(name)
 }
 
 fn joins_by_underscore(kind: FileKind) -> bool {
@@ -318,15 +322,27 @@ pub fn is_excluded(filter: &ExplorerFilter, relative: &str, name: &str) -> bool 
 
 /// Returns whether a file entry is visible under `filter`.
 pub fn file_shown(filter: &ExplorerFilter, relative: &str, name: &str, hidden: bool) -> bool {
-    if hidden_name(name, hidden) || is_excluded(filter, relative, name) {
+    if is_excluded(filter, relative, name) {
         return false;
     }
-    filter.all_files || classify(name) != FileKind::Other
+    if !filter.all_files && (hidden || is_internal_hidden(name)) {
+        return false;
+    }
+    filter.all_files
+        || classify(name) != FileKind::Other
+        || is_visible_dotfile(name)
+        || relative.starts_with(".hikari/")
 }
 
 /// Returns whether a folder entry is visible under `filter`.
 pub fn folder_shown(filter: &ExplorerFilter, relative: &str, name: &str, hidden: bool) -> bool {
-    !hidden_name(name, hidden) && !is_excluded(filter, relative, name)
+    if is_excluded(filter, relative, name) {
+        return false;
+    }
+    if !filter.all_files && (hidden || is_internal_hidden(name)) {
+        return false;
+    }
+    true
 }
 
 /// Groups sorted folder filenames around matching subtitle or video stems.

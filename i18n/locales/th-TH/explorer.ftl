@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = ย้าย “{ $arg1 }” ไปถังข�
 explorer-couldn-t-create = สร้าง “{ $arg1 }” ไม่ได้
 
 explorer-project-settings = การตั้งค่าโปรเจกต์
+
+explorer-new-file = ไฟล์ใหม่
+
+explorer-new-file-menu = ไฟล์ใหม่…
+
+explorer-new-file-name = ชื่อไฟล์ใหม่
+
+explorer-new-folder = โฟลเดอร์ใหม่
+
+explorer-new-folder-menu = โฟลเดอร์ใหม่…
+
+explorer-new-folder-name = ชื่อโฟลเดอร์ใหม่
+
+explorer-collapse-all = ยุบทั้งหมด
+
+explorer-open = เปิด
+
+explorer-cut = ตัด
+
+explorer-copy = คัดลอก
+
+explorer-paste = วาง
+
+explorer-duplicate = ทำสำเนา
+
+explorer-copy-relative-path = คัดลอกเส้นทางสัมพัทธ์
+
+explorer-couldn-t-paste = วาง “{ $arg1 }” ไม่ได้
+
+explorer-couldn-t-duplicate = ทำสำเนา “{ $arg1 }” ไม่ได้
+
+explorer-into-itself = คัดลอกหรือย้าย “{ $arg1 }” เข้าไปในตัวเองไม่ได้

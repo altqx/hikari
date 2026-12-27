@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = 無法將「{ $arg1 }」移至垃圾桶。
 explorer-couldn-t-create = 無法建立「{ $arg1 }」。
 
 explorer-project-settings = 專案設定
+
+explorer-new-file = 新增檔案
+
+explorer-new-file-menu = 新增檔案…
+
+explorer-new-file-name = 新檔案名稱
+
+explorer-new-folder = 新增資料夾
+
+explorer-new-folder-menu = 新增資料夾…
+
+explorer-new-folder-name = 新資料夾名稱
+
+explorer-collapse-all = 全部收合
+
+explorer-open = 開啟
+
+explorer-cut = 剪下
+
+explorer-copy = 複製
+
+explorer-paste = 貼上
+
+explorer-duplicate = 複製一份
+
+explorer-copy-relative-path = 複製相對路徑
+
+explorer-couldn-t-paste = 無法貼上「{ $arg1 }」。
+
+explorer-couldn-t-duplicate = 無法複製「{ $arg1 }」。
+
+explorer-into-itself = 無法將「{ $arg1 }」複製或移動到自身之中。

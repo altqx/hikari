@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = Couldn’t move “{ $arg1 }” to the trash.
 explorer-couldn-t-create = Couldn’t create “{ $arg1 }”.
 
 explorer-project-settings = Project settings
+
+explorer-new-file = New file
+
+explorer-new-file-menu = New file…
+
+explorer-new-file-name = New file name
+
+explorer-new-folder = New folder
+
+explorer-new-folder-menu = New folder…
+
+explorer-new-folder-name = New folder name
+
+explorer-collapse-all = Collapse all
+
+explorer-open = Open
+
+explorer-cut = Cut
+
+explorer-copy = Copy
+
+explorer-paste = Paste
+
+explorer-duplicate = Duplicate
+
+explorer-copy-relative-path = Copy relative path
+
+explorer-couldn-t-paste = Couldn’t paste “{ $arg1 }”.
+
+explorer-couldn-t-duplicate = Couldn’t duplicate “{ $arg1 }”.
+
+explorer-into-itself = Can’t copy or move “{ $arg1 }” into itself.

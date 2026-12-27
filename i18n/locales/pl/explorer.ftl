@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = Nie udało się przenieść „{ $arg1 }” do k
 explorer-couldn-t-create = Nie udało się utworzyć „{ $arg1 }”.
 
 explorer-project-settings = Ustawienia projektu
+
+explorer-new-file = Nowy plik
+
+explorer-new-file-menu = Nowy plik…
+
+explorer-new-file-name = Nazwa nowego pliku
+
+explorer-new-folder = Nowy folder
+
+explorer-new-folder-menu = Nowy folder…
+
+explorer-new-folder-name = Nazwa nowego folderu
+
+explorer-collapse-all = Zwiń wszystko
+
+explorer-open = Otwórz
+
+explorer-cut = Wytnij
+
+explorer-copy = Kopiuj
+
+explorer-paste = Wklej
+
+explorer-duplicate = Powiel
+
+explorer-copy-relative-path = Kopiuj ścieżkę względną
+
+explorer-couldn-t-paste = Nie udało się wkleić „{ $arg1 }”.
+
+explorer-couldn-t-duplicate = Nie udało się powielić „{ $arg1 }”.
+
+explorer-into-itself = Nie można skopiować ani przenieść „{ $arg1 }” do samego siebie.

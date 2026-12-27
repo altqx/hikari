@@ -63,3 +63,35 @@ explorer-couldn-t-move-to-the = 无法将“{ $arg1 }”移至回收站。
 explorer-couldn-t-create = 无法创建“{ $arg1 }”。
 
 explorer-project-settings = 项目设置
+
+explorer-new-file = 新建文件
+
+explorer-new-file-menu = 新建文件…
+
+explorer-new-file-name = 新建文件名
+
+explorer-new-folder = 新建文件夹
+
+explorer-new-folder-menu = 新建文件夹…
+
+explorer-new-folder-name = 新建文件夹名
+
+explorer-collapse-all = 全部折叠
+
+explorer-open = 打开
+
+explorer-cut = 剪切
+
+explorer-copy = 复制
+
+explorer-paste = 粘贴
+
+explorer-duplicate = 创建副本
+
+explorer-copy-relative-path = 复制相对路径
+
+explorer-couldn-t-paste = 无法粘贴“{ $arg1 }”。
+
+explorer-couldn-t-duplicate = 无法创建“{ $arg1 }”的副本。
+
+explorer-into-itself = 无法将“{ $arg1 }”复制或移动到其自身中。
