@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 release candidate",
+    "highlights": [
+      "Rewritten in Rust: faster heavy playback, quicker quit and lower memory use on big scripts.",
+      "Windows and Linux packages for x64 and ARM64, with full English, Korean, Polish, Tamil and Thai translations.",
+      "Built-in Git, MKV muxing, .hss (libhss), and HarfBuzz Thai and complex-script shaping in libass and VSFilterMod.",
+      "Optional HikariSub accounts sync settings, hotkeys, styles, plugins and workflow templates across machines.",
+      "Opt-in Hikari AI brings studio tools, visual QA, rewind and swarms; every edit waits for you to keep or undo it."
+    ],
+    "note": "This is a release candidate. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}
