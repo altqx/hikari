@@ -110,6 +110,9 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
                 .and_then(|p| p.get("tag_number_of_bytes"))
                 .and_then(Value::as_str)
                 .and_then(|bytes| bytes.parse().ok()),
+            minimum_timestamp_ns: props
+                .and_then(|p| p.get("minimum_timestamp"))
+                .and_then(Value::as_u64),
             from_earlier_hikarisub_mux,
         });
     }

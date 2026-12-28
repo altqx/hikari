@@ -274,6 +274,14 @@ pub fn format_ms_timestamp(ms: i64) -> Result<String, FfmpegError> {
 
 /// Parses one `-progress pipe:1` line into `0..=100` percent for a clip of `duration_ms`.
 pub fn parse_ffmpeg_progress_line(line: &str, duration_ms: i64) -> Option<u8> {
+    parse_ffmpeg_progress_line_with_offset(line, 0, duration_ms)
+}
+
+fn parse_ffmpeg_progress_line_with_offset(
+    line: &str,
+    start_offset_ms: i64,
+    duration_ms: i64,
+) -> Option<u8> {
     let trimmed = line.trim();
     if trimmed == "progress=end" {
         return Some(100);
@@ -287,7 +295,7 @@ pub fn parse_ffmpeg_progress_line(line: &str, duration_ms: i64) -> Option<u8> {
     if micros < 0 || duration_ms <= 0 {
         return None;
     }
-    let elapsed_ms = micros / 1000;
+    let elapsed_ms = (micros / 1000).saturating_sub(start_offset_ms).max(0);
     let pct = ((elapsed_ms.saturating_mul(100)) / duration_ms).clamp(0, 100);
     u8::try_from(pct).ok()
 }
@@ -751,6 +759,122 @@ pub fn extract_audio_clip(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutSegmentParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// Type-relative stream specifiers to stream-copy in order (e.g. `0:v:0`, `0:a:0`).
+    pub stream_maps: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutSegmentOutcome {
+    pub output: PathBuf,
+    pub bytes: u64,
+    pub duration_ms: i64,
+}
+
+fn validate_stream_map(spec: &str) -> Result<(), FfmpegError> {
+    let mut parts = spec.split(':');
+    let ok = parts.next() == Some("0")
+        && matches!(parts.next(), Some("v" | "a" | "s"))
+        && parts
+            .next()
+            .is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none();
+    if !ok {
+        return Err(FfmpegError::InvalidInput(format!(
+            "Invalid ffmpeg stream map \"{spec}\"."
+        )));
+    }
+    Ok(())
+}
+
+/// Builds argv for lossless Matroska segment cutting via `ffmpeg -c copy` while preserving source PTS (`-copyts`).
+pub fn build_cut_segment_args(
+    params: &CutSegmentParams,
+    staged_output: &Path,
+) -> Result<(Vec<String>, i64), FfmpegError> {
+    let duration_ms = validate_range(params.start_ms, params.end_ms, i64::MAX / 2)?;
+    if params.stream_maps.is_empty() {
+        return Err(FfmpegError::InvalidInput(
+            "At least one stream map is required to cut a segment.".to_owned(),
+        ));
+    }
+    for spec in &params.stream_maps {
+        validate_stream_map(spec)?;
+    }
+    let input_arg = safe_path_arg(&params.input)?;
+    let out_arg = safe_path_arg(staged_output)?;
+    let start_ts = format_ms_timestamp(params.start_ms)?;
+    let end_ts = format_ms_timestamp(params.end_ms)?;
+
+    // `-copyts` preserves exact source PTS across video/audio so downstream mkvmerge `--sync` keeps A/V and subtitles aligned even when `-ss` snaps to an earlier IDR keyframe.
+    let mut args = vec![
+        "-hide_banner".to_owned(),
+        "-nostdin".to_owned(),
+        "-y".to_owned(),
+        "-ss".to_owned(),
+        start_ts,
+        "-i".to_owned(),
+        input_arg,
+        "-to".to_owned(),
+        end_ts,
+        "-copyts".to_owned(),
+    ];
+    for spec in &params.stream_maps {
+        args.push("-map".to_owned());
+        args.push(spec.clone());
+    }
+    args.extend([
+        "-map_chapters".to_owned(),
+        "-1".to_owned(),
+        "-dn".to_owned(),
+        "-c".to_owned(),
+        "copy".to_owned(),
+        "-f".to_owned(),
+        "matroska".to_owned(),
+        "-progress".to_owned(),
+        "pipe:1".to_owned(),
+        "-nostats".to_owned(),
+        out_arg,
+    ]);
+    Ok((args, duration_ms))
+}
+
+/// Cuts a Matroska segment via `ffmpeg -c copy` into `params.output` (atomic temp-then-rename, argv-only).
+pub fn cut_segment_ffmpeg(
+    tools: &FfmpegTools,
+    params: &CutSegmentParams,
+    cancel: Option<&AtomicBool>,
+    mut on_progress: impl FnMut(u8),
+) -> Result<CutSegmentOutcome, FfmpegError> {
+    if crate::mux::is_same_file(&params.input, &params.output) {
+        return Err(FfmpegError::InvalidInput(
+            "Segment cut output cannot overwrite the input file.".to_owned(),
+        ));
+    }
+    let staged = StagedOutput::for_target(&params.output, "mkv")?;
+    let (args, duration_ms) = build_cut_segment_args(params, &staged.path)?;
+    run_ffmpeg_progress_with_offset(
+        &tools.ffmpeg,
+        None,
+        &args,
+        params.start_ms,
+        duration_ms,
+        cancel,
+        &mut on_progress,
+    )?;
+    let bytes = staged.commit(&params.output)?;
+    Ok(CutSegmentOutcome {
+        output: params.output.clone(),
+        bytes,
+        duration_ms,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct StagedFont {
     pub name: String,
@@ -1160,6 +1284,18 @@ fn run_ffmpeg_progress(
     cancel: Option<&AtomicBool>,
     on_progress: &mut impl FnMut(u8),
 ) -> Result<(), FfmpegError> {
+    run_ffmpeg_progress_with_offset(ffmpeg, cwd, args, 0, duration_ms, cancel, on_progress)
+}
+
+fn run_ffmpeg_progress_with_offset(
+    ffmpeg: &Path,
+    cwd: Option<&Path>,
+    args: &[String],
+    start_offset_ms: i64,
+    duration_ms: i64,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut impl FnMut(u8),
+) -> Result<(), FfmpegError> {
     let mut cmd = Command::new(ffmpeg);
     cmd.args(args);
     if let Some(dir) = cwd {
@@ -1173,9 +1309,10 @@ fn run_ffmpeg_progress(
     let mut partial_stdout = Vec::new();
     let mut stderr_tail = Vec::new();
     let end = run_tool(cmd, Vec::new(), limits, |stream, bytes| {
-        handle_progress_chunk(
+        handle_progress_chunk_with_offset(
             stream,
             bytes,
+            start_offset_ms,
             duration_ms,
             &mut partial_stdout,
             &mut stderr_tail,
@@ -1210,13 +1347,37 @@ fn handle_progress_chunk(
     stderr_tail: &mut Vec<u8>,
     on_progress: &mut impl FnMut(u8),
 ) {
+    handle_progress_chunk_with_offset(
+        stream,
+        bytes,
+        0,
+        duration_ms,
+        partial_stdout,
+        stderr_tail,
+        on_progress,
+    );
+}
+
+fn handle_progress_chunk_with_offset(
+    stream: ToolStream,
+    bytes: &[u8],
+    start_offset_ms: i64,
+    duration_ms: i64,
+    partial_stdout: &mut Vec<u8>,
+    stderr_tail: &mut Vec<u8>,
+    on_progress: &mut impl FnMut(u8),
+) {
     match stream {
         ToolStream::Stdout => {
             for &b in bytes {
                 if b == b'\n' || b == b'\r' {
                     if !partial_stdout.is_empty() {
                         let line = String::from_utf8_lossy(partial_stdout);
-                        if let Some(pct) = parse_ffmpeg_progress_line(&line, duration_ms) {
+                        if let Some(pct) = parse_ffmpeg_progress_line_with_offset(
+                            &line,
+                            start_offset_ms,
+                            duration_ms,
+                        ) {
                             on_progress(pct);
                         }
                         partial_stdout.clear();
@@ -1377,6 +1538,79 @@ mod tests {
             Some(100)
         );
         assert_eq!(parse_ffmpeg_progress_line("fps=24.0", 10_000), None);
+    }
+
+    #[test]
+    fn cut_segment_args_validate_maps_paths_and_copyts_contract() {
+        let dir = TempDir::create("hikari-cut-args-test").unwrap();
+        let input = dir.path.join("bd_flac.mkv");
+        let output = dir.path.join("cut.mkv");
+        let params = CutSegmentParams {
+            input: input.clone(),
+            output: output.clone(),
+            start_ms: 90_000,
+            end_ms: 180_000,
+            stream_maps: vec!["0:v:0".to_owned(), "0:a:0".to_owned()],
+        };
+        let (args, dur) = build_cut_segment_args(&params, &output).unwrap();
+        assert_eq!(dur, 90_000);
+        let ss_pos = args.iter().position(|a| a == "-ss").unwrap();
+        let i_pos = args.iter().position(|a| a == "-i").unwrap();
+        let to_pos = args.iter().position(|a| a == "-to").unwrap();
+        assert!(ss_pos < i_pos && i_pos < to_pos);
+        assert_eq!(args[ss_pos + 1], "00:01:30.000");
+        assert_eq!(args[to_pos + 1], "00:03:00.000");
+        assert!(args.iter().any(|a| a == "-copyts"));
+        assert!(args.windows(2).any(|w| w == ["-c", "copy"]));
+        assert!(args.windows(2).any(|w| w == ["-map", "0:v:0"]));
+        assert!(args.windows(2).any(|w| w == ["-map", "0:a:0"]));
+        assert!(args.windows(2).any(|w| w == ["-map_chapters", "-1"]));
+
+        for bad_map in ["", "-v", "1:v:0", "0:a:0;rm", "0:t:0", "0:v:"] {
+            let bad = CutSegmentParams {
+                stream_maps: vec![bad_map.to_owned()],
+                ..params.clone()
+            };
+            assert!(build_cut_segment_args(&bad, &output).is_err());
+        }
+        assert!(
+            build_cut_segment_args(
+                &CutSegmentParams {
+                    stream_maps: Vec::new(),
+                    ..params.clone()
+                },
+                &output,
+            )
+            .is_err()
+        );
+        assert!(
+            build_cut_segment_args(
+                &CutSegmentParams {
+                    start_ms: 5000,
+                    end_ms: 5000,
+                    ..params
+                },
+                &output,
+            )
+            .is_err()
+        );
+        assert_eq!(
+            parse_ffmpeg_progress_line_with_offset("out_time_us=135000000", 90_000, 90_000),
+            Some(50)
+        );
+        assert!(crate::mux::split::is_unsplittable_split_codec("FLAC"));
+        assert!(crate::mux::split::is_unsplittable_split_codec("A_FLAC"));
+        assert!(!crate::mux::split::is_unsplittable_split_codec("AAC"));
+        assert_eq!(
+            crate::mux::split::parse_single_part_range_ms("parts:00:01:30.000-00:03:00.500"),
+            Some((90_000, 180_500))
+        );
+        assert_eq!(
+            crate::mux::split::parse_single_part_range_ms(
+                "parts:00:01:00-00:02:00,+00:03:00-00:04:00"
+            ),
+            None
+        );
     }
 
     #[test]

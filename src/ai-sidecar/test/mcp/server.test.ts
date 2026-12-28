@@ -1154,13 +1154,75 @@ describe("McpServer resources", () => {
     });
 
     test("a missing Document or an unknown uri is not found", async () => {
-        const { send } = server({ "styles.list": new RpcError(ErrorCode.hikariApi, "No open Document has id 9.",
-            { code: "not_found", data: { document: 9 } }) });
-        for (const uri of ["hikari://documents/9/styles", "hikari://documents/1/styles?", "hikari://documents/1/fonts", "hikari://spec/nope", "file:///etc/passwd"]) {
+        const missingDoc = (document: number) => new RpcError(
+            ErrorCode.hikariApi,
+            `No open Document has id ${document}.`,
+            { code: "not_found", data: { document } },
+        );
+        const { send } = server({
+            "styles.list": (p: { document: number }) => Promise.reject(missingDoc(p.document)),
+            "hss.inspect": (p: { document?: number }) => {
+                if (p.document === 1) {
+                    return {
+                        document: 1,
+                        revision: 4,
+                        isHss: true,
+                        source: "HikariSub Source 1\n",
+                        blocks: [],
+                        diagnostics: [{ severity: "warning", kind: "source", message: "Open tab warning" }],
+                    };
+                }
+                return Promise.reject(missingDoc(p.document ?? 0));
+            },
+            "documents.get": (p: { document?: number }) => {
+                if (p.document === 1)
+                    return { document: 1, title: "open.hss", format: "hss", revision: 4 };
+                return Promise.reject(missingDoc(p.document ?? 0));
+            },
+            "problems.list": (p: { document?: number }) => {
+                if (p.document === 1)
+                    return { document: 1, revision: 4, problems: [{ severity: "warning", message: "Line warning" }] };
+                return Promise.reject(missingDoc(p.document ?? 0));
+            },
+        });
+
+        const openDiag = await send(request(1, "resources/read", { uri: "hikari://documents/1/diagnostics" }));
+        expect(openDiag.status).toBe(200);
+        expect(JSON.parse(openDiag.reply.result.contents[0].text)).toEqual({
+            document: 1,
+            revision: 4,
+            isHss: true,
+            hssDiagnostics: [{ severity: "warning", kind: "source", message: "Open tab warning" }],
+            problems: [{ severity: "warning", message: "Line warning" }],
+        });
+
+        for (const uri of [
+            "hikari://documents/9/styles",
+            "hikari://documents/9/diagnostics",
+            "hikari://documents/9/hss",
+            "hikari://documents/9",
+            "hikari://documents/1/styles?",
+            "hikari://documents/1/fonts",
+            "hikari://spec/nope",
+            "file:///etc/passwd",
+        ]) {
             const { status, reply } = await send(request(1, "resources/read", { uri }));
             expect(status).toBe(404);
             expect(reply.error).toEqual({ code: McpError.invalidParams, message: "Resource not found", data: { uri } });
         }
+
+        const legacyFallback = server({
+            "hss.inspect": new RpcError(ErrorCode.hikariApi, "Unknown operation", { code: "unknown_operation" }),
+            "documents.get": (p: { document?: number }) => Promise.reject(missingDoc(p.document ?? 0)),
+            "problems.list": (p: { document?: number }) => Promise.reject(missingDoc(p.document ?? 0)),
+        });
+        const closedLegacy = await legacyFallback.send(request(2, "resources/read", { uri: "hikari://documents/9/diagnostics" }));
+        expect(closedLegacy.status).toBe(404);
+        expect(closedLegacy.reply.error).toEqual({
+            code: McpError.invalidParams,
+            message: "Resource not found",
+            data: { uri: "hikari://documents/9/diagnostics" },
+        });
     });
 
     test("lists and reads hikari://clips/{clipId} binary blobs and rejects traversal URIs", async () => {
