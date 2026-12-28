@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui::{
@@ -114,8 +114,10 @@ impl ProgressSlot {
     }
 }
 
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+pub(crate) fn tabular_figures() -> FontFeatures {
+    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
+    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
+        .clone()
 }
 
 fn progress_fraction(progress: LoadProgress) -> Option<f32> {
@@ -1372,25 +1374,25 @@ pub fn status_bar_height(cx: &App) -> f32 {
 const STATUS_MARGIN: f32 = 8.0;
 const STATUS_ITEM_GAP: f32 = 2.0;
 const STATUS_GROUP_GAP: f32 = 6.0;
-const STATUS_PILL_PADDING_X: f32 = 6.0;
-const STATUS_PILL_PADDING_Y: f32 = 2.0;
+pub(crate) const STATUS_PILL_PADDING_X: f32 = 6.0;
+pub(crate) const STATUS_PILL_PADDING_Y: f32 = 2.0;
 const STATUS_DIVIDER_HEIGHT: f32 = 12.0;
 const LABEL_SENTINEL: &str = "\u{E000}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StatusBarPalette {
-    divider: Colour,
-    hover: Colour,
-    pressed: Colour,
-    warning_bg: Colour,
-    warning_hover: Colour,
-    warning_pressed: Colour,
-    warning_border: Option<Colour>,
-    danger_bg: Colour,
-    danger_hover: Colour,
-    danger_pressed: Colour,
-    danger_border: Option<Colour>,
-    high_contrast: bool,
+pub(crate) struct StatusBarPalette {
+    pub(crate) divider: Colour,
+    pub(crate) hover: Colour,
+    pub(crate) pressed: Colour,
+    pub(crate) warning_bg: Colour,
+    pub(crate) warning_hover: Colour,
+    pub(crate) warning_pressed: Colour,
+    pub(crate) warning_border: Option<Colour>,
+    pub(crate) danger_bg: Colour,
+    pub(crate) danger_hover: Colour,
+    pub(crate) danger_pressed: Colour,
+    pub(crate) danger_border: Option<Colour>,
+    pub(crate) high_contrast: bool,
 }
 
 impl StatusBarPalette {
@@ -1690,32 +1692,7 @@ impl Render for StatusBarHost {
                 .h_full()
                 .gap(px(STATUS_ITEM_GAP));
             for (index, it) in self.actions.iter().enumerate() {
-                let (item_hover, item_pressed) = if it.is_warning {
-                    (
-                        colour_to_rgba(palette.warning_hover),
-                        colour_to_rgba(palette.warning_pressed),
-                    )
-                } else {
-                    (hover_bg, pressed_bg)
-                };
-                action_group = action_group.child(
-                    div()
-                        .id(("hikari-status-action-pill", index))
-                        .flex()
-                        .items_center()
-                        .px(px(STATUS_PILL_PADDING_X))
-                        .py(px(STATUS_PILL_PADDING_Y))
-                        .rounded(radius)
-                        .when(it.is_warning, |d| {
-                            d.bg(colour_to_rgba(palette.warning_bg))
-                                .when_some(palette.warning_border, |d, b| {
-                                    d.border_1().border_color(colour_to_rgba(b))
-                                })
-                        })
-                        .hover(move |s| s.bg(item_hover))
-                        .active(move |s| s.bg(item_pressed))
-                        .child(status_action(index, it, dir, cx)),
-                );
+                action_group = action_group.child(status_action(index, it, dir, palette, cx));
             }
             if !self.working.is_empty() {
                 action_group = action_group.child(self.working_field(dir, palette, window, cx));
@@ -1873,7 +1850,9 @@ impl Render for StatusBarHost {
                             d.border_1().border_color(colour_to_rgba(b))
                         })
                 })
-                .hover(move |s| s.bg(item_hover));
+                .when(seg.tooltip.is_some() || seg.warning, |d| {
+                    d.hover(move |s| s.bg(item_hover))
+                });
             if seg.warning {
                 item = item.child(icon_shape("notice-warning", 14.0, cx).text_color(warning));
             }
@@ -1885,7 +1864,6 @@ impl Render for StatusBarHost {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .font_features(tabular_figures())
                             .text_color(if seg.warning { warning } else { text })
                             .child(value),
                     )
