@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontFeatures,
@@ -13,7 +13,7 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::{
     Button, ControlColours, LinkButton, ScrollBar, ToolButton, control_focus, focus_outline,
-    mark_focused_as_tab, tab_focused,
+    mark_focused_as_tab, over, tab_focused, with_opacity,
 };
 use hikari_shell::menu_bar::MenuItem;
 use hikari_shell::widgets::icon;
@@ -43,15 +43,18 @@ const NEWS_NAME_GAP: f32 = 2.0;
 const NEWS_ICON: f32 = 16.0;
 const NEWS_ICON_GAP: f32 = 8.0;
 const BORDER: f32 = 1.0;
-pub(crate) const CARD_INSET: f32 = 12.0 - BORDER;
+pub(crate) const CARD_RADIUS: f32 = 8.0;
+pub(crate) const CARD_INSET: f32 = 14.0 - BORDER;
 
 const BRAND: TypeRole = TypeRole::new(20.0, FontWeight::SEMIBOLD);
-const HEADING: TypeRole = TypeRole::new(13.5, FontWeight::SEMIBOLD);
+const HEADING: TypeRole = TypeRole::new(14.0, FontWeight::SEMIBOLD);
 pub(crate) const TEXT: TypeRole = TypeRole::new(12.5, FontWeight::NORMAL);
 const SMALL: TypeRole = TypeRole::new(11.5, FontWeight::NORMAL);
 
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+pub(crate) fn tabular_figures() -> FontFeatures {
+    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
+    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
+        .clone()
 }
 
 /// What the Home page asks the window to do.
@@ -200,12 +203,14 @@ fn key_cap(text: String, cx: &App) -> gpui::Div {
     let roles = active_theme(cx).roles;
     div()
         .flex_none()
-        .px(px(5.0 - BORDER))
-        .py(px(1.0 - BORDER))
-        .rounded(px(3.0))
+        .px(px(6.0 - BORDER))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .bg(colour_to_rgba(roles.panel()))
         .border_1()
         .border_color(colour_to_rgba(roles.line()))
         .type_role(SMALL, cx)
+        .font_features(tabular_figures())
         .text_color(colour_to_rgba(roles.muted()))
         .child(text)
 }
@@ -399,11 +404,21 @@ impl HomePageView {
     }
 
     fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let colours = ControlColours::from_theme(&theme);
         let keys = keys_for("GLOBAL_QUICK_OPEN", cx);
         let focus = colour_to_rgba(roles.focus());
         let field_focus = control_focus(&"home-quick-open".into(), None, true, window, cx);
         let ring = tab_focused(&field_focus, window, cx);
+        let focus_ring = ring.then(|| focus_outline(6.0, BORDER, &colours));
+        let hover_bg = colour_to_rgba(over(roles.hover(), Some(roles.field())));
+        let pressed_bg = colour_to_rgba(over(roles.pressed(), Some(roles.field())));
+        let hover_border = if ring {
+            focus
+        } else {
+            colour_to_rgba(colours.field_border_hover())
+        };
         let label = tr("home-search-files-projects-and-commands", cx);
         let field = div()
             .id("home-quick-open")
@@ -423,27 +438,29 @@ impl HomePageView {
                     cx.stop_propagation();
                 }
             }))
+            .relative()
             .flex()
             .flex_row_for(direction(cx))
             .items_center()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .w(px(360.0))
             .flex_shrink(1.0)
             .min_w_0()
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .rounded(px(ThemeMetrics::RADIUS))
+            .h(px(30.0))
+            .rounded(px(6.0))
             .bg(colour_to_rgba(roles.field()))
             .border_1()
             .border_color(if ring {
                 focus
             } else {
-                colour_to_rgba(roles.control())
+                colour_to_rgba(colours.field_border())
             })
-            .hover(move |s| s.border_color(focus))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+            .active(move |s| s.bg(pressed_bg))
             .child(
                 div()
-                    .when(direction(cx).is_rtl(), |d| d.pr(px(8.0)))
-                    .when(!direction(cx).is_rtl(), |d| d.pl(px(8.0)))
+                    .ps_for(direction(cx), px(10.0))
                     .flex_none()
                     .children(icon(
                         "search",
@@ -468,11 +485,12 @@ impl HomePageView {
             .when(!keys.is_empty(), |d| {
                 let cap = key_cap(keys, cx);
                 d.child(if direction(cx).is_rtl() {
-                    cap.ml(px(4.0))
+                    cap.ml(px(6.0))
                 } else {
-                    cap.mr(px(4.0))
+                    cap.mr(px(6.0))
                 })
             })
+            .children(focus_ring)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::QuickOpen(String::new()))));
         div()
             .flex()
@@ -484,9 +502,10 @@ impl HomePageView {
             .when(!self.version.is_empty(), |d| {
                 d.child(
                     div()
-                        .px(px(6.0 - BORDER))
-                        .py(px(1.0 - BORDER))
+                        .px(px(8.0 - BORDER))
+                        .py(px(1.0))
                         .rounded_full()
+                        .bg(colour_to_rgba(roles.panel()))
                         .border_1()
                         .border_color(colour_to_rgba(roles.line()))
                         .type_role(SMALL, cx)
@@ -508,22 +527,40 @@ impl HomePageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let roles = active_theme(cx).roles;
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let colours = ControlColours::from_theme(&theme);
         let default = id == "home-new";
         let narrow = command.is_none();
         let keys = command.map(|c| keys_for(c, cx)).unwrap_or_default();
         let given = default.then(|| self.new_focus.clone());
         let focus = control_focus(&id.into(), given, true, window, cx);
-        let ring = tab_focused(&focus, window, cx).then(|| {
-            focus_outline(
-                ThemeMetrics::POPUP_RADIUS + 1.0,
-                2.0,
-                &ControlColours::active(cx),
-            )
-        });
+        let ring = tab_focused(&focus, window, cx)
+            .then(|| focus_outline(CARD_RADIUS + 1.0, 2.0, &colours));
         let label = tr(label_ftl, cx);
-        let hover = colour_to_rgba(roles.hover());
-        let pressed = colour_to_rgba(roles.pressed());
+        let base_bg = if default {
+            over(theme.tint_fill(roles.accent(), 0.07), Some(roles.panel()))
+        } else {
+            roles.panel()
+        };
+        let rest_border = if default {
+            if colours.high_contrast {
+                roles.accent()
+            } else {
+                with_opacity(roles.accent(), 0.55)
+            }
+        } else {
+            roles.line()
+        };
+        let hover_border = colour_to_rgba(if default {
+            roles.accent()
+        } else if colours.high_contrast {
+            roles.text()
+        } else {
+            colours.field_border_hover()
+        });
+        let hover_bg = colour_to_rgba(over(roles.hover(), Some(base_bg)));
+        let pressed_bg = colour_to_rgba(over(roles.pressed(), Some(base_bg)));
         let icon_ink = if default {
             roles.accent()
         } else {
@@ -553,28 +590,17 @@ impl HomePageView {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(8.0))
             .p(px(CARD_INSET))
             .when(!narrow, |d| d.flex_1().flex_basis(px(1.0)).min_w_0())
             .when(narrow, |d| d.flex_none())
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .bg(colour_to_rgba(roles.panel()))
+            .rounded(px(CARD_RADIUS))
+            .bg(colour_to_rgba(base_bg))
             .border_1()
-            .border_color(colour_to_rgba(if default {
-                roles.accent()
-            } else {
-                roles.line()
-            }))
-            .child(
-                div()
-                    .id("home-tile-state")
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                    .group_hover("home-tile", move |s| s.bg(hover))
-                    .group_active("home-tile", move |s| s.bg(pressed)),
-            )
-            .group("home-tile")
+            .border_color(colour_to_rgba(rest_border))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+            .active(move |s| s.bg(pressed_bg))
             .child(
                 line(div().relative().flex().flex_row_for(direction(cx))).children(icon(
                     role,
@@ -586,25 +612,34 @@ impl HomePageView {
                 )),
             )
             .child(
-                line(div().relative())
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
                     .w_full()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(label),
-            )
-            .child(
-                line(div().relative())
-                    .w_full()
-                    .type_role(SMALL, cx)
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .when(keys.is_empty(), |d| d.opacity(0.0))
-                    .child(if keys.is_empty() {
-                        " ".to_owned()
-                    } else {
-                        keys
-                    }),
+                    .child(
+                        line(div().relative())
+                            .w_full()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colour_to_rgba(roles.text()))
+                            .child(label),
+                    )
+                    .child(
+                        line(div().relative())
+                            .w_full()
+                            .type_role(SMALL, cx)
+                            .font_features(tabular_figures())
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .when(keys.is_empty(), |d| d.opacity(0.0))
+                            .child(if keys.is_empty() {
+                                " ".to_owned()
+                            } else {
+                                keys
+                            }),
+                    ),
             )
             .children(ring)
     }
@@ -615,7 +650,7 @@ impl HomePageView {
         div()
             .flex()
             .flex_row_for(direction(cx))
-            .gap(px(8.0))
+            .gap(px(10.0))
             .w_full()
             .child(
                 self.render_tile(
@@ -706,7 +741,7 @@ impl HomePageView {
             .min_w_0()
             .p(px(CARD_INSET))
             .overflow_hidden()
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .rounded(px(CARD_RADIUS))
             .bg(colour_to_rgba(roles.panel()))
             .border_1()
             .border_color(colour_to_rgba(roles.line()));
@@ -757,7 +792,7 @@ impl HomePageView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .type_role(HEADING, cx)
                     .child(text),
             )
             .children(close.map(|(id, tip)| {
@@ -778,7 +813,15 @@ impl HomePageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let item_divider = colour_to_rgba(roles.line().with_alpha(
+            if theme.theme_type.is_high_contrast() {
+                255
+            } else {
+                150
+            },
+        ));
         let mut args = FluentArgs::new();
         args.set("arg1", self.version.clone());
         let heading = tr_with("home-new-in", &args, cx);
@@ -815,12 +858,12 @@ impl HomePageView {
                     .flex_none()
                     .w_full()
                     .h(px(108.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
+                    .rounded(px(6.0))
                     .overflow_hidden()
                     .child(
                         img(picture)
                             .size_full()
-                            .rounded(px(ThemeMetrics::RADIUS))
+                            .rounded(px(6.0))
                             .object_fit(gpui::ObjectFit::Cover),
                     )
                     .child(
@@ -830,7 +873,7 @@ impl HomePageView {
                             .left_0()
                             .right_0()
                             .h(px(40.0))
-                            .rounded_b(px(ThemeMetrics::RADIUS))
+                            .rounded_b(px(6.0))
                             .bg(linear_gradient(
                                 180.0,
                                 linear_color_stop(gpui::rgba(0x0000_0000), 0.0),
@@ -861,7 +904,7 @@ impl HomePageView {
                     .w_full()
                     .when(index > 0, |d| {
                         d.border_t_1()
-                            .border_color(colour_to_rgba(roles.line()))
+                            .border_color(item_divider)
                             .pt(px(NEWS_ITEM_TOP))
                     })
                     .child(
@@ -960,18 +1003,19 @@ impl HomePageView {
                     .child(
                         div()
                             .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .type_role(HEADING, cx)
                             .child(tr("home-plugins", cx)),
                     )
                     .when(updates > 0, |d| {
                         d.child(
                             div()
-                                .px(px(6.0))
+                                .px(px(7.0))
                                 .py(px(1.0))
                                 .rounded_full()
                                 .bg(colour_to_rgba(roles.accent()))
                                 .text_color(colour_to_rgba(roles.on_accent()))
                                 .type_role(SMALL, cx)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .font_features(tabular_figures())
                                 .child(updates_text),
                         )

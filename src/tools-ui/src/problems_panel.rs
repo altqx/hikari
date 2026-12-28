@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use std::time::Instant;
 
@@ -10,10 +11,10 @@ use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
-    Entity, EventEmitter, FocusHandle, Focusable, Global, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ListAlignment, ListState, MouseButton, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas,
-    div, list, px, size,
+    Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, canvas, div, list, px, size,
 };
 use hikari_ass::MAX_TEXT_IMPORT_SIZE;
 use hikari_dock::{
@@ -32,8 +33,8 @@ use hikari_seams::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
-    Button, CONTROL_HEIGHT, CheckBox, ControlColours, RADIUS, ScrollBar, Tab, TabBar, ToolButton,
-    label_height, rgba,
+    Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, label_height, over, rgba,
+    with_opacity,
 };
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
@@ -42,8 +43,8 @@ use hikari_shell::{
     LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
     ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, edited_caret,
-    file_drop_area, panel_padding_px, panel_statuses, post_notice, show_context_menu,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, active_theme,
+    edited_caret, file_drop_area, panel_padding_px, panel_statuses, post_notice, show_context_menu,
     show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
@@ -66,7 +67,7 @@ use crate::file_problems::{
 };
 use crate::qc_notes_panel::{
     QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, QcRow, ReadKey,
-    choose_notes_file, filter_chip, save_notes_file, tnum, toggle_listener,
+    choose_notes_file, filter_chip, save_notes_file, toggle_listener,
 };
 
 mod file_notes;
@@ -93,8 +94,25 @@ pub const QC_EXPORT_COMMAND_ID: &str = "qc_notes.export";
 pub const QC_MARK_ALL_NOT_DONE_COMMAND_ID: &str = "qc_notes.mark_all_not_done";
 pub const QC_DELETE_ALL_COMMAND_ID: &str = "qc_notes.delete_all";
 const FIX_MENU_ROW: &str = "problems.fix";
-const ROW_HEIGHT: Pixels = px(CONTROL_HEIGHT);
+const ROW_MIN_HEIGHT: f32 = 26.0;
+const ROW_HEIGHT: Pixels = px(ROW_MIN_HEIGHT);
+const ROW_RADIUS: f32 = 6.0;
+const CHIP_HEIGHT: f32 = 22.0;
 const LIST_OVERDRAW: Pixels = px(200.0);
+
+pub(super) struct PillChipSpec {
+    pub(super) id: ElementId,
+    pub(super) label: SharedString,
+    pub(super) count: Option<SharedString>,
+    pub(super) on: bool,
+    pub(super) dot: Option<Colour>,
+}
+
+pub(super) fn tabular_features() -> FontFeatures {
+    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
+    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+        .clone()
+}
 
 fn fix_menu_row(title: String, source_name: String, fix: usize) -> MenuItem {
     MenuItem::literal(FIX_MENU_ROW, title)
@@ -2853,19 +2871,110 @@ impl ProblemsPanelView {
 
     fn chip_row(&self, cx: &App) -> Div {
         let dir = self.i18n.read(cx).direction();
-        div().flex().flex_row_for(dir).flex_wrap().gap(px(4.0))
+        div()
+            .flex()
+            .flex_row_for(dir)
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0))
+            .font_features(tabular_features())
+    }
+
+    pub(super) fn pill_filter_chip(
+        &self,
+        spec: PillChipSpec,
+        c: &ControlColours,
+        cx: &App,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let dir = self.i18n.read(cx).direction();
+        let base = if spec.on { c.select } else { c.raised };
+        let hover = over(c.hover, Some(base));
+        let pressed = over(c.pressed, Some(base));
+        let active_border = spec.dot.unwrap_or(c.accent);
+        let border = if spec.on {
+            active_border
+        } else if c.high_contrast {
+            c.line
+        } else {
+            with_opacity(c.line, 0.9)
+        };
+        let hover_border = if spec.on {
+            active_border
+        } else if c.high_contrast {
+            c.text
+        } else {
+            c.field_border_hover()
+        };
+        let a11y_label: SharedString = match &spec.count {
+            Some(count) => format!("{} {count}", spec.label).into(),
+            None => spec.label.clone(),
+        };
+        let count_bg = (!c.high_contrast)
+            .then(|| rgba(with_opacity(c.text, if spec.on { 0.12 } else { 0.08 })));
+        let count_ink = rgba(if spec.on { c.text } else { c.muted });
+        div()
+            .id(spec.id)
+            .role(Role::Button)
+            .aria_label(a11y_label)
+            .aria_toggled(spec.on.into())
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(5.0))
+            .h(px(CHIP_HEIGHT))
+            .px(px(8.0))
+            .rounded_full()
+            .bg(rgba(base))
+            .border_1()
+            .border_color(rgba(border))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgba(hover)).border_color(rgba(hover_border)))
+            .active(move |s| s.bg(rgba(pressed)))
+            .on_click(on_click)
+            .when_some(spec.dot, |d, dot| {
+                d.child(div().size(px(6.0)).flex_none().rounded_full().bg(rgba(dot)))
+            })
+            .child(
+                div()
+                    .max_w(px(180.0))
+                    .truncate()
+                    .type_role(TypeRole::SMALL, cx)
+                    .when(spec.on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(rgba(c.text))
+                    .child(spec.label),
+            )
+            .when_some(spec.count, |d, count| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(5.0))
+                        .rounded_full()
+                        .when_some(count_bg, |pill, bg| pill.bg(bg))
+                        .type_role(TypeRole::SMALL, cx)
+                        .font_features(tabular_features())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(count_ink)
+                        .child(count),
+                )
+            })
     }
 
     fn severity_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
-        let mut row = self.chip_row(cx).child(filter_chip(
-            "problemsSeverityAll",
-            self.tr("qc-notes-all", cx),
-            self.severity_filter.is_none(),
+        let listed = self.listed(cx);
+        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+            PillChipSpec {
+                id: "problemsSeverityAll".into(),
+                label: self.tr("qc-notes-all", cx),
+                count: Some(listed.problems.to_string().into()),
+                on: self.severity_filter.is_none(),
+                dot: None,
+            },
             c,
-            None,
+            cx,
             cx.listener(|this, _, _, cx| this.set_severity_filter(None, cx)),
         ));
-        for chip in &self.listed(cx).severities {
+        for chip in &listed.severities {
             let name = self.tr(
                 match chip.id {
                     "error" => "qc-notes-errors",
@@ -2877,12 +2986,16 @@ impl ProblemsPanelView {
             );
             let on = self.severity_filter.map(severity_id) == Some(chip.id);
             let id = chip.id;
-            row = row.child(filter_chip(
-                ElementId::from((ElementId::from("problemsSeverity"), id)),
-                format!("{name}  {}", chip.count).into(),
-                on,
+            row = row.child(self.pill_filter_chip(
+                PillChipSpec {
+                    id: ElementId::from((ElementId::from("problemsSeverity"), id)),
+                    label: name,
+                    count: Some(chip.count.to_string().into()),
+                    on,
+                    dot: Some(severity_ink(id, c)),
+                },
                 c,
-                Some(severity_ink(id, c)),
+                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.set_severity_filter((!on).then_some(id), cx)
                 }),
@@ -2892,23 +3005,32 @@ impl ProblemsPanelView {
     }
 
     fn source_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
-        let mut row = self.chip_row(cx).child(filter_chip(
-            "problemsSourceAll",
-            self.tr("qc-notes-all-sources", cx),
-            self.source_filter.is_none(),
+        let listed = self.listed(cx);
+        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+            PillChipSpec {
+                id: "problemsSourceAll".into(),
+                label: self.tr("qc-notes-all-sources", cx),
+                count: None,
+                on: self.source_filter.is_none(),
+                dot: None,
+            },
             c,
-            None,
+            cx,
             cx.listener(|this, _, _, cx| this.set_source_filter(None, cx)),
         ));
-        for chip in &self.listed(cx).sources {
+        for chip in &listed.sources {
             let on = self.source_filter.as_deref() == Some(chip.id.as_str());
             let id = chip.id.clone();
-            row = row.child(filter_chip(
-                ElementId::from((ElementId::from("problemsSource"), chip.id.clone())),
-                format!("{}  {}", chip.name, chip.count).into(),
-                on,
+            row = row.child(self.pill_filter_chip(
+                PillChipSpec {
+                    id: ElementId::from((ElementId::from("problemsSource"), chip.id.clone())),
+                    label: chip.name.clone().into(),
+                    count: Some(chip.count.to_string().into()),
+                    on,
+                    dot: None,
+                },
                 c,
-                None,
+                cx,
                 cx.listener(move |this, _, _, cx| {
                     this.set_source_filter((!on).then_some(id.as_str()), cx)
                 }),
@@ -3006,14 +3128,20 @@ impl ProblemsPanelView {
             let editor = self.ensure_editor(false, window, cx);
             return div().w_full().child(editor).into_any_element();
         }
-        let c = ControlColours::active(cx);
+        let theme = active_theme(cx);
+        let c = ControlColours::from_theme(&theme);
         let hide_done = self.hide_done(cx);
         let current = entry.note_index.is_some() && entry.note_index == self.qc.current(hide_done);
         let editable = self.qc_editable(cx);
-        let inset = ((CONTROL_HEIGHT - label_height(window, cx)) / 2.0)
+        let inset = ((ROW_MIN_HEIGHT - label_height(window, cx)) / 2.0)
             .floor()
             .max(0.0);
-        let hover = c.hover;
+        let hover = over(c.hover, Some(c.panel));
+        let chosen_border = if current || c.high_contrast {
+            c.accent
+        } else {
+            with_opacity(c.accent, 0.35)
+        };
         let dir = self.i18n.read(cx).direction();
         let clicked = entry.clone();
         let menu_key = entry.key.clone();
@@ -3026,17 +3154,14 @@ impl ProblemsPanelView {
             .when(chosen, |d| d.aria_active_descendant())
             .w_full()
             .relative()
-            .rounded(px(RADIUS))
-            .when(current, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(RADIUS))
-                        .border_1()
-                        .border_color(rgba(c.accent)),
-                )
-            })
+            .rounded(px(ROW_RADIUS))
+            .border_1()
+            .border_color(rgba(if current || chosen {
+                chosen_border
+            } else {
+                with_opacity(c.line, 0.0)
+            }))
+            .cursor_pointer()
             .when(chosen, |d| d.bg(rgba(c.select)))
             .when(!chosen, |d| d.hover(move |s| s.bg(rgba(hover))))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -3054,11 +3179,14 @@ impl ProblemsPanelView {
                     this.open_fix_menu(&menu_key, window, cx);
                 }),
             );
-        let label = |text: String, cx: &App| {
+        let label = |text: String, accent: bool, cx: &App| {
             div()
                 .pt(px(inset + 1.0))
+                .flex_none()
                 .type_role(TypeRole::SMALL, cx)
-                .text_color(rgba(c.muted))
+                .font_features(tabular_features())
+                .when(accent, |d| d.font_weight(FontWeight::MEDIUM))
+                .text_color(rgba(if accent { c.accent } else { c.muted }))
                 .whitespace_nowrap()
                 .child(text)
         };
@@ -3067,8 +3195,8 @@ impl ProblemsPanelView {
             .flex_row_for(dir)
             .items_start()
             .gap(px(8.0))
-            .px(px(4.0))
-            .min_h(px(CONTROL_HEIGHT));
+            .px(px(6.0))
+            .min_h(px(ROW_MIN_HEIGHT - 2.0));
         let content = match entry
             .is_note()
             .then_some((entry.note_index, entry.file_note))
@@ -3101,12 +3229,12 @@ impl ProblemsPanelView {
                         row.child(
                             div()
                                 .py(px(inset))
-                                .font_features(tnum())
+                                .font_features(tabular_features())
                                 .whitespace_nowrap()
                                 .child(entry.time_text.clone()),
                         )
                         .when(self.qc.section.is_empty(), |d| {
-                            d.child(label(entry.section.clone(), cx))
+                            d.child(label(entry.section.clone(), false, cx))
                         })
                     })
                     .child(
@@ -3117,11 +3245,12 @@ impl ProblemsPanelView {
                             .when(done, |d| d.line_through())
                             .child(entry.text.clone()),
                     )
-                    .when(in_hss, |row| row.child(label(details, cx)))
+                    .when(in_hss, |row| row.child(label(details, false, cx)))
             }
             None => {
                 let in_file = entry.kind == ProblemEntryKind::File;
-                let source = if entry.fixes.is_empty() {
+                let has_fixes = !entry.fixes.is_empty();
+                let source = if !has_fixes {
                     entry.source_name.clone()
                 } else {
                     let (count, name) = (entry.fixes.len() as i64, entry.source_name.clone());
@@ -3130,15 +3259,53 @@ impl ProblemsPanelView {
                         a.set("arg1", FluentValue::from(name));
                     })
                 };
+                let ink = severity_ink(severity_id(entry.severity), &c);
+                let row_surface = if chosen { c.select } else { c.panel };
+                let halo = over(theme.tint_fill(ink, 0.16), Some(row_surface));
+                let line_bg = if c.high_contrast {
+                    c.panel
+                } else {
+                    over(with_opacity(c.text, 0.06), Some(row_surface))
+                };
+                let line_border = if c.high_contrast {
+                    c.line
+                } else {
+                    with_opacity(c.line, 0.85)
+                };
                 content
                     .child(
                         div()
-                            .mt(px((CONTROL_HEIGHT - 8.0) / 2.0))
-                            .size(px(8.0))
+                            .mt(px(((ROW_MIN_HEIGHT - 2.0) - 16.0) / 2.0))
+                            .size(px(16.0))
                             .flex_none()
                             .rounded_full()
-                            .bg(rgba(severity_ink(severity_id(entry.severity), &c))),
+                            .bg(rgba(halo))
+                            .when(c.high_contrast, |d| d.border_1().border_color(rgba(ink)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().size(px(6.0)).rounded_full().bg(rgba(ink))),
                     )
+                    .when(entry.row > 0, |row| {
+                        row.child(
+                            div()
+                                .mt(px((inset - 1.0).max(1.0)))
+                                .flex_none()
+                                .min_w(px(26.0))
+                                .px(px(5.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .bg(rgba(line_bg))
+                                .border_1()
+                                .border_color(rgba(line_border))
+                                .type_role(TypeRole::SMALL, cx)
+                                .font_features(tabular_features())
+                                .text_color(rgba(if chosen { c.text } else { c.muted }))
+                                .text_center()
+                                .whitespace_nowrap()
+                                .child(entry.row.to_string()),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -3149,13 +3316,13 @@ impl ProblemsPanelView {
                                 text.child(
                                     div()
                                         .type_role(TypeRole::SMALL, cx)
-                                        .font_features(tnum())
+                                        .font_features(tabular_features())
                                         .text_color(rgba(c.muted))
                                         .child(entry.place.clone()),
                                 )
                             }),
                     )
-                    .when(!in_file, |row| row.child(label(source, cx)))
+                    .when(!in_file, |row| row.child(label(source, has_fixes, cx)))
             }
         };
         row.child(content).into_any_element()
@@ -3182,10 +3349,11 @@ impl ProblemsPanelView {
                     .role(Role::Heading)
                     .aria_label(group.clone())
                     .w_full()
-                    .pt(px(8.0))
+                    .pt(px(10.0))
                     .pb(px(4.0))
-                    .pl(px(4.0))
+                    .px(px(6.0))
                     .type_role(TypeRole::SMALL_STRONG, cx)
+                    .font_features(tabular_features())
                     .text_color(rgba(muted))
                     .whitespace_nowrap()
                     .overflow_hidden()
@@ -3435,12 +3603,12 @@ impl ProblemsPanelView {
             .id("qcNotesExportBar")
             .flex()
             .flex_col()
-            .p(px(7.0))
-            .gap(px(4.0))
+            .p(px(10.0))
+            .gap(px(6.0))
             .bg(rgba(c.raised))
             .border_1()
             .border_color(rgba(c.line))
-            .rounded(px(RADIUS))
+            .rounded(px(8.0))
             .child(
                 div()
                     .type_role(TypeRole::BODY_STRONG, cx)
@@ -3580,7 +3748,7 @@ impl Render for ProblemsPanelView {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .type_role(TypeRole::SMALL, cx)
-                            .font_features(tnum())
+                            .font_features(tabular_features())
                             .text_color(rgba(c.muted))
                             .child(count),
                     )
@@ -3729,7 +3897,7 @@ impl Render for ProblemsPanelView {
                         div()
                             .id("qcNotesPosition")
                             .type_role(TypeRole::SMALL, cx)
-                            .font_features(tnum())
+                            .font_features(tabular_features())
                             .text_color(rgba(c.muted))
                             .min_w_0()
                             .truncate()

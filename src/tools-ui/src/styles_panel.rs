@@ -20,8 +20,8 @@ use hikari_shell::font_checks::{FontFamiliesAnswered, FontFamilyChecksHandle};
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, EmptyStateView,
     I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
-    ShowFocusedContextMenu, UiFontStyled as _, WorkspaceEntity, active_theme, colour_to_rgba,
-    panel_padding_px, program_direction,
+    ShowFocusedContextMenu, TypeRole, UiFontStyled as _, WorkspaceEntity, active_theme,
+    colour_to_rgba, panel_padding_px, program_direction,
 };
 use hikari_subtitle::StyleValues;
 use hikari_tools::style_manager::{document_styles, set_document_styles};
@@ -641,7 +641,15 @@ impl Render for StylesPanelView {
             });
         }
 
-        let roles = active_theme(cx).roles;
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let toolbar_divider = colour_to_rgba(roles.line().with_alpha(
+            if theme.theme_type.is_high_contrast() {
+                255
+            } else {
+                160
+            },
+        ));
         let width = self.filter_row_width.clone();
         let filter_row = div()
             .relative()
@@ -650,7 +658,11 @@ impl Render for StylesPanelView {
             .flex()
             .flex_row_for(dir)
             .items_center()
-            .gap(px(2.0))
+            .gap(px(6.0))
+            .px(px(2.0))
+            .pb(px(6.0))
+            .border_b_1()
+            .border_color(toolbar_divider)
             .child(
                 canvas(
                     move |bounds, window, _| {
@@ -703,7 +715,7 @@ impl Render for StylesPanelView {
             .flex_col()
             .size_full()
             .p(panel_padding_px())
-            .gap(px(4.0))
+            .gap(px(6.0))
             .ui_font(cx)
             .text_align_for(dir)
             .bg(colour_to_rgba(roles.field()))
@@ -797,7 +809,13 @@ impl Render for StylesPanelView {
             div()
                 .id("stylesStepFoot")
                 .flex_none()
-                .mt(px(4.0))
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .bg(colour_to_rgba(roles.panel()))
+                .border_1()
+                .border_color(colour_to_rgba(roles.line()))
+                .type_role(TypeRole::SMALL, cx)
                 .text_color(colour_to_rgba(roles.muted()))
                 .child(foot)
         }))

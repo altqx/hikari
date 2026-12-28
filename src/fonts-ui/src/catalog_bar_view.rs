@@ -3,19 +3,20 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, accesskit, canvas, div, point, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
+    canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     FontCatalogBarFonts, FontCatalogBarHandle, FontCatalogBarProvider, I18nHandle, LocaleChanged,
-    SettingsEntity, SettingsHandle,
+    LocaleDirectionExt as _, SettingsEntity, SettingsHandle,
     controls::{
-        ComboPopupList, ControlColours, FieldLook, ToolButton, field_frame, icon_element, over,
-        paint_chevron, rgba,
+        CONTROL_HEIGHT, ComboPopupList, ControlColours, control_focus, focus_outline, icon_element,
+        over, paint_chevron, rgba, tab_focused, with_opacity, with_tooltip,
     },
+    program_direction,
 };
 
 use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent};
@@ -23,7 +24,89 @@ use crate::collector_view::tr;
 use crate::project_fonts::ProjectFontsChanged;
 use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
 
-const BAR_SPACING: f32 = 5.0;
+const BAR_SPACING: f32 = 6.0;
+const PILL_RADIUS: f32 = CONTROL_HEIGHT / 2.0;
+
+struct BarPillSpec {
+    id: &'static str,
+    icon: &'static str,
+    label: String,
+    tip: Option<String>,
+    active: bool,
+    toggle: bool,
+}
+
+fn bar_pill_button(
+    spec: BarPillSpec,
+    c: &ControlColours,
+    window: &mut Window,
+    cx: &mut App,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let base = spec.active.then_some(c.select);
+    let hover = over(c.hover, base);
+    let down = over(c.pressed, base);
+    let rest_border = rgba(if spec.active {
+        if c.high_contrast {
+            c.accent
+        } else {
+            with_opacity(c.accent, 0.55)
+        }
+    } else {
+        with_opacity(c.line, 0.0)
+    });
+    let hover_border = rgba(if spec.active {
+        c.accent
+    } else if c.high_contrast {
+        c.line
+    } else {
+        with_opacity(c.line, 0.9)
+    });
+    let icon_ink = if spec.active && !c.high_contrast {
+        c.accent
+    } else {
+        c.text
+    };
+    let focus = control_focus(&spec.id.into(), None, true, window, cx);
+    let ring = tab_focused(&focus, window, cx).then(|| focus_outline(PILL_RADIUS, 1.0, c));
+    let on_click = Rc::new(on_click);
+    let on_key = Rc::clone(&on_click);
+    let button = div()
+        .id(spec.id)
+        .role(accesskit::Role::Button)
+        .aria_label(spec.label.clone())
+        .when(spec.toggle, |d| d.aria_toggled(spec.active.into()))
+        .track_focus(&focus)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(CONTROL_HEIGHT))
+        .rounded_full()
+        .bg(rgba(base.unwrap_or_else(|| with_opacity(c.panel, 0.0))))
+        .border_1()
+        .border_color(rest_border)
+        .cursor_pointer()
+        .hover(move |s| s.bg(rgba(hover)).border_color(hover_border))
+        .active(move |s| s.bg(rgba(down)))
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if !event.keystroke.modifiers.modified()
+                && matches!(event.keystroke.key.as_str(), "enter" | "space")
+            {
+                on_key(window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
+        .children(icon_element(spec.icon, 15.0, icon_ink, false, window, cx))
+        .children(ring);
+    with_tooltip(
+        button,
+        Some(SharedString::from(spec.tip.unwrap_or(spec.label))),
+    )
+    .into_any_element()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BarPopup {
@@ -372,47 +455,80 @@ impl Render for FontCatalogBarView {
             self.stale_text.clone()
         };
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
+        let rtl = dir.is_rtl();
         let open = self.popup == Some(BarPopup::Choice);
+        let add_open = self.popup == Some(BarPopup::Add);
         let recorder = self.choice_bounds.clone();
-        let chevron = rgba(c.muted);
-        let down = over(c.pressed, Some(c.raised));
-        let look = FieldLook {
-            editing: open,
-            hover_fill: Some(over(c.hover, Some(c.raised))),
-            ..FieldLook::default()
+        let chevron = rgba(if open { c.text } else { c.muted });
+        let face_base = if open { c.select } else { c.raised };
+        let face_hover = over(c.hover, Some(face_base));
+        let face_down = over(c.pressed, Some(face_base));
+        let face_border = if open { c.accent } else { c.field_border() };
+        let face_hover_border = if open {
+            c.accent
+        } else {
+            c.field_border_hover()
         };
-        let face = field_frame(look, &c)
+        let face_focus = control_focus(&"font-catalog-choice".into(), None, true, window, cx);
+        let face_ring =
+            tab_focused(&face_focus, window, cx).then(|| focus_outline(PILL_RADIUS, 1.0, &c));
+        let face = div()
             .id("font-catalog-choice")
             .role(accesskit::Role::ComboBox)
             .aria_label(tr(cx, "fonts-font-catalogues"))
             .aria_value(display.clone())
             .aria_expanded(open)
+            .track_focus(&face_focus)
+            .relative()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
             .w_full()
-            .bg(rgba(c.raised))
-            .pl(px(7.0))
-            .pr(px(25.0))
+            .min_w_0()
+            .h(px(CONTROL_HEIGHT))
+            .rounded_full()
+            .bg(rgba(face_base))
+            .border_1()
+            .border_color(rgba(face_border))
+            .ps_for(dir, px(10.0))
+            .pe_for(dir, px(26.0))
             .text_color(rgba(c.text))
-            .active(move |s| s.bg(rgba(down)))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgba(face_hover)).border_color(rgba(face_hover_border)))
+            .active(move |s| s.bg(rgba(face_down)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "space" | "down")
+                {
+                    this.toggle_popup(BarPopup::Choice, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_ellipsis()
+                    .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(display),
             )
             .child(
                 canvas(
                     move |bounds, _, _| recorder.set(Some(bounds)),
                     move |bounds, _, window, _| {
+                        let x = if rtl {
+                            bounds.origin.x + px(9.0)
+                        } else {
+                            bounds.origin.x + bounds.size.width - px(19.0)
+                        };
                         let at = Bounds::new(
-                            point(
-                                bounds.origin.x + bounds.size.width - px(18.0),
-                                bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0,
-                            ),
+                            point(x, bounds.origin.y + (bounds.size.height - px(5.0)) / 2.0),
                             gpui::size(px(10.0), px(5.0)),
                         );
-                        paint_chevron(window, at, false, chevron);
+                        paint_chevron(window, at, open, chevron);
                     },
                 )
                 .absolute()
@@ -421,35 +537,74 @@ impl Render for FontCatalogBarView {
                 .left(px(-1.0))
                 .right(px(-1.0)),
             )
+            .children(face_ring)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Choice, cx)));
         let choice_popup = open.then(|| self.choice_popup(cx)).flatten();
-        let add_menu = (self.popup == Some(BarPopup::Add)).then(|| self.add_menu(window, cx));
-        let add = ToolButton::new("font-catalog-add", "add", tr(cx, "fonts-add"))
-            .tip(tr(cx, "fonts-adds-fonts-to-an-existing"))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Add, cx)));
-        let manage = ToolButton::new(
-            "font-catalog-manage",
-            "font-catalogs",
-            tr(cx, "fonts-manage"),
-        )
-        .tip(tr(cx, "fonts-manages-font-catalogues"))
-        .on_click(cx.listener(|this, _, _, cx| {
-            let family = this.fonts.read(cx).font_name().to_owned();
-            crate::catalog_window_view::open_font_catalogs(Some(family), cx);
-        }));
-        let filter = ToolButton::new(
-            "font-filter",
-            "filter",
-            tr(cx, "fonts-filters-fonts-to-those-containing"),
-        )
-        .checked(self.filter_on)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.filter_on = !this.filter_on;
-            this.change_catalog(true, cx);
-        }));
+        let add_menu = add_open.then(|| self.add_menu(window, cx));
+        let bar = cx.entity().downgrade();
+        let add = {
+            let bar = bar.clone();
+            bar_pill_button(
+                BarPillSpec {
+                    id: "font-catalog-add",
+                    icon: "add",
+                    label: tr(cx, "fonts-add"),
+                    tip: Some(tr(cx, "fonts-adds-fonts-to-an-existing")),
+                    active: add_open,
+                    toggle: false,
+                },
+                &c,
+                window,
+                cx,
+                move |_, cx| {
+                    let _ = bar.update(cx, |this, cx| this.toggle_popup(BarPopup::Add, cx));
+                },
+            )
+        };
+        let manage = {
+            let bar = bar.clone();
+            bar_pill_button(
+                BarPillSpec {
+                    id: "font-catalog-manage",
+                    icon: "font-catalogs",
+                    label: tr(cx, "fonts-manage"),
+                    tip: Some(tr(cx, "fonts-manages-font-catalogues")),
+                    active: false,
+                    toggle: false,
+                },
+                &c,
+                window,
+                cx,
+                move |_, cx| {
+                    let family = bar
+                        .read_with(cx, |this, cx| this.fonts.read(cx).font_name().to_owned())
+                        .unwrap_or_default();
+                    crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+                },
+            )
+        };
+        let filter = bar_pill_button(
+            BarPillSpec {
+                id: "font-filter",
+                icon: "filter",
+                label: tr(cx, "fonts-filters-fonts-to-those-containing"),
+                tip: None,
+                active: self.filter_on,
+                toggle: true,
+            },
+            &c,
+            window,
+            cx,
+            move |_, cx| {
+                let _ = bar.update(cx, |this, cx| {
+                    this.filter_on = !this.filter_on;
+                    this.change_catalog(true, cx);
+                });
+            },
+        );
         div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(BAR_SPACING))
             .w_full()
@@ -461,7 +616,7 @@ impl Render for FontCatalogBarView {
                     .child(face)
                     .children(choice_popup),
             )
-            .child(below(add.into_any_element(), add_menu))
+            .child(below(add, add_menu))
             .child(manage)
             .child(filter)
     }
