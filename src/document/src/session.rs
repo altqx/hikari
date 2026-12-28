@@ -269,6 +269,11 @@ impl DocumentSession {
         self.revision
     }
 
+    /// Advances the revision strictly past `previous`, e.g. when a tab is reloaded in place.
+    pub fn advance_revision_past(&mut self, previous: u64) {
+        self.revision = self.revision.max(previous.saturating_add(1));
+    }
+
     pub fn version(&self) -> u64 {
         self.version
     }
