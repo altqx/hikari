@@ -372,7 +372,10 @@ impl Studio {
                     let res = match check_mux_output_conflict(&spec) {
                         Err(e) => Err(e),
                         Ok(()) => match find_mkvtoolnix(None, None) {
-                            Ok(tools) => execute_mux_run(&spec, &tools, Some(&cancel), |_| {}),
+                            Ok(tools) => {
+                                let ff = find_ffmpeg(None, None).ok();
+                                execute_mux_run(&spec, &tools, ff.as_ref(), Some(&cancel), |_| {})
+                            }
                             Err(e) => Err(Box::new(ApiError::new(
                                 api_errors::UNAVAILABLE,
                                 format!("{e:?}"),

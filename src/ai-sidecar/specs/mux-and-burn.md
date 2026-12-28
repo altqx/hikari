@@ -35,7 +35,7 @@ hikarisub mux --import-mtxcfg <file.mtxcfg> -o <recipe.mux.hss>
 
 | Mode | Engine | Cut Precision | Speed | Hardsub? | Notes |
 |---|---|---|---|---|---|
-| Lossless softsub cut | `mkvmerge --split parts:<start>-<end>` (`split:` in `[mux]`) | Keyframe-bounded (snaps to preceding IDR) | < 1 s | No | Preserves original video/audio bitstreams, fonts, and chapters; lines crossing a cut appear only in the part where they start |
+| Lossless softsub cut | `mkvmerge --split parts:<start>-<end>` (`split:` in `[mux]`), or `ffmpeg -copyts -c copy` + `mkvmerge --sync` for FLAC BD MKVs | Keyframe-bounded (snaps to preceding IDR; up to 5–9 s early on long-GOP BDs unless exact IDR) | < 1 s | No | Preserves original video/audio bitstreams, fonts, and chapters; FLAC tracks trigger automatic `ffmpeg` cut fallback in `mux.cut` because `mkvmerge --split` rejects FLAC; lines crossing a cut appear only in the part where they start |
 | Frame-exact re-encode | FFmpeg / piped renderer | Frame-exact | Seconds (clip) / minutes (episode) | Yes | Required for non-keyframe trims or burned-in subtitles |
 
 ## Hardsub Burn-in: `libass` vs `VSFilterMod`

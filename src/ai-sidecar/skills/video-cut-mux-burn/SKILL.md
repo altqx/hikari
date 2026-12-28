@@ -17,7 +17,9 @@ Read `hikari://spec/mux-and-burn` for the complete specification and [recipes & 
    - Never mux a raw `.hss` file — HikariSub always compiles `.hss` to ASS before handing tracks to `mkvmerge` (≥ v54.0).
    - Set canonical BCP 47 language tags and explicit track flags (`default`, `forced`, `enabled`, `hearing-impaired`, etc.).
 3. **Choose lossless cut-and-mux vs re-encode / hardsub burn-in:**
-   - **Lossless cut-and-mux:** `mkvmerge --split parts:<start>-<end>` (fast, keyframe-bounded, softsubs + fonts + chapters intact).
+   - **Lossless cut-and-mux:** `mux_cut` / `mkvmerge --split parts:<start>-<end>` (fast, keyframe-bounded, softsubs + fonts + chapters intact).
+   - **BD MKVs with FLAC audio:** `mkvmerge --split` rejects FLAC tracks (`The track ID <n> (FLAC) cannot be split`). `mux_cut` automatically detects kept FLAC tracks and cuts the segment with `ffmpeg` stream copy (`-copyts -c copy`) before muxing subtitles, fonts, and chapters with `mkvmerge` (using `--sync` to keep A/V and subtitles aligned to the actual cut start).
+   - **Keyframe-snapping gotcha (`-ss` before `-i` + `-c:v copy`):** Input seeking with video stream copy snaps to the preceding IDR keyframe, which on anime BD encodes (240-frame GOPs) can land **5–9 seconds early** unless the start boundary is an exact IDR keyframe. Check `keyframes` in `hikari://media/active` (or `ffprobe`) before cutting OP/ED clips, align subtitle/chapter offsets to the cut's actual start timestamp (`minimum_timestamp`), or re-encode when frame-exact non-IDR cuts are required.
    - **Frame-exact hardsub burn-in:**
      - If the script uses standard ASS (`libass`): stage compiled `.ass` and collected fonts in a clean ASCII temp folder (`sub.ass` + `fonts/`) and burn with `ffmpeg` `ass=filename=sub.ass:fontsdir=fonts`.
      - If the script uses VSFilterMod-exclusive tags (`\1img`–`\4img`, `\jitter`, `\distort`, `\fsvp`, `\frs`, `\mover`, `\moves3`, `\z`): use HikariSub's `VSFilterMod` renderer parity path — FFmpeg's `ass` filter cannot render VSFilterMod tags.

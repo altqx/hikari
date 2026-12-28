@@ -363,8 +363,22 @@ export class Resources {
         }
         try {
             const doc = await this.api.call("documents.get", params);
-            const blocksRes = await this.api.call("blocks.list", params).catch(() => ({ blocks: [] }));
-            const problemsRes = await this.api.call("problems.list", params).catch(() => ({ problems: [] }));
+            if (!isObject(doc))
+                throw notFound(uri);
+            const blocksRes = await this.api.call("blocks.list", params).catch((error) => {
+                if (isHa1NotFound(error))
+                    throw notFound(uri);
+                if (isHa1MissingOp(error))
+                    return { blocks: [] };
+                throw error;
+            });
+            const problemsRes = await this.api.call("problems.list", params).catch((error) => {
+                if (isHa1NotFound(error))
+                    throw notFound(uri);
+                if (isHa1MissingOp(error))
+                    return { problems: [] };
+                throw error;
+            });
             return {
                 document: doc.document,
                 revision: doc.revision,
@@ -384,14 +398,22 @@ export class Resources {
         }
     }
 
+    private async problemsList(document: number, uri: string): Promise<{ revision?: number; problems?: unknown[] }> {
+        try {
+            return await this.api.call("problems.list", { document }) ?? { revision: undefined, problems: [] };
+        } catch (error) {
+            if (isHa1NotFound(error))
+                throw notFound(uri);
+            if (isHa1MissingOp(error))
+                return { revision: undefined, problems: [] };
+            throw error;
+        }
+    }
+
     private async diagnostics(document: number, uri: string): Promise<unknown> {
         const [hss, problems] = await Promise.all([
-            this.hssInspect(document, uri).catch((error) => {
-                if (isHa1NotFound(error))
-                    throw error;
-                return undefined;
-            }),
-            this.api.call("problems.list", { document }).catch(() => ({ revision: undefined, problems: [] })),
+            this.hssInspect(document, uri),
+            this.problemsList(document, uri),
         ]);
         const hssObj = isObject(hss) ? hss : undefined;
         return {
@@ -469,8 +491,20 @@ export class Resources {
         const params = document === undefined ? {} : { document };
         const [stylesRes, linesRes, hssRes] = await Promise.all([
             this.api.call("styles.list", params),
-            this.api.call("lines.list", { ...params, limit: kPageSize }).catch(() => ({ lines: [] })),
-            this.api.call("hss.inspect", params).catch(() => undefined),
+            this.api.call("lines.list", { ...params, limit: kPageSize }).catch((error) => {
+                if (isHa1NotFound(error))
+                    throw notFound(uri);
+                if (isHa1MissingOp(error))
+                    return { lines: [] };
+                throw error;
+            }),
+            this.api.call("hss.inspect", params).catch((error) => {
+                if (isHa1NotFound(error))
+                    throw notFound(uri);
+                if (isHa1MissingOp(error))
+                    return undefined;
+                throw error;
+            }),
         ]);
 
         const byFamily = new Map<string, { family: string; styles: Set<string>; inlineLineCount: number }>();

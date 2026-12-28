@@ -140,6 +140,8 @@ pub struct SourceTrack {
     pub pixel_height: Option<u32>,
     /// The track's size, when the file says it.
     pub bytes: Option<u64>,
+    #[serde(default)]
+    pub minimum_timestamp_ns: Option<u64>,
     pub from_earlier_hikarisub_mux: bool,
 }
 

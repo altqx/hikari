@@ -796,6 +796,7 @@ pub struct MuxJobSpec {
     pub warnings: Vec<String>,
     pub chapters: ChapterSourceChoice,
     pub split: Option<String>,
+    pub cut_range_ms: Option<(i64, i64)>,
     pub duration_ms: Option<i64>,
     pub keep_source_subtitles: bool,
     pub track_ids: Option<Vec<u64>>,

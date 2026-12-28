@@ -573,6 +573,7 @@ mod tests {
             pixel_width: None,
             pixel_height: None,
             bytes: None,
+            minimum_timestamp_ns: None,
             from_earlier_hikarisub_mux: false,
         };
         let attachment = |id, name: &str| SourceAttachment {

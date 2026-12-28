@@ -60,6 +60,53 @@ impl ChapterSet {
         let mut ordered = self.editions.iter().filter(|edition| edition.ordered);
         ordered.find_map(|edition| without_end(&edition.atoms))
     }
+
+    /// Shifts and clips chapters to `[offset_ns, end_ns)` for a segment cut starting at `offset_ns`.
+    pub fn trim_to_range(&self, offset_ns: u64, end_ns: u64) -> Self {
+        fn trim_atoms(atoms: &[ChapterAtom], offset_ns: u64, end_ns: u64) -> Vec<ChapterAtom> {
+            let mut out = Vec::new();
+            for (idx, atom) in atoms.iter().enumerate() {
+                if atom.start_ns >= end_ns {
+                    continue;
+                }
+                let effective_end = atom
+                    .end_ns
+                    .or_else(|| atoms.get(idx + 1).map(|next| next.start_ns))
+                    .unwrap_or(u64::MAX);
+                if effective_end <= offset_ns {
+                    continue;
+                }
+                let start_ns = atom.start_ns.saturating_sub(offset_ns);
+                let clipped_end = atom.end_ns.map(|e| e.min(end_ns).saturating_sub(offset_ns));
+                if let Some(e) = clipped_end
+                    && e <= start_ns
+                {
+                    continue;
+                }
+                let mut cloned = atom.clone();
+                cloned.start_ns = start_ns;
+                cloned.end_ns = clipped_end;
+                cloned.children = trim_atoms(&atom.children, offset_ns, end_ns);
+                out.push(cloned);
+            }
+            out
+        }
+        if end_ns <= offset_ns {
+            return Self::default();
+        }
+        let editions = self
+            .editions
+            .iter()
+            .filter_map(|ed| {
+                let atoms = trim_atoms(&ed.atoms, offset_ns, end_ns);
+                (!atoms.is_empty()).then(|| ChapterEdition {
+                    atoms,
+                    ..ed.clone()
+                })
+            })
+            .collect();
+        Self { editions }
+    }
 }
 
 const MAX_CHAPTER_DEPTH: usize = 64;

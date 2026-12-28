@@ -3,22 +3,27 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_base64::encode as b64_encode;
 use hikari_document::SubtitleDocument;
 use hikari_matroska::ffmpeg::{
-    AudioClipFormat, AudioExtractParams, DEFAULT_BURN_CLIP_MAX_MS, FastBurnParams, FfmpegError,
-    FfmpegTools, HARD_BURN_CLIP_MAX_MS, MAX_AUDIO_EXTRACT_MS, PipedBurnParams, StagedFont,
-    VideoClipFormat, burn_clip_fast_ffmpeg, burn_clip_piped_bgra, extract_audio_clip,
-    format_ms_timestamp, probe_media, reject_leading_dash, validate_range,
+    AudioClipFormat, AudioExtractParams, CutSegmentParams, DEFAULT_BURN_CLIP_MAX_MS,
+    FastBurnParams, FfmpegError, FfmpegTools, HARD_BURN_CLIP_MAX_MS, MAX_AUDIO_EXTRACT_MS,
+    PipedBurnParams, StagedFont, VideoClipFormat, burn_clip_fast_ffmpeg, burn_clip_piped_bgra,
+    cut_segment_ffmpeg, extract_audio_clip, format_ms_timestamp, probe_media, reject_leading_dash,
+    validate_range,
 };
+use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::recipes::build_mkvmerge_options;
 use hikari_matroska::mux::runner::{GuiMessage, run_mkvmerge};
-use hikari_matroska::mux::split::split_parts;
+use hikari_matroska::mux::split::{
+    is_unsplittable_split_codec, parse_single_part_range_ms, split_parts,
+};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan,
-    MuxSource, MuxTrackPlan, SourceAttachmentPlan, TrackFlags, TrackType, font_mime_type,
-    is_same_file, read_chapters, read_source, refuse_subtitles_as_output,
+    ChapterSourceChoice, MatroskaPart, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError,
+    MuxPlan, MuxSource, MuxTrackPlan, SourceAttachmentPlan, TrackFlags, TrackType,
+    extract_to_files, font_mime_type, is_same_file, read_chapters, read_source,
+    refuse_subtitles_as_output,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
@@ -571,14 +576,14 @@ fn prepare_mux_spec(
         }
     };
 
-    let (split, duration_ms) = match (
+    let (split, cut_range_ms, duration_ms) = match (
         params.get("startMs").and_then(Value::as_i64),
         params.get("endMs").and_then(Value::as_i64),
         params.get("split").and_then(Value::as_str),
     ) {
         (Some(start), Some(end), None) => {
             let (s, d) = format_split_range(start, end)?;
-            (Some(s), Some(d))
+            (Some(s), Some((start, end)), Some(d))
         }
         (Some(_), None, _) | (None, Some(_), _) => {
             return Err(err(
@@ -595,9 +600,11 @@ fn prepare_mux_spec(
                     json!({ "pointer": "/split" }),
                 ));
             }
-            (Some(raw_split.to_owned()), None)
+            let range = parse_single_part_range_ms(raw_split);
+            let dur = range.map(|(s, e)| e - s);
+            (Some(raw_split.to_owned()), range, dur)
         }
-        (None, None, None) if !require_cut_range => (None, None),
+        (None, None, None) if !require_cut_range => (None, None, None),
         _ => {
             return Err(err(
                 errors::INVALID_PARAMS,
@@ -705,6 +712,7 @@ fn prepare_mux_spec(
         warnings,
         chapters,
         split,
+        cut_range_ms,
         duration_ms,
         keep_source_subtitles,
         track_ids,
@@ -1378,7 +1386,13 @@ impl MuxStagingDir {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir()
                 .join(format!("hikarisub-mux-stage-{}-{n}", std::process::id()));
-            match fs::create_dir(&path) {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => {
@@ -1402,6 +1416,284 @@ impl Drop for MuxStagingDir {
     }
 }
 
+fn plan_has_unsplittable_audio(plan: &MuxPlan) -> bool {
+    plan.tracks.iter().any(|t| {
+        t.from_source
+            && t.keep
+            && t.track_type == TrackType::Audio
+            && is_unsplittable_split_codec(&t.codec)
+    })
+}
+
+fn cut_range_for_ffmpeg_fallback(spec: &MuxJobSpec, plan: &MuxPlan) -> Option<(i64, i64)> {
+    if plan.split.is_none() || !plan_has_unsplittable_audio(plan) {
+        return None;
+    }
+    spec.cut_range_ms
+        .or_else(|| spec.split.as_deref().and_then(parse_single_part_range_ms))
+}
+
+fn build_ffmpeg_stream_maps(
+    source: &MuxSource,
+    plan: &MuxPlan,
+) -> Result<Vec<String>, Box<ApiError>> {
+    let kept_ids: BTreeSet<u64> = plan
+        .tracks
+        .iter()
+        .filter(|t| t.from_source && t.keep)
+        .map(|t| t.source_track_id)
+        .collect();
+    let (mut v_idx, mut a_idx, mut s_idx) = (0usize, 0usize, 0usize);
+    let mut maps = Vec::new();
+    for track in &source.tracks {
+        let spec = match track.track_type {
+            TrackType::Video => {
+                let idx = v_idx;
+                v_idx += 1;
+                Some(format!("0:v:{idx}"))
+            }
+            TrackType::Audio => {
+                let idx = a_idx;
+                a_idx += 1;
+                Some(format!("0:a:{idx}"))
+            }
+            TrackType::Subtitles => {
+                let idx = s_idx;
+                s_idx += 1;
+                Some(format!("0:s:{idx}"))
+            }
+            TrackType::Buttons => None,
+        };
+        if kept_ids.contains(&track.id) {
+            let Some(map_spec) = spec else {
+                return Err(err(
+                    errors::INVALID_PARAMS,
+                    "Button tracks cannot be cut with the ffmpeg FLAC fallback.",
+                ));
+            };
+            maps.push(map_spec);
+        }
+    }
+    if maps.is_empty() {
+        return Err(err(
+            errors::INVALID_PARAMS,
+            "No kept source tracks remain to cut.",
+        ));
+    }
+    Ok(maps)
+}
+
+fn trim_ass_for_cut(ass_bytes: &[u8], end_ms: i64) -> Vec<u8> {
+    let loaded = load_ass(ass_bytes);
+    let mut doc = SubtitleDocument::new(loaded.document);
+    doc.remove_lines_if(|line| line.start.value.microseconds() / 1000 >= end_ms);
+    encode_ass(doc.parts(), SaveOptions::default())
+}
+
+fn safe_stage_extension(name: &str, fallback: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
+struct StagedFlacCut {
+    trimmed_ass: Option<Vec<u8>>,
+    warnings: Vec<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_ffmpeg_flac_cut(
+    spec: &MuxJobSpec,
+    source: &MuxSource,
+    plan: &mut MuxPlan,
+    subtitle_placeholder: Option<&Path>,
+    stage: &MuxStagingDir,
+    tools: &MkvToolNixTools,
+    ffmpeg: Option<&FfmpegTools>,
+    start_ms: i64,
+    end_ms: i64,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut impl FnMut(u8),
+) -> Result<StagedFlacCut, Box<ApiError>> {
+    let ff = ffmpeg.ok_or_else(|| {
+        err_with(
+            errors::UNAVAILABLE,
+            "Cutting a Matroska file with FLAC audio requires ffmpeg (mkvmerge --split does not support FLAC), but ffmpeg was not found.",
+            json!({ "reason": "ffmpeg_missing" }),
+        )
+    })?;
+    let stream_maps = build_ffmpeg_stream_maps(source, plan)?;
+    let cut_path = stage.path.join("cut_source.mkv");
+    cut_segment_ffmpeg(
+        ff,
+        &CutSegmentParams {
+            input: spec.video_path.clone(),
+            output: cut_path.clone(),
+            start_ms,
+            end_ms,
+            stream_maps,
+        },
+        cancel,
+        |pct| on_progress(pct / 2),
+    )
+    .map_err(map_ffmpeg_error)?;
+
+    let cut_source = read_source(tools, &cut_path, cancel).map_err(map_mux_error)?;
+    let kept_source_tracks: Vec<MuxTrackPlan> = plan
+        .tracks
+        .iter()
+        .filter(|t| t.from_source && t.keep)
+        .cloned()
+        .collect();
+    if !cut_source.has_video() || cut_source.tracks.len() != kept_source_tracks.len() {
+        return Err(err_with(
+            errors::UNAVAILABLE,
+            format!(
+                "ffmpeg cut segment produced {} track(s), expected {}.",
+                cut_source.tracks.len(),
+                kept_source_tracks.len()
+            ),
+            json!({ "reason": "mux_failed" }),
+        ));
+    }
+
+    let min_ts_ns = cut_source
+        .tracks
+        .iter()
+        .filter_map(|t| t.minimum_timestamp_ns)
+        .min();
+    let offset_ms = match min_ts_ns {
+        Some(ns) => ((ns + 500_000) / 1_000_000) as i64,
+        None => probe_media(ff, &cut_path, cancel)
+            .ok()
+            .and_then(|p| p.start_time_ms)
+            .unwrap_or(0)
+            .max(0),
+    };
+    let video_start_ms = cut_source
+        .tracks
+        .iter()
+        .find(|t| t.track_type == TrackType::Video)
+        .and_then(|t| t.minimum_timestamp_ns)
+        .map(|ns| ((ns + 500_000) / 1_000_000) as i64)
+        .unwrap_or(offset_ms);
+    let sync_delay = (offset_ms != 0).then_some(-offset_ms);
+
+    let mut rewritten_tracks = Vec::with_capacity(plan.tracks.len());
+    for (mut planned, cut_track) in kept_source_tracks.into_iter().zip(&cut_source.tracks) {
+        planned.source_file = cut_path.clone();
+        planned.source_track_id = cut_track.id;
+        planned.codec = cut_track.codec.clone();
+        planned.source_bytes = cut_track.bytes;
+        planned.delay_ms = sync_delay;
+        rewritten_tracks.push(planned);
+    }
+    for mut track in plan.tracks.iter().filter(|t| !t.from_source).cloned() {
+        if subtitle_placeholder.is_some_and(|p| track.source_file == p) {
+            track.delay_ms = sync_delay;
+        }
+        rewritten_tracks.push(track);
+    }
+    plan.tracks = rewritten_tracks;
+
+    let kept_source_atts: Vec<_> = plan
+        .source_attachments
+        .iter()
+        .filter(|a| a.keep)
+        .cloned()
+        .collect();
+    if !kept_source_atts.is_empty() {
+        let mut extract_pairs = Vec::with_capacity(kept_source_atts.len());
+        let mut extracted_plans = Vec::with_capacity(kept_source_atts.len());
+        for (idx, att) in kept_source_atts.iter().enumerate() {
+            let ext = safe_stage_extension(&att.name, "bin");
+            let dest = stage.path.join(format!("src_att_{idx}.{ext}"));
+            let meta = source.attachments.iter().find(|s| s.id == att.id);
+            extract_pairs.push((att.id, dest.clone()));
+            extracted_plans.push(MuxAttachmentPlan {
+                path: dest,
+                name: att.name.clone(),
+                mime_type: meta
+                    .map(|m| m.content_type.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| font_mime_type(&att.name, false).to_owned()),
+                description: meta.and_then(|m| m.description.clone()),
+                keep: true,
+                is_font: false,
+            });
+        }
+        extract_to_files(
+            tools,
+            &spec.video_path,
+            MatroskaPart::Attachments,
+            &extract_pairs,
+            cancel,
+        )
+        .map_err(map_mux_error)?;
+        plan.attachments.extend(extracted_plans);
+    }
+    plan.source_attachments.clear();
+
+    if plan.chapters_choice == ChapterSourceChoice::Video {
+        if source.chapter_count > 0 && source.container_type == "Matroska" {
+            let raw_chapters =
+                read_chapters(tools, &spec.video_path, cancel).map_err(map_mux_error)?;
+            let offset_ns = u64::try_from(offset_ms.max(0))
+                .unwrap_or(0)
+                .saturating_mul(1_000_000);
+            let end_ns = u64::try_from(end_ms.max(0))
+                .unwrap_or(0)
+                .saturating_mul(1_000_000);
+            let trimmed = raw_chapters.trim_to_range(offset_ns, end_ns);
+            if !trimmed.is_empty() {
+                let xml = write_chapters_xml(&trimmed, tools.version).map_err(map_mux_error)?;
+                let chapters_path = stage.path.join("chapters.xml");
+                fs::write(&chapters_path, xml.as_bytes()).map_err(|e| {
+                    err(
+                        errors::UNAVAILABLE,
+                        format!("Could not stage cut chapters: {e}"),
+                    )
+                })?;
+                plan.chapters_choice = ChapterSourceChoice::Hss;
+                plan.chapters_file = Some(chapters_path);
+            } else {
+                plan.chapters_choice = ChapterSourceChoice::None;
+                plan.chapters_file = None;
+            }
+        } else {
+            plan.chapters_choice = ChapterSourceChoice::None;
+            plan.chapters_file = None;
+        }
+    }
+
+    plan.split = None;
+
+    let trimmed_ass = spec
+        .subtitle_ass
+        .as_deref()
+        .map(|bytes| trim_ass_for_cut(bytes, end_ms));
+    let mut warnings = Vec::new();
+    if video_start_ms < start_ms {
+        let early_ms = start_ms - video_start_ms;
+        let actual_ts = format_ms_timestamp(video_start_ms).unwrap_or_default();
+        warnings.push(format!(
+            "FLAC audio track detected: cut via ffmpeg stream copy instead of mkvmerge --split; video snapped to preceding keyframe at {actual_ts} ({early_ms} ms before requested startMs)."
+        ));
+    } else {
+        warnings.push(
+            "FLAC audio track detected: cut via ffmpeg stream copy instead of mkvmerge --split."
+                .to_owned(),
+        );
+    }
+    Ok(StagedFlacCut {
+        trimmed_ass,
+        warnings,
+    })
+}
+
 /// Dry-runs `mux.plan` off the UI thread (`mkvmerge -J` + argv generation).
 pub fn execute_mux_plan(
     spec: &MuxJobSpec,
@@ -1410,6 +1702,13 @@ pub fn execute_mux_plan(
 ) -> ApiResult {
     let (plan, source, _) = build_mux_plan_from_spec(spec, tools, cancel)?;
     let argv = build_mkvmerge_options(&plan, tools.version).map_err(map_mux_error)?;
+    let mut warnings = spec.warnings.clone();
+    if cut_range_for_ffmpeg_fallback(spec, &plan).is_some() {
+        warnings.push(
+            "FLAC audio track detected: mkvmerge --split does not support FLAC; execution will cut with ffmpeg stream copy (snapping to the preceding IDR keyframe) before muxing subtitles, fonts, and chapters with mkvmerge."
+                .to_owned(),
+        );
+    }
 
     let tracks: Vec<Value> = plan
         .tracks
@@ -1453,7 +1752,7 @@ pub fn execute_mux_plan(
         "tracks": tracks,
         "attachments": attachments,
         "missingFonts": spec.missing_fonts,
-        "warnings": spec.warnings,
+        "warnings": warnings,
         "argv": argv,
     }))
 }
@@ -1474,17 +1773,47 @@ pub fn check_mux_output_conflict(spec: &MuxJobSpec) -> Result<(), Box<ApiError>>
 }
 
 /// Executes `mux.cut` or `mux.run` off the UI thread using `run_mkvmerge` with atomic verification.
+///
+/// When cutting a Matroska input whose kept audio tracks include FLAC (which `mkvmerge --split`
+/// rejects), cuts the segment via `ffmpeg -c copy` in a private staging directory before muxing
+/// subtitles, fonts, and chapters with `mkvmerge`.
 pub fn execute_mux_run(
     spec: &MuxJobSpec,
     tools: &MkvToolNixTools,
+    ffmpeg: Option<&FfmpegTools>,
     cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(u8),
 ) -> ApiResult {
     check_mux_output_conflict(spec)?;
-    let (mut plan, _, subtitle_placeholder) = build_mux_plan_from_spec(spec, tools, cancel)?;
+    let (mut plan, source, subtitle_placeholder) = build_mux_plan_from_spec(spec, tools, cancel)?;
     let stage = MuxStagingDir::create()?;
 
-    if let (Some(placeholder), Some(ass_bytes)) = (&subtitle_placeholder, &spec.subtitle_ass) {
+    let mut extra_warnings = Vec::new();
+    let mut used_ffmpeg_cut = false;
+    let mut staged_ass_override = None;
+    if let Some((start_ms, end_ms)) = cut_range_for_ffmpeg_fallback(spec, &plan) {
+        let staged_cut = stage_ffmpeg_flac_cut(
+            spec,
+            &source,
+            &mut plan,
+            subtitle_placeholder.as_deref(),
+            &stage,
+            tools,
+            ffmpeg,
+            start_ms,
+            end_ms,
+            cancel,
+            &mut on_progress,
+        )?;
+        staged_ass_override = staged_cut.trimmed_ass;
+        extra_warnings.extend(staged_cut.warnings);
+        used_ffmpeg_cut = true;
+    }
+
+    let ass_to_write = staged_ass_override
+        .as_deref()
+        .or(spec.subtitle_ass.as_deref());
+    if let (Some(placeholder), Some(ass_bytes)) = (&subtitle_placeholder, ass_to_write) {
         let staged_ass = stage.path.join("subtitles.ass");
         fs::write(&staged_ass, ass_bytes).map_err(|e| {
             err(
@@ -1501,11 +1830,7 @@ pub fn execute_mux_run(
 
     for (idx, font) in spec.fonts.iter().enumerate() {
         if let Some(bytes) = &font.bytes {
-            let safe_ext = Path::new(&font.name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric()))
-                .unwrap_or("ttf");
+            let safe_ext = safe_stage_extension(&font.name, "ttf");
             let staged_font = stage.path.join(format!("font_{idx}.{safe_ext}"));
             fs::write(&staged_font, bytes).map_err(|e| {
                 err(
@@ -1532,7 +1857,12 @@ pub fn execute_mux_run(
         cancel,
         |msg| {
             if let GuiMessage::Progress(pct) = msg {
-                on_progress(*pct);
+                let mapped = if used_ffmpeg_cut {
+                    50u8.saturating_add(pct / 2).min(100)
+                } else {
+                    *pct
+                };
+                on_progress(mapped);
             }
         },
         |_| Ok(Vec::new()),
@@ -1572,12 +1902,14 @@ pub fn execute_mux_run(
     let track_count = plan.tracks.iter().filter(|t| t.keep).count();
     let attachment_count = plan.attachments.iter().filter(|a| a.keep).count()
         + plan.source_attachments.iter().filter(|a| a.keep).count();
+    let mut warnings = outcome.warnings;
+    warnings.extend(extra_warnings);
 
     let mut out = json!({
         "outputPath": spec.display_output,
         "outputs": outputs,
         "bytes": bytes,
-        "warnings": outcome.warnings,
+        "warnings": warnings,
         "crc32": outcome.crc32,
         "trackCount": track_count,
         "attachmentCount": attachment_count,
@@ -1894,7 +2226,8 @@ mod tests {
                 Ok(t) => t,
                 Err(msg) => return Some(fail(errors::UNAVAILABLE, msg)),
             };
-            Some(execute_mux_run(&spec, &tools, None, |_| {}))
+            let ff = self.ffmpeg().ok();
+            Some(execute_mux_run(&spec, &tools, ff.as_ref(), None, |_| {}))
         }
         fn burn_clip(&mut self, request: BurnClipRequest) -> Option<ApiResult> {
             let ff = match self.ffmpeg() {
@@ -2173,7 +2506,7 @@ mod tests {
         };
         assert_eq!(pass1.unwrap_err().code, errors::BUSY);
         let queued = mm.pending.take().unwrap();
-        let worker_result = execute_mux_run(&queued, &mkv, None, |_| {});
+        let worker_result = execute_mux_run(&queued, &mkv, None, None, |_| {});
         assert!(worker_result.is_ok());
         assert!(ws.join("replayed.mkv").is_file());
         mm.done = Some(worker_result);
@@ -2202,7 +2535,7 @@ mod tests {
         };
         assert_eq!(pass3.unwrap_err().code, errors::BUSY);
         let queued_again = mm.pending.take().unwrap();
-        let conflict = execute_mux_run(&queued_again, &mkv, None, |_| {}).unwrap_err();
+        let conflict = execute_mux_run(&queued_again, &mkv, None, None, |_| {}).unwrap_err();
         assert_eq!(conflict.code, errors::REFUSED);
         assert_eq!(conflict.data["reason"], "exists");
 
@@ -2366,6 +2699,268 @@ mod tests {
 
         let listed = op_clips_list(&host).unwrap();
         assert_eq!(listed["clips"].as_array().unwrap().len(), 3);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn mux_cut_handles_flac_bd_mkv_via_ffmpeg_fallback_preserving_subs_fonts_and_chapters() {
+        let (Ok(mkv), Ok(ff)) = (find_mkvtoolnix(None, None), find_ffmpeg(None, None)) else {
+            return;
+        };
+        let ws = temp_workspace("flac-cut");
+        let raw_flac_mkv = ws.join("raw_flac.mkv");
+        let generated = std::process::Command::new(&ff.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=6:size=320x180:rate=24",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=6:sample_rate=48000",
+                "-c:v",
+                "libx264",
+                "-g",
+                "48",
+                "-keyint_min",
+                "48",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "flac",
+                raw_flac_mkv.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(generated.success());
+
+        let chapters_xml = ws.join("src_chapters.xml");
+        fs::write(
+            &chapters_xml,
+            concat!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+                "<Chapters><EditionEntry><EditionFlagDefault>1</EditionFlagDefault>",
+                "<ChapterAtom><ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>",
+                "<ChapterDisplay><ChapterString>Intro</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>",
+                "<ChapterAtom><ChapterTimeStart>00:00:03.000000000</ChapterTimeStart>",
+                "<ChapterDisplay><ChapterString>OP</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>",
+                "<ChapterAtom><ChapterTimeStart>00:00:05.500000000</ChapterTimeStart>",
+                "<ChapterDisplay><ChapterString>After</ChapterString><ChapLanguageIETF>en</ChapLanguageIETF></ChapterDisplay></ChapterAtom>",
+                "</EditionEntry></Chapters>\n",
+            ),
+        )
+        .unwrap();
+        let src_att = ws.join("SourceFont.ttf");
+        fs::write(&src_att, b"\x00\x01\x00\x00SRCFONT").unwrap();
+
+        let bd_mkv = ws.join("bd_episode.mkv");
+        let prep = std::process::Command::new(&mkv.mkvmerge)
+            .args([
+                "-o",
+                bd_mkv.to_str().unwrap(),
+                "--chapters",
+                chapters_xml.to_str().unwrap(),
+                "--attachment-name",
+                "SourceFont.ttf",
+                "--attachment-mime-type",
+                "font/ttf",
+                "--attach-file",
+                src_att.to_str().unwrap(),
+                raw_flac_mkv.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(prep.success());
+
+        let ass = concat!(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n",
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, ",
+            "MarginL, MarginR, MarginV, Encoding\n",
+            "Style: Default,DejaVu Sans,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n",
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "Dialogue: 0,0:00:00.50,0:00:01.00,Default,,0,0,0,,BeforeCut\n",
+            "Dialogue: 0,0:00:03.00,0:00:04.50,Default,,0,0,0,,InsideCut\n",
+            "Dialogue: 0,0:00:05.50,0:00:06.00,Default,,0,0,0,,AfterCut\n"
+        );
+        let mut docs = TestDocs {
+            id: DocumentId(1),
+            session: DocumentSession::new(
+                SubtitleDocument::new(load_ass(ass.as_bytes()).document),
+                false,
+            ),
+        };
+        let mut api = Api::new();
+        let caller = Caller {
+            id: "ai:flac".to_owned(),
+            reviewed: true,
+            ..Caller::default()
+        };
+        let folder_handle = api.grant_folder(&caller.id, &ws.to_string_lossy(), true);
+        let mut files = TestFiles {
+            places: AppPlaces {
+                projects: vec![ws.clone()],
+                ..AppPlaces::default()
+            },
+        };
+        let mut mm = LocalTestMediaMux {
+            active_video: Some(bd_mkv.clone()),
+            renderer_name: "libass".to_owned(),
+            clips_dir: ws.join("ai/clips"),
+            fonts: vec![CollectedMuxFont {
+                name: "AddedFont.ttf".to_owned(),
+                path: None,
+                bytes: Some(b"\x00\x01\x00\x00ADDFONT".to_vec()),
+            }],
+        };
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            files: Some(&mut files),
+            media_mux: Some(&mut mm),
+            ..ApiHost::default()
+        };
+
+        let planned = op_mux_plan(
+            &mut api,
+            &mut host,
+            &caller,
+            &json!({
+                "folder": folder_handle,
+                "path": "op_cut.mkv",
+                "startMs": 2500,
+                "endMs": 5000,
+                "subtitleLanguage": "en",
+                "subtitleName": "English",
+            }),
+        )
+        .unwrap();
+        assert!(
+            planned["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str().unwrap_or("").contains("FLAC"))
+        );
+
+        let cut = op_mux_cut(
+            &mut api,
+            &mut host,
+            &caller,
+            &json!({
+                "folder": folder_handle,
+                "path": "op_cut.mkv",
+                "startMs": 2500,
+                "endMs": 5000,
+                "subtitleLanguage": "en",
+                "subtitleName": "English",
+            }),
+        )
+        .unwrap();
+        assert!(cut["bytes"].as_u64().unwrap() > 0);
+        assert!(
+            cut["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str().unwrap_or("").contains("FLAC"))
+        );
+
+        let cut_file = ws.join("op_cut.mkv");
+        assert!(cut_file.is_file());
+        let verified = read_source(&mkv, &cut_file, None).unwrap();
+        assert!(
+            verified
+                .tracks
+                .iter()
+                .any(|t| t.track_type == TrackType::Video)
+        );
+        assert!(
+            verified
+                .tracks
+                .iter()
+                .any(|t| t.track_type == TrackType::Audio && t.codec == "FLAC")
+        );
+        let sub_track = verified
+            .tracks
+            .iter()
+            .find(|t| t.track_type == TrackType::Subtitles)
+            .unwrap();
+        assert!(
+            verified
+                .attachments
+                .iter()
+                .any(|a| a.file_name == "SourceFont.ttf")
+        );
+        assert!(
+            verified
+                .attachments
+                .iter()
+                .any(|a| a.file_name == "AddedFont.ttf")
+        );
+
+        let extracted_ass = ws.join("extracted.ass");
+        extract_to_files(
+            &mkv,
+            &cut_file,
+            MatroskaPart::Tracks,
+            &[(sub_track.id, extracted_ass.clone())],
+            None,
+        )
+        .unwrap();
+        let sub_text = fs::read_to_string(&extracted_ass).unwrap();
+        assert!(sub_text.contains("InsideCut"));
+        assert!(!sub_text.contains("BeforeCut"));
+        assert!(!sub_text.contains("AfterCut"));
+
+        let cut_chapters = read_chapters(&mkv, &cut_file, None).unwrap();
+        let chapter_titles: Vec<&str> = cut_chapters
+            .editions
+            .iter()
+            .flat_map(|e| &e.atoms)
+            .flat_map(|a| &a.displays)
+            .map(|d| d.title.as_str())
+            .collect();
+        assert!(chapter_titles.contains(&"OP"));
+        assert!(!chapter_titles.contains(&"After"));
+
+        let missing_ff_spec = MuxJobSpec {
+            video_path: bd_mkv.clone(),
+            output_path: ws.join("no_ff.mkv"),
+            display_output: "no_ff.mkv".to_owned(),
+            subtitle_ass: None,
+            subtitle_language: None,
+            subtitle_name: None,
+            title: None,
+            fonts: Vec::new(),
+            missing_fonts: Vec::new(),
+            warnings: Vec::new(),
+            chapters: ChapterSourceChoice::None,
+            split: Some("parts:00:00:02.500-00:00:05.000".to_owned()),
+            cut_range_ms: Some((2500, 5000)),
+            duration_ms: Some(2500),
+            keep_source_subtitles: false,
+            track_ids: None,
+            overwrite: true,
+        };
+        let no_ff_err = execute_mux_run(&missing_ff_spec, &mkv, None, None, |_| {}).unwrap_err();
+        assert_eq!(no_ff_err.code, errors::UNAVAILABLE);
+        assert_eq!(no_ff_err.data["reason"], "ffmpeg_missing");
+
+        let cancel = AtomicBool::new(true);
+        let cancel_spec = MuxJobSpec {
+            output_path: ws.join("cancelled_flac.mkv"),
+            display_output: "cancelled_flac.mkv".to_owned(),
+            ..missing_ff_spec
+        };
+        let cancel_err =
+            execute_mux_run(&cancel_spec, &mkv, Some(&ff), Some(&cancel), |_| {}).unwrap_err();
+        assert_eq!(cancel_err.data["reason"], "cancelled");
+        assert!(!ws.join("cancelled_flac.mkv").exists());
 
         let _ = fs::remove_dir_all(&ws);
     }
