@@ -260,4 +260,22 @@ fn karaoke_layout_chars_of_keeps_ass_escapes_indivisible_and_blank() {
     assert!(is_blank_text(" \\N\t\\h "));
     assert!(!is_blank_text("กิ้"));
     assert!(!is_blank_text("\\X"));
+    assert_eq!(
+        hikari_automation::karaoke_templates::format_timeout_seconds(
+            std::time::Duration::from_nanos(100)
+        ),
+        "0.001 seconds"
+    );
+    assert_eq!(
+        hikari_automation::karaoke_templates::format_timeout_seconds(
+            std::time::Duration::from_secs(1)
+        ),
+        "1 second"
+    );
+    assert_eq!(
+        hikari_automation::karaoke_templates::format_timeout_seconds(
+            std::time::Duration::from_millis(250)
+        ),
+        "0.25 seconds"
+    );
 }

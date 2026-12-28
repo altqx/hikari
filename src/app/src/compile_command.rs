@@ -17,7 +17,7 @@ use hikari_hss_compile::{
     CompileFailure, CompileJob, Problem, ProblemKind, SemanticWarning, SyntaxHintContext, Target,
     compile_file, own_fonts,
 };
-use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, Stop};
+use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, MAX_LUA_TIMEOUT, MIN_LUA_TIMEOUT, Stop};
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
@@ -370,7 +370,9 @@ impl BadArguments {
             }
             Self::OnlyForAss(option) => format!("{option} works only for ASS."),
             Self::InvalidTimeout(raw) => {
-                format!("Invalid timeout `{raw}`. Pass a positive number of seconds.")
+                format!(
+                    "Invalid timeout `{raw}`. Pass a number of seconds between 0.001 and 86400."
+                )
             }
         }
     }
@@ -410,8 +412,12 @@ impl Wanted {
                         .ok()
                         .filter(|v| v.is_finite() && *v > 0.0)
                         .ok_or_else(|| BadArguments::InvalidTimeout(raw.clone()))?;
-                    timeout = Duration::try_from_secs_f64(secs)
+                    let parsed = Duration::try_from_secs_f64(secs)
                         .map_err(|_| BadArguments::InvalidTimeout(raw.clone()))?;
+                    if parsed < MIN_LUA_TIMEOUT || parsed > MAX_LUA_TIMEOUT {
+                        return Err(BadArguments::InvalidTimeout(raw.clone()));
+                    }
+                    timeout = parsed;
                 }
                 "--json" => json = true,
                 "--english" => english = true,
@@ -963,26 +969,34 @@ style: Default
         assert!(parsed.english);
         assert_eq!(parsed.format, ExportFormat::Ass);
         assert_eq!(parsed.timeout, Duration::from_millis(250));
-        assert_eq!(
-            Wanted::parse(&[
+        for (raw, expected) in [
+            ("0.001", Duration::from_millis(1)),
+            ("86400", Duration::from_secs(86_400)),
+        ] {
+            let ok = Wanted::parse(&[
                 "in.hss".into(),
                 "-o".into(),
                 "out.ass".into(),
                 "--timeout".into(),
-                "0".into(),
-            ]),
-            Err(BadArguments::InvalidTimeout("0".into()))
-        );
-        assert_eq!(
-            Wanted::parse(&[
-                "in.hss".into(),
-                "-o".into(),
-                "out.ass".into(),
-                "--timeout".into(),
-                "abc".into(),
-            ]),
-            Err(BadArguments::InvalidTimeout("abc".into()))
-        );
+                raw.into(),
+            ])
+            .unwrap()
+            .unwrap();
+            assert_eq!(ok.timeout, expected, "{raw}");
+        }
+        for bad in ["-1", "0", "NaN", "inf", "1e-10", "1e19", "86401", "abc"] {
+            assert_eq!(
+                Wanted::parse(&[
+                    "in.hss".into(),
+                    "-o".into(),
+                    "out.ass".into(),
+                    "--timeout".into(),
+                    bad.into(),
+                ]),
+                Err(BadArguments::InvalidTimeout(bad.into())),
+                "{bad}"
+            );
+        }
 
         assert_eq!(
             scan_output_flags(&["in.hss".into(), "-o".into(), "--json".into()]),

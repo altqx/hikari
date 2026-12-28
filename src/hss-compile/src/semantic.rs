@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use hikari_hss::{
-    BlockMeta, HssBlock, HssDocument, IncludeResolver, StyleBlock, format_hss_time, parse_hss,
+    BlockMeta, HssBlock, HssDocument, IncludeResolver, StyleBlock, TemplateClass, format_hss_time,
+    parse_hss,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,16 +174,18 @@ fn check_document(
                 }
             }
             HssBlock::Template(tpl) => {
-                for style in &tpl.styles {
-                    if !is_defined(style) {
-                        out.push(SemanticWarning {
-                            file: file.to_path_buf(),
-                            line: block_field_line(source, &tpl.meta, "style", style),
-                            column: 1,
-                            kind: SemanticWarningKind::UndefinedStyle {
-                                style: style.clone(),
-                            },
-                        });
+                if !tpl.all && tpl.class != TemplateClass::Once {
+                    for style in &tpl.styles {
+                        if !is_defined(style) {
+                            out.push(SemanticWarning {
+                                file: file.to_path_buf(),
+                                line: block_field_line(source, &tpl.meta, "style", style),
+                                column: 1,
+                                kind: SemanticWarningKind::UndefinedStyle {
+                                    style: style.clone(),
+                                },
+                            });
+                        }
                     }
                 }
             }

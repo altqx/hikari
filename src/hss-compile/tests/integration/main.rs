@@ -730,4 +730,48 @@ style: Default
         "{:?}",
         cross_report.diagnostics
     );
+
+    const ONCE_AND_ALL_TEMPLATES: &str = "HikariSub Source 1
+
+[style Custom]
+font: 48 Arial
+
+[template t2k2m7qa]
+kind: code
+class: once
+style: Default
+body:
+  x = 1
+
+[template t3k2m7qa]
+class: syl
+style: Default
+all
+body:
+  {\\an5}
+
+[template t4k2m7qa]
+class: syl
+style: MissingStyle
+body:
+  {\\an5}
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Custom
+> Hello
+";
+    let tpl_project = Project::new("once-all-templates", &[("tpl.hss", ONCE_AND_ALL_TEMPLATES)]);
+    let tpl_report = check_source(
+        ONCE_AND_ALL_TEMPLATES.as_bytes(),
+        &tpl_project.0.join("tpl.hss"),
+        Some(&tpl_project.0),
+    );
+    assert!(tpl_report.valid);
+    let undef_styles: Vec<&str> = tpl_report
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "undefined_style")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(undef_styles, ["Undefined style `MissingStyle`."]);
 }

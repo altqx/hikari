@@ -1,7 +1,8 @@
 use crate::lua_code::lines_to_run;
 use crate::scratch::on_one_line;
 use crate::{
-    DEFAULT_LUA_TIMEOUT, Inputs, LuaHelper, generated_line, source_document, templates_code,
+    DEFAULT_LUA_TIMEOUT, Inputs, LuaHelper, MAX_LUA_TIMEOUT, MIN_LUA_TIMEOUT, generated_line,
+    source_document, templates_code,
 };
 use hikari_automation::karaoke_templates::{
     LUA_TIMEOUT_MS_KEY, MODE_KARAOK, MODE_KEY, format_timeout_seconds, is_lua_failure,
@@ -91,7 +92,10 @@ fn run_all(
     let empty = |k: &&KaraokeBlock| (k.id.clone(), Vec::new());
     let mut out: TemplateLines = karaoke.iter().map(empty).collect();
     let mut left = templates.to_vec();
-    let timeout = inputs.lua_timeout.unwrap_or(DEFAULT_LUA_TIMEOUT);
+    let timeout = inputs
+        .lua_timeout
+        .unwrap_or(DEFAULT_LUA_TIMEOUT)
+        .clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT);
     while let Some(templater) = left.first().map(|t| t.templater) {
         let own: Vec<&TemplateBlock> = left.extract_if(.., |t| t.templater == templater).collect();
         let run = Run::new(&own, karaoke, templater, timeout, ctx)?;
@@ -241,17 +245,25 @@ impl<'a> Run<'a> {
             }),
         );
         runner.set_script(BUILTIN_KARAOKE_TEMPLATER);
-        let hard_deadline = Instant::now() + timeout + TIMEOUT_KILL_GRACE;
+        let hard_deadline = Instant::now()
+            .checked_add(timeout)
+            .and_then(|t| t.checked_add(TIMEOUT_KILL_GRACE));
         loop {
-            let remaining = hard_deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                runner.cancel();
-                return Err(GeneratorFailure::Script(format!(
-                    "Lua template execution timed out after {}",
-                    format_timeout_seconds(timeout)
-                )));
-            }
-            match finished.recv_timeout(STOP_CHECK.min(remaining)) {
+            let wait = match hard_deadline {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        drop(runner);
+                        return Err(GeneratorFailure::Script(format!(
+                            "Lua template execution timed out after {}",
+                            format_timeout_seconds(timeout)
+                        )));
+                    }
+                    STOP_CHECK.min(remaining)
+                }
+                None => STOP_CHECK,
+            };
+            match finished.recv_timeout(wait) {
                 Ok(run) => return Ok(run),
                 Err(RecvTimeoutError::Timeout) if !inputs.stop.is_stopped() => {}
                 Err(_) => return Err(GeneratorFailure::Stopped),

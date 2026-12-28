@@ -30,7 +30,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-pub use hikari_automation::karaoke_templates::DEFAULT_LUA_TIMEOUT;
+pub use hikari_automation::karaoke_templates::{
+    DEFAULT_LUA_TIMEOUT, MAX_LUA_TIMEOUT, MIN_LUA_TIMEOUT,
+};
 
 pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, read_back};
 pub use chance::uses_chance;

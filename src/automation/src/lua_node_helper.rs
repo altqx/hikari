@@ -1,3 +1,6 @@
+use crate::karaoke_templates::{
+    DEFAULT_LUA_TIMEOUT, MAX_LUA_TIMEOUT, MIN_LUA_TIMEOUT, format_timeout_seconds,
+};
 use hikari_helper_framing::{MAX_PAYLOAD, Outcome, kind};
 use hikari_helper_host::{Event, HelperHost, HostError, HostEvent, Limits, State};
 use hikari_helper_messages::Writer;
@@ -26,7 +29,7 @@ impl LuaNodeHelperOptions {
         Self {
             helper: helper.into(),
             sandbox,
-            time_limit: Duration::from_secs(10),
+            time_limit: DEFAULT_LUA_TIMEOUT,
         }
     }
 
@@ -46,21 +49,6 @@ impl LuaNodeHelperOptions {
             },
             stops_run: true,
         })
-    }
-}
-
-fn seconds_text(duration: Duration) -> String {
-    let ms = duration.as_millis() as u64;
-    if ms.is_multiple_of(1000) {
-        let secs = ms / 1000;
-        if secs == 1 {
-            "1 second".to_owned()
-        } else {
-            format!("{secs} seconds")
-        }
-    } else {
-        let secs = ms as f64 / 1000.0;
-        format!("{secs} seconds")
     }
 }
 
@@ -109,7 +97,12 @@ impl Inner {
         self.pid.store(host.process_id(), Ordering::Relaxed);
         self.host = Some(host);
 
-        let deadline = Instant::now() + self.options.time_limit.max(Duration::from_secs(5));
+        let ready_limit = self
+            .options
+            .time_limit
+            .clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT)
+            .max(Duration::from_secs(5));
+        let deadline = Instant::now().checked_add(ready_limit);
         let mut guard = self
             .lifecycle
             .0
@@ -141,19 +134,25 @@ impl Inner {
                     }
                 };
             }
-            let now = Instant::now();
-            if now >= deadline {
-                drop(guard);
-                self.stop_host();
-                return Err(NodeFailure {
-                    message: "the Lua helper stopped".to_owned(),
-                    stops_run: true,
-                });
-            }
+            let wait = match deadline {
+                Some(limit) => {
+                    let remaining = limit.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        drop(guard);
+                        self.stop_host();
+                        return Err(NodeFailure {
+                            message: "the Lua helper stopped".to_owned(),
+                            stops_run: true,
+                        });
+                    }
+                    remaining
+                }
+                None => ready_limit,
+            };
             let (g, _) = self
                 .lifecycle
                 .1
-                .wait_timeout(guard, deadline - now)
+                .wait_timeout(guard, wait)
                 .unwrap_or_else(PoisonError::into_inner);
             guard = g;
         }
@@ -211,24 +210,34 @@ impl Inner {
             });
         };
 
-        let deadline = Instant::now() + self.options.time_limit;
+        let limit = self
+            .options
+            .time_limit
+            .clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT);
+        let deadline = Instant::now().checked_add(limit);
         let mut guard = done.0.lock().unwrap_or_else(PoisonError::into_inner);
         let finished = loop {
             if let Some(ev) = guard.take() {
                 break Some(ev);
             }
-            let now = Instant::now();
-            if now >= deadline {
-                let (g, _) = done
-                    .1
-                    .wait_timeout(guard, Duration::from_millis(50))
-                    .unwrap_or_else(PoisonError::into_inner);
-                guard = g;
-                break guard.take();
-            }
+            let wait = match deadline {
+                Some(dl) => {
+                    let remaining = dl.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        let (g, _) = done
+                            .1
+                            .wait_timeout(guard, Duration::from_millis(50))
+                            .unwrap_or_else(PoisonError::into_inner);
+                        guard = g;
+                        break guard.take();
+                    }
+                    remaining
+                }
+                None => limit,
+            };
             let (g, _) = done
                 .1
-                .wait_timeout(guard, deadline - now)
+                .wait_timeout(guard, wait)
                 .unwrap_or_else(PoisonError::into_inner);
             guard = g;
         };
@@ -239,7 +248,7 @@ impl Inner {
             return Err(NodeFailure {
                 message: format!(
                     "took longer than {} and was stopped",
-                    seconds_text(self.options.time_limit)
+                    format_timeout_seconds(limit)
                 ),
                 stops_run: true,
             });
@@ -333,7 +342,7 @@ impl LuaNodeHelper {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .options
-            .time_limit = limit;
+            .time_limit = limit.clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT);
     }
 }
 

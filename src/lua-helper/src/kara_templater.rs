@@ -3,15 +3,18 @@ use crate::karaskel_tables::{
     push_karaskel_line, staged_layout,
 };
 use crate::runtime::{SharedState, lift_plain, wrap_plain};
-use crate::subs::{Entry, cancel_error, is_cancel_error, is_slow_error, lua_to_line, slow_error};
+use crate::subs::{
+    CANCEL_MARKER, Entry, SLOW_MARKER, cancel_error, is_cancel_error, is_slow_error, lua_to_line,
+    slow_error,
+};
 use hikari_automation::karaoke_layout::{
     CharSplit, KaraOkUnits, KaraUnit, Layout, chars_of, is_blank_text,
 };
 use hikari_automation::karaoke_templates::{
-    At, DEFAULT_LUA_TIMEOUT, Evaluated, EvaluatedKind, LUA_TIMEOUT_MS_KEY, MODE_KEY, Mode, Part,
-    SubsEntry, Template, TemplateRef, Templates, Unit, Value as KtValue, Variables, Where,
-    format_timeout_seconds, headtail, lower, mode_of, number_text, parse_templates,
-    run_text_template, template_random_seed, too_many_lines_error,
+    At, DEFAULT_LUA_TIMEOUT, Evaluated, EvaluatedKind, LUA_TIMEOUT_MS_KEY, MAX_LUA_TIMEOUT,
+    MIN_LUA_TIMEOUT, MODE_KEY, Mode, Part, SubsEntry, Template, TemplateRef, Templates, Unit,
+    Value as KtValue, Variables, Where, format_timeout_seconds, headtail, lower, mode_of,
+    number_text, parse_templates, run_text_template, template_random_seed, too_many_lines_error,
 };
 use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_lua_protocol::{MacroDialogueLine, MadeAt};
@@ -24,6 +27,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How often all templates of a `.hss` together may run, loops counted.
@@ -792,42 +797,164 @@ struct Run<'a> {
     made_bytes: usize,
     unit: MadeAt,
     timeout: Option<Duration>,
+    timed_out: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
 }
+
+const GUARD_WRAP_LUA: &str = r#"
+return function(orig_pcall, orig_xpcall, check_abort, slow_marker, cancel_marker)
+    local orig_error = error
+    local orig_type = type
+    local str_find = string.find
+    local function rethrow_if_abort(ok, ...)
+        local abort = check_abort()
+        if abort then
+            orig_error(abort, 0)
+        end
+        if not ok then
+            local err = ...
+            if orig_type(err) == "string" and (str_find(err, slow_marker, 1, true) or str_find(err, cancel_marker, 1, true)) then
+                orig_error(err, 0)
+            end
+        end
+        return ok, ...
+    end
+    local function wrapped_pcall(...)
+        local abort = check_abort()
+        if abort then
+            orig_error(abort, 0)
+        end
+        return rethrow_if_abort(orig_pcall(...))
+    end
+    local function wrapped_xpcall(f, errh, ...)
+        local abort = check_abort()
+        if abort then
+            orig_error(abort, 0)
+        end
+        local function guarded_errh(err)
+            local a = check_abort()
+            if a then
+                return a
+            end
+            if orig_type(err) == "string" and (str_find(err, slow_marker, 1, true) or str_find(err, cancel_marker, 1, true)) then
+                return err
+            end
+            if orig_type(errh) == "function" then
+                return errh(err)
+            end
+            return err
+        end
+        return rethrow_if_abort(orig_xpcall(f, guarded_errh, ...))
+    end
+    return wrapped_pcall, wrapped_xpcall
+end
+"#;
 
 struct ExecutionGuard<'a> {
     lua: &'a Lua,
     jit_was_on: bool,
     hook_installed: bool,
+    saved_pcall: Option<RegistryKey>,
+    saved_xpcall: Option<RegistryKey>,
+    saved_jit_on: Option<RegistryKey>,
 }
 
 impl<'a> ExecutionGuard<'a> {
-    fn install(lua: &'a Lua, shared: &SharedState, timeout: Option<Duration>) -> Self {
+    fn install(
+        lua: &'a Lua,
+        shared: &SharedState,
+        timeout: Option<Duration>,
+        timed_out: Arc<AtomicBool>,
+        cancelled: Arc<AtomicBool>,
+    ) -> Self {
+        timed_out.store(false, Ordering::Relaxed);
+        cancelled.store(false, Ordering::Relaxed);
         let proxy = shared.current_service_proxy();
         if proxy.is_none() && timeout.is_none() {
             return Self {
                 lua,
                 jit_was_on: false,
                 hook_installed: false,
+                saved_pcall: None,
+                saved_xpcall: None,
+                saved_jit_on: None,
             };
         }
-        // LuaJIT bypasses LUA_MASKCOUNT hooks inside JIT-compiled traces.
+        let globals = lua.globals();
+        let saved_pcall = globals
+            .get::<Value>("pcall")
+            .ok()
+            .and_then(|v| lua.create_registry_value(v).ok());
+        let saved_xpcall = globals
+            .get::<Value>("xpcall")
+            .ok()
+            .and_then(|v| lua.create_registry_value(v).ok());
+        let mut saved_jit_on = None;
+
+        // LuaJIT bypasses LUA_MASKCOUNT hooks inside JIT-compiled traces, so disable JIT and lock jit.on.
         let jit_was_on = if timeout.is_some() {
-            lua.load(
-                "local on = jit and jit.status and jit.status(); if jit then jit.flush(); jit.off() end; return on == true",
-            )
-            .eval()
-            .unwrap_or(false)
+            let was_on = lua
+                .load(
+                    "local on = jit and jit.status and jit.status(); if jit then jit.flush(); jit.off() end; return on == true",
+                )
+                .eval()
+                .unwrap_or(false);
+            if let Ok(Value::Table(jit_tbl)) = globals.get::<Value>("jit") {
+                saved_jit_on = jit_tbl
+                    .get::<Value>("on")
+                    .ok()
+                    .and_then(|v| lua.create_registry_value(v).ok());
+                if let Ok(noop) = lua.load("return function() end").eval::<Function>() {
+                    let _ = jit_tbl.set("on", noop);
+                }
+            }
+            was_on
         } else {
             false
         };
-        let deadline = timeout.map(|limit| Instant::now() + limit);
+
+        if let (Some(pcall_key), Some(xpcall_key)) = (&saved_pcall, &saved_xpcall)
+            && let (Ok(orig_pcall), Ok(orig_xpcall)) = (
+                lua.registry_value::<Value>(pcall_key),
+                lua.registry_value::<Value>(xpcall_key),
+            )
+        {
+            let abort_timed_out = Arc::clone(&timed_out);
+            let abort_cancelled = Arc::clone(&cancelled);
+            if let Ok(check_abort) = lua.create_function(move |_, ()| {
+                if abort_cancelled.load(Ordering::Relaxed) {
+                    Ok(Some(CANCEL_MARKER))
+                } else if abort_timed_out.load(Ordering::Relaxed) {
+                    Ok(Some(SLOW_MARKER))
+                } else {
+                    Ok(None)
+                }
+            }) && let Ok(factory) = lua.load(GUARD_WRAP_LUA).eval::<Function>()
+                && let Ok((wpcall, wxpcall)) = factory.call::<(Function, Function)>((
+                    orig_pcall,
+                    orig_xpcall,
+                    check_abort,
+                    SLOW_MARKER,
+                    CANCEL_MARKER,
+                ))
+            {
+                let _ = globals.set("pcall", wpcall);
+                let _ = globals.set("xpcall", wxpcall);
+            }
+        }
+
+        let deadline = timeout.and_then(|limit| {
+            Instant::now().checked_add(limit.clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT))
+        });
         let _ = lua.set_hook(
             HookTriggers::new().every_nth_instruction(4096),
             move |_, _| {
                 if proxy.as_ref().is_some_and(|p| p.cancelled()) {
+                    cancelled.store(true, Ordering::Relaxed);
                     return Err(cancel_error());
                 }
                 if deadline.is_some_and(|limit| Instant::now() >= limit) {
+                    timed_out.store(true, Ordering::Relaxed);
                     return Err(slow_error());
                 }
                 Ok(VmState::Continue)
@@ -837,6 +964,9 @@ impl<'a> ExecutionGuard<'a> {
             lua,
             jit_was_on,
             hook_installed: true,
+            saved_pcall,
+            saved_xpcall,
+            saved_jit_on,
         }
     }
 }
@@ -845,6 +975,28 @@ impl Drop for ExecutionGuard<'_> {
     fn drop(&mut self) {
         if self.hook_installed {
             self.lua.remove_hook();
+        }
+        let globals = self.lua.globals();
+        if let Some(key) = self.saved_pcall.take() {
+            if let Ok(val) = self.lua.registry_value::<Value>(&key) {
+                let _ = globals.set("pcall", val);
+            }
+            let _ = self.lua.remove_registry_value(key);
+        }
+        if let Some(key) = self.saved_xpcall.take() {
+            if let Ok(val) = self.lua.registry_value::<Value>(&key) {
+                let _ = globals.set("xpcall", val);
+            }
+            let _ = self.lua.remove_registry_value(key);
+        }
+        if let Some(key) = self.saved_jit_on.take() {
+            if let (Ok(Value::Table(jit_tbl)), Ok(val)) = (
+                globals.get::<Value>("jit"),
+                self.lua.registry_value::<Value>(&key),
+            ) {
+                let _ = jit_tbl.set("on", val);
+            }
+            let _ = self.lua.remove_registry_value(key);
         }
         if self.jit_was_on {
             let _ = self.lua.load("if jit then jit.on() end").exec();
@@ -933,7 +1085,19 @@ impl<'a> Run<'a> {
             made_bytes: 0,
             unit: MadeAt::default(),
             timeout: None,
+            timed_out: Arc::new(AtomicBool::new(false)),
+            cancelled: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    fn check_aborted(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(cancel_error());
+        }
+        if self.timed_out.load(Ordering::Relaxed) {
+            return Err(slow_error());
+        }
+        Ok(())
     }
 
     fn take_timeout(&self) -> Option<Duration> {
@@ -944,7 +1108,8 @@ impl<'a> Run<'a> {
                 if let Ok(ms) = info.value.trim().parse::<u64>()
                     && ms > 0
                 {
-                    explicit = Some(Duration::from_millis(ms));
+                    explicit =
+                        Some(Duration::from_millis(ms).clamp(MIN_LUA_TIMEOUT, MAX_LUA_TIMEOUT));
                 }
                 false
             } else {
@@ -1282,6 +1447,7 @@ impl<'a> Run<'a> {
         let text = t.text.clone();
         self.run_loop(loops, |this| {
             if let Err(err) = func.call::<()>(()) {
+                this.check_aborted()?;
                 if is_cancel_error(&err) || is_slow_error(&err) {
                     return Err(err);
                 }
@@ -1295,6 +1461,7 @@ impl<'a> Run<'a> {
                     ),
                 )?;
             }
+            this.check_aborted()?;
             Ok(())
         })
     }
@@ -1311,8 +1478,12 @@ impl<'a> Run<'a> {
             }
         };
         let val = match func.call::<Value>(()) {
-            Ok(v) => v,
+            Ok(v) => {
+                self.check_aborted()?;
+                v
+            }
             Err(err) => {
+                self.check_aborted()?;
                 if is_cancel_error(&err) || is_slow_error(&err) {
                     return Err(err);
                 }
@@ -2202,9 +2373,18 @@ impl<'a> Run<'a> {
         sources: Option<&[i32]>,
         chosen: Option<&BTreeSet<i32>>,
     ) -> Result<()> {
-        let _guard = ExecutionGuard::install(self.lua, self.shared, self.timeout);
-        self.apply_templates_inner(sources, chosen).map_err(|err| {
-            if is_slow_error(&err) {
+        let _guard = ExecutionGuard::install(
+            self.lua,
+            self.shared,
+            self.timeout,
+            Arc::clone(&self.timed_out),
+            Arc::clone(&self.cancelled),
+        );
+        let result = self
+            .apply_templates_inner(sources, chosen)
+            .and_then(|()| self.check_aborted());
+        result.map_err(|err| {
+            if self.timed_out.load(Ordering::Relaxed) || is_slow_error(&err) {
                 let limit = self.timeout.unwrap_or(DEFAULT_LUA_TIMEOUT);
                 Error::runtime(format!(
                     "Lua template execution timed out after {}",

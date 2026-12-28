@@ -654,24 +654,49 @@ fn a_change_finds_its_template_line_by_unit_and_loop_pass() {
 
 #[test]
 fn lua_infinite_loop_in_template_aborts_on_timeout() {
-    let text = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
-         [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n\n\
-         [template t5k2m7qa]\nclass: syl\nstyle: Song\nbody:\n  \
-         !(function() local i=0; while true do i=i+1 end; return i end)()!\n";
-    let file = parse_hss(text.as_bytes()).document;
-    let result = compiled_hss_with_timeout(
-        &file,
-        LuaPermission::Allowed,
-        Some(std::time::Duration::from_millis(150)),
-    );
-    let Err(CompileError::Generator { block, failure, .. }) = result else {
-        panic!("infinite Lua loop should have timed out");
-    };
-    assert_eq!(block.to_string(), "t5k2m7qa");
-    assert!(
-        matches!(&failure, GeneratorFailure::Script(msg) if msg.contains("timed out")),
-        "expected timeout failure, got {failure:?}"
-    );
+    let cases = [
+        (
+            "plain_loop",
+            "!(function() local i=0; while true do i=i+1 end; return i end)()!",
+        ),
+        (
+            "pcall_loop",
+            "!(function() local function spin() while true do end end; while true do _G.pcall(spin) end end)()!",
+        ),
+        (
+            "pcall_swallow",
+            "!(function() local function spin() while true do end end; _G.pcall(spin); return 'escaped' end)()!",
+        ),
+        (
+            "xpcall_swallow",
+            "!(function() local function spin() while true do end end; _G.xpcall(spin, function() return 'benign' end); return 'escaped' end)()!",
+        ),
+        (
+            "jit_reenable",
+            "!(function() if _G.jit and _G.jit.on then _G.jit.on() end; local i=0; while true do i=i+1 end; return i end)()!",
+        ),
+    ];
+    for (name, expr) in cases {
+        let text = format!(
+            "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+             [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n\n\
+             [template t5k2m7qa]\nclass: syl\nstyle: Song\nbody:\n  {expr}\n"
+        );
+        let file = parse_hss(text.as_bytes()).document;
+        let result = compiled_hss_with_timeout(
+            &file,
+            LuaPermission::Allowed,
+            Some(std::time::Duration::from_millis(150)),
+        );
+        let Err(CompileError::Generator { block, failure, .. }) = result else {
+            panic!("{name}: infinite Lua loop should have timed out");
+        };
+        assert_eq!(block.to_string(), "t5k2m7qa", "{name}");
+        assert!(
+            matches!(&failure, GeneratorFailure::Script(msg) if msg.contains("timed out")),
+            "{name}: expected timeout failure, got {failure:?}"
+        );
+    }
 }
 
 #[test]
