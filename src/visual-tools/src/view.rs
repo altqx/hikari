@@ -242,6 +242,7 @@ pub struct VideoView {
     model: ZoomModel,
     content_zoom: f64,
     pan: PointD,
+    zoomed: bool,
     pinch_start_zoom: f64,
     pinch_anchor: PointD,
     content_height: i32,
@@ -275,6 +276,7 @@ impl Default for VideoView {
             model: ZoomModel::Legacy,
             content_zoom: 1.0,
             pan: PointD::default(),
+            zoomed: false,
             pinch_start_zoom: 1.0,
             pinch_anchor: PointD::default(),
             content_height: 0,
@@ -300,10 +302,18 @@ impl VideoView {
         self.open = false;
         self.content_zoom = 1.0;
         self.pan = PointD::default();
+        self.zoomed = false;
     }
 
     pub const fn has_video(&self) -> bool {
         self.open
+    }
+
+    pub const fn is_zoomed(&self) -> bool {
+        match self.model {
+            ZoomModel::Aegisub35 => self.zoomed,
+            ZoomModel::Legacy => self.zoom_percent != 1.0,
+        }
     }
 
     pub fn set_client(&mut self, width: i32, height: i32, panel_height: i32) {
@@ -322,7 +332,7 @@ impl VideoView {
             && before > 0
             && after > 0
             && before != after
-            && (self.content_zoom != 1.0 || self.pan != PointD::default())
+            && self.zoomed
         {
             self.content_zoom *= f64::from(before) / f64::from(after);
             self.clamp_pan();
@@ -416,6 +426,7 @@ impl VideoView {
         }
         self.pan = PointD::new(self.pan.x + dx, self.pan.y + dy);
         self.clamp_pan();
+        self.zoomed |= self.pan != PointD::default();
         self.refresh_tool_transform();
     }
 
@@ -424,6 +435,7 @@ impl VideoView {
         self.set_zoom_model(ZoomModel::Aegisub35);
         self.content_zoom = zoom;
         self.pan = pan;
+        self.zoomed = (self.content_zoom - 1.0).abs() > 1e-9 || self.pan != PointD::default();
         self.refresh_tool_transform();
     }
 
@@ -446,6 +458,7 @@ impl VideoView {
             y - centre.y - anchor.y * self.content_zoom,
         );
         self.clamp_pan();
+        self.zoomed = (self.content_zoom - 1.0).abs() > 1e-9 || self.pan != PointD::default();
         self.refresh_tool_transform();
     }
 
@@ -609,7 +622,7 @@ impl VideoView {
             return;
         }
         if self.model == ZoomModel::Aegisub35 {
-            if self.content_zoom != 1.0 || self.pan != PointD::default() {
+            if self.zoomed || self.content_zoom != 1.0 || self.pan != PointD::default() {
                 self.reset_zoom();
                 return;
             }
@@ -619,6 +632,7 @@ impl VideoView {
             } else {
                 percent.min(MAX_CONTENT_ZOOM)
             };
+            self.zoomed = (self.content_zoom - 1.0).abs() > 1e-9;
             self.refresh_tool_transform();
             return;
         }
@@ -656,6 +670,7 @@ impl VideoView {
         self.zoom_percent = size_x / (self.zoom_rect.width - self.zoom_rect.x);
         self.content_zoom = 1.0;
         self.pan = PointD::default();
+        self.zoomed = false;
         self.refresh_tool_transform();
     }
 

@@ -24,7 +24,11 @@ impl VideoPanelView {
     pub fn is_zoomed_or_panned(&self) -> bool {
         let stage = self.stage.borrow();
         let pan = stage.view.pan();
-        stage.view.has_video() && (stage.view.zoom_percent() != 1.0 || pan.x != 0.0 || pan.y != 0.0)
+        stage.view.has_video()
+            && (stage.view.is_zoomed()
+                || stage.view.zoom_percent() != 1.0
+                || pan.x != 0.0
+                || pan.y != 0.0)
     }
 
     /// Height over width of the picture on the stage, or of the last one when no video is open.
