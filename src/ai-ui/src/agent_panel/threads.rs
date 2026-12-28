@@ -681,8 +681,7 @@ impl ThreadRailView {
                 }
                 "delete" => {
                     let _ = panel.update(cx, |panel, cx| {
-                        panel.request_delete_thread(&id, &title, cx);
-                        window.focus(&panel.focus_handle(cx), cx);
+                        panel.request_delete_thread(&id, &title, window, cx);
                     });
                 }
                 "group:none" => {

@@ -1,27 +1,24 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
-use gpui::{AnyElement, FontWeight, KeyDownEvent, Keystroke};
-use hikari_shell::controls::{Button, RADIUS, push_button_focused};
+use gpui::{AnyElement, FontWeight, Keystroke, WeakEntity};
+use hikari_shell::controls::{Button, FooterRole, RADIUS, footer_order};
 use hikari_shell::{
-    HotkeyCapture, HotkeyWindow, KeymapHandle, RECORDS_KEYS_CONTEXT, capture_hotkey,
-    capture_refusal_text, display_shortcut,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, HotkeyCapture, HotkeyWindow, KeymapHandle,
+    Modality, RECORDS_KEYS_CONTEXT, capture_hotkey, capture_refusal_text, dialog_body,
+    display_shortcut, open_dialog_window,
 };
 
 use super::*;
 use crate::macro_keys;
 
 const RECORDER_MIN_WIDTH: f32 = 120.0;
-const QUESTION_WIDTH: f32 = 320.0;
+const QUESTION_WIDTH: f32 = 360.0;
+const REASSIGN_DIALOG_ID: &str = "automationReassignShortcut";
 
 struct Pressed {
     accel: String,
     keys: SharedString,
-}
-
-/// Who already has the pressed keys, asked before they are given to the macro.
-struct Question {
-    holders: String,
-    can_keep_both: bool,
 }
 
 /// The macro whose row records a shortcut, qt-final's `recording`.
@@ -31,7 +28,104 @@ pub(super) struct Recording {
     pressed: Option<Pressed>,
     blocked: Option<SharedString>,
     refusal: Option<SharedString>,
-    question: Option<Question>,
+}
+
+pub(super) struct ReassignShortcutDialogView {
+    panel: WeakEntity<AutomationPanelView>,
+    i18n: Entity<I18nEntity>,
+    keys: String,
+    holders: String,
+    macro_name: String,
+    can_keep_both: bool,
+    committed: bool,
+    reassign_focus: FocusHandle,
+    dialog: Option<DialogWindowHandle>,
+}
+
+impl ReassignShortcutDialogView {
+    pub(super) fn choose(&mut self, take: bool, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        let _ = self.panel.update(cx, |panel, cx| {
+            panel.apply_reassign(take, cx);
+        });
+        if let Some(dialog) = self.dialog.take() {
+            cx.defer(move |cx| dialog.accept(cx));
+        }
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(dialog) = self.dialog.take() {
+            cx.defer(move |cx| dialog.reject(cx));
+        }
+    }
+}
+
+impl Render for ReassignShortcutDialogView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let args = [
+            ("arg1", self.keys.as_str()),
+            ("arg2", self.holders.as_str()),
+            ("arg3", self.macro_name.as_str()),
+        ];
+        let text = format_text(&self.i18n, "automation-is-assigned-to-assign-it", &args, cx);
+        let roles = active_theme(cx).roles;
+        let dir = program_direction(cx);
+        let body = div()
+            .id("automationReassign")
+            .text_align_for(dir)
+            .text_color(colour_to_rgba(roles.text()))
+            .child(text);
+        dialog_body(QUESTION_WIDTH, body)
+    }
+}
+
+impl DialogContent for ReassignShortcutDialogView {
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let tr = |id: &str| SharedString::from(self.i18n.read(cx).get(id).into_owned());
+        let mut roles = Vec::with_capacity(3);
+        let mut buttons: Vec<Option<AnyElement>> = Vec::with_capacity(3);
+
+        roles.push(FooterRole::Accept);
+        buttons.push(Some(
+            Button::new("reassignOk", tr("automation-reassign"))
+                .primary()
+                .track_focus(&self.reassign_focus)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.choose(true, cx);
+                }))
+                .into_any_element(),
+        ));
+        if self.can_keep_both {
+            roles.push(FooterRole::Action);
+            buttons.push(Some(
+                Button::new("reassignKeepBoth", tr("automation-keep-both"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.choose(false, cx);
+                    }))
+                    .into_any_element(),
+            ));
+        }
+        roles.push(FooterRole::Reject);
+        buttons.push(Some(
+            Button::new("reassignCancel", tr("automation-cancel"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.cancel(cx);
+                }))
+                .into_any_element(),
+        ));
+
+        footer_order(&roles)
+            .into_iter()
+            .filter_map(|i| buttons[i].take())
+            .collect()
+    }
 }
 
 impl AutomationPanelView {
@@ -83,15 +177,14 @@ impl AutomationPanelView {
             pressed: None,
             refusal: blocked.clone(),
             blocked,
-            question: None,
         });
         window.focus(&self.recorder, cx);
         self.recorder_blur = Some(cx.on_blur(&self.recorder, window, |this, _, cx| {
-            if this
-                .recording
+            let asking = this
+                .reassign_dialog
                 .as_ref()
-                .is_some_and(|r| r.question.is_none())
-            {
+                .is_some_and(|(_, dialog)| dialog.is_open(cx));
+            if !asking {
                 this.end_recording(cx);
             }
         }));
@@ -99,6 +192,11 @@ impl AutomationPanelView {
     }
 
     fn end_recording(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, dialog)) = self.reassign_dialog.take()
+            && dialog.is_open(cx)
+        {
+            dialog.reject(cx);
+        }
         self.recording = None;
         self.recorder_blur = None;
         cx.notify();
@@ -179,24 +277,102 @@ impl AutomationPanelView {
             let holders = h.0.read(cx).keymap().conflicts_for(&pressed.accel);
             holders.iter().any(|(w, _)| *w == HotkeyWindow::Global)
         });
-        if let Some(recording) = &mut self.recording {
-            recording.question = Some(Question {
-                holders: holders.join(", "),
-                can_keep_both: !taken_everywhere,
-            });
+        let keys = pressed.keys.to_string();
+        let macro_name = recording.name.clone();
+        self.open_reassign_dialog(
+            keys,
+            holders.join(", "),
+            macro_name,
+            !taken_everywhere,
+            window,
+            cx,
+        );
+    }
+
+    fn open_reassign_dialog(
+        &mut self,
+        keys: String,
+        holders: String,
+        macro_name: String,
+        can_keep_both: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, prev)) = self.reassign_dialog.take()
+            && prev.is_open(cx)
+        {
+            prev.reject(cx);
         }
-        window.focus(&self.question, cx);
+        let panel = cx.entity().downgrade();
+        let i18n = self.i18n.clone();
+        let view = cx.new(|cx| ReassignShortcutDialogView {
+            panel: panel.clone(),
+            i18n,
+            keys,
+            holders,
+            macro_name,
+            can_keep_both,
+            committed: false,
+            reassign_focus: cx.focus_handle().tab_stop(true),
+            dialog: None,
+        });
+        let mut spec = DialogWindowSpec::titled(REASSIGN_DIALOG_ID, "automation-reassign-shortcut");
+        spec.modality = Modality::Window;
+        spec.default_button = Some(view.read(cx).reassign_focus.clone());
+        let enter_view = view.downgrade();
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            let _ = enter_view.update(cx, |this, cx| this.choose(true, cx));
+        }));
+        let accept_panel = panel.clone();
+        let accept_view = view.downgrade();
+        spec.on_accept = Some(Rc::new(move |window, cx| {
+            let _ = accept_panel.update(cx, |this, cx| {
+                if this
+                    .reassign_dialog
+                    .as_ref()
+                    .is_some_and(|(v, _)| Some(v) == accept_view.upgrade().as_ref())
+                {
+                    this.reassign_dialog = None;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
+            });
+        }));
+        let reject_panel = panel;
+        let reject_view = view.downgrade();
+        spec.on_reject = Some(Rc::new(move |window, cx| {
+            let _ = reject_panel.update(cx, |this, cx| {
+                if this
+                    .reassign_dialog
+                    .as_ref()
+                    .is_some_and(|(v, _)| Some(v) == reject_view.upgrade().as_ref())
+                {
+                    this.reassign_dialog = None;
+                    this.stop_recording(window, cx);
+                }
+            });
+        }));
+        if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
+            view.update(cx, |this, _| this.dialog = Some(handle.clone()));
+            self.reassign_dialog = Some((view, handle));
+        }
         cx.notify();
     }
 
-    fn assign(&mut self, take: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_reassign(&mut self, take: bool, cx: &mut Context<Self>) {
         let recording = self.recording.take();
-        self.stop_recording(window, cx);
+        self.recorder_blur = None;
         if let Some(recording) = recording
             && let Some(pressed) = recording.pressed
         {
             macro_keys::assign(&recording.id, &pressed.accel, take, cx);
         }
+        cx.notify();
+    }
+
+    fn assign(&mut self, take: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_reassign(take, cx);
+        self.stop_recording(window, cx);
     }
 
     /// The row's shortcut, "Add shortcut" on the current row and its room on others, or the recorder.
@@ -362,91 +538,177 @@ impl AutomationPanelView {
                 .into_any_element(),
         )
     }
+}
 
-    /// "Reassign shortcut": asks before the pressed keys are taken from what already uses them.
-    pub(super) fn render_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let recording = self.recording.as_ref()?;
-        let question = recording.question.as_ref()?;
-        let args = [
-            ("arg1", recording.pressed.as_ref()?.keys.to_string()),
-            ("arg2", question.holders.clone()),
-            ("arg3", recording.name.clone()),
-        ];
-        let title = self.tr("automation-reassign-shortcut", cx);
-        let text = self.tr_args("automation-is-assigned-to-assign-it", &args, cx);
-        let roles = active_theme(cx).roles;
-        let dir = program_direction(cx);
-        let keep_both = question.can_keep_both.then(|| {
-            Button::new("reassignKeepBoth", self.tr("automation-keep-both", cx)).on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.assign(false, window, cx)),
-            )
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use hikari_i18n::I18n;
+    use hikari_shell::{DialogHost, ensure_theme_initialized};
+
+    use super::*;
+    use crate::runtime::AutomationRuntimeConfig;
+
+    #[gpui::test]
+    fn reassign_shortcut_dialog_guards_stale_reject_and_commits_once(cx: &mut TestAppContext) {
+        struct Host {
+            panel: Entity<AutomationPanelView>,
+            dialogs: Entity<DialogHost>,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(self.panel.clone())
+                    .child(self.dialogs.clone())
+            }
+        }
+
+        let i18n = cx.update(|cx| {
+            gpui_component::init(cx);
+            ensure_theme_initialized(cx);
+            let keymap = cx.new(|_| hikari_shell::KeymapEntity::with_defaults());
+            cx.set_global(KeymapHandle(keymap));
+            cx.new(|_| I18nEntity::new(I18n::bundled()))
         });
-        let buttons = div()
-            .flex()
-            .flex_row_for(dir)
-            .flex_wrap()
-            .justify_end_for(dir)
-            .gap(px(8.0))
-            .child(
-                Button::new("reassignOk", self.tr("automation-reassign", cx))
-                    .primary()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.assign(true, window, cx);
-                    })),
-            )
-            .children(keep_both)
-            .child(
-                Button::new("reassignCancel", self.tr("automation-cancel", cx)).on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.stop_recording(window, cx);
+        let runtime = cx.update(|cx| {
+            let rt = cx.new(|cx| {
+                AutomationRuntime::new(
+                    AutomationRuntimeConfig {
+                        helper_path: "no-helper".into(),
+                        shipped_dir: "no-scripts".into(),
+                        user_dir: None,
+                        behind_drive: None,
+                    },
+                    None,
+                    cx,
+                )
+            });
+            cx.set_global(AutomationRuntimeHandle(rt.clone()));
+            rt
+        });
+        let (root, vcx) = cx.add_window_view(|window, cx| Host {
+            panel: cx.new(|cx| AutomationPanelView::new(runtime.clone(), i18n.clone(), window, cx)),
+            dialogs: cx.new(|_| DialogHost::new(i18n.clone())),
+        });
+        let (panel, dialogs) = vcx.read(|cx| {
+            let r = root.read(cx);
+            (r.panel.clone(), r.dialogs.clone())
+        });
+        let settle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        };
+        settle(vcx);
+
+        let macro_id = macro_keys::shortcut_id("/tmp/sample.lua", 0);
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.recording = Some(Recording {
+                    id: macro_id.clone(),
+                    name: "Sample macro".to_owned(),
+                    pressed: Some(Pressed {
+                        accel: "Ctrl+Alt+S".to_owned(),
+                        keys: "Ctrl+Alt+S".into(),
                     }),
-                ),
-            );
-        let card = div()
-            .id("automationReassign")
-            .a11y_dialog(title.clone(), true, false)
-            .track_focus(&self.question)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.modifiers.modified() {
-                    return;
-                }
-                match event.keystroke.key.as_str() {
-                    "escape" => {
-                        cx.stop_propagation();
-                        this.stop_recording(window, cx);
-                    }
-                    "enter" if !push_button_focused(window, cx) => {
-                        cx.stop_propagation();
-                        this.assign(true, window, cx);
-                    }
-                    _ => {}
-                }
-            }))
-            .max_w(px(QUESTION_WIDTH))
-            .w_full()
-            .p(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .bg(colour_to_rgba(roles.panel()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .rounded(px(4.0))
-            .text_align_for(dir)
-            .child(div().font_weight(FontWeight::BOLD).child(title))
-            .child(text)
-            .child(buttons);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(card)
-                .into_any_element(),
-        )
+                    blocked: None,
+                    refusal: None,
+                });
+                p.open_reassign_dialog(
+                    "Ctrl+Alt+S".to_owned(),
+                    "Other Action".to_owned(),
+                    "Sample macro".to_owned(),
+                    true,
+                    window,
+                    cx,
+                );
+                p.open_reassign_dialog(
+                    "Ctrl+Alt+S".to_owned(),
+                    "Other Action".to_owned(),
+                    "Sample macro".to_owned(),
+                    true,
+                    window,
+                    cx,
+                );
+            });
+        });
+        settle(vcx);
+
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some(REASSIGN_DIALOG_ID.to_owned())
+        );
+        assert!(
+            vcx.read(|cx| panel.read(cx).reassign_dialog.is_some()),
+            "stale on_reject from superseded dialog must not clear active reassign_dialog"
+        );
+        assert!(
+            vcx.read(|cx| panel.read(cx).recording.is_some()),
+            "stale on_reject from superseded dialog must not cancel active recording"
+        );
+
+        let dialog_view = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .reassign_dialog
+                .as_ref()
+                .expect("active dialog")
+                .0
+                .clone()
+        });
+        vcx.update(|_, cx| {
+            dialog_view.update(cx, |d, cx| {
+                d.choose(true, cx);
+                d.choose(true, cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(vcx.read(|cx| panel.read(cx).reassign_dialog.is_none()));
+        let saved = vcx.read(|cx| {
+            cx.global::<KeymapHandle>()
+                .0
+                .read(cx)
+                .script_registry()
+                .saved_bindings()
+                .into_iter()
+                .find(|b| b.id == macro_id)
+                .map(|b| b.shortcut)
+        });
+        assert_eq!(saved.as_deref(), Some("Alt-Ctrl-S"));
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.recording = Some(Recording {
+                    id: macro_id.clone(),
+                    name: "Sample macro".to_owned(),
+                    pressed: Some(Pressed {
+                        accel: "Ctrl+Alt+D".to_owned(),
+                        keys: "Ctrl+Alt+D".into(),
+                    }),
+                    blocked: None,
+                    refusal: None,
+                });
+                p.open_reassign_dialog(
+                    "Ctrl+Alt+D".to_owned(),
+                    "Other Action".to_owned(),
+                    "Sample macro".to_owned(),
+                    false,
+                    window,
+                    cx,
+                );
+            });
+        });
+        settle(vcx);
+        let dialog_win = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
+        let mut in_dialog = VisualTestContext::from_window(dialog_win, vcx);
+        in_dialog.run_until_parked();
+        in_dialog.simulate_keystrokes("escape");
+        in_dialog.run_until_parked();
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(vcx.read(|cx| panel.read(cx).recording.is_none()));
     }
 }

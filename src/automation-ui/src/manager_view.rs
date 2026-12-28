@@ -23,9 +23,9 @@ use hikari_shell::controls::{
     Segment, SegmentedButtons, TextField, ToolButton, focus_outline, paint_fold_arrow, pressable,
 };
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, I18nEntity, KeymapChanged, KeymapHandle, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba,
-    panel_padding_px, program_direction,
+    CommandRegistry, DialogWindowHandle, EmptyStateView, I18nEntity, KeymapChanged, KeymapHandle,
+    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme,
+    colour_to_rgba, panel_padding_px, program_direction,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -35,7 +35,7 @@ use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntim
 use crate::widgets::{icon, small_px};
 use listed_rows::{HeldBack, MissingMacro};
 use recommended::{RecommendedEvent, RecommendedView};
-use recorder::Recording;
+use recorder::{ReassignShortcutDialogView, Recording};
 use row_menu::{MenuAnchors, menu_anchor};
 use runs_view::RunsView;
 
@@ -101,7 +101,7 @@ pub struct AutomationPanelView {
     focus: FocusHandle,
     recording: Option<Recording>,
     recorder: FocusHandle,
-    question: FocusHandle,
+    reassign_dialog: Option<(Entity<ReassignShortcutDialogView>, DialogWindowHandle)>,
     recorder_blur: Option<Subscription>,
     _recorder_keys: Subscription,
     _subs: Vec<Subscription>,
@@ -176,6 +176,11 @@ impl AutomationPanelView {
                 cx.stop_propagation();
             }
         });
+        subs.push(cx.on_release(|this: &mut Self, cx| {
+            if let Some((_, dialog)) = this.reassign_dialog.take() {
+                dialog.reject(cx);
+            }
+        }));
         Self {
             runtime,
             i18n,
@@ -193,7 +198,7 @@ impl AutomationPanelView {
             focus: cx.focus_handle().tab_stop(true),
             recording: None,
             recorder: cx.focus_handle(),
-            question: cx.focus_handle(),
+            reassign_dialog: None,
             recorder_blur: None,
             _recorder_keys: recorder_keys,
             _subs: subs,
@@ -1187,7 +1192,6 @@ impl Render for AutomationPanelView {
             .flex_col()
             .child(header)
             .child(body)
-            .children(self.render_question(cx))
     }
 }
 

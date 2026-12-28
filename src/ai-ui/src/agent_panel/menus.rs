@@ -467,8 +467,7 @@ impl AgentPanelView {
                 } else {
                     SharedString::from(thread.title)
                 };
-                self.request_delete_thread(&thread.id, &title, cx);
-                window.focus(&self.focus_handle, cx);
+                self.request_delete_thread(&thread.id, &title, window, cx);
             }
             _ => {}
         }
