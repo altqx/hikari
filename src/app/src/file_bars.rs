@@ -1,14 +1,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_ai_ui::AiReviewHub;
-use hikari_document::{
-    DocumentId, Line, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync,
-    parse_subtitle_file,
-};
+use hikari_document::{DocumentId, Line, LoadError, ReloadTarget, StagedOpen, parse_subtitle_file};
 use hikari_hss_session::HssBinding;
 use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
@@ -45,11 +44,24 @@ const COULD_NOT_RELOAD: &str = "documents-could-not-reload-the-subtitles";
 const ACCEPT_PATIENCE: Duration = Duration::from_secs(5);
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
 const RELOAD_FROM_DISK: &str = "documents.reload_from_disk";
+const MAX_STALE_RETRIES: u8 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileStamp {
     modified: Option<SystemTime>,
     len: Option<u64>,
+}
+
+struct QueuedAutoReload {
+    path: PathBuf,
+    stamp: FileStamp,
+    bytes: Vec<u8>,
+}
+
+enum BoundedReadError {
+    NotFound,
+    TooLarge(FileStamp),
+    Unreadable(FileStamp),
 }
 
 /// Result of reloading an open document from disk.
@@ -72,9 +84,11 @@ pub enum ReloadFailure {
     NoWorkspace,
     UnknownDocument,
     NoFileOnDisk,
+    UnsupportedFormat,
     Dirty,
     Saving,
     PendingReview,
+    TooLarge,
     ReadFailed,
     ParseFailed,
     StaleTarget,
@@ -86,9 +100,11 @@ impl ReloadFailure {
             Self::NoWorkspace => "no_workspace",
             Self::UnknownDocument => "unknown_document",
             Self::NoFileOnDisk => "no_file_on_disk",
+            Self::UnsupportedFormat => "unsupported_format",
             Self::Dirty => "dirty",
             Self::Saving => "saving",
             Self::PendingReview => "pending_review",
+            Self::TooLarge => "too_large",
             Self::ReadFailed => "read_failed",
             Self::ParseFailed => "parse_failed",
             Self::StaleTarget => "stale_target",
@@ -106,7 +122,7 @@ struct FileBars {
     encodings: HashMap<DocumentId, String>,
     /// Tabs whose file is being read again, each with the read that waits for it.
     reading: HashMap<DocumentId, Option<WaitingRead>>,
-    auto_reloading: HashMap<DocumentId, bool>,
+    auto_reloading: HashMap<DocumentId, Option<QueuedAutoReload>>,
     failed_auto_reload: HashMap<DocumentId, FileStamp>,
 }
 
@@ -118,17 +134,80 @@ impl FileBars {
     }
 }
 
+fn stamp_of_metadata(meta: &fs::Metadata) -> FileStamp {
+    FileStamp {
+        modified: meta.modified().ok(),
+        len: Some(meta.len()),
+    }
+}
+
 fn file_stamp(path: &Path) -> FileStamp {
     match fs::metadata(path) {
-        Ok(meta) => FileStamp {
-            modified: meta.modified().ok(),
-            len: Some(meta.len()),
-        },
+        Ok(meta) => stamp_of_metadata(&meta),
         Err(_) => FileStamp {
             modified: None,
             len: None,
         },
     }
+}
+
+fn read_bounded_regular_file(
+    path: &Path,
+    known: Option<FileStamp>,
+    max_bytes: u64,
+) -> Result<Option<(FileStamp, Vec<u8>)>, BoundedReadError> {
+    let pre_meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(BoundedReadError::NotFound);
+        }
+        Err(_) => {
+            return Err(BoundedReadError::Unreadable(FileStamp {
+                modified: None,
+                len: None,
+            }));
+        }
+    };
+    let pre_stamp = stamp_of_metadata(&pre_meta);
+    if !pre_meta.is_file() {
+        return Err(BoundedReadError::Unreadable(pre_stamp));
+    }
+    if known == Some(pre_stamp) {
+        return Ok(None);
+    }
+    if pre_meta.len() > max_bytes {
+        return Err(BoundedReadError::TooLarge(pre_stamp));
+    }
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Err(BoundedReadError::NotFound);
+        }
+        Err(_) => return Err(BoundedReadError::Unreadable(pre_stamp)),
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(_) => return Err(BoundedReadError::Unreadable(pre_stamp)),
+    };
+    let stamp = stamp_of_metadata(&meta);
+    if !meta.is_file() {
+        return Err(BoundedReadError::Unreadable(stamp));
+    }
+    if known == Some(stamp) {
+        return Ok(None);
+    }
+    if meta.len() > max_bytes {
+        return Err(BoundedReadError::TooLarge(stamp));
+    }
+    let limit = max_bytes.saturating_add(1);
+    let mut bytes = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    if file.take(limit).read_to_end(&mut bytes).is_err() {
+        return Err(BoundedReadError::Unreadable(stamp));
+    }
+    if bytes.len() as u64 > max_bytes {
+        return Err(BoundedReadError::TooLarge(stamp));
+    }
+    Ok(Some((stamp, bytes)))
 }
 
 fn tr(id: &str, cx: &App) -> String {
@@ -274,11 +353,20 @@ fn mark_unsaved(id: DocumentId, cx: &mut App) {
     }
 }
 
+fn commit_document_pending_edits(id: DocumentId, cx: &mut App) {
+    if let Some(session) = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).session_entity(id))
+    {
+        session.update(cx, |s, cx| s.commit_pending_edits(cx));
+    }
+}
+
 fn is_saving_document(id: DocumentId, path: &Path, cx: &mut App) -> bool {
     is_writing(path, cx) || !saving(&Awaited::Of(vec![id]), cx).is_empty()
 }
 
-fn has_pending_ai_review(id: DocumentId, cx: &App) -> bool {
+fn has_pending_ai_review(id: DocumentId, cx: &mut App) -> bool {
     let Some(hub) = AiReviewHub::global(cx) else {
         return false;
     };
@@ -288,18 +376,27 @@ fn has_pending_ai_review(id: DocumentId, cx: &App) -> bool {
     let Some(session) = ws.session(id, cx) else {
         return false;
     };
-    let controller = hub.read(cx).controller();
+    let controller = Arc::clone(hub.read(cx).controller());
     if controller.waiting(id, session) > 0 {
         return true;
     }
-    ws.destination(id).is_some_and(|path| {
-        controller.with_review(|review| {
-            review
-                .pending_files()
-                .iter()
-                .any(|file| Path::new(&file.path) == path)
-        })
-    })
+    let Some(path) = ws.destination(id).map(Path::to_path_buf) else {
+        return false;
+    };
+    let pending_paths: Vec<PathBuf> = controller.with_review(|review| {
+        review
+            .pending_files()
+            .iter()
+            .map(|file| PathBuf::from(&file.path))
+            .collect()
+    });
+    if pending_paths.is_empty() {
+        return false;
+    }
+    let doc_target = target_of(&path, cx);
+    pending_paths
+        .into_iter()
+        .any(|pending| target_of(&pending, cx) == doc_target)
 }
 
 fn can_auto_reload(id: DocumentId, path: &Path, cx: &mut App) -> bool {
@@ -335,17 +432,13 @@ pub fn check_external_change(cx: &mut App) {
     if is_saving_document(id, &path, cx) {
         return;
     }
-    let look = move |path: &Path| {
-        if !path.exists() {
-            return DiskLook::Removed;
-        }
-        let stamp = file_stamp(path);
-        if stamp == known {
-            return DiskLook::Unchanged;
-        }
-        match fs::read(path) {
-            Ok(bytes) => DiskLook::Bytes { stamp, bytes },
-            Err(_) => DiskLook::Unreadable(stamp),
+    let max_bytes = load_options().max_bytes;
+    let look = move |path: &Path| match read_bounded_regular_file(path, Some(known), max_bytes) {
+        Ok(None) => DiskLook::Unchanged,
+        Ok(Some((stamp, bytes))) => DiskLook::Bytes { stamp, bytes },
+        Err(BoundedReadError::NotFound) => DiskLook::Removed,
+        Err(BoundedReadError::TooLarge(stamp) | BoundedReadError::Unreadable(stamp)) => {
+            DiskLook::Unreadable(stamp)
         }
     };
     let Some(seen) = ask_drive(&path, look, cx) else {
@@ -393,6 +486,7 @@ pub fn check_external_change(cx: &mut App) {
                 update_bars(cx, |bars| bars.changed.insert(id));
                 return;
             }
+            commit_document_pending_edits(id, cx);
             if !can_auto_reload(id, &path, cx) {
                 update_bars(cx, |bars| bars.changed.insert(id));
                 return;
@@ -404,12 +498,46 @@ pub fn check_external_change(cx: &mut App) {
                 });
                 return;
             }
-            auto_reload(id, path, stamp, bytes, cx);
+            auto_reload(id, path, stamp, bytes, MAX_STALE_RETRIES, cx);
         }
     }
 }
 
-fn auto_reload(id: DocumentId, path: PathBuf, stamp: FileStamp, bytes: Vec<u8>, cx: &mut App) {
+fn replay_auto_reload(id: DocumentId, next: QueuedAutoReload, retries_left: u8, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    if ws.read(cx).destination(id) != Some(next.path.as_path()) {
+        return;
+    }
+    if ws.read(cx).known_bytes(id) == Some(next.bytes.as_slice()) {
+        record_stamp(id, next.stamp, cx);
+        return;
+    }
+    commit_document_pending_edits(id, cx);
+    if !can_auto_reload(id, &next.path, cx) {
+        update_bars(cx, |bars| bars.changed.insert(id));
+        return;
+    }
+    let known = ws.read(cx).known_bytes(id).map(<[u8]>::to_vec);
+    if is_transient_empty(&next.bytes, known.as_deref()) {
+        update_bars(cx, |bars| {
+            bars.failed_auto_reload.insert(id, next.stamp);
+            bars.changed.insert(id);
+        });
+        return;
+    }
+    auto_reload(id, next.path, next.stamp, next.bytes, retries_left, cx);
+}
+
+fn auto_reload(
+    id: DocumentId,
+    path: PathBuf,
+    stamp: FileStamp,
+    bytes: Vec<u8>,
+    retries_left: u8,
+    cx: &mut App,
+) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -421,11 +549,11 @@ fn auto_reload(id: DocumentId, path: PathBuf, stamp: FileStamp, bytes: Vec<u8>, 
         if bars.reading.contains_key(&id) {
             return;
         }
-        if let Some(again) = bars.auto_reloading.get_mut(&id) {
-            *again = true;
+        if let Some(queued) = bars.auto_reloading.get_mut(&id) {
+            *queued = Some(QueuedAutoReload { path, stamp, bytes });
             return;
         }
-        bars.auto_reloading.insert(id, false);
+        bars.auto_reloading.insert(id, None);
     }
     let writes = writes_so_far(cx);
     let was_read_only = is_read_only_hss(id, cx);
@@ -451,20 +579,34 @@ fn auto_reload(id: DocumentId, path: PathBuf, stamp: FileStamp, bytes: Vec<u8>, 
     cx.spawn(async move |cx| {
         let staged = parse.await;
         cx.update(|cx| {
+            let mut retry: Option<(QueuedAutoReload, u8)> = None;
             let still_open = ws.read(cx).session(id, cx).is_some();
-            if still_open {
-                let saved = was_saved_since(id, writes, cx);
-                if !saved {
-                    if !can_auto_reload(id, &path, cx) {
-                        update_bars(cx, |bars| bars.changed.insert(id));
-                    } else if let Some(staged) = staged {
+            let same_destination = ws.read(cx).destination(id) == Some(path.as_path());
+            let manual_reading = cx
+                .try_global::<FileBars>()
+                .is_some_and(|bars| bars.reading.contains_key(&id));
+            if still_open && same_destination && !manual_reading && !was_saved_since(id, writes, cx)
+            {
+                commit_document_pending_edits(id, cx);
+                if !can_auto_reload(id, &path, cx) {
+                    update_bars(cx, |bars| bars.changed.insert(id));
+                } else if let Some(staged) = staged {
+                    if reload_target(id, cx) != Some(target) {
+                        if retries_left > 0 {
+                            retry = Some((
+                                QueuedAutoReload {
+                                    path: staged.path,
+                                    stamp,
+                                    bytes: staged.file_bytes,
+                                },
+                                retries_left - 1,
+                            ));
+                        } else {
+                            update_bars(cx, |bars| bars.changed.insert(id));
+                        }
+                    } else {
                         match ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
                             Ok(id) => after_reload(id, Some(stamp), cx),
-                            Err(LoadError::StaleTarget) => {
-                                if is_dirty(id, cx) {
-                                    update_bars(cx, |bars| bars.changed.insert(id));
-                                }
-                            }
                             Err(_) => {
                                 update_bars(cx, |bars| {
                                     bars.failed_auto_reload.insert(id, stamp);
@@ -472,22 +614,24 @@ fn auto_reload(id: DocumentId, path: PathBuf, stamp: FileStamp, bytes: Vec<u8>, 
                                 });
                             }
                         }
-                    } else {
-                        update_bars(cx, |bars| {
-                            bars.failed_auto_reload.insert(id, stamp);
-                            bars.changed.insert(id);
-                        });
                     }
+                } else {
+                    update_bars(cx, |bars| {
+                        bars.failed_auto_reload.insert(id, stamp);
+                        bars.changed.insert(id);
+                    });
                 }
             }
-            let again = cx
+            let queued = cx
                 .try_global::<FileBars>()
                 .is_some()
                 .then(|| cx.global_mut::<FileBars>().auto_reloading.remove(&id))
                 .flatten()
-                .unwrap_or(false);
-            if again {
-                check_external_change(cx);
+                .flatten();
+            if let Some(next) = queued {
+                replay_auto_reload(id, next, MAX_STALE_RETRIES, cx);
+            } else if let Some((next, next_retries)) = retry {
+                replay_auto_reload(id, next, next_retries, cx);
             }
         });
     })
@@ -822,7 +966,11 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
         .iter()
         .copied()
         .filter_map(|id| {
-            if has_unsaved_work(id, cx) || has_pending_ai_review(id, cx) {
+            commit_document_pending_edits(id, cx);
+            if has_unsaved_work(id, cx)
+                || has_pending_ai_review(id, cx)
+                || document_format(id, cx).is_some()
+            {
                 return None;
             }
             let path = ws.read(cx).destination(id)?.to_path_buf();
@@ -836,20 +984,35 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
         })
         .collect();
     let writes = writes_so_far(cx);
+    let options = load_options();
     let load = cx.background_spawn(async move {
-        let changed = reads.into_iter().filter(|(path, known, _)| {
-            fs::read(path).is_ok_and(|now| known.as_ref() != Some(&now))
-        });
-        let load = |(path, _, target): (PathBuf, _, _)| {
-            load_subtitle_file_sync(&path, Some(target), &load_options()).ok()
-        };
-        changed.filter_map(load).collect::<Vec<StagedOpen>>()
+        reads
+            .into_iter()
+            .filter_map(|(path, known, target)| {
+                let (_, bytes) = read_bounded_regular_file(&path, None, options.max_bytes)
+                    .ok()
+                    .flatten()?;
+                if known.as_ref() == Some(&bytes) {
+                    return None;
+                }
+                let loaded = parse_subtitle_file(&bytes, &path, &options).ok()?;
+                Some(StagedOpen {
+                    path,
+                    loaded,
+                    file_bytes: bytes,
+                    replaces: Some(target),
+                })
+            })
+            .collect::<Vec<StagedOpen>>()
     });
     cx.spawn(async move |cx| {
         let loaded = load.await;
         cx.update(|cx| {
             for staged in loaded {
                 let document = staged.replaces.map(|target| target.document);
+                if let Some(id) = document {
+                    commit_document_pending_edits(id, cx);
+                }
                 if document.is_none_or(|id| {
                     has_unsaved_work(id, cx)
                         || has_pending_ai_review(id, cx)
@@ -894,23 +1057,23 @@ fn reload_document_from_disk_inner(
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return Err(ReloadFailure::NoWorkspace);
     };
-    let (path, known_bytes, revision) = {
+    let (path, known_bytes) = {
         let read = ws.read(cx);
-        let Some(session) = read.session(id, cx) else {
+        if read.session(id, cx).is_none() {
             return Err(ReloadFailure::UnknownDocument);
-        };
+        }
         let Some(path) = read.destination(id).map(Path::to_path_buf) else {
             return Err(ReloadFailure::NoFileOnDisk);
         };
-        (
-            path,
-            read.known_bytes(id).map(<[u8]>::to_vec),
-            session.revision(),
-        )
+        (path, read.known_bytes(id).map(<[u8]>::to_vec))
     };
+    if document_format(id, cx).is_some() {
+        return Err(ReloadFailure::UnsupportedFormat);
+    }
     if is_saving_document(id, &path, cx) {
         return Err(ReloadFailure::Saving);
     }
+    commit_document_pending_edits(id, cx);
     if !force {
         if has_unsaved_work(id, cx) {
             return Err(ReloadFailure::Dirty);
@@ -919,14 +1082,24 @@ fn reload_document_from_disk_inner(
             return Err(ReloadFailure::PendingReview);
         }
     }
+    let revision = ws
+        .read(cx)
+        .session(id, cx)
+        .map(|session| session.revision())
+        .ok_or(ReloadFailure::UnknownDocument)?;
     let target = reload_target(id, cx).ok_or(ReloadFailure::UnknownDocument)?;
-    let Some(Ok((stamp, bytes))) = ask_drive_for(
+    let options = load_options();
+    let max_bytes = options.max_bytes;
+    let read = ask_drive_for(
         ACCEPT_PATIENCE,
         &path,
-        |path| fs::read(path).map(|bytes| (file_stamp(path), bytes)),
+        move |path| read_bounded_regular_file(path, None, max_bytes),
         cx,
-    ) else {
-        return Err(ReloadFailure::ReadFailed);
+    );
+    let (stamp, bytes) = match read {
+        Some(Ok(Some(read))) => read,
+        Some(Err(BoundedReadError::TooLarge(_))) => return Err(ReloadFailure::TooLarge),
+        _ => return Err(ReloadFailure::ReadFailed),
     };
     if !is_dirty(id, cx) && known_bytes.as_deref() == Some(bytes.as_slice()) {
         if cx.has_global::<FileBars>() {
@@ -937,8 +1110,8 @@ fn reload_document_from_disk_inner(
             revision,
         });
     }
-    let loaded = parse_subtitle_file(&bytes, &path, &load_options())
-        .map_err(|_| ReloadFailure::ParseFailed)?;
+    let loaded =
+        parse_subtitle_file(&bytes, &path, &options).map_err(|_| ReloadFailure::ParseFailed)?;
     let staged = StagedOpen {
         path,
         loaded,
@@ -1261,7 +1434,7 @@ mod tests {
     use crate::background_open::tests::load_in_background;
     use crate::document_commands::mixes_encodings;
     use gpui::TestAppContext;
-    use hikari_document::SubtitleFormat;
+    use hikari_document::{SubtitleFormat, load_subtitle_file_sync};
     use hikari_shell::{I18nEntity, TaskPoolGlobal, WorkspaceEntity, install_shell_globals};
 
     fn activate(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
@@ -1843,6 +2016,254 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(first_text(hss_id, cx), "Updated hss");
         assert!(cx.read(|cx| !is_dirty(hss_id, cx) && !changed_on_disk(hss_id, cx)));
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn auto_reload_guards_oversized_non_regular_plugin_and_pending_panel_edits(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use hikari_document::{Command, SubtitleDocument};
+        use hikari_subtitle::{Line, SharedLine};
+
+        use crate::automation_plugins::formats::set_file_format;
+
+        let folder = std::env::temp_dir().join(format!("hk-reload-guards-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("folder");
+        let dir_path = folder.join("subdir");
+        fs::create_dir_all(&dir_path).expect("subdir");
+        assert!(matches!(
+            read_bounded_regular_file(&dir_path, None, 1024),
+            Err(BoundedReadError::Unreadable(_))
+        ));
+
+        let valid_srt = |text: &str| format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+        let srt = folder.join("guarded.srt");
+        fs::write(&srt, valid_srt("keep me")).expect("srt");
+        assert!(matches!(
+            read_bounded_regular_file(&srt, None, 4),
+            Err(BoundedReadError::TooLarge(_))
+        ));
+
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let staged = load_subtitle_file_sync(&srt, None, &load_options()).expect("opens");
+        let id = cx.update(|cx| activate(staged, cx).expect("tab"));
+
+        let first_text = |doc_id: DocumentId, cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let line = ws
+                    .session(doc_id, cx)
+                    .expect("session")
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+
+        let oversized = fs::OpenOptions::new().write(true).open(&srt).expect("open");
+        oversized
+            .set_len(load_options().max_bytes + 1)
+            .expect("sparse oversize");
+        drop(oversized);
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(id, cx), "keep me");
+        assert!(cx.read(|cx| !is_dirty(id, cx) && changed_on_disk(id, cx)));
+        assert_eq!(
+            cx.update(|cx| reload_document_from_disk(id, cx)),
+            Err(ReloadFailure::TooLarge)
+        );
+
+        fs::write(&srt, valid_srt("plugin source")).expect("rewrite");
+        cx.update(|cx| set_file_format(&srt, Some("plugin:test/custom".into()), cx));
+        assert_eq!(
+            cx.update(|cx| reload_document_from_disk(id, cx)),
+            Err(ReloadFailure::UnsupportedFormat)
+        );
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(id, cx), "keep me");
+        assert!(cx.read(|cx| changed_on_disk(id, cx)));
+        cx.update(|cx| set_file_format(&srt, None, cx));
+
+        let panel_srt = folder.join("panel.srt");
+        fs::write(&panel_srt, valid_srt("before hook")).expect("panel srt");
+        let staged = load_subtitle_file_sync(&panel_srt, None, &load_options()).expect("opens");
+        let panel_id = cx.update(|cx| activate(staged, cx).expect("panel tab"));
+        let flushed_once = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&flushed_once);
+        let entity = ws.read_with(cx, |ws, _| ws.session_entity(panel_id).expect("session"));
+        entity.update(cx, |doc, _| {
+            doc.add_before_history_move_hook(Arc::new(move |session, _| {
+                if flag.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                let rev = session.revision();
+                let cmd = Command::new(
+                    "Panel flush",
+                    rev,
+                    BTreeSet::new(),
+                    true,
+                    |d: &mut SubtitleDocument| {
+                        let mut line = Line::clone(d.lines().next().expect("line"));
+                        line.text = b"flushed panel edit".to_vec();
+                        d.replace_line(SharedLine::new(line))
+                    },
+                );
+                session.run(cmd).expect("flush edit");
+            }));
+        });
+        assert!(!cx.read(|cx| is_dirty(panel_id, cx)));
+        fs::write(&panel_srt, valid_srt("external overwrite")).expect("external");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(panel_id, cx), "flushed panel edit");
+        assert!(cx.read(|cx| is_dirty(panel_id, cx) && changed_on_disk(panel_id, cx)));
+        assert_eq!(
+            cx.update(|cx| reload_document_from_disk(panel_id, cx)),
+            Err(ReloadFailure::Dirty)
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn queued_identical_stamp_replay_clean_stale_retry_and_canonical_review_path(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
+        use hikari_ai::review_controller::ReviewController;
+        use hikari_document::{Command, SubtitleDocument};
+        use hikari_settings::{MemoryStorage, ids};
+        use hikari_subtitle::{Line, SharedLine};
+
+        let folder =
+            std::env::temp_dir().join(format!("hk-replay-retry-review-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(folder.join("sub")).expect("folder");
+        let a_path = folder.join("a.srt");
+        let other_path = folder.join("other.srt");
+        let write_at = |path: &Path, text: &str, secs: u64| {
+            let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+            fs::write(path, cue).expect("srt");
+            let file = fs::File::options().write(true).open(path).expect("open");
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+                .expect("mtime");
+        };
+        write_at(&a_path, "v000", 1);
+        write_at(&other_path, "side", 1);
+
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let controller = Arc::new(ReviewController::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            let mut settings = AiSettingsStore::new(MemoryStorage::default());
+            settings.set(ids::AI_OFF, false).expect("switch AI on");
+            let features =
+                AiFeatures::new(Arc::new(Mutex::new(settings)), AiFeaturePorts::default());
+            AiReviewHub::install(Arc::clone(&controller), features, cx);
+            install(cx);
+        });
+        let other_id = cx.update(|cx| {
+            let staged = load_subtitle_file_sync(&other_path, None, &load_options()).expect("open");
+            activate(staged, cx).expect("other tab")
+        });
+        let a_id = cx.update(|cx| {
+            let staged = load_subtitle_file_sync(&a_path, None, &load_options()).expect("open");
+            activate(staged, cx).expect("a tab")
+        });
+
+        let first_text = |id: DocumentId, cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let line = ws
+                    .session(id, cx)
+                    .expect("session")
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+
+        write_at(&a_path, "v111", 10);
+        cx.update(check_external_change);
+        write_at(&a_path, "v222", 10);
+        cx.update(|cx| {
+            check_external_change(cx);
+            ws.update(cx, |ws, cx| {
+                ws.set_active(other_id, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(first_text(a_id, cx), "v222");
+        assert!(cx.read(|cx| !is_dirty(a_id, cx) && !changed_on_disk(a_id, cx)));
+
+        ws.update(cx, |ws, cx| {
+            ws.set_active(a_id, cx);
+        });
+        write_at(&a_path, "v333", 20);
+        cx.update(|cx| {
+            check_external_change(cx);
+            let entity = ws.read(cx).session_entity(a_id).expect("session");
+            entity.update(cx, |doc, cx| {
+                let rev = doc.session().revision();
+                let cmd = Command::new(
+                    "Clean rev bump",
+                    rev,
+                    BTreeSet::new(),
+                    true,
+                    |d: &mut SubtitleDocument| {
+                        let mut line = Line::clone(d.lines().next().expect("line"));
+                        line.text = b"v222".to_vec();
+                        d.replace_line(SharedLine::new(line))
+                    },
+                );
+                doc.run(cmd, cx).expect("bump");
+                let saved = doc.session().content_id();
+                doc.mark_saved(saved, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(first_text(a_id, cx), "v333");
+        assert!(cx.read(|cx| !is_dirty(a_id, cx) && !changed_on_disk(a_id, cx)));
+
+        let aliased = folder.join("sub").join("..").join("a.srt");
+        controller.with_review_mut(|review| {
+            review.stage_file(
+                "ai:test",
+                "AI",
+                aliased.to_string_lossy().into_owned(),
+                "a.srt",
+                None,
+                b"staged bytes".to_vec(),
+            );
+        });
+        write_at(&a_path, "v444", 30);
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(a_id, cx), "v333");
+        assert!(cx.read(|cx| changed_on_disk(a_id, cx)));
+        assert_eq!(
+            cx.update(|cx| reload_document_from_disk(a_id, cx)),
+            Err(ReloadFailure::PendingReview)
+        );
         let _ = fs::remove_dir_all(&folder);
     }
 }
