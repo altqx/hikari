@@ -1263,4 +1263,53 @@ mod tests {
             assert!(runtime.listed.to_ask(&[needed.path]).is_empty());
         });
     }
+
+    #[gpui::test]
+    fn locale_change_reloads_loaded_scripts(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (i18n, world, script, gen_before) = cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n.clone()));
+            i18n.update(cx, |i18n, cx| {
+                assert!(i18n.set_language("th-TH", cx));
+            });
+
+            let world = World::new("locale-reload", cx);
+            let script = world.write("user/automation/Autoload/fsp.lua", "script_name = 'x'\n");
+            world.runtime.update(cx, |rt, cx| rt.autoload(cx));
+
+            let gen_before = world
+                .runtime
+                .read(cx)
+                .scripts()
+                .iter()
+                .find(|s| s.path == script)
+                .map(|s| s.generation)
+                .expect("autoload script registered");
+            (i18n, world, script, gen_before)
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            i18n.update(cx, |i18n, cx| {
+                assert!(i18n.set_language("en", cx));
+            });
+        });
+        cx.run_until_parked();
+
+        cx.read(|cx| {
+            let gen_after = world
+                .runtime
+                .read(cx)
+                .scripts()
+                .iter()
+                .find(|s| s.path == script)
+                .map(|s| s.generation)
+                .expect("autoload script still registered");
+            assert!(
+                gen_after > gen_before,
+                "expected locale change to reload script (before={gen_before}, after={gen_after})"
+            );
+        });
+    }
 }

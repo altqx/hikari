@@ -577,6 +577,10 @@ impl AssTextInput {
         }
     }
 
+    pub fn aria_label(&self) -> &SharedString {
+        &self.aria_label
+    }
+
     pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
         let label = label.into();
         if self.aria_label != label {

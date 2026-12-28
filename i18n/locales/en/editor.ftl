@@ -32,7 +32,7 @@ editor-line-style = Line style
 
 editor-changed-not-applied-to-the = Changed, not applied to the line yet
 
-editor-0-the-style-s = 0: the style’s ({ $arg1 })
+editor-0-the-style-s = Inherited from style ({ $arg1 }); 0 uses the style default
 
 editor-edit-style = Edit style
 

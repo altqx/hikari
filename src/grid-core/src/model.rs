@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
-use hikari_hss::GeneratedAssLine;
+use hikari_hss::{GeneratedAssLine, SyllableText, TimedKaraoke};
 use hikari_subtitle::{
     DocumentTime, GroupMarker, Line, LineDetails, LineId, LineVisibility, Record, SectionKind,
     SharedLine, SubtitleFormat,
@@ -346,6 +346,7 @@ struct Row {
     block_mark: HiddenBlockKind,
     group_closed: bool,
     group_member_count: usize,
+    group_time_span: Option<(DocumentTime, DocumentTime)>,
     comparison: ComparisonKind,
     comparison_marks: Vec<(i32, i32)>,
     state: u32,
@@ -365,6 +366,7 @@ impl Row {
             block_mark: HiddenBlockKind::None,
             group_closed: false,
             group_member_count: 0,
+            group_time_span: None,
             comparison: ComparisonKind::None,
             comparison_marks: Vec::new(),
             state,
@@ -1429,6 +1431,20 @@ impl LineTableModel {
             }
         };
         self.header_block = mark_after(&self.rows, -1);
+        let merge_span = |slot: &mut Option<(DocumentTime, DocumentTime)>,
+                          span: (DocumentTime, DocumentTime)| {
+            match slot {
+                Some((earliest, latest)) => {
+                    if span.0 < *earliest {
+                        *earliest = span.0;
+                    }
+                    if span.1 > *latest {
+                        *latest = span.1;
+                    }
+                }
+                None => *slot = Some(span),
+            }
+        };
         let mut open_groups: Vec<(usize, usize)> = Vec::new();
         for r in 0..n {
             let mark = mark_after(&self.rows, r as isize);
@@ -1437,8 +1453,12 @@ impl LineTableModel {
                 if depth <= top_depth {
                     open_groups.pop();
                     let count = self.rows[header_row].group_member_count;
+                    let span = self.rows[header_row].group_time_span;
                     if let Some(&(_, parent_row)) = open_groups.last() {
                         self.rows[parent_row].group_member_count += count;
+                        if let Some(span) = span {
+                            merge_span(&mut self.rows[parent_row].group_time_span, span);
+                        }
                     }
                 } else {
                     break;
@@ -1456,12 +1476,18 @@ impl LineTableModel {
                 open_groups.push((depth, r));
             } else if let Some(&(_, header_row)) = open_groups.last() {
                 self.rows[header_row].group_member_count += 1;
+                let span = (self.rows[r].line.start.value, self.rows[r].line.end.value);
+                merge_span(&mut self.rows[header_row].group_time_span, span);
             }
         }
         while let Some((_, header_row)) = open_groups.pop() {
             let count = self.rows[header_row].group_member_count;
+            let span = self.rows[header_row].group_time_span;
             if let Some(&(_, parent_row)) = open_groups.last() {
                 self.rows[parent_row].group_member_count += count;
+                if let Some(span) = span {
+                    merge_span(&mut self.rows[parent_row].group_time_span, span);
+                }
             }
         }
 
@@ -1975,6 +2001,10 @@ impl LineTableModel {
         self.shown_row(row).map_or(0, |r| r.group_member_count)
     }
 
+    pub fn group_time_span(&self, row: usize) -> Option<(DocumentTime, DocumentTime)> {
+        self.shown_row(row).and_then(|r| r.group_time_span)
+    }
+
     pub fn group_depth_at(&self, row: usize) -> usize {
         self.shown_row(row).map_or(0, |r| group_depth(&r.line))
     }
@@ -2048,19 +2078,26 @@ impl LineTableModel {
             generation: self.measures_gen,
             ..CachedMeasures::default()
         };
-        let karaoke = matches!(
-            self.source_kind(r.line.id),
-            Some(SourceKind::Karaoke(_) | SourceKind::KaraokePart { .. })
-        );
-        if !r.line.comment && !karaoke {
-            let text_bytes = if self.translation_mode && !r.line.translation().is_empty() {
-                r.line.translation()
+        if !r.line.comment && r.line.group != GroupMarker::Description {
+            let text_cow;
+            let syllable_text;
+            let text: &str = if self.translation_mode && !r.line.translation().is_empty() {
+                text_cow = String::from_utf8_lossy(r.line.translation());
+                &text_cow
+            } else if matches!(self.source_kind(r.line.id), Some(SourceKind::Karaoke(_))) {
+                text_cow = String::from_utf8_lossy(&r.line.text);
+                syllable_text = SyllableText::of(TimedKaraoke {
+                    text: &text_cow,
+                    start: r.line.start.value,
+                    end: r.line.end.value,
+                });
+                syllable_text.drawn()
             } else {
-                &r.line.text
+                text_cow = String::from_utf8_lossy(&r.line.text);
+                &text_cow
             };
-            let text = String::from_utf8_lossy(text_bytes);
             let measured = measure_line(
-                &text,
+                text,
                 self.format,
                 MeasureOptions {
                     all_chars_for_cps: self.all_chars_for_cps,
@@ -2309,6 +2346,12 @@ impl LineTableModel {
                 GridColumn::Style => run.styles.clone(),
                 GridColumn::Effect => run.effects.clone(),
                 GridColumn::Text => format!("{} generated lines", run.count),
+                _ => String::new(),
+            };
+        }
+        if r.line.group == GroupMarker::Description {
+            return match column {
+                GridColumn::Text => self.shown_text_of(r),
                 _ => String::new(),
             };
         }

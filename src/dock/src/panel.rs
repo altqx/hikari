@@ -310,12 +310,15 @@ impl PanelCatalog {
         }
     }
 
-    pub fn set_title(&self, name: &str, title: SharedString) {
+    pub fn set_title(&self, name: &str, title: SharedString) -> bool {
         if let Ok(mut guard) = self.entries.write()
             && let Some(entry) = guard.get_mut(name)
+            && entry.meta.title != title
         {
             entry.meta.title = title;
+            return true;
         }
+        false
     }
 
     /// Sets the tooltip of the panel's tab and title.

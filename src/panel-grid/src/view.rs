@@ -83,8 +83,8 @@ use crate::folds::{
     shown_text,
 };
 use crate::geometry::{
-    ColumnLayout, GridGeometry, MINIMAP_EDGE_MARK, SCROLLBAR_ROOM, default_column_width,
-    filter_field_width, grid_row_height, text_indent,
+    ColumnLayout, GROUP_INDENT, GridGeometry, MINIMAP_EDGE_MARK, SCROLLBAR_ROOM,
+    default_column_width, filter_field_width, grid_row_height, text_indent,
 };
 use crate::group_description::GroupDescriptionEdit;
 use crate::hss_rows::{same_source_rows, source_rows, typed_syllables};
@@ -1744,6 +1744,17 @@ impl GridView {
             ShownRow::Line(line) => line,
             ShownRow::Made(made) => self.model.row_of(made.source)?,
         };
+        if matches!(shown, ShownRow::Line(r) if self.model.row_kind(r) == RowKind::GroupHeader) {
+            let title = self.model.display_text(line, GridColumn::Text);
+            return match self.model.group_time_span(line) {
+                Some((earliest, latest)) => {
+                    let start = self.model.start_time_text(earliest, None);
+                    let end = self.model.end_time_text(latest, None);
+                    Some(format!("{title} · {start}–{end}"))
+                }
+                None => (!title.is_empty()).then_some(title),
+            };
+        }
         let time = |column| match shown {
             ShownRow::Line(line) => self.model.display_text(line, column),
             ShownRow::Made(made) => self.made_cell_text(made, column),
@@ -3051,6 +3062,8 @@ pub(crate) struct PreparedRow {
     pub(crate) group_closed: Option<bool>,
     pub(crate) group_depth: usize,
     pub(crate) group_count_pill: Option<GroupCountPill>,
+    pub(crate) group_band_title: Option<Arc<ShapedLine>>,
+    pub(crate) group_band_span: Option<Arc<ShapedLine>>,
     pub(crate) block_mark: HiddenBlockKind,
     pub(crate) selected: bool,
     pub(crate) active: bool,
@@ -3090,6 +3103,8 @@ impl PreparedRow {
             group_closed: None,
             group_depth: 0,
             group_count_pill: None,
+            group_band_title: None,
+            group_band_span: None,
             block_mark: HiddenBlockKind::None,
             selected: false,
             active: false,
@@ -3472,13 +3487,17 @@ impl Element for SubtitleGridElement {
                 } else {
                     palette.text
                 };
-                let group_count_pill = if group_closed == Some(true) {
+                let group_count_pill = if let Some(closed) = group_closed {
                     let count = view.model.group_member_count(src);
                     if count > 0 {
                         let pill_ink = if selected {
                             palette.text
-                        } else {
+                        } else if closed {
                             palette.group_pill_ink
+                        } else if palette.muted.contrast_ratio(palette.panel) >= 4.5 {
+                            palette.muted
+                        } else {
+                            palette.text
                         };
                         let count_text = count.to_string();
                         let shaped = view.text_shape_cache.get_or_shape(
@@ -3497,7 +3516,7 @@ impl Element for SubtitleGridElement {
                                 )
                             },
                         );
-                        Some(GroupCountPill::new(shaped, selected, &palette))
+                        Some(GroupCountPill::new(shaped, selected, closed, &palette))
                     } else {
                         None
                     }
@@ -3505,6 +3524,118 @@ impl Element for SubtitleGridElement {
                     None
                 };
                 let group_pill_room = group_count_pill.as_ref().map_or(0.0, GroupCountPill::room);
+                let group_band_span = if is_group_header {
+                    view.model.group_time_span(src).map(|(earliest, latest)| {
+                        let span_text = format!(
+                            "{} – {}",
+                            view.model.start_time_text(earliest, None),
+                            view.model.end_time_text(latest, None)
+                        );
+                        let span_ink =
+                            if !selected && palette.muted.contrast_ratio(background) >= 4.5 {
+                                palette.muted
+                            } else {
+                                palette.text
+                            };
+                        view.text_shape_cache.get_or_shape(
+                            3,
+                            span_ink.0,
+                            u32::MAX,
+                            theme_gen,
+                            &span_text,
+                            || {
+                                shape_one_line(
+                                    &text_system,
+                                    &span_text,
+                                    &muted_font,
+                                    colour_to_hsla(span_ink),
+                                    muted_font_size,
+                                )
+                            },
+                        )
+                    })
+                } else {
+                    None
+                };
+                let group_band_title = if is_group_header {
+                    let title = shown_text(&view.model, &view.row_labels, src, GridColumn::Text);
+                    if title.is_empty() {
+                        None
+                    } else {
+                        let num_w = if columns.first() == Some(&GridColumn::Number) {
+                            widths[0]
+                        } else {
+                            0.0
+                        };
+                        let band_indent = (group_depth as f32) * GROUP_INDENT;
+                        let span_room = group_band_span
+                            .as_ref()
+                            .map_or(0.0, |s| f32::from(s.width) + crate::folds::GROUP_PILL_GAP);
+                        let band_room = (viewport_width
+                            - block_strip
+                            - num_w
+                            - CELL_PAD_X * 2.0
+                            - band_indent
+                            - group_pill_room
+                            - span_room)
+                            .max(40.0);
+                        let ink_colour = palette.text;
+                        let ink = colour_to_hsla(ink_colour);
+                        let shaped = view.text_shape_cache.get_or_shape(
+                            2,
+                            ink_colour.0,
+                            u32::MAX,
+                            theme_gen,
+                            &title,
+                            || {
+                                shape_one_line(
+                                    &text_system,
+                                    &title,
+                                    &folded_run_font,
+                                    ink,
+                                    font_size,
+                                )
+                            },
+                        );
+                        let shaped = if f32::from(shaped.width) > band_room {
+                            let tail_width = *view.ellipsis_widths[2].get_or_insert_with(|| {
+                                f32::from(
+                                    shape_one_line(
+                                        &text_system,
+                                        "\u{2026}",
+                                        &folded_run_font,
+                                        ink,
+                                        font_size,
+                                    )
+                                    .width,
+                                )
+                            });
+                            view.text_shape_cache.get_or_shape(
+                                2,
+                                ink_colour.0,
+                                band_room.to_bits(),
+                                theme_gen,
+                                &title,
+                                || {
+                                    elided_with_tail_width(
+                                        &shaped,
+                                        band_room,
+                                        &folded_run_font,
+                                        font_size,
+                                        ink,
+                                        &text_system,
+                                        Some(tail_width),
+                                    )
+                                },
+                            )
+                        } else {
+                            shaped
+                        };
+                        Some(shaped)
+                    }
+                } else {
+                    None
+                };
                 let row_text_indent = text_indent(&view.model, src);
                 let style_bits = u8::from(comment)
                     | (u8::from(is_draft) << 1)
@@ -3520,8 +3651,8 @@ impl Element for SubtitleGridElement {
                     committed_content_gen
                 };
                 for (vis_col, &col) in columns.iter().enumerate() {
-                    if col == GridColumn::Number && group_closed.is_some() {
-                        cells.push(Arc::default());
+                    if is_group_header {
+                        cells.push(Arc::clone(&view.empty_line));
                         continue;
                     }
                     let key = ShapeKey {
@@ -3785,6 +3916,8 @@ impl Element for SubtitleGridElement {
                         group_closed,
                         group_depth,
                         group_count_pill,
+                        group_band_title,
+                        group_band_span,
                         block_mark: view.model.block_mark(src),
                         selected,
                         active,
@@ -4284,6 +4417,10 @@ impl Element for SubtitleGridElement {
                                 );
                             }
                         }
+                        if row.group_closed.is_some() {
+                            col_x += w;
+                            continue;
+                        }
                         if col == GridColumn::Text && row.group_depth > 0 {
                             paint_group_text_guides(
                                 window,
@@ -4512,6 +4649,71 @@ impl Element for SubtitleGridElement {
                         }
 
                         col_x += w;
+                    }
+
+                    if row.group_closed.is_some() {
+                        let band_x = if prepaint.columns.first() == Some(&GridColumn::Number) {
+                            (columns_left + prepaint.widths[0]).max(ox + strip)
+                        } else {
+                            ox + strip
+                        };
+                        let band_w = (ox + vw - band_x).max(0.0);
+                        if band_w > 0.0 {
+                            let band_bounds =
+                                Bounds::new(point(px(band_x), px(row_y)), size(px(band_w), px(rh)));
+                            window.with_content_mask(
+                                Some(ContentMask {
+                                    bounds: band_bounds,
+                                }),
+                                |window| {
+                                    if row.group_depth > 0 {
+                                        paint_group_text_guides(
+                                            window,
+                                            band_bounds,
+                                            ox + strip,
+                                            row.group_depth,
+                                            false,
+                                            &palette,
+                                        );
+                                    }
+                                    let title_x = band_x
+                                        + CELL_PAD_X
+                                        + (row.group_depth as f32) * GROUP_INDENT;
+                                    let title_w = if let Some(title) = &row.group_band_title {
+                                        let _ = title.paint(
+                                            point(px(title_x), px(row_y)),
+                                            px(rh),
+                                            TextAlign::Left,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                        f32::from(title.width)
+                                    } else {
+                                        0.0
+                                    };
+                                    let mut after_left = title_x + title_w;
+                                    if let Some(pill) = &row.group_count_pill {
+                                        pill.paint(band_bounds, title_x, title_w, window, cx);
+                                        after_left += pill.room();
+                                    }
+                                    if let Some(span) = &row.group_band_span {
+                                        let span_w = f32::from(span.width);
+                                        let span_x = ox + vw - CELL_PAD_X - span_w;
+                                        if span_x >= after_left + crate::folds::GROUP_PILL_GAP {
+                                            let _ = span.paint(
+                                                point(px(span_x), px(row_y)),
+                                                px(rh),
+                                                TextAlign::Left,
+                                                None,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                },
+                            );
+                        }
                     }
 
                     if strip > 0.0 {

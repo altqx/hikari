@@ -6,7 +6,9 @@ use gpui::{
     App, Bounds, Context, Edges, PathBuilder, Pixels, ShapedLine, SharedString, TextAlign, Window,
     fill, point, px, size,
 };
-use hikari_grid_core::{FoldState, GridColumn, HiddenBlockKind, LineTableModel, SourceKind};
+use hikari_grid_core::{
+    FoldState, GridColumn, HiddenBlockKind, LineTableModel, RowKind, SourceKind,
+};
 use hikari_hss::LineStatus;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_subtitle::LineId;
@@ -87,6 +89,9 @@ pub(crate) fn shown_text(
     row: usize,
     column: GridColumn,
 ) -> String {
+    if model.row_kind(row) == RowKind::GroupHeader && column != GridColumn::Text {
+        return String::new();
+    }
     if column == GridColumn::Text
         && model.run_folded(row)
         && let Some(label) = labels.folded_runs.get(&model.run_size(row))
@@ -231,9 +236,14 @@ pub(crate) struct GroupCountPill {
 }
 
 impl GroupCountPill {
-    pub(crate) fn new(text: Arc<ShapedLine>, selected: bool, palette: &GridPalette) -> Self {
+    pub(crate) fn new(
+        text: Arc<ShapedLine>,
+        selected: bool,
+        closed: bool,
+        palette: &GridPalette,
+    ) -> Self {
         let width = (f32::from(text.width) + GROUP_PILL_PAD_X * 2.0).max(GROUP_PILL_MIN_WIDTH);
-        let (bg, border) = if selected {
+        let (bg, border) = if selected || !closed {
             (
                 palette.panel,
                 if palette.is_high_contrast {

@@ -1142,7 +1142,8 @@ kind: review
         cells(GridColumn::Status, cx).unwrap(),
         ["", "Draft", "", ""]
     );
-    assert_eq!(cells(GridColumn::Cps, cx).unwrap()[3], "");
+    assert_eq!(cells(GridColumn::Cps, cx).unwrap()[3], "2");
+    assert_eq!(cells(GridColumn::Wraps, cx).unwrap()[3], "6");
     let notes: Vec<usize> = cx.read(|cx| {
         let model = &grid.read(cx).model;
         let count = |row| {

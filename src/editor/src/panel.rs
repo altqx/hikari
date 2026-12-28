@@ -495,17 +495,7 @@ impl EditorPanel {
         );
 
         let sub_i18n = cx.subscribe(&i18n, |this, i18n, _: &LocaleChanged, cx| {
-            let (orig_label, trans_label) = {
-                let r = i18n.read(cx);
-                (
-                    SharedString::from(r.get("editor-line-text").into_owned()),
-                    SharedString::from(r.get("editor-translated-text").into_owned()),
-                )
-            };
-            this.original_input
-                .update(cx, |input, cx| input.set_aria_label(orig_label, cx));
-            this.translation_input
-                .update(cx, |input, cx| input.set_aria_label(trans_label, cx));
+            this.refresh_input_aria_labels(cx);
             this.status_names = status_names(&i18n, cx);
             cx.notify();
         });
@@ -2558,6 +2548,15 @@ impl EditorPanel {
         });
     }
 
+    pub fn field_aria_label(&self, field: EditorFocusField, cx: &App) -> Option<SharedString> {
+        let input = match field {
+            EditorFocusField::LineText => self.original_input.clone(),
+            EditorFocusField::TranslationText => self.translation_input.clone(),
+            other => self.field_input(other)?,
+        };
+        Some(input.read(cx).aria_label().clone())
+    }
+
     fn field_input(&self, field: EditorFocusField) -> Option<Entity<AssTextInput>> {
         Some(match field {
             EditorFocusField::Start => self.time_inputs[TimeFieldRole::Start as usize].clone(),
@@ -2635,6 +2634,28 @@ impl EditorPanel {
                     input.set_text_and_selection(text, end, end, Some(window), cx);
                 }
             });
+        }
+        self.show_actor_as_speaker(cx);
+    }
+
+    fn refresh_input_aria_labels(&self, cx: &mut Context<Self>) {
+        let label =
+            |key: &str, cx: &App| SharedString::from(self.i18n.read(cx).get(key).into_owned());
+        let updates = [
+            (&self.original_input, label("editor-line-text", cx)),
+            (&self.translation_input, label("editor-translated-text", cx)),
+            (&self.time_inputs[0], label("editor-duration", cx)),
+            (&self.time_inputs[1], label("editor-start", cx)),
+            (&self.time_inputs[2], label("editor-end", cx)),
+            (&self.number_inputs[0], label("editor-layer", cx)),
+            (&self.number_inputs[1], label("editor-left-margin", cx)),
+            (&self.number_inputs[2], label("editor-right-margin", cx)),
+            (&self.number_inputs[3], label("editor-vertical-margin", cx)),
+            (&self.actor_input, label("editor-actor", cx)),
+            (&self.effect_input, label("editor-effect", cx)),
+        ];
+        for (input, text) in updates {
+            input.update(cx, |input, cx| input.set_aria_label(text, cx));
         }
         self.show_actor_as_speaker(cx);
     }
@@ -3381,6 +3402,21 @@ impl EditorPanel {
         self.focused_field == field && tab_focused(&self.controls_focus, window, cx)
     }
 
+    /// Whether the extra Speaker/Status/Forced/Sound details row is shown in the inspector.
+    pub fn shows_details_row(&self) -> bool {
+        self.state.keeps_details()
+            && (self.state.translation_mode()
+                || self.state.has_details_metadata()
+                || !self.speaker_edit_text.is_empty()
+                || matches!(
+                    self.focused_field,
+                    EditorFocusField::Speaker
+                        | EditorFocusField::Status
+                        | EditorFocusField::Forced
+                        | EditorFocusField::Sound
+                ))
+    }
+
     fn tab_order(&self) -> Vec<EditorFocusField> {
         let [_, _, alignment_folded, tag_buttons_folded] = self.folded_groups;
         let editable = self.state.editable() && self.state.has_line();
@@ -3399,7 +3435,7 @@ impl EditorPanel {
             self.original_shown(),
             self.state.ass_fields(),
             self.state.has_end(),
-            self.state.keeps_details(),
+            self.shows_details_row(),
         ));
         order
     }
@@ -3484,7 +3520,7 @@ impl EditorPanel {
 
     fn inspector_layout_at(&self, panel_width: f32) -> InspectorLayout {
         let width = (panel_width - INSPECTOR_CHROME_X).max(0.0);
-        let details = self.state.keeps_details();
+        let details = self.shows_details_row();
         InspectorLayout::compute_with(width, self.inspector_heights, details, |slot| {
             self.slot_minimums
                 .iter()
@@ -3587,7 +3623,6 @@ impl EditorPanel {
             _ => None,
         };
         if let Some(s) = slot
-            && self.focused_field != field
             && self.margin_hint_visible(s)
         {
             return margin_hint_text(i18n, self.margin_hint(s));
