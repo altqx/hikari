@@ -67,6 +67,9 @@ enum OpKind {
     },
     Subtitles {
         progress: Option<ProgressCallback>,
+        packets: Vec<MatroskaPacket>,
+        total_bytes: usize,
+        failed: Option<MatroskaError>,
         done: Option<SubtitlesCallback>,
     },
     Attachments {
@@ -399,6 +402,44 @@ impl HelperMatroskaPort {
                     let mut state = self.state.borrow_mut();
                     let (cancel_req, call) = match state.ops.get_mut(&token) {
                         Some(op) => match &mut op.kind {
+                            OpKind::Subtitles {
+                                packets,
+                                total_bytes,
+                                failed,
+                                done,
+                                ..
+                            } => {
+                                if failed.is_some() || done.is_none() {
+                                    (None, None)
+                                } else {
+                                    match decode_subtitle_packets_chunk(
+                                        &ev.payload,
+                                        packets,
+                                        *total_bytes,
+                                        MAX_SUBTITLE_TOTAL_BYTES,
+                                    ) {
+                                        Ok(next_total) => {
+                                            *total_bytes = next_total;
+                                            (None, None)
+                                        }
+                                        Err(err) => {
+                                            let is_limit =
+                                                err.failure == MatroskaFailure::LimitExceeded;
+                                            *packets = Vec::new();
+                                            *failed = Some(err.clone());
+                                            if is_limit {
+                                                let req_id = op.host_request_id;
+                                                let call = done
+                                                    .take()
+                                                    .map(|cb| PendingCall::Subtitles(cb, Err(err)));
+                                                (req_id, call)
+                                            } else {
+                                                (None, None)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             OpKind::Attachments {
                                 limits,
                                 list,
@@ -505,6 +546,9 @@ impl MatroskaPort for HelperMatroskaPort {
             payload,
             OpKind::Subtitles {
                 progress: Some(progress),
+                packets: Vec::new(),
+                total_bytes: 0,
+                failed: None,
                 done: Some(done),
             },
         );
@@ -589,7 +633,8 @@ fn take_done_call_mut(kind: &mut OpKind, err: Result<(), MatroskaError>) -> Opti
     };
     match kind {
         OpKind::SubtitleTracks { done } => done.take().map(|cb| PendingCall::Tracks(cb, Err(err))),
-        OpKind::Subtitles { done, .. } => {
+        OpKind::Subtitles { packets, done, .. } => {
+            *packets = Vec::new();
             done.take().map(|cb| PendingCall::Subtitles(cb, Err(err)))
         }
         OpKind::Attachments { done, .. } => {
@@ -607,12 +652,24 @@ fn finish_terminal(kind: OpKind, outcome: Outcome, payload: &[u8]) -> Option<Pen
             }
             Some(PendingCall::Tracks(cb, decode_subtitle_tracks(payload)))
         }
-        OpKind::Subtitles { done, .. } => {
+        OpKind::Subtitles {
+            packets,
+            total_bytes,
+            failed,
+            done,
+            ..
+        } => {
             let cb = done?;
             if outcome != Outcome::Ok {
                 return Some(PendingCall::Subtitles(cb, Err(error_of(outcome, payload))));
             }
-            Some(PendingCall::Subtitles(cb, decode_subtitles(payload)))
+            if let Some(err) = failed {
+                return Some(PendingCall::Subtitles(cb, Err(err)));
+            }
+            Some(PendingCall::Subtitles(
+                cb,
+                decode_subtitles_into(payload, packets, total_bytes, MAX_SUBTITLE_TOTAL_BYTES),
+            ))
         }
         OpKind::Attachments {
             list, failed, done, ..
@@ -682,9 +739,14 @@ pub(crate) fn decode_subtitle_tracks(payload: &[u8]) -> Result<Vec<MatroskaTrack
     Ok(tracks)
 }
 
-pub(crate) fn decode_subtitles(payload: &[u8]) -> Result<MatroskaSubtitles, MatroskaError> {
-    let mut reader = Reader::new(payload);
-    let codec_private = reader.str().to_vec();
+const MAX_SUBTITLE_TOTAL_BYTES: usize = 512 << 20;
+
+fn decode_packet_records(
+    reader: &mut Reader<'_>,
+    packets: &mut Vec<MatroskaPacket>,
+    mut total_bytes: usize,
+    max_total_bytes: usize,
+) -> Result<usize, MatroskaError> {
     let count = reader.i32();
     if !reader.ok() || count < 0 {
         return Err(MatroskaError::new(
@@ -693,7 +755,7 @@ pub(crate) fn decode_subtitles(payload: &[u8]) -> Result<MatroskaSubtitles, Matr
         ));
     }
     let count = count as usize;
-    let mut packets = Vec::with_capacity(count.min(4096));
+    packets.reserve(count.min(4096));
     for _ in 0..count {
         let start = reader.i64();
         let duration = reader.i64();
@@ -704,6 +766,26 @@ pub(crate) fn decode_subtitles(payload: &[u8]) -> Result<MatroskaSubtitles, Matr
                 "malformed reply",
             ));
         }
+        let Some(packet_bytes) = std::mem::size_of::<MatroskaPacket>().checked_add(line.len())
+        else {
+            return Err(MatroskaError::new(
+                MatroskaFailure::LimitExceeded,
+                "subtitle payload exceeds 512 MiB limit",
+            ));
+        };
+        let Some(next_total) = total_bytes.checked_add(packet_bytes) else {
+            return Err(MatroskaError::new(
+                MatroskaFailure::LimitExceeded,
+                "subtitle payload exceeds 512 MiB limit",
+            ));
+        };
+        if next_total > max_total_bytes {
+            return Err(MatroskaError::new(
+                MatroskaFailure::LimitExceeded,
+                "subtitle payload exceeds 512 MiB limit",
+            ));
+        }
+        total_bytes = next_total;
         packets.push(MatroskaPacket {
             start,
             duration,
@@ -716,10 +798,55 @@ pub(crate) fn decode_subtitles(payload: &[u8]) -> Result<MatroskaSubtitles, Matr
             "malformed reply",
         ));
     }
+    Ok(total_bytes)
+}
+
+pub(crate) fn decode_subtitle_packets_chunk(
+    payload: &[u8],
+    packets: &mut Vec<MatroskaPacket>,
+    total_bytes: usize,
+    max_total_bytes: usize,
+) -> Result<usize, MatroskaError> {
+    let mut reader = Reader::new(payload);
+    decode_packet_records(&mut reader, packets, total_bytes, max_total_bytes)
+}
+
+pub(crate) fn decode_subtitles_into(
+    payload: &[u8],
+    mut packets: Vec<MatroskaPacket>,
+    total_bytes: usize,
+    max_total_bytes: usize,
+) -> Result<MatroskaSubtitles, MatroskaError> {
+    let mut reader = Reader::new(payload);
+    let codec_private = reader.str();
+    if !reader.ok() {
+        return Err(MatroskaError::new(
+            MatroskaFailure::Failed,
+            "malformed reply",
+        ));
+    }
+    let Some(next_total) = total_bytes.checked_add(codec_private.len()) else {
+        return Err(MatroskaError::new(
+            MatroskaFailure::LimitExceeded,
+            "subtitle payload exceeds 512 MiB limit",
+        ));
+    };
+    if next_total > max_total_bytes {
+        return Err(MatroskaError::new(
+            MatroskaFailure::LimitExceeded,
+            "subtitle payload exceeds 512 MiB limit",
+        ));
+    }
+    decode_packet_records(&mut reader, &mut packets, next_total, max_total_bytes)?;
     Ok(MatroskaSubtitles {
-        codec_private,
+        codec_private: codec_private.to_vec(),
         packets,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn decode_subtitles(payload: &[u8]) -> Result<MatroskaSubtitles, MatroskaError> {
+    decode_subtitles_into(payload, Vec::new(), 0, MAX_SUBTITLE_TOTAL_BYTES)
 }
 
 pub(crate) fn decode_attachment_reply(
@@ -904,5 +1031,70 @@ mod tests {
                 .failure,
             MatroskaFailure::HelperLost
         );
+    }
+
+    #[test]
+    fn chunked_subtitles_reassemble_in_order_and_enforce_total_limit() {
+        let mut writer = replies::Packets::default();
+        writer.push(100, 50, b"first");
+        writer.push(200, 60, b"second");
+        let chunk_one = writer.take_chunk();
+        writer.push(300, 70, b"third");
+        let chunk_two = writer.take_chunk();
+        writer.push(400, 80, b"fourth");
+        let terminal = writer.encode(b"[Script Info]");
+
+        let mut packets = Vec::new();
+        let total = decode_subtitle_packets_chunk(&chunk_one, &mut packets, 0, 1024).unwrap();
+        let total = decode_subtitle_packets_chunk(&chunk_two, &mut packets, total, 1024).unwrap();
+        let subs = decode_subtitles_into(&terminal, packets, total, 1024).unwrap();
+        assert_eq!(subs.codec_private, b"[Script Info]");
+        assert_eq!(
+            subs.packets,
+            vec![
+                MatroskaPacket {
+                    start: 100,
+                    duration: 50,
+                    line: b"first".to_vec(),
+                },
+                MatroskaPacket {
+                    start: 200,
+                    duration: 60,
+                    line: b"second".to_vec(),
+                },
+                MatroskaPacket {
+                    start: 300,
+                    duration: 70,
+                    line: b"third".to_vec(),
+                },
+                MatroskaPacket {
+                    start: 400,
+                    duration: 80,
+                    line: b"fourth".to_vec(),
+                },
+            ]
+        );
+
+        let mut capped = Vec::new();
+        let err = decode_subtitle_packets_chunk(&chunk_one, &mut capped, 0, 8).unwrap_err();
+        assert_eq!(err.failure, MatroskaFailure::LimitExceeded);
+
+        let mut empty_writer = replies::Packets::default();
+        for i in 0..8 {
+            empty_writer.push(i, 0, b"");
+        }
+        let empty_chunk = empty_writer.take_chunk();
+        let empty_limit = std::mem::size_of::<MatroskaPacket>() * 4;
+        let err = decode_subtitle_packets_chunk(&empty_chunk, &mut Vec::new(), 0, empty_limit)
+            .unwrap_err();
+        assert_eq!(err.failure, MatroskaFailure::LimitExceeded);
+
+        let err = decode_subtitles_into(&terminal, Vec::new(), 0, 10).unwrap_err();
+        assert_eq!(err.failure, MatroskaFailure::LimitExceeded);
+
+        let err =
+            decode_subtitle_packets_chunk(&[0xFF, 0xFF, 0xFF, 0xFF], &mut Vec::new(), 0, 1024)
+                .unwrap_err();
+        assert_eq!(err.failure, MatroskaFailure::Failed);
     }
 }

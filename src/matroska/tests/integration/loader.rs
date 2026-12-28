@@ -350,6 +350,30 @@ fn no_tracks_and_files_that_cannot_be_opened() {
         vec![ended_tag(MatroskaFailure::HelperLost)]
     );
     assert!(rec.borrow().loaded.is_none());
+
+    rec.borrow_mut().events.clear();
+    load.start("/v/huge.mkv");
+    let tracks_cb = port.state.borrow_mut().tracks.take().unwrap();
+    tracks_cb(Ok(vec![MatroskaTrack {
+        track: 2,
+        name: Vec::new(),
+        language: b"spa".to_vec(),
+        codec: b"ass".to_vec(),
+    }]));
+    let read_cb = port.state.borrow_mut().read.take().unwrap();
+    read_cb(Err(MatroskaError::new(
+        MatroskaFailure::LimitExceeded,
+        "subtitle payload exceeds 512 MiB limit",
+    )));
+    assert_eq!(
+        rec.borrow().events,
+        vec![
+            "reading".into(),
+            "cannotOpen subtitle payload exceeds 512 MiB limit".into(),
+            ended_tag(MatroskaFailure::LimitExceeded),
+        ]
+    );
+    assert!(rec.borrow().loaded.is_none());
 }
 
 fn timecodes_fixture(name: &str) -> String {
