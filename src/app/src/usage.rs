@@ -1,6 +1,7 @@
 pub(crate) const USAGE: &str = "\
 hikarisub [options] [<file or folder>...]
 hikarisub compile <in.hss> -o <out>
+hikarisub convert <in.ass> [-o <out.hss>]
 hikarisub mux <file.hss|file.ass> [-o <out.mkv>]
 
 Opens the files, or a folder as a project, in HikariSub. A HikariSub that is already running opens them.
@@ -14,6 +15,7 @@ Opens the files, or a folder as a project, in HikariSub. A HikariSub that is alr
 
 Commands, without a window:
   compile              Make a subtitle file of a .hss. More: hikarisub compile --help
+  convert              Convert an .ass file to .hss. More: hikarisub convert --help
   mux                  Put subtitles and fonts into an .mkv. More: hikarisub mux --help
 
 For plugins and agents, without a window:

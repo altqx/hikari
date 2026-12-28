@@ -35,6 +35,7 @@ mod chapters_wiring;
 mod chrome;
 mod comparison;
 mod compile_command;
+mod convert_command;
 mod crash_monitor_log;
 mod crash_test;
 mod document_commands;
@@ -293,6 +294,7 @@ enum AppMode {
     Mcp(McpSwitch),
     Mux(Vec<String>),
     Compile(Vec<String>),
+    Convert(Vec<String>),
     TestPlugin(Vec<String>),
     Desktop(Config),
 }
@@ -341,6 +343,9 @@ impl Config {
         }
         if collected.first().map(String::as_str) == Some("compile") {
             return AppMode::Compile(collected.split_off(1));
+        }
+        if collected.first().map(String::as_str) == Some("convert") {
+            return AppMode::Convert(collected.split_off(1));
         }
 
         let mut quit_after_first_frame = quit_after_env.as_deref() == Some("first_frame");
@@ -1793,6 +1798,10 @@ fn run() -> ExitCode {
             print_to_callers_terminal();
             return compile_command::run(&args);
         }
+        AppMode::Convert(args) => {
+            print_to_callers_terminal();
+            return convert_command::run(&args);
+        }
         AppMode::TestPlugin(args) => {
             print_to_callers_terminal();
             return test_plugin(&args);
@@ -2472,6 +2481,20 @@ mod tests {
             Config::from_args_and_env(compile, Path::new("/tmp"), None, None, None, None, None);
         let args = ["in.hss", "-o", "out.ass"].map(String::from);
         assert_eq!(compile, AppMode::Compile(args.to_vec()));
+
+        assert_eq!(
+            mode(&["convert", "--help"]),
+            AppMode::Convert(vec!["--help".to_owned()])
+        );
+        let convert = ["convert", "in.ass", "-o", "out.hss", "--strip-fx", "--json"];
+        assert_eq!(
+            mode(&convert),
+            AppMode::Convert(
+                ["in.ass", "-o", "out.hss", "--strip-fx", "--json"]
+                    .map(String::from)
+                    .to_vec()
+            )
+        );
     }
 
     #[gpui::test]
