@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use gpui::Entity;
 use gpui::{
-    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, Context, FontWeight,
-    HighlightStyle, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
-    Pixels, Point, Rgba, ScrollHandle, SharedString, Size, StyledText, UnderlineStyle, Window,
-    accesskit, anchored, canvas, deferred, div, hsla, point, prelude::*, px, size,
+    Anchor, AnyElement, AnyView, App, Bounds, ClickEvent, Context, FontWeight, HighlightStyle,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point,
+    Rgba, ScrollHandle, SharedString, Size, StyledText, UnderlineStyle, Window, accesskit,
+    anchored, canvas, deferred, div, point, prelude::*, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -17,7 +17,10 @@ use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as 
 use crate::adapters::I18nEntity;
 use crate::command_needs::needs_met;
 use crate::commands::{CommandAvailability, CommandRegistry, MenuRowExtras};
-use crate::controls::with_tooltip;
+use crate::controls::{
+    ControlColours, INDICATOR, POPUP_RADIUS, RADIUS, paint_check_mark, rgba, with_opacity,
+    with_tooltip,
+};
 use crate::dynamic_menu::SubmenuClosed;
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
@@ -30,18 +33,18 @@ use crate::menu_placement::MenuHoverMotionGuard;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MENU_ROW_HEIGHT: f32 = 28.0;
-const ITEM_PADDING: f32 = 6.0;
+const ITEM_PADDING_X: f32 = 8.0;
+const ITEM_PADDING_Y: f32 = 6.0;
 const ITEM_SPACING: f32 = 6.0;
-const INDICATOR_SIZE: f32 = 14.0;
 const ICON_SIZE: f32 = 16.0;
-const ARROW_SLOT: f32 = 20.0;
+const ARROW_SLOT: f32 = 16.0;
 const ARROW_OPACITY: f32 = 0.72;
 const KEYS_GAP: f32 = 24.0;
-const SEPARATOR_HEIGHT: f32 = 3.0;
-const SEPARATOR_INSET: f32 = 5.0;
+const SEPARATOR_HEIGHT: f32 = 9.0;
+const SEPARATOR_INSET: f32 = 8.0;
+const POPUP_PADDING: f32 = 4.0;
 const POPUP_MIN_WIDTH: f32 = 200.0;
 const POPUP_MAX_WIDTH: f32 = 480.0;
-const POPUP_RADIUS: f32 = 6.0;
 const SUBMENU_OVERLAP: f32 = 1.0;
 const BACKDROP_PRIORITY: usize = 10;
 
@@ -71,11 +74,13 @@ impl MenuAnchor {
                 ..
             } => size(
                 max_width,
-                px(max_rows as f32 * MENU_ROW_HEIGHT + 2.0).min(viewport_height),
+                px(max_rows as f32 * MENU_ROW_HEIGHT + 2.0 + 2.0 * POPUP_PADDING)
+                    .min(viewport_height),
             ),
-            Self::Point(_) | Self::Below(_) | Self::BelowRight(_) => {
-                size(px(POPUP_MAX_WIDTH + 2.0), viewport_height)
-            }
+            Self::Point(_) | Self::Below(_) | Self::BelowRight(_) => size(
+                px(POPUP_MAX_WIDTH + 2.0 + 2.0 * POPUP_PADDING),
+                viewport_height,
+            ),
         }
     }
 }
@@ -829,7 +834,10 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         let largest = if level == 0 {
             props.anchor.largest_popup(viewport.height)
         } else {
-            size(px(POPUP_MAX_WIDTH + 2.0), viewport.height)
+            size(
+                px(POPUP_MAX_WIDTH + 2.0 + 2.0 * POPUP_PADDING),
+                viewport.height,
+            )
         };
         let popup = render_level(
             &props,
@@ -859,15 +867,16 @@ pub fn render_menu_popups<V: MenuPopupHost>(
                 .get(&(level - 1, parent_idx))
                 .copied()
                 .unwrap_or_default();
+            let edge_shift = POPUP_PADDING + 1.0 - SUBMENU_OVERLAP;
             let (corner, anchor, dx) = if props.direction.is_rtl() {
-                (Anchor::TopLeft, Anchor::TopRight, SUBMENU_OVERLAP)
+                (Anchor::TopLeft, Anchor::TopRight, -edge_shift)
             } else {
-                (Anchor::TopRight, Anchor::TopLeft, -SUBMENU_OVERLAP)
+                (Anchor::TopRight, Anchor::TopLeft, edge_shift)
             };
             anchored()
                 .attach(row, corner)
                 .anchor(anchor)
-                .offset(point(px(dx), px(-1.0)))
+                .offset(point(px(dx), px(-(POPUP_PADDING + 1.0))))
         }
         .snap_to_window()
         .child(popup);
@@ -1086,9 +1095,7 @@ fn render_level<V: MenuPopupHost>(
     geometry: &Rc<RefCell<MenuGeometry>>,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let panel = painter.colour(|r| r.panel());
-    let line = painter.colour(|r| r.line());
-    let text = painter.colour(|r| r.text());
+    let colours = ControlColours::from_theme(&painter.theme);
     let a11y_name = if level == 0 {
         props.a11y_name.clone()
     } else {
@@ -1107,26 +1114,19 @@ fn render_level<V: MenuPopupHost>(
         .child(crate::covers_web_views())
         .flex()
         .flex_col()
+        .p(px(POPUP_PADDING))
         .min_w(px(POPUP_MIN_WIDTH).min(largest.width))
         .max_w(largest.width)
         .max_h(largest.height)
-        .bg(panel)
+        .bg(rgba(colours.panel))
         .border_1()
-        .border_color(line)
+        .border_color(rgba(colours.popup_border()))
         .rounded(px(POPUP_RADIUS))
-        .text_color(text)
+        .shadow(colours.popup_shadow())
+        .text_color(rgba(colours.text))
         .type_role(TypeRole::BODY, cx)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
-    if !painter.theme.theme_type.is_high_contrast() {
-        popup = popup.shadow(vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.2),
-            offset: point(px(1.0), px(1.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }]);
-    }
     let captured = geometry.clone();
     popup = popup.child(
         canvas(
@@ -1219,12 +1219,7 @@ fn render_level<V: MenuPopupHost>(
                         .flex()
                         .items_center()
                         .px(px(SEPARATOR_INSET))
-                        .child(
-                            div()
-                                .h(px(1.0))
-                                .w_full()
-                                .bg(separator_colour(&painter.theme)),
-                        ),
+                        .child(div().h(px(1.0)).w_full().bg(rgba(colours.separator()))),
                 );
             }
             Resolved::Heading(label) => {
@@ -1232,11 +1227,11 @@ fn render_level<V: MenuPopupHost>(
                     div()
                         .flex_none()
                         .on_mouse_move(leave_menu_rows)
-                        .px(px(12.0))
-                        .pt(px(4.0))
-                        .pb(px(2.0))
+                        .px(px(ITEM_PADDING_X))
+                        .pt(px(6.0))
+                        .pb(px(3.0))
                         .type_role(TypeRole::NOTE_BOLD, cx)
-                        .text_color(painter.colour(|r| r.muted()))
+                        .text_color(rgba(colours.muted))
                         .whitespace_nowrap()
                         .child(label),
                 );
@@ -1274,16 +1269,6 @@ fn render_level<V: MenuPopupHost>(
     popup.child(rows).into_any_element()
 }
 
-fn separator_colour(theme: &ResolvedTheme) -> Rgba {
-    let bg = colour_to_rgba(theme.roles.background());
-    Rgba {
-        r: bg.r / 1.1,
-        g: bg.g / 1.1,
-        b: bg.b / 1.1,
-        a: bg.a,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn render_row<V: MenuPopupHost>(
     props: &MenuPopupProps<'_>,
@@ -1304,17 +1289,22 @@ fn render_row<V: MenuPopupHost>(
     let lit = state.enabled && nav.highlighted(level) == Some(idx);
     let expanded = is_submenu && nav.path.get(level) == Some(&idx);
     let base_colours = menu_row_colours(&painter.theme, state.enabled);
-    let accent = painter.colour(|r| r.accent());
-    let on_accent = painter.colour(|r| r.on_accent());
+    let colours = ControlColours::from_theme(&painter.theme);
+    let accent = rgba(colours.accent);
+    let on_accent = rgba(colours.on_accent);
     let label_colour = if lit {
         on_accent
     } else if content.danger && state.enabled {
-        painter.colour(|r| r.danger())
+        rgba(colours.danger)
     } else {
         base_colours.label
     };
     let keys_colour = if lit {
-        on_accent
+        if colours.high_contrast {
+            on_accent
+        } else {
+            rgba(with_opacity(colours.on_accent, 0.84))
+        }
     } else {
         base_colours.shortcut
     };
@@ -1356,7 +1346,12 @@ fn render_row<V: MenuPopupHost>(
         }
         a11y
     };
-    row = row.aria_selected(lit).flex().flex_col().w_full();
+    row = row
+        .aria_selected(lit)
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(px(RADIUS));
     if lit {
         row = row.bg(accent);
         if nav.current_row() == Some((level, idx)) {
@@ -1375,12 +1370,12 @@ fn render_row<V: MenuPopupHost>(
         .h(px(text_or_icon))
         .flex()
         .items_center()
-        .px(px(ITEM_PADDING));
+        .px(px(ITEM_PADDING_X));
     if rtl {
         line = line.flex_row_reverse();
     }
     line = line
-        .child(space(INDICATOR_SIZE + ITEM_SPACING))
+        .child(space(INDICATOR + ITEM_SPACING))
         .child(icon_slot(
             content.icon.as_ref(),
             state.enabled,
@@ -1420,13 +1415,18 @@ fn render_row<V: MenuPopupHost>(
     if let Some((column, italic)) = column {
         line = line.child(space(KEYS_GAP));
         let mut keys = div()
+            .flex_shrink_0()
             .whitespace_nowrap()
+            .map(|k| if rtl { k.text_left() } else { k.text_right() })
             .text_color(keys_colour)
             .child(column);
         if italic {
             keys = keys.italic();
         }
         line = line.child(keys);
+        if any_arrow && !is_submenu {
+            line = line.child(space(ITEM_SPACING + ARROW_SLOT));
+        }
     }
     if any_arrow && is_submenu {
         line = line.child(space(ITEM_SPACING)).child(submenu_arrow(
@@ -1436,33 +1436,29 @@ fn render_row<V: MenuPopupHost>(
     }
     let mark = div().absolute().flex().items_center();
     let mark = if matches!(state.check, MenuCheck::Radio(_)) {
-        mark.top(px(ITEM_PADDING)).h(px(text_or_icon))
+        mark.top(px(ITEM_PADDING_Y)).h(px(text_or_icon))
     } else {
         mark.top_0().bottom_0()
     };
     let mark = mark.child(indicator(state, lit, painter));
-    row = row.py(px(ITEM_PADDING)).child(line).child(if rtl {
-        mark.right(px(ITEM_PADDING))
+    row = row.py(px(ITEM_PADDING_Y)).child(line).child(if rtl {
+        mark.right(px(ITEM_PADDING_X))
     } else {
-        mark.left(px(ITEM_PADDING))
+        mark.left(px(ITEM_PADDING_X))
     });
 
     let keeps_popup_width = content.reason.is_some();
     if let Some(under) = content.reason.clone().or(content.description.clone()) {
-        let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
+        let lead = ITEM_PADDING_X + INDICATOR + ICON_SIZE + 2.0 * ITEM_SPACING;
         let trail = if is_submenu {
-            ITEM_PADDING + ITEM_SPACING + ARROW_SLOT
+            ITEM_PADDING_X + ITEM_SPACING + ARROW_SLOT
         } else {
-            ITEM_PADDING
+            ITEM_PADDING_X
         };
         let under = div()
             .when(keeps_popup_width, |under| under.w(px(0.0)).min_w_full())
             .type_role(TypeRole::NOTE, cx)
-            .text_color(if lit {
-                on_accent
-            } else {
-                painter.colour(|r| r.muted())
-            })
+            .text_color(if lit { on_accent } else { rgba(colours.muted) })
             .child(under);
         row = row.child(if rtl {
             under.text_right().pl(px(trail)).pr(px(lead))
@@ -1498,7 +1494,7 @@ fn render_row<V: MenuPopupHost>(
 }
 
 fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyElement {
-    let slot = div().flex_none().size(px(INDICATOR_SIZE));
+    let slot = div().flex_none().size(px(INDICATOR));
     let accent = painter.colour(|r| r.accent());
     let on_accent = painter.colour(|r| r.on_accent());
     let disabled = painter.colour(|r| r.disabled());
@@ -1508,7 +1504,7 @@ fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyEl
             let on = checked && state.enabled;
             let border = if !state.enabled {
                 disabled
-            } else if on && lit {
+            } else if lit {
                 on_accent
             } else if on {
                 accent
@@ -1517,51 +1513,57 @@ fn indicator(state: &MenuRowState, lit: bool, painter: &RowPainter<'_>) -> AnyEl
             };
             let mark = if state.enabled { on_accent } else { disabled };
             let mut boxed = slot
-                .rounded(px(3.0))
+                .relative()
+                .rounded(px(RADIUS))
                 .border_1()
-                .border_color(border)
-                .bg(if on {
-                    accent
-                } else {
-                    painter.colour(|r| r.field())
-                });
+                .border_color(border);
+            if on {
+                boxed = boxed.bg(accent);
+            } else if !lit {
+                boxed = boxed.bg(painter.colour(|r| r.field()));
+            }
             if checked {
                 boxed = boxed.child(
                     canvas(
                         |_, _, _| {},
                         move |bounds, _, window, _| {
-                            let o = bounds.origin;
-                            let mut path = PathBuilder::stroke(px(1.6));
-                            path.move_to(o + point(px(2.8), px(7.2)));
-                            path.line_to(o + point(px(5.6), px(10.0)));
-                            path.line_to(o + point(px(11.2), px(4.0)));
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, mark);
-                            }
+                            paint_check_mark(window, bounds.origin, 1.0, mark);
                         },
                     )
-                    .size_full(),
+                    .absolute()
+                    .top(px(-1.0))
+                    .left(px(-1.0))
+                    .size(px(INDICATOR)),
                 );
             }
             boxed.into_any_element()
         }
         MenuCheck::Radio(checked) => {
-            let ink = if !state.enabled {
+            let on = checked && state.enabled;
+            let border = if !state.enabled {
                 disabled
             } else if lit {
                 on_accent
+            } else if on {
+                accent
             } else {
-                painter.colour(|r| r.text())
+                painter.colour(|r| r.control())
             };
+            let dot = if !state.enabled { disabled } else { on_accent };
             let mut ring = slot
                 .rounded_full()
                 .border_1()
-                .border_color(ink)
+                .border_color(border)
                 .flex()
                 .items_center()
                 .justify_center();
+            if on && !lit {
+                ring = ring.bg(accent);
+            } else if !lit {
+                ring = ring.bg(painter.colour(|r| r.field()));
+            }
             if checked {
-                ring = ring.child(div().size(px(6.0)).rounded_full().bg(ink));
+                ring = ring.child(div().size(px(6.0)).rounded_full().bg(dot));
             }
             ring.into_any_element()
         }

@@ -2,26 +2,23 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ContentMask, Context, DispatchPhase, Div, ElementId, FocusHandle, IntoElement,
+    App, Bounds, BoxShadow, Context, DispatchPhase, Div, ElementId, FocusHandle, Hsla, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
     Point, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Stateful, Task, Window, accesskit,
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
+    canvas, div, point, prelude::*, px, relative, size,
 };
 use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused};
-use super::style::{
-    CONTROL_HEIGHT, ControlColours, darker, focus_outline, lighter, rgba, with_opacity,
-};
+use super::style::{ControlColours, darker, focus_outline, lighter, over, rgba, with_opacity};
 use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
-const HANDLE: f32 = 12.0;
-const HANDLE_PRESSED: f32 = 14.0;
-const GROOVE: f32 = 3.0;
+const HANDLE: f32 = 14.0;
+const HANDLE_PRESSED: f32 = 16.0;
+const GROOVE: f32 = 4.0;
 const VERTICAL_WIDTH: f32 = 20.0;
-const FUSION_TOP_SHADOW: Colour = Colour::from_rgba(0, 0, 0, 18);
 
 #[derive(Default)]
 struct Drag {
@@ -129,9 +126,76 @@ pub(super) fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f
     .filter(|number| number.is_finite())
 }
 
-/// qt-final's `Slider`: a 3 px groove filled with accent up to a 12 px round handle that grows
-/// to 14 px while pressed and gets a hover halo. The wheel only moves it when [`Slider::wheel`]
-/// is set, as with Qt's `wheelEnabled`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SliderPalette {
+    track_bg: Colour,
+    track_border: Colour,
+    fill_bg: Colour,
+    thumb_bg: Colour,
+    thumb_border: Colour,
+    thumb_hover_bg: Colour,
+    thumb_hover_border: Colour,
+}
+
+fn slider_palette(enabled: bool, c: &ControlColours) -> SliderPalette {
+    let track_bg = if !enabled {
+        if c.high_contrast {
+            c.field
+        } else {
+            with_opacity(c.disabled, 0.28)
+        }
+    } else if c.high_contrast || c.dark {
+        c.field
+    } else {
+        c.line
+    };
+    let track_border = if !enabled {
+        if c.high_contrast {
+            c.disabled
+        } else {
+            with_opacity(c.disabled, 0.45)
+        }
+    } else if c.high_contrast {
+        c.line
+    } else if c.dark {
+        with_opacity(c.control, 0.45)
+    } else {
+        with_opacity(c.control, 0.35)
+    };
+    let fill_bg = if enabled {
+        c.accent
+    } else if c.high_contrast {
+        c.disabled
+    } else {
+        with_opacity(c.disabled, 0.55)
+    };
+    let thumb_bg = if c.high_contrast || !c.dark {
+        c.panel
+    } else {
+        c.raised
+    };
+    let thumb_border = if enabled { c.accent } else { c.disabled };
+    let thumb_hover_border = if c.high_contrast {
+        c.text
+    } else if c.dark {
+        lighter(c.accent, 1.1)
+    } else {
+        darker(c.accent, 1.15)
+    };
+    let thumb_hover_bg = over(c.hover, Some(thumb_bg));
+    SliderPalette {
+        track_bg,
+        track_border,
+        fill_bg,
+        thumb_bg,
+        thumb_border,
+        thumb_hover_bg,
+        thumb_hover_border,
+    }
+}
+
+/// A rounded-pill track filled with accent up to a 14 px circular thumb that scales to 16 px
+/// while pressed. The wheel only moves it when [`Slider::wheel`] is set.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -230,18 +294,11 @@ impl RenderOnce for Slider {
         let mirrored = !self.vertical && program_direction(cx).is_rtl();
         let from_left = if mirrored { 1.0 - position } else { position };
         let handle = if pressed { HANDLE_PRESSED } else { HANDLE };
-        let groove_colour = if !enabled {
-            c.disabled
-        } else if c.high_contrast {
-            c.muted
-        } else {
-            c.line
-        };
+        let palette = slider_palette(enabled, &c);
         let (min, max, step, value) = (self.min, self.max, self.step, self.value);
         let key_step = key_step(min, max, step);
 
         let group: SharedString = format!("hikari-slider-{:?}", self.id).into();
-        let halo = c.hover;
         let vertical = self.vertical;
         let thickness = if vertical {
             VERTICAL_WIDTH
@@ -249,6 +306,31 @@ impl RenderOnce for Slider {
             HANDLE_PRESSED
         };
         let across = |size: f32| px((thickness - size) / 2.0);
+        let thumb_shadow = |pressed: bool| -> Vec<BoxShadow> {
+            if c.high_contrast {
+                return Vec::new();
+            }
+            let mut shadows = vec![BoxShadow {
+                color: Hsla::from(rgba(with_opacity(
+                    Colour::BLACK,
+                    if c.dark { 0.36 } else { 0.16 },
+                ))),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(if pressed { 4.0 } else { 2.5 }),
+                spread_radius: px(0.0),
+                inset: false,
+            }];
+            if pressed {
+                shadows.push(BoxShadow {
+                    color: Hsla::from(rgba(with_opacity(c.accent, 0.28))),
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(2.0),
+                    inset: false,
+                });
+            }
+            shadows
+        };
         let mut knob = div()
             .absolute()
             .map(|knob| {
@@ -260,37 +342,35 @@ impl RenderOnce for Slider {
             })
             .size(px(handle))
             .rounded_full()
-            .bg(rgba(if enabled { c.text } else { c.disabled }))
-            .border_1()
-            .border_color(rgba(if enabled { c.control } else { c.disabled }))
-            .child(
-                div()
-                    .size_full()
-                    .rounded_full()
-                    .border_2()
-                    .border_color(rgba(c.panel)),
-            );
+            .bg(rgba(if pressed {
+                palette.thumb_hover_bg
+            } else {
+                palette.thumb_bg
+            }))
+            .border_2()
+            .border_color(rgba(if pressed {
+                palette.thumb_hover_border
+            } else {
+                palette.thumb_border
+            }))
+            .shadow(thumb_shadow(pressed));
         if enabled && !pressed {
+            let hover_bg = palette.thumb_hover_bg;
+            let hover_border = palette.thumb_hover_border;
             knob = knob.group_hover(group.clone(), move |s| {
-                s.shadow(vec![gpui::BoxShadow {
-                    color: gpui::Hsla::from(rgba(halo)),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(3.0),
-                    inset: false,
-                }])
+                s.bg(rgba(hover_bg)).border_color(rgba(hover_border))
             });
         }
         if ring {
-            knob = knob.child(focus_outline(0.0, 1.0, &c).rounded_full());
+            knob = knob.child(focus_outline(0.0, 2.0, &c).rounded_full());
         }
 
-        let fill = enabled.then(|| {
+        let fill = (position > 0.0).then(|| {
             let fill = div()
                 .absolute()
                 .bottom_0()
-                .rounded(px(GROOVE / 2.0))
-                .bg(rgba(c.accent));
+                .rounded_full()
+                .bg(rgba(palette.fill_bg));
             let fill = if mirrored {
                 fill.right_0()
             } else {
@@ -304,8 +384,16 @@ impl RenderOnce for Slider {
         });
         let groove = div()
             .absolute()
-            .rounded(px(GROOVE / 2.0))
-            .bg(rgba(groove_colour))
+            .rounded_full()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_full()
+                    .bg(rgba(palette.track_bg))
+                    .border_1()
+                    .border_color(rgba(palette.track_border)),
+            )
             .children(fill);
         let groove = if vertical {
             groove.top_0().bottom_0().left(across(GROOVE)).w(px(GROOVE))
@@ -435,23 +523,18 @@ impl RenderOnce for Slider {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum ProgressLook {
-    Flat,
-    Fusion,
-}
-
-/// qt-final's run progress bar: a raised track with a 1 px line border and an accent fill;
-/// `None` slides a 30 % block across it every 1.2 s. [`ProgressBar::fusion`] gives Qt's own look.
+/// A rounded-pill progress bar with an accent fill; `None` sweeps an indeterminate pill across it.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
     aria_label: Option<SharedString>,
     fraction: Option<f32>,
     height: f32,
-    look: ProgressLook,
+    full_width: bool,
 }
 
+const PROGRESS_HEIGHT: f32 = 6.0;
+const INDETERMINATE_CYCLE: f32 = 1.4;
 const BUSY_TURN: f32 = 1.2;
 const BUSY_ARC_STEPS: usize = 16;
 
@@ -461,16 +544,15 @@ impl ProgressBar {
             id: id.into(),
             aria_label: None,
             fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
-            height: 6.0,
-            look: ProgressLook::Flat,
+            height: PROGRESS_HEIGHT,
+            full_width: false,
         }
     }
 
-    /// The Fusion style's `ProgressBar`, for the places where qt-final left it as it is: 24 px
-    /// high with an accent gradient; `None` moves slanted bands across a full bar.
+    /// Expands the bar to fill its parent's width at the standard sleek bar height.
     pub fn fusion(mut self) -> Self {
-        self.height = CONTROL_HEIGHT;
-        self.look = ProgressLook::Fusion;
+        self.height = PROGRESS_HEIGHT;
+        self.full_width = true;
         self
     }
 
@@ -485,11 +567,22 @@ impl ProgressBar {
     }
 }
 
+fn indeterminate_sweep(phase: f32) -> (f32, f32) {
+    let t = phase.rem_euclid(1.0);
+    let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
+    let width = 0.24 + 0.14 * (t * std::f32::consts::PI).sin();
+    let start = -width + (1.0 + width) * eased;
+    (start, width)
+}
+
 impl RenderOnce for ProgressBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if self.fraction.is_none() {
             window.request_animation_frame();
         }
+        let c = ControlColours::active(cx);
+        let palette = slider_palette(true, &c);
+        let rtl = program_direction(cx).is_rtl();
         let track = div()
             .id(self.id)
             .role(accesskit::Role::ProgressIndicator)
@@ -500,11 +593,63 @@ impl RenderOnce for ProgressBar {
             })
             .when_some(self.aria_label, |track, label| track.aria_label(label))
             .relative()
-            .h(px(self.height));
-        match self.look {
-            ProgressLook::Flat => flat_progress(track, self.fraction, cx),
-            ProgressLook::Fusion => fusion_progress(track, self.fraction, cx),
-        }
+            .h(px(self.height))
+            .map(|track| {
+                if self.full_width {
+                    track.w_full()
+                } else {
+                    track.min_w(px(60.0))
+                }
+            })
+            .rounded_full()
+            .bg(rgba(palette.track_bg))
+            .overflow_hidden();
+
+        let fill = match self.fraction {
+            Some(fraction) if fraction > 0.0 => Some(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .map(|bar| if rtl { bar.right_0() } else { bar.left_0() })
+                    .w(relative(fraction))
+                    .rounded_full()
+                    .bg(rgba(c.accent)),
+            ),
+            Some(_) => None,
+            None => {
+                let (start, width) = indeterminate_sweep(animation_phase(INDETERMINATE_CYCLE));
+                Some(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(relative(width))
+                        .map(|bar| {
+                            if rtl {
+                                bar.right(relative(start))
+                            } else {
+                                bar.left(relative(start))
+                            }
+                        })
+                        .rounded_full()
+                        .bg(rgba(c.accent)),
+                )
+            }
+        };
+
+        track.children(fill).child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_1()
+                .border_color(rgba(if c.high_contrast {
+                    c.line
+                } else {
+                    with_opacity(c.control, 0.25)
+                })),
+        )
     }
 }
 
@@ -551,95 +696,6 @@ impl RenderOnce for BusyIcon {
         .size(px(self.size))
         .flex_shrink_0()
     }
-}
-
-fn flat_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
-    let c = ControlColours::active(cx);
-    let fill = div().bg(rgba(c.accent));
-    track
-        .min_w(px(60.0))
-        .rounded(px(1.0))
-        .bg(rgba(c.raised))
-        .border_1()
-        .border_color(rgba(c.line))
-        .overflow_hidden()
-        .child(match fraction {
-            Some(fraction) => fill.h_full().w(relative(fraction)),
-            None => fill
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(relative(0.3))
-                .left(relative(-0.3 + 1.3 * animation_phase(1.2))),
-        })
-}
-
-/// Qt turns the bar by 180 degrees in right-to-left languages, so its gradient turns over too.
-fn fusion_progress(track: Stateful<Div>, fraction: Option<f32>, cx: &App) -> Stateful<Div> {
-    let c = ControlColours::active(cx);
-    let rtl = program_direction(cx).is_rtl();
-    let light = lighter(c.accent, 1.2);
-    let part = || div().absolute().top_0().rounded(px(2.0)).border_1();
-    let filled = fraction.unwrap_or(1.0);
-    track
-        .w_full()
-        .child(
-            part()
-                .size_full()
-                .bg(rgba(c.field))
-                .border_color(rgba(darker(c.panel, 1.4)))
-                .child(div().w_full().h(px(1.0)).bg(rgba(FUSION_TOP_SHADOW))),
-        )
-        .when(filled > 0.0, |bar| {
-            bar.child(
-                part()
-                    .map(|fill| if rtl { fill.right_0() } else { fill.left_0() })
-                    .h_full()
-                    .w(relative(filled))
-                    .border_color(rgba(darker(c.accent, 1.4)))
-                    .bg(linear_gradient(
-                        if rtl { 0.0 } else { 180.0 },
-                        linear_color_stop(rgba(light), 0.0),
-                        linear_color_stop(rgba(c.accent), 1.0),
-                    ))
-                    .when(fraction.is_none(), |fill| {
-                        fill.child(fusion_bands(with_opacity(light, 160.0 / 255.0), rtl))
-                    }),
-            )
-        })
-}
-
-/// The slanted bands of Fusion's 31 px wide `progressmask.png`, moving by one picture every 750 ms.
-fn fusion_bands(colour: Colour, rtl: bool) -> impl IntoElement {
-    const PERIOD: f32 = 31.0;
-    const TOP: [f32; 2] = [7.0, 29.0];
-    const SLANT: f32 = 18.0;
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let (width, height) = (f32::from(bounds.size.width), bounds.size.height);
-            let at = |x: f32, y: Pixels| {
-                let x = if rtl { width - x } else { x };
-                point(bounds.origin.x + px(x), bounds.origin.y + y)
-            };
-            let start = (animation_phase(0.75) - 1.0) * PERIOD;
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                for band in 0..=(width / PERIOD) as usize + 2 {
-                    let [left, right] = TOP.map(|x| start + band as f32 * PERIOD + x);
-                    let mut path = PathBuilder::fill();
-                    path.move_to(at(left, px(0.0)));
-                    path.line_to(at(right, px(0.0)));
-                    path.line_to(at(right - SLANT, height));
-                    path.line_to(at(left - SLANT, height));
-                    path.close();
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, rgba(colour));
-                    }
-                }
-            });
-        },
-    )
-    .size_full()
 }
 
 /// How far an endless animation of `seconds` is, from 0 to 1.
@@ -1089,7 +1145,7 @@ mod tests {
                 });
             div()
                 .size_full()
-                .child(div().flex().w(px(112.0)).child(slider))
+                .child(div().flex().w(px(100.0 + HANDLE)).child(slider))
         }
     }
 
@@ -1098,7 +1154,8 @@ mod tests {
         cx.update(ensure_theme_initialized);
         let (view, cx) = cx.add_window_view(|_, _| SliderAt(0.0, 1.0));
         cx.run_until_parked();
-        let position = point(px(56.0), px(7.0));
+        let half = HANDLE / 2.0;
+        let position = point(px(50.0 + half), px(half));
         cx.update(|window, cx| {
             let down = MouseDownEvent {
                 button: MouseButton::Left,
@@ -1119,7 +1176,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(view.read_with(cx, |view, _| view.0), 50.0);
 
-        let elsewhere = point(px(86.0), px(200.0));
+        let elsewhere = point(px(80.0 + half), px(200.0));
         cx.simulate_mouse_down(elsewhere, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.0), 50.0);
@@ -1143,8 +1200,9 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|_, _| SliderAt(50.0, 3.0));
         cx.run_until_parked();
-        for (x, expected) in [(106.0, 0.0), (81.0, 24.0), (6.0, 99.0)] {
-            let at = point(px(x), px(7.0));
+        let half = HANDLE / 2.0;
+        for (x, expected) in [(100.0 + half, 0.0), (75.0 + half, 24.0), (half, 99.0)] {
+            let at = point(px(x), px(half));
             cx.simulate_click(at, Modifiers::default());
             assert_eq!(view.read_with(cx, |view, _| view.0), expected, "x {x}");
         }
@@ -1166,7 +1224,7 @@ mod tests {
                 });
             div()
                 .size_full()
-                .child(div().flex().h(px(112.0)).child(slider))
+                .child(div().flex().h(px(100.0 + HANDLE)).child(slider))
         }
     }
 
@@ -1175,7 +1233,8 @@ mod tests {
         cx.update(ensure_theme_initialized);
         let (view, cx) = cx.add_window_view(|_, _| UprightSlider(50.0));
         cx.run_until_parked();
-        for (y, expected) in [(6.0, 0.0), (31.0, 25.0), (106.0, 100.0)] {
+        let half = HANDLE / 2.0;
+        for (y, expected) in [(half, 0.0), (25.0 + half, 25.0), (100.0 + half, 100.0)] {
             let at = point(px(10.0), px(y));
             cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
             assert_eq!(view.read_with(cx, |view, _| view.0), expected, "y {y}");
@@ -1216,13 +1275,37 @@ mod tests {
     }
 
     #[test]
-    fn slider_and_scroll_bar_geometry_follow_qt() {
-        let track = Bounds::new(point(px(100.0), px(0.0)), size(px(112.0), px(14.0)));
-        assert_eq!(slider_value_at(px(106.0), track, 0.0, 100.0, 1.0), 0.0);
-        assert_eq!(slider_value_at(px(156.0), track, 0.0, 100.0, 1.0), 50.0);
+    fn slider_and_scroll_bar_geometry_follow_track_and_thumb_invariants() {
+        let half = HANDLE / 2.0;
+        let track = Bounds::new(
+            point(px(100.0), px(0.0)),
+            size(px(100.0 + HANDLE), px(HANDLE_PRESSED)),
+        );
+        assert_eq!(
+            slider_value_at(px(100.0 + half), track, 0.0, 100.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            slider_value_at(px(150.0 + half), track, 0.0, 100.0, 1.0),
+            50.0
+        );
         assert_eq!(slider_value_at(px(400.0), track, 0.0, 100.0, 1.0), 100.0);
-        assert_eq!(slider_value_at(px(130.0), track, 0.0, 10.0, 5.0), 0.0);
-        assert_eq!(slider_value_at(px(136.0), track, 0.0, 10.0, 5.0), 5.0);
+        assert_eq!(
+            slider_value_at(px(124.0 + half), track, 0.0, 10.0, 5.0),
+            0.0
+        );
+        assert_eq!(
+            slider_value_at(px(130.0 + half), track, 0.0, 10.0, 5.0),
+            5.0
+        );
+
+        let (start_0, width_0) = indeterminate_sweep(0.0);
+        let (start_mid, width_mid) = indeterminate_sweep(0.5);
+        let (start_end, width_end) = indeterminate_sweep(0.999);
+        assert!((start_0 + width_0).abs() < 1e-4);
+        assert!(width_mid > width_0 && width_mid > width_end);
+        assert!(start_mid > 0.0 && start_mid + width_mid < 1.0);
+        assert!(start_end > 0.99);
 
         assert_eq!(scroll_thumb(100.0, 100.0, 80.0, 0.0, 24.0), (0.0, 100.0));
         assert_eq!(scroll_thumb(100.0, 100.0, 400.0, 0.0, 24.0), (0.0, 25.0));
@@ -1231,5 +1314,33 @@ mod tests {
             scroll_thumb(100.0, 100.0, 10_000.0, 9_900.0, 24.0),
             (76.0, 24.0)
         );
+    }
+
+    #[test]
+    fn slider_palette_preserves_contrast_across_all_builtin_themes() {
+        use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+        let picks = ThemePicks::default();
+        for builtin in BuiltinTheme::ALL {
+            let colours = ControlColours::from_theme(&builtin_resolved(builtin, &picks));
+            let enabled = slider_palette(true, &colours);
+            assert!(
+                enabled.fill_bg.contrast_ratio(colours.panel) >= 3.0,
+                "{builtin:?}: active slider fill must meet 3:1 contrast against panel"
+            );
+            assert!(
+                enabled.thumb_border.contrast_ratio(enabled.thumb_bg) >= 3.0,
+                "{builtin:?}: slider thumb border must meet 3:1 contrast against thumb surface"
+            );
+            assert!(
+                enabled
+                    .thumb_hover_border
+                    .contrast_ratio(enabled.thumb_hover_bg)
+                    >= 3.0,
+                "{builtin:?}: hovered slider thumb border must meet 3:1 contrast"
+            );
+            let disabled = slider_palette(false, &colours);
+            assert_ne!(disabled.thumb_border, enabled.thumb_border);
+        }
     }
 }

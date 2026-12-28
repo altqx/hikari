@@ -12,7 +12,7 @@ use super::focus::{
     control_focus, is_space_click, note_push_button, space_activates, space_held, tab_focused,
 };
 use super::style::{
-    CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker,
+    BUTTON_RADIUS, CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, button_height, darker,
     focus_outline, over, rgba, transparent, with_opacity,
 };
 use super::tooltip::with_tooltip;
@@ -248,86 +248,124 @@ struct ButtonLook {
     hover: Option<Colour>,
     down: Option<Colour>,
     border: Option<Colour>,
+    hover_border: Option<Colour>,
     ink: Colour,
     bold: bool,
-    square_focus: bool,
 }
 
 fn look(kind: ButtonKind, checked: bool, disabled: bool, c: &ControlColours) -> ButtonLook {
     let darker_by = |light: f32, dark: f32| darker(c.accent, if c.dark { dark } else { light });
     match kind {
-        ButtonKind::Normal | ButtonKind::Flat | ButtonKind::Highlighted => {
-            let flat = kind == ButtonKind::Flat;
-            let highlighted = kind == ButtonKind::Highlighted;
-            let base = if disabled || flat {
-                None
-            } else if highlighted {
-                Some(c.accent)
-            } else {
-                Some(c.raised)
-            };
-            let (hover, down) = if highlighted {
-                (with_opacity(c.text, 0.12), with_opacity(c.text, 0.2))
-            } else {
-                (c.hover, c.pressed)
-            };
-            let border = if flat && !highlighted {
-                None
-            } else if disabled {
-                Some(c.disabled)
-            } else if highlighted {
-                Some(c.accent)
-            } else {
-                Some(c.control)
-            };
+        ButtonKind::Normal => {
+            let base = (!disabled).then_some(c.raised);
             let resting = if checked && !disabled {
                 Some(over(c.pressed, base))
             } else {
                 base
             };
+            let border = if disabled {
+                Some(c.field_border_disabled())
+            } else if checked && c.high_contrast {
+                Some(c.accent)
+            } else {
+                Some(c.button_border())
+            };
             ButtonLook {
                 base: resting,
-                hover: (!disabled).then(|| over(if checked { down } else { hover }, base)),
-                down: (!disabled).then(|| over(down, base)),
+                hover: (!disabled).then(|| over(if checked { c.pressed } else { c.hover }, base)),
+                down: (!disabled).then(|| over(c.pressed, base)),
                 border,
-                ink: if disabled {
-                    c.disabled
-                } else if highlighted {
-                    c.on_accent
-                } else {
-                    c.text
-                },
-                bold: highlighted,
-                square_focus: false,
+                hover_border: (!disabled).then(|| c.button_border_hover()),
+                ink: if disabled { c.disabled } else { c.text },
+                bold: false,
             }
         }
-        ButtonKind::Primary if !disabled => ButtonLook {
-            base: Some(c.accent),
-            hover: Some(darker_by(1.15, 1.1)),
-            down: Some(darker_by(1.35, 1.25)),
-            border: None,
-            ink: c.on_accent,
-            bold: true,
-            square_focus: true,
-        },
-        ButtonKind::Primary | ButtonKind::QuietPrimary => ButtonLook {
+        ButtonKind::Flat => {
+            let resting = if checked && !disabled {
+                Some(if c.high_contrast {
+                    c.select
+                } else {
+                    over(c.pressed, None)
+                })
+            } else {
+                None
+            };
+            let border = (checked && !disabled && c.high_contrast).then_some(c.accent);
+            let hover_border = (!disabled && !checked && c.high_contrast).then_some(c.line);
+            ButtonLook {
+                base: resting,
+                hover: (!disabled).then_some(if checked { c.pressed } else { c.hover }),
+                down: (!disabled).then_some(c.pressed),
+                border,
+                hover_border,
+                ink: if disabled { c.disabled } else { c.text },
+                bold: false,
+            }
+        }
+        ButtonKind::Highlighted if !disabled => {
+            let hover = darker_by(1.12, 1.08);
+            let down = darker_by(1.28, 1.2);
+            ButtonLook {
+                base: Some(if checked { down } else { c.accent }),
+                hover: Some(if checked { down } else { hover }),
+                down: Some(down),
+                border: Some(c.accent),
+                hover_border: Some(hover),
+                ink: c.on_accent,
+                bold: true,
+            }
+        }
+        ButtonKind::Primary if !disabled => {
+            let hover = darker_by(1.14, 1.09);
+            let down = darker_by(1.30, 1.22);
+            ButtonLook {
+                base: Some(c.accent),
+                hover: Some(hover),
+                down: Some(down),
+                border: c.high_contrast.then_some(c.accent),
+                hover_border: c.high_contrast.then_some(c.text),
+                ink: c.on_accent,
+                bold: true,
+            }
+        }
+        ButtonKind::Primary | ButtonKind::Highlighted | ButtonKind::QuietPrimary => ButtonLook {
             base: None,
             hover: (!disabled).then_some(c.hover),
             down: (!disabled).then_some(c.pressed),
-            border: Some(c.line),
+            border: Some(if disabled {
+                c.field_border_disabled()
+            } else {
+                c.button_border()
+            }),
+            hover_border: (!disabled).then(|| c.button_border_hover()),
             ink: if disabled { c.disabled } else { c.text },
             bold: true,
-            square_focus: true,
         },
-        ButtonKind::Danger => ButtonLook {
-            base: (!disabled).then_some(c.raised),
-            hover: (!disabled).then(|| with_opacity(c.danger, 0.12)),
-            down: (!disabled).then(|| with_opacity(c.danger, 0.24)),
-            border: Some(if disabled { c.line } else { c.danger }),
-            ink: if disabled { c.disabled } else { c.danger },
-            bold: false,
-            square_focus: true,
-        },
+        ButtonKind::Danger => {
+            let base = (!disabled).then(|| {
+                if c.high_contrast {
+                    c.raised
+                } else {
+                    over(with_opacity(c.danger, 0.08), Some(c.raised))
+                }
+            });
+            let border = Some(if disabled {
+                c.field_border_disabled()
+            } else if c.high_contrast {
+                c.danger
+            } else {
+                with_opacity(c.danger, 0.55)
+            });
+            ButtonLook {
+                base,
+                hover: (!disabled).then(|| over(with_opacity(c.danger, 0.14), Some(c.raised))),
+                down: (!disabled).then(|| over(with_opacity(c.danger, 0.24), Some(c.raised))),
+                border,
+                hover_border: (!disabled).then_some(c.danger),
+                ink: if disabled { c.disabled } else { c.danger },
+                bold: false,
+            }
+        }
     }
 }
 
@@ -406,11 +444,11 @@ impl RenderOnce for Button {
             hover,
             down,
             border,
+            hover_border,
             ink,
             bold,
-            square_focus,
         } = look(self.kind, self.checked, self.disabled, &colours);
-        let radius = px(RADIUS);
+        let radius = px(BUTTON_RADIUS);
         let left_radius = if self.joined.left { px(0.0) } else { radius };
         let right_radius = if self.joined.right { px(0.0) } else { radius };
         let group: SharedString = format!("hikari-button-{:?}", self.id).into();
@@ -456,17 +494,31 @@ impl RenderOnce for Button {
         if let Some(border) = border {
             face = face.border_1().border_color(rgba(border));
         }
-        if let Some(hover) = hover {
-            face = face.group_hover(group.clone(), move |s| s.bg(rgba(hover)));
+        if hover.is_some() || hover_border.is_some() {
+            face = face.group_hover(group.clone(), move |mut s| {
+                if let Some(hover) = hover {
+                    s = s.bg(rgba(hover));
+                }
+                if let Some(hover_border) = hover_border {
+                    s = s.border_1().border_color(rgba(hover_border));
+                }
+                s
+            });
         }
         if let Some(down) = down {
-            face = face.group_active(group.clone(), move |s| s.bg(rgba(down)));
+            face = face.group_active(group.clone(), move |mut s| {
+                s = s.bg(rgba(down));
+                if let Some(hover_border) = hover_border {
+                    s = s.border_1().border_color(rgba(hover_border));
+                }
+                s
+            });
         }
         if self.joined.left && self.kind == ButtonKind::Primary && !self.disabled {
             let divider = if colours.high_contrast {
                 colours.on_accent
             } else {
-                with_opacity(colours.on_accent, 0.4)
+                with_opacity(colours.on_accent, 0.30)
             };
             face = face.relative().child(
                 div()
@@ -550,15 +602,22 @@ impl RenderOnce for Button {
                 self.min_width
             }))
             .when(!self.elide, |button| button.flex_shrink_0())
+            .rounded(radius)
             .child(face);
-        if !square_focus {
-            button = button.rounded(radius);
-        }
         if let Some((name, open)) = self.menu {
+            let divider = if self.disabled {
+                colours.disabled
+            } else if colours.high_contrast {
+                ink
+            } else {
+                with_opacity(ink, 0.28)
+            };
             let chevron = MenuChevron {
                 id: id_for_focus.clone(),
                 name,
                 ink: if self.disabled { colours.disabled } else { ink },
+                divider,
+                hover: (!self.disabled).then_some(colours.hover),
                 disabled: self.disabled,
                 open,
             };
@@ -573,8 +632,7 @@ impl RenderOnce for Button {
                 focus = focus.tab_index(index);
             }
             if tab_focused(&focus, window, cx) {
-                let radius = if square_focus { 0.0 } else { RADIUS };
-                button = button.child(focus_outline(radius, 0.0, &colours));
+                button = button.child(focus_outline(BUTTON_RADIUS, 0.0, &colours));
             }
             note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
@@ -600,6 +658,8 @@ struct MenuChevron {
     id: ElementId,
     name: SharedString,
     ink: Colour,
+    divider: Colour,
+    hover: Option<Colour>,
     disabled: bool,
     open: MenuOpener,
 }
@@ -625,6 +685,7 @@ impl MenuChevron {
             }
         };
         let recorder = bounds.clone();
+        let radius = px(BUTTON_RADIUS);
         let mut chevron = at_end(div(), 0.0)
             .id((self.id, "menu"))
             .a11y_button(self.name)
@@ -632,6 +693,13 @@ impl MenuChevron {
             .top_0()
             .bottom_0()
             .w(px(Self::WIDTH))
+            .map(|c| {
+                if dir.is_rtl() {
+                    c.rounded_l(radius)
+                } else {
+                    c.rounded_r(radius)
+                }
+            })
             .flex()
             .items_center()
             .justify_center()
@@ -645,6 +713,9 @@ impl MenuChevron {
             ));
         if self.disabled {
             return button.child(chevron);
+        }
+        if let Some(hover) = self.hover {
+            chevron = chevron.hover(move |s| s.bg(rgba(hover)));
         }
         let on_key = Rc::clone(&self.open);
         let key_bounds = bounds.clone();
@@ -675,10 +746,10 @@ impl MenuChevron {
             .child(
                 at_end(div(), Self::WIDTH)
                     .absolute()
-                    .top(px(4.0))
-                    .bottom(px(4.0))
+                    .top(px(5.0))
+                    .bottom(px(5.0))
                     .w(px(1.0))
-                    .bg(rgba(self.ink)),
+                    .bg(rgba(self.divider)),
             )
             .child(chevron)
     }
@@ -884,7 +955,7 @@ impl RenderOnce for ToolButton {
             .flex_shrink_0()
             .w(px(side))
             .h(px(self.height.unwrap_or(side)))
-            .rounded(px(RADIUS))
+            .rounded(px(BUTTON_RADIUS))
             .bg(base.map_or_else(transparent, rgba));
         if self.toggles {
             button = button.aria_toggled(self.checked.into());
@@ -893,23 +964,30 @@ impl RenderOnce for ToolButton {
             button = button.border_1().border_color(rgba(c.accent));
         }
         if fill == ToolFill::Raised {
-            button = button.border_1().border_color(rgba(c.control));
+            button = button.border_1().border_color(rgba(c.button_border()));
         }
         if fill == ToolFill::Accent {
-            let down = darker(c.accent, 1.15);
-            button = button.active(move |s| s.bg(rgba(down)));
+            let hover = darker(c.accent, if c.dark { 1.08 } else { 1.12 });
+            let down = darker(c.accent, if c.dark { 1.20 } else { 1.28 });
+            button = button
+                .hover(move |s| s.bg(rgba(hover)))
+                .active(move |s| s.bg(rgba(down)));
         } else if !self.disabled {
             let hover = over(c.hover, base);
             let down = over(c.pressed, base);
-            let line = c.line;
-            let hc = c.high_contrast && !self.checked;
+            let hover_border = if fill == ToolFill::Raised {
+                Some(c.button_border_hover())
+            } else if c.high_contrast && !self.checked {
+                Some(c.line)
+            } else {
+                None
+            };
             button = button
                 .hover(move |s| {
                     let s = s.bg(rgba(hover));
-                    if hc {
-                        s.border_1().border_color(rgba(line))
-                    } else {
-                        s
+                    match hover_border {
+                        Some(border) => s.border_1().border_color(rgba(border)),
+                        None => s,
                     }
                 })
                 .active(move |s| s.bg(rgba(down)));
@@ -937,7 +1015,7 @@ impl RenderOnce for ToolButton {
         if !self.disabled && self.focusable {
             let focus = control_focus(&focus_id, self.focus, true, window, cx);
             if tab_focused(&focus, window, cx) {
-                button = button.child(focus_outline(RADIUS, 0.0, &c));
+                button = button.child(focus_outline(BUTTON_RADIUS, 0.0, &c));
             }
             note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
@@ -1069,6 +1147,29 @@ mod tests {
                 button_icon_colours(ButtonKind::Primary, true, disabled_look.ink, &colours, None),
                 (colours.disabled, colours.disabled),
             );
+
+            for kind in [
+                ButtonKind::Normal,
+                ButtonKind::Primary,
+                ButtonKind::Highlighted,
+                ButtonKind::QuietPrimary,
+                ButtonKind::Danger,
+                ButtonKind::Flat,
+            ] {
+                let state = look(kind, false, false, &colours);
+                let surface = state.base.unwrap_or(colours.panel);
+                assert!(
+                    state.ink.contrast_ratio(surface) >= 4.5,
+                    "{builtin:?} {kind:?}: resting button ink must meet 4.5:1 contrast"
+                );
+                if let Some(hover) = state.hover {
+                    let hover_surface = over(hover, Some(colours.panel));
+                    assert!(
+                        state.ink.contrast_ratio(hover_surface) >= 4.5,
+                        "{builtin:?} {kind:?}: hovered button ink must meet 4.5:1 contrast"
+                    );
+                }
+            }
         }
     }
 }

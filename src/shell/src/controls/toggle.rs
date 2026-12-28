@@ -44,8 +44,7 @@ enum Shape {
     Switch,
 }
 
-/// qt-final's `CheckBox` and `RadioButton`: a 14 px indicator 6 px in from the left, the label
-/// 6 px after it, 24 px tall.
+/// A 16 px check box or radio button indicator 6 px in from the start, with the label 6 px after it.
 #[derive(IntoElement)]
 pub struct CheckBox {
     id: ElementId,
@@ -211,28 +210,10 @@ impl CheckBox {
         let on = self.state != CheckState::Unchecked;
         let enabled = !self.disabled;
         let radio = self.shape == Shape::Radio;
-        let fill = if !radio && on && enabled {
-            c.accent
-        } else {
-            c.field
-        };
-        let border = if !enabled {
-            c.disabled
-        } else if on {
-            c.accent
-        } else {
-            c.control
-        };
-        let ink = if !enabled {
-            c.disabled
-        } else if radio {
-            c.accent
-        } else {
-            c.on_accent
-        };
+        let palette = toggle_indicator_palette(on, enabled, c);
         let zoom = self.zoom;
         let indicator_size = px(INDICATOR * zoom);
-        let indicator_radius = zoom * if radio { INDICATOR / 2.0 } else { 3.0 };
+        let indicator_radius = zoom * if radio { INDICATOR / 2.0 } else { RADIUS };
 
         let mut indicator = div()
             .id("indicator")
@@ -241,33 +222,39 @@ impl CheckBox {
             .size(indicator_size)
             .rounded(px(indicator_radius))
             .bg(rgba(if space_down {
-                over(c.pressed, Some(fill))
+                palette.down_fill
             } else {
-                fill
+                palette.fill
             }))
             .border_1()
-            .border_color(rgba(border))
+            .border_color(rgba(if space_down {
+                palette.hover_border
+            } else {
+                palette.border
+            }))
             .flex()
             .items_center()
             .justify_center();
         if enabled {
-            let hover = over(c.hover, Some(fill));
-            let down = over(c.pressed, Some(fill));
+            let hover_fill = palette.hover_fill;
+            let hover_border = palette.hover_border;
+            let down_fill = palette.down_fill;
             indicator = indicator
-                .group_hover(group.clone(), move |s| s.bg(rgba(hover)))
-                .group_active(group.clone(), move |s| s.bg(rgba(down)));
+                .group_hover(group.clone(), move |s| {
+                    s.bg(rgba(hover_fill)).border_color(rgba(hover_border))
+                })
+                .group_active(group.clone(), move |s| {
+                    s.bg(rgba(down_fill)).border_color(rgba(hover_border))
+                });
         }
         if ring {
             indicator = indicator.child(focus_outline(indicator_radius, 1.0, c));
         }
-        let ink_rgba = rgba(ink);
+        let ink_rgba = rgba(palette.ink);
         match (self.shape, self.state) {
-            (Shape::Radio, CheckState::Checked) => indicator.child(
-                div()
-                    .size(px(6.0 * zoom))
-                    .rounded(px(3.0 * zoom))
-                    .bg(ink_rgba),
-            ),
+            (Shape::Radio, CheckState::Checked) => {
+                indicator.child(div().size(px(6.0 * zoom)).rounded_full().bg(ink_rgba))
+            }
             (Shape::Check, CheckState::Checked) => indicator.child(
                 canvas(
                     |_, _, _| {},
@@ -280,11 +267,68 @@ impl CheckBox {
                 .left(px(-1.0))
                 .size(indicator_size),
             ),
-            (Shape::Check, CheckState::Partial) => {
-                indicator.child(div().w(px(8.0 * zoom)).h(px(2.0 * zoom)).bg(ink_rgba))
-            }
+            (Shape::Check, CheckState::Partial) => indicator.child(
+                div()
+                    .w(px(8.0 * zoom))
+                    .h(px(2.0 * zoom))
+                    .rounded_full()
+                    .bg(ink_rgba),
+            ),
             _ => indicator,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ToggleIndicatorPalette {
+    fill: hikari_theme::Colour,
+    border: hikari_theme::Colour,
+    hover_fill: hikari_theme::Colour,
+    hover_border: hikari_theme::Colour,
+    down_fill: hikari_theme::Colour,
+    ink: hikari_theme::Colour,
+}
+
+fn toggle_indicator_palette(on: bool, enabled: bool, c: &ControlColours) -> ToggleIndicatorPalette {
+    let fill = if on && enabled {
+        c.accent
+    } else if on && !c.high_contrast {
+        over(with_opacity(c.disabled, 0.22), Some(c.field))
+    } else {
+        c.field
+    };
+    let border = if !enabled {
+        c.disabled
+    } else if on {
+        c.accent
+    } else {
+        c.control
+    };
+    let hover_border = if !enabled {
+        c.disabled
+    } else if on && c.high_contrast {
+        c.text
+    } else {
+        c.accent
+    };
+    let hover_fill = if enabled {
+        over(c.hover, Some(fill))
+    } else {
+        fill
+    };
+    let down_fill = if enabled {
+        over(c.pressed, Some(fill))
+    } else {
+        fill
+    };
+    let ink = if !enabled { c.disabled } else { c.on_accent };
+    ToggleIndicatorPalette {
+        fill,
+        border,
+        hover_fill,
+        hover_border,
+        down_fill,
+        ink,
     }
 }
 
@@ -868,5 +912,40 @@ impl RenderOnce for TabBar {
             bar = bar.child(button);
         }
         bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+    use super::*;
+
+    #[test]
+    fn toggle_indicators_keep_wcag_contrast_across_all_builtin_themes() {
+        let picks = ThemePicks::default();
+        for builtin in BuiltinTheme::ALL {
+            let colours = ControlColours::from_theme(&builtin_resolved(builtin, &picks));
+            let checked = toggle_indicator_palette(true, true, &colours);
+            let unchecked = toggle_indicator_palette(false, true, &colours);
+            assert!(
+                checked.ink.contrast_ratio(checked.fill) >= 4.5,
+                "{builtin:?}: checked indicator glyph must meet 4.5:1 against accent fill"
+            );
+            assert!(
+                checked.fill.contrast_ratio(colours.panel) >= 3.0,
+                "{builtin:?}: checked indicator fill must meet 3:1 against panel"
+            );
+            assert!(
+                unchecked.border.contrast_ratio(colours.panel) >= 3.0,
+                "{builtin:?}: unchecked indicator border must meet 3:1 against panel"
+            );
+            assert!(
+                unchecked.hover_border.contrast_ratio(colours.panel) >= 3.0,
+                "{builtin:?}: hovered unchecked indicator border must meet 3:1 against panel"
+            );
+            let disabled = toggle_indicator_palette(true, false, &colours);
+            assert_ne!(disabled.fill, checked.fill);
+        }
     }
 }

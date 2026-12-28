@@ -9,11 +9,14 @@ use gpui_component::input::{Enter, Escape, InputEvent, InputState, MoveDown, Mov
 
 use super::field::{ComboBox, DismissHandler, SelectHandler, TextField};
 use super::quick_frame::announce;
-use super::style::{CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, offset_shadow, over, rgba};
+use super::style::{CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, over, rgba};
 use super::tooltip::with_tooltip_content;
 
 const ROWS_SHOWN: f32 = 12.0;
 const LEAST_WIDTH: f32 = 220.0;
+const LIST_PADDING: f32 = 4.0;
+const ROW_PADDING_X: f32 = 8.0;
+const GROUPED_ROW_INDENT: f32 = 18.0;
 const SEARCH_MARGIN: f32 = 4.0;
 const WINDOW_MARGIN: f32 = 6.0;
 
@@ -197,12 +200,14 @@ impl RenderOnce for ChoiceList {
         let row_height = ComboBox::ROW_HEIGHT;
         let search_height = CONTROL_HEIGHT + 2.0 * SEARCH_MARGIN;
         let room = f32::from(window.viewport_size().height) - 2.0 * WINDOW_MARGIN - search_height;
-        let height = (rows.len().max(1) as f32).min(ROWS_SHOWN) * row_height;
+        let height = (rows.len().max(1) as f32).min(ROWS_SHOWN) * row_height + LIST_PADDING;
         let mut list = div()
             .id(ElementId::from((self.id.clone(), "rows")))
             .role(accesskit::Role::ListBox)
             .track_scroll(&scroll)
-            .h(px(height.min(room.max(row_height))))
+            .h(px(height.min(room.max(row_height + LIST_PADDING))))
+            .px(px(LIST_PADDING))
+            .pb(px(LIST_PADDING))
             .overflow_y_scroll()
             .flex()
             .flex_col();
@@ -210,7 +215,7 @@ impl RenderOnce for ChoiceList {
             list = list.child(
                 div()
                     .h(px(row_height))
-                    .px(px(6.0))
+                    .px(px(ROW_PADDING_X))
                     .flex()
                     .items_center()
                     .text_color(rgba(c.muted))
@@ -221,7 +226,7 @@ impl RenderOnce for ChoiceList {
             let line = div()
                 .flex_shrink_0()
                 .h(px(row_height))
-                .px(px(6.0))
+                .px(px(ROW_PADDING_X))
                 .flex()
                 .items_center()
                 .whitespace_nowrap();
@@ -244,7 +249,10 @@ impl RenderOnce for ChoiceList {
                 .role(accesskit::Role::ListBoxOption)
                 .aria_label(label.clone())
                 .aria_selected(Some(index) == current)
-                .when(detail.group.is_some(), |line| line.pl(px(16.0)))
+                .rounded(px(RADIUS))
+                .when(detail.group.is_some(), |line| {
+                    line.pl(px(GROUPED_ROW_INDENT))
+                })
                 .on_hover(move |hovered: &bool, _, cx| {
                     if *hovered {
                         hover(Some(index), false, cx);
@@ -256,7 +264,12 @@ impl RenderOnce for ChoiceList {
             }
             if Some(index) == highlighted {
                 let pressed = over(c.pressed, Some(c.select));
-                line = line.bg(rgba(c.select)).active(move |s| s.bg(rgba(pressed)));
+                line = line
+                    .bg(rgba(c.select))
+                    .when(c.high_contrast, |s| {
+                        s.border_1().border_color(rgba(c.accent))
+                    })
+                    .active(move |s| s.bg(rgba(pressed)));
             }
             if detail.id != label {
                 let id = detail.id.clone();
@@ -291,9 +304,9 @@ impl RenderOnce for ChoiceList {
             .w(self.anchor.size.width.max(px(LEAST_WIDTH)))
             .bg(rgba(c.panel))
             .border_1()
-            .border_color(rgba(c.line))
+            .border_color(rgba(c.popup_border()))
             .rounded(px(POPUP_RADIUS))
-            .shadow(offset_shadow(c.shadow(), 0.2))
+            .shadow(c.popup_shadow())
             .text_color(rgba(c.text))
             .flex()
             .flex_col()
@@ -357,12 +370,14 @@ impl RenderOnce for FilteredChoiceList {
         let c = ControlColours::active(cx);
         let row_height = ComboBox::ROW_HEIGHT;
         let room = f32::from(window.viewport_size().height) - 2.0 * WINDOW_MARGIN;
-        let height = (self.rows.len().max(1) as f32).min(ROWS_SHOWN) * row_height;
+        let height =
+            (self.rows.len().max(1) as f32).min(ROWS_SHOWN) * row_height + 2.0 * LIST_PADDING;
         let mut list = div()
             .id(ElementId::from((self.id.clone(), "rows")))
             .role(accesskit::Role::ListBox)
             .track_scroll(&self.scroll)
-            .h(px(height.min(room.max(row_height))))
+            .h(px(height.min(room.max(row_height + 2.0 * LIST_PADDING))))
+            .p(px(LIST_PADDING))
             .overflow_y_scroll()
             .flex()
             .flex_col();
@@ -370,7 +385,7 @@ impl RenderOnce for FilteredChoiceList {
             list = list.child(
                 div()
                     .h(px(row_height))
-                    .px(px(6.0))
+                    .px(px(ROW_PADDING_X))
                     .flex()
                     .items_center()
                     .text_color(rgba(c.muted))
@@ -381,7 +396,7 @@ impl RenderOnce for FilteredChoiceList {
             let line = div()
                 .flex_shrink_0()
                 .h(px(row_height))
-                .px(px(6.0))
+                .px(px(ROW_PADDING_X))
                 .flex()
                 .items_center()
                 .whitespace_nowrap();
@@ -405,7 +420,10 @@ impl RenderOnce for FilteredChoiceList {
                 .role(accesskit::Role::ListBoxOption)
                 .aria_label(label.clone())
                 .aria_selected(Some(index) == self.current)
-                .when(detail.group.is_some(), |line| line.pl(px(16.0)))
+                .rounded(px(RADIUS))
+                .when(detail.group.is_some(), |line| {
+                    line.pl(px(GROUPED_ROW_INDENT))
+                })
                 .on_hover(move |hovered: &bool, _, cx| {
                     if *hovered {
                         hover(index, cx);
@@ -420,7 +438,12 @@ impl RenderOnce for FilteredChoiceList {
             }
             if Some(index) == self.highlighted {
                 let pressed = over(c.pressed, Some(c.select));
-                line = line.bg(rgba(c.select)).active(move |s| s.bg(rgba(pressed)));
+                line = line
+                    .bg(rgba(c.select))
+                    .when(c.high_contrast, |s| {
+                        s.border_1().border_color(rgba(c.accent))
+                    })
+                    .active(move |s| s.bg(rgba(pressed)));
             }
             if !detail.id.is_empty() && detail.id != label {
                 let id = detail.id.clone();
@@ -443,9 +466,9 @@ impl RenderOnce for FilteredChoiceList {
             .w(self.anchor.size.width.max(px(LEAST_WIDTH)))
             .bg(rgba(c.panel))
             .border_1()
-            .border_color(rgba(c.line))
+            .border_color(rgba(c.popup_border()))
             .rounded(px(POPUP_RADIUS))
-            .shadow(offset_shadow(c.shadow(), 0.2))
+            .shadow(c.popup_shadow())
             .text_color(rgba(c.text))
             .flex()
             .flex_col()
