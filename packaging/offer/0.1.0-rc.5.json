@@ -1,0 +1,13 @@
+{
+  "en": {
+    "title": "Try the new HikariSub 0.1 release candidate",
+    "highlights": [
+      "Modernized controls, tabs, Settings, status bar, Home, Grid line groups, and native dialog windows across all themes.",
+      "VS Code-style Explorer with dotfiles and Git badges, a built-in UTF-8 text editor tab, and clean tab auto-reload.",
+      "12 interface languages, 10 bundled dictionaries, and ICU + dictionary-assisted Thai and Southeast Asian spellchecking.",
+      "MKV-to-.hss migration offers, headless .ass-to-.hss conversion, included [group] propagation, and BD FLAC MKV cutting.",
+      "Optional accounts sync settings, styles and plugins; opt-in Hikari AI adds studio tools, confined MCP reads and QA."
+    ],
+    "note": "This is a release candidate. It installs over 0.0.x and only reads its settings, so you can go back by reinstalling 0.0.x at any time."
+  }
+}
