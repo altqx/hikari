@@ -78,8 +78,9 @@ use crate::context_menu::{
     open_include_row,
 };
 use crate::folds::{
-    GridToggleRequested, RowLabels, paint_block_mark, paint_fold_arrow, paint_folded_edges,
-    paint_group_box, shown_text,
+    GridToggleRequested, GroupCountPill, RowLabels, paint_block_mark, paint_fold_arrow,
+    paint_folded_edges, paint_group_chevron, paint_group_number_rail, paint_group_text_guides,
+    shown_text,
 };
 use crate::geometry::{
     ColumnLayout, GridGeometry, MINIMAP_EDGE_MARK, SCROLLBAR_ROOM, default_column_width,
@@ -262,6 +263,7 @@ pub struct GridView {
     origin: Point<Pixels>,
     hover_tooltip: String,
     hover_tooltip_cell: Option<Bounds<Pixels>>,
+    hovered_group: Option<LineId>,
     rest: Option<Rest>,
     last_painted_rows: usize,
     paint_count: u64,
@@ -353,6 +355,7 @@ impl GridView {
             origin: point(px(0.0), px(0.0)),
             hover_tooltip: String::new(),
             hover_tooltip_cell: None,
+            hovered_group: None,
             rest: None,
             last_painted_rows: 0,
             paint_count: 0,
@@ -1620,6 +1623,7 @@ impl GridView {
     pub fn update_hover(&mut self, local_x: f32, local_y: f32, cx: &mut Context<Self>) -> &str {
         let mut next_tip = String::new();
         let mut next_cell = None;
+        let mut next_hovered_group = None;
         let mut rests_on = None;
 
         if local_x >= 0.0 && local_y >= 0.0 && !self.layout.on_horizontal_bar(local_y) {
@@ -1639,55 +1643,63 @@ impl GridView {
                     next_tip = tip.to_owned();
                     next_cell = Some(self.layout.header_cell_rect(vis_col));
                 }
-            } else if let Some(proxy_row) = self.row_at(local_y)
-                && let Some(label) = self.made_label_at(local_x, proxy_row)
-            {
-                let source = self.line_at_row(proxy_row);
-                next_tip = source
-                    .and_then(|line| self.made_run_words(line))
-                    .unwrap_or_default();
-                next_cell = Some(label);
-            } else if let Some(proxy_row) = self.row_at(local_y)
-                && let Some(made) = self.made_row_at(proxy_row)
-            {
-                let column = self.layout.index_of(GridColumn::Text);
-                if let Some(vis_col) = column.filter(|c| self.layout.column_at(local_x) == Some(*c))
-                    && let Some(text) = self.made_full_text(made)
+            } else {
+                if local_x >= self.layout.block_strip() {
+                    next_hovered_group = self
+                        .row_at(local_y)
+                        .and_then(|row| self.group_header_at(row));
+                }
+                if let Some(proxy_row) = self.row_at(local_y)
+                    && let Some(label) = self.made_label_at(local_x, proxy_row)
                 {
-                    next_tip = text;
-                    next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
-                }
-            } else if let Some(proxy_row) = self.row_at(local_y)
-                && let Some(vis_col) = self.layout.column_at(local_x)
-                && self.layout.column(vis_col) == Some(GridColumn::Number)
-                && let Some(src) = self.filter.source_row(proxy_row)
-            {
-                let mut notes: Vec<&str> = self
-                    .model
-                    .qc_notes_at(src)
-                    .iter()
-                    .map(String::as_str)
-                    .collect();
-                if let Some(source) = self.model.source_row(src) {
-                    notes.extend(source.open_notes.iter().map(|note| note.text.as_str()));
-                    if let Some(SourceKind::Included { file }) = &source.kind {
-                        notes.insert(0, file);
+                    let source = self.line_at_row(proxy_row);
+                    next_tip = source
+                        .and_then(|line| self.made_run_words(line))
+                        .unwrap_or_default();
+                    next_cell = Some(label);
+                } else if let Some(proxy_row) = self.row_at(local_y)
+                    && let Some(made) = self.made_row_at(proxy_row)
+                {
+                    let column = self.layout.index_of(GridColumn::Text);
+                    if let Some(vis_col) =
+                        column.filter(|c| self.layout.column_at(local_x) == Some(*c))
+                        && let Some(text) = self.made_full_text(made)
+                    {
+                        next_tip = text;
+                        next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
                     }
-                }
-                for mark in self.model.row_marks_at(src) {
-                    if !mark.note.is_empty() {
-                        notes.push(mark.note.as_str());
+                } else if let Some(proxy_row) = self.row_at(local_y)
+                    && let Some(vis_col) = self.layout.column_at(local_x)
+                    && self.layout.column(vis_col) == Some(GridColumn::Number)
+                    && let Some(src) = self.filter.source_row(proxy_row)
+                {
+                    let mut notes: Vec<&str> = self
+                        .model
+                        .qc_notes_at(src)
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    if let Some(source) = self.model.source_row(src) {
+                        notes.extend(source.open_notes.iter().map(|note| note.text.as_str()));
+                        if let Some(SourceKind::Included { file }) = &source.kind {
+                            notes.insert(0, file);
+                        }
                     }
-                }
-                rests_on = self.model.line_at(src);
-                let rest = self
-                    .rest
-                    .as_ref()
-                    .filter(|rest| Some(rest.line) == rests_on);
-                notes.extend(rest.and_then(|rest| rest.note.as_deref()));
-                if !notes.is_empty() {
-                    next_tip = notes.join("\n");
-                    next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
+                    for mark in self.model.row_marks_at(src) {
+                        if !mark.note.is_empty() {
+                            notes.push(mark.note.as_str());
+                        }
+                    }
+                    rests_on = self.model.line_at(src);
+                    let rest = self
+                        .rest
+                        .as_ref()
+                        .filter(|rest| Some(rest.line) == rests_on);
+                    notes.extend(rest.and_then(|rest| rest.note.as_deref()));
+                    if !notes.is_empty() {
+                        next_tip = notes.join("\n");
+                        next_cell = Some(self.layout.cell_rect(proxy_row, vis_col));
+                    }
                 }
             }
         }
@@ -1695,9 +1707,13 @@ impl GridView {
         if rests_on != self.rest.as_ref().map(|rest| rest.line) {
             self.rest = rests_on.map(|line| Rest::begin(line, (local_x, local_y), cx));
         }
-        if self.hover_tooltip != next_tip || self.hover_tooltip_cell != next_cell {
+        if self.hover_tooltip != next_tip
+            || self.hover_tooltip_cell != next_cell
+            || self.hovered_group != next_hovered_group
+        {
             self.hover_tooltip = next_tip;
             self.hover_tooltip_cell = next_cell;
+            self.hovered_group = next_hovered_group;
             cx.notify();
         }
         &self.hover_tooltip
@@ -1741,9 +1757,13 @@ impl GridView {
 
     pub fn clear_hover(&mut self, cx: &mut Context<Self>) {
         self.rest = None;
-        if !self.hover_tooltip.is_empty() || self.hover_tooltip_cell.is_some() {
+        if !self.hover_tooltip.is_empty()
+            || self.hover_tooltip_cell.is_some()
+            || self.hovered_group.is_some()
+        {
             self.hover_tooltip.clear();
             self.hover_tooltip_cell = None;
+            self.hovered_group = None;
             cx.notify();
         }
     }
@@ -2648,6 +2668,22 @@ impl GridView {
         if ks.modifiers.modified() {
             return false;
         }
+        if let Some(proxy_row) = self.current_row()
+            && let Some(src) = self.filter.source_row(proxy_row)
+            && self.model.row_kind(src) == RowKind::GroupHeader
+            && self.model.group_member_count(src) > 0
+            && let Some(description) = self.model.line_at(src)
+        {
+            let matches_key = match foldable {
+                GridFoldState::Unfolded => !self.model.group_closed(src),
+                GridFoldState::Folded => self.model.group_closed(src),
+                GridFoldState::NotRunFirst => false,
+            };
+            if matches_key {
+                cx.emit(GridToggleRequested::Group(description));
+                return true;
+            }
+        }
         match self.fold_at_active_row(foldable) {
             Some(first) => {
                 self.toggle_fold(first, cx);
@@ -2765,6 +2801,14 @@ impl GridView {
             }
             TableA11yAction::SetFoldExpanded { line, expanded } => {
                 let first = LineId(line.0);
+                if let Some(row) = self.model.row_of(first)
+                    && self.model.row_kind(row) == RowKind::GroupHeader
+                {
+                    if self.model.group_closed(row) == expanded {
+                        cx.emit(GridToggleRequested::Group(first));
+                    }
+                    return;
+                }
                 let own = self
                     .model
                     .row_of(first)
@@ -3005,8 +3049,9 @@ pub(crate) struct PreparedRow {
     pub(crate) fold: GridFoldState,
     pub(crate) folded_run: bool,
     pub(crate) group_closed: Option<bool>,
+    pub(crate) group_depth: usize,
+    pub(crate) group_count_pill: Option<GroupCountPill>,
     pub(crate) block_mark: HiddenBlockKind,
-    pub(crate) ink: Colour,
     pub(crate) selected: bool,
     pub(crate) active: bool,
     pub(crate) is_draft: bool,
@@ -3043,8 +3088,9 @@ impl PreparedRow {
             fold: GridFoldState::NotRunFirst,
             folded_run: false,
             group_closed: None,
+            group_depth: 0,
+            group_count_pill: None,
             block_mark: HiddenBlockKind::None,
-            ink: palette.text,
             selected: false,
             active: false,
             is_draft: false,
@@ -3082,6 +3128,7 @@ struct GridPrepaint {
     qc_gutter: f32,
     block_strip: f32,
     header_block: HiddenBlockKind,
+    hovered_group: Option<LineId>,
     divider_hitboxes: Vec<Hitbox>,
     label_hitboxes: Vec<Hitbox>,
     header_cells: Vec<Arc<ShapedLine>>,
@@ -3165,6 +3212,12 @@ impl Element for SubtitleGridElement {
             weight: FontWeight::SEMIBOLD,
             ..ui_font.clone()
         };
+        let pill_font = Font {
+            weight: FontWeight::MEDIUM,
+            features: FontFeatures(Arc::new(vec![("tnum".into(), 1)])),
+            ..ui_font.clone()
+        };
+        let pill_font_size = px(points_to_px((program_font.points * 11.0 / 13.0).max(8.0)));
         let font_size = program_font.size;
 
         let vw_total = f32::from(bounds.size.width).max(1.0);
@@ -3388,7 +3441,21 @@ impl Element for SubtitleGridElement {
                 let mut spell_spans = Vec::new();
                 let mut current_spell_span = None;
                 let mut review_spans = Vec::new();
-                let background = row_background(&palette, proxy_row, comment, selected, on_frame);
+                let fold = view.model.fold_state(src);
+                let folded = view.model.run_folded(src);
+                let group_closed = (view.model.row_kind(src) == RowKind::GroupHeader)
+                    .then(|| view.model.group_closed(src));
+                let is_group_header = group_closed.is_some();
+                let group_depth = view.model.group_depth_at(src);
+                let background = if is_group_header {
+                    if selected {
+                        palette.select_bg
+                    } else {
+                        palette.group_header_bg
+                    }
+                } else {
+                    row_background(&palette, proxy_row, comment, selected, on_frame)
+                };
                 let quiet_ink = if !(comment || untranslated || muted_columns || native) {
                     palette.text
                 } else if palette
@@ -3405,17 +3472,47 @@ impl Element for SubtitleGridElement {
                 } else {
                     palette.text
                 };
-                let fold = view.model.fold_state(src);
-                let folded = view.model.run_folded(src);
-                let group_closed = (view.model.row_kind(src) == RowKind::GroupHeader)
-                    .then(|| view.model.group_closed(src));
+                let group_count_pill = if group_closed == Some(true) {
+                    let count = view.model.group_member_count(src);
+                    if count > 0 {
+                        let pill_ink = if selected {
+                            palette.text
+                        } else {
+                            palette.group_pill_ink
+                        };
+                        let count_text = count.to_string();
+                        let shaped = view.text_shape_cache.get_or_shape(
+                            4,
+                            pill_ink.0,
+                            u32::MAX,
+                            theme_gen,
+                            &count_text,
+                            || {
+                                shape_one_line(
+                                    &text_system,
+                                    &count_text,
+                                    &pill_font,
+                                    colour_to_hsla(pill_ink),
+                                    pill_font_size,
+                                )
+                            },
+                        );
+                        Some(GroupCountPill::new(shaped, selected, &palette))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let group_pill_room = group_count_pill.as_ref().map_or(0.0, GroupCountPill::room);
                 let row_text_indent = text_indent(&view.model, src);
                 let style_bits = u8::from(comment)
                     | (u8::from(is_draft) << 1)
                     | (u8::from(quiet_ink == palette.text) << 2)
                     | (u8::from(untranslated) << 3)
                     | (u8::from(folded) << 4)
-                    | (u8::from(folded && selected) << 5);
+                    | (u8::from(folded && selected) << 5)
+                    | (u8::from(is_group_header) << 6);
 
                 let row_content_gen = if is_draft {
                     draft_gen
@@ -3443,6 +3540,8 @@ impl Element for SubtitleGridElement {
                         );
                     let ink_colour = if col == GridColumn::Number {
                         number_label_ink(label_bg, &theme.roles)
+                    } else if is_group_header && col == GridColumn::Text {
+                        palette.text
                     } else if muted_cell
                         || col == GridColumn::Status
                         || (col == GridColumn::Speaker
@@ -3466,14 +3565,14 @@ impl Element for SubtitleGridElement {
                         (&muted_font, muted_font_size, 3usize)
                     } else if untranslated_text {
                         (&italic_ui_font, font_size, 1usize)
-                    } else if folded && col == GridColumn::Text {
+                    } else if (folded || is_group_header) && col == GridColumn::Text {
                         (&folded_run_font, font_size, 2usize)
                     } else {
                         (&ui_font, font_size, 0usize)
                     };
                     let (indent, gutter) = match col {
                         GridColumn::Number => (qc_gutter, marks_gutter + karaoke_gutter),
-                        GridColumn::Text => (row_text_indent, label_room),
+                        GridColumn::Text => (row_text_indent, label_room + group_pill_room),
                         _ => (0.0, 0.0),
                     };
                     let room = widths[vis_col] - CELL_PAD_X * 2.0 - indent - gutter;
@@ -3684,15 +3783,20 @@ impl Element for SubtitleGridElement {
                         fold,
                         folded_run: folded,
                         group_closed,
+                        group_depth,
+                        group_count_pill,
                         block_mark: view.model.block_mark(src),
-                        ink: row_ink,
                         selected,
                         active,
                         is_draft,
                         unplaced_runs,
                         label_bg,
                         background,
-                        label_ink: number_label_ink(label_bg, &theme.roles),
+                        label_ink: if is_group_header {
+                            palette.text
+                        } else {
+                            number_label_ink(label_bg, &theme.roles)
+                        },
                         line_state: view.model.line_state_at(src),
                         cps_severity: view.model.cps_severity_at(src),
                         bad_wraps: view.model.bad_wraps_at(src),
@@ -3776,6 +3880,7 @@ impl Element for SubtitleGridElement {
                 qc_gutter,
                 block_strip,
                 header_block: view.model.header_block(),
+                hovered_group: view.hovered_group,
                 divider_hitboxes: Vec::new(),
                 label_hitboxes: Vec::new(),
                 header_cells: view.header_cells_cache.clone(),
@@ -3829,6 +3934,53 @@ impl Element for SubtitleGridElement {
         prepaint.label_hitboxes = hitboxes
             .map(|label| window.insert_hitbox(label, HitboxBehavior::Normal))
             .collect();
+        for &(proxy_row, ref row) in &prepaint.rows {
+            let row_y = prepaint.header_height + (proxy_row as f32) * prepaint.row_height
+                - prepaint.content_y;
+            if row.group_closed.is_some() {
+                let rect = Bounds::new(
+                    point(
+                        bounds.origin.x + px(prepaint.block_strip),
+                        bounds.origin.y + px(row_y),
+                    ),
+                    size(
+                        px((prepaint.viewport_width - prepaint.block_strip).max(0.0)),
+                        px(prepaint.row_height),
+                    ),
+                )
+                .intersect(&body);
+                if f32::from(rect.size.width) > 0.0 && f32::from(rect.size.height) > 0.0 {
+                    prepaint
+                        .label_hitboxes
+                        .push(window.insert_hitbox(rect, HitboxBehavior::Normal));
+                }
+            }
+            if prepaint.block_strip > 0.0 && row.block_mark != HiddenBlockKind::None {
+                let border = row_y + prepaint.row_height;
+                let rect = Bounds::new(
+                    point(bounds.origin.x, bounds.origin.y + px(border - 5.0)),
+                    size(px(prepaint.block_strip), px(10.0)),
+                )
+                .intersect(&body);
+                if f32::from(rect.size.width) > 0.0 && f32::from(rect.size.height) > 0.0 {
+                    prepaint
+                        .label_hitboxes
+                        .push(window.insert_hitbox(rect, HitboxBehavior::Normal));
+                }
+            }
+        }
+        if prepaint.block_strip > 0.0 && prepaint.header_block != HiddenBlockKind::None {
+            let rect = Bounds::new(
+                point(
+                    bounds.origin.x,
+                    bounds.origin.y + px(prepaint.header_height - 5.0),
+                ),
+                size(px(prepaint.block_strip), px(10.0)),
+            );
+            prepaint
+                .label_hitboxes
+                .push(window.insert_hitbox(rect, HitboxBehavior::Normal));
+        }
 
         prepaint
     }
@@ -3916,8 +4068,16 @@ impl Element for SubtitleGridElement {
                         let row_y = row_y_of(*proxy_row);
                         let row_bounds =
                             Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
-                        if row.background != palette.panel {
-                            window.paint_quad(fill(row_bounds, colour_to_hsla(row.background)));
+                        let bg = if row.group_closed.is_some()
+                            && !row.selected
+                            && prepaint.hovered_group == row.line_id
+                        {
+                            palette.group_header_hover_bg
+                        } else {
+                            row.background
+                        };
+                        if bg != palette.panel {
+                            window.paint_quad(fill(row_bounds, colour_to_hsla(bg)));
                         }
                         if row.ai_active {
                             if palette.is_high_contrast {
@@ -3959,6 +4119,18 @@ impl Element for SubtitleGridElement {
                         let mut run: Option<(f32, f32, hikari_grid_core::Rgb)> = None;
                         for (proxy_row, row) in &prepaint.rows {
                             let row_y = row_y_of(*proxy_row);
+                            if row.group_closed.is_some() {
+                                if let Some((start_y, end_y, bg)) = run.take() {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(px(num_x), px(start_y)),
+                                            size(px(num_w), px(end_y - start_y)),
+                                        ),
+                                        rgb_to_hsla(bg),
+                                    ));
+                                }
+                                continue;
+                            }
                             match run {
                                 Some((start_y, end_y, bg))
                                     if bg == row.label_bg && (row_y - end_y).abs() <= 0.5 =>
@@ -4017,9 +4189,18 @@ impl Element for SubtitleGridElement {
                     }
                 });
 
+                let mut prev_group_proxy: Option<usize> = None;
                 for (proxy_row, row) in &prepaint.rows {
                     let row_y = row_y_of(*proxy_row);
                     let row_bounds = Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
+                    let row_bg = if row.group_closed.is_some()
+                        && !row.selected
+                        && prepaint.hovered_group == row.line_id
+                    {
+                        palette.group_header_hover_bg
+                    } else {
+                        row.background
+                    };
 
                     let mut col_x = columns_left;
                     for (vis_col, &w) in prepaint.widths.iter().enumerate() {
@@ -4032,6 +4213,14 @@ impl Element for SubtitleGridElement {
                             Bounds::new(point(px(col_x), px(row_y)), size(px(w), px(rh)));
 
                         if col == GridColumn::Number {
+                            paint_group_number_rail(
+                                window,
+                                cell_bounds,
+                                row.group_closed.is_some(),
+                                row.group_depth,
+                                row.selected,
+                                &palette,
+                            );
                             paint_number_cell(
                                 window,
                                 cell_bounds,
@@ -4062,8 +4251,48 @@ impl Element for SubtitleGridElement {
                                 );
                             }
                             if let Some(closed) = row.group_closed {
-                                paint_group_box(window, cell_bounds, closed, row.ink);
+                                let chevron_bg =
+                                    if !row.selected && prepaint.hovered_group == row.line_id {
+                                        palette.group_header_hover_bg
+                                    } else {
+                                        row.background
+                                    };
+                                let chevron_ink = if row.selected
+                                    || prepaint.hovered_group == row.line_id
+                                    || palette.is_high_contrast
+                                {
+                                    palette.text
+                                } else if palette.accent.contrast_ratio(chevron_bg) >= 4.5 {
+                                    palette.accent
+                                } else {
+                                    palette.text
+                                };
+                                let right_gutter = prepaint.marks_gutter
+                                    + if row.is_draft || (row.line_state & 3) != 0 {
+                                        11.0
+                                    } else {
+                                        0.0
+                                    };
+                                paint_group_chevron(
+                                    window,
+                                    cell_bounds,
+                                    prepaint.qc_gutter,
+                                    right_gutter,
+                                    row.group_depth,
+                                    closed,
+                                    chevron_ink,
+                                );
                             }
+                        }
+                        if col == GridColumn::Text && row.group_depth > 0 {
+                            paint_group_text_guides(
+                                window,
+                                cell_bounds,
+                                ox + strip,
+                                row.group_depth,
+                                row.fold != GridFoldState::NotRunFirst,
+                                &palette,
+                            );
                         }
                         let indent = match col {
                             GridColumn::Number => prepaint.qc_gutter,
@@ -4073,7 +4302,14 @@ impl Element for SubtitleGridElement {
                         let text_x = col_x + CELL_PAD_X + indent;
                         let label = row.label.as_ref().filter(|_| col == GridColumn::Text);
                         let label_room = label.map_or(0.0, MadeLabel::room);
-                        let text_room = w - CELL_PAD_X * 2.0 - indent - label_room;
+                        let pill_room = if col == GridColumn::Text {
+                            row.group_count_pill
+                                .as_ref()
+                                .map_or(0.0, GroupCountPill::room)
+                        } else {
+                            0.0
+                        };
+                        let text_room = w - CELL_PAD_X * 2.0 - indent - label_room - pill_room;
                         if col == GridColumn::Text && row.fold != GridFoldState::NotRunFirst {
                             let folded = row.fold == GridFoldState::Folded;
                             paint_fold_arrow(window, cell_bounds, folded, palette.text);
@@ -4255,6 +4491,14 @@ impl Element for SubtitleGridElement {
                             label.paint(cell_bounds, &palette, window, cx);
                         }
 
+                        if col == GridColumn::Text
+                            && let Some(pill) = &row.group_count_pill
+                        {
+                            let title_width =
+                                row.cells.get(vis_col).map_or(0.0, |s| f32::from(s.width));
+                            pill.paint(cell_bounds, text_x, title_width, window, cx);
+                        }
+
                         if col == GridColumn::Text && row.unplaced_runs {
                             let right = col_x + w - 1.0;
                             let mut corner = gpui::PathBuilder::fill();
@@ -4273,13 +4517,34 @@ impl Element for SubtitleGridElement {
                     if strip > 0.0 {
                         window.paint_quad(fill(
                             Bounds::new(row_bounds.origin, size(px(strip), px(rh))),
-                            colour_to_hsla(row.background),
+                            colour_to_hsla(row_bg),
                         ));
                     }
                     if row.included {
                         let stripe =
                             Bounds::new(point(px(ox + strip), px(row_y)), size(px(3.0), px(rh)));
                         window.paint_quad(fill(stripe, colour_to_hsla(palette.line)));
+                    }
+                    if row.group_closed.is_some() {
+                        let sep = colour_to_hsla(palette.line);
+                        let sep_w = (vw - strip).max(0.0);
+                        if prev_group_proxy != Some(proxy_row.wrapping_sub(1)) {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(px(ox + strip), px(row_y)),
+                                    size(px(sep_w), px(1.0)),
+                                ),
+                                sep,
+                            ));
+                        }
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(px(ox + strip), px(row_y + rh - 1.0)),
+                                size(px(sep_w), px(1.0)),
+                            ),
+                            sep,
+                        ));
+                        prev_group_proxy = Some(*proxy_row);
                     }
                     if row.folded_run {
                         paint_folded_edges(window, row_bounds, palette.line);
@@ -4308,9 +4573,21 @@ impl Element for SubtitleGridElement {
                         ));
                     }
                 }
-                for (proxy_row, row) in &prepaint.rows {
-                    let border = row_y_of(*proxy_row) + rh;
-                    paint_block_mark(window, ox, border, vw, row.block_mark, palette.muted);
+                if strip > 0.0 {
+                    for (proxy_row, row) in &prepaint.rows {
+                        if row.block_mark != HiddenBlockKind::None {
+                            let border = row_y_of(*proxy_row) + rh;
+                            paint_block_mark(
+                                window,
+                                ox,
+                                border,
+                                strip,
+                                vw,
+                                row.block_mark,
+                                &palette,
+                            );
+                        }
+                    }
                 }
             },
         );
@@ -4350,9 +4627,10 @@ impl Element for SubtitleGridElement {
                 window,
                 ox,
                 oy + hh,
+                strip,
                 vw,
                 prepaint.header_block,
-                palette.muted,
+                &palette,
             );
         }
 

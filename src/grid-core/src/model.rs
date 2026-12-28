@@ -345,6 +345,7 @@ struct Row {
     line: SharedLine,
     block_mark: HiddenBlockKind,
     group_closed: bool,
+    group_member_count: usize,
     comparison: ComparisonKind,
     comparison_marks: Vec<(i32, i32)>,
     state: u32,
@@ -363,6 +364,7 @@ impl Row {
             line,
             block_mark: HiddenBlockKind::None,
             group_closed: false,
+            group_member_count: 0,
             comparison: ComparisonKind::None,
             comparison_marks: Vec::new(),
             state,
@@ -1396,40 +1398,71 @@ impl LineTableModel {
         self.filtered = is_filtered(document);
 
         let n = self.rows.len();
-        let mut hidden_run = vec![0usize; n + 1];
+        let mut next_non_closed = vec![n; n + 1];
         for k in (0..n).rev() {
-            hidden_run[k] = if self.rows[k].line.visibility == LineVisibility::Hidden {
-                hidden_run[k + 1] + 1
-            } else {
-                0
-            };
+            let line = &self.rows[k].line;
+            next_non_closed[k] =
+                if line.visibility == LineVisibility::Hidden && line.is_in_closed_group() {
+                    next_non_closed[k + 1]
+                } else {
+                    k
+                };
         }
         let mark_after = |rows: &[Row], row: isize| -> HiddenBlockKind {
-            let first = (row + 1) as usize;
-            if first < n && rows[first].line.visibility == LineVisibility::VisibleBlock {
-                if first == 0 || rows[first - 1].line.visibility != LineVisibility::VisibleBlock {
-                    return HiddenBlockKind::Revealed;
-                }
+            let first = (row + 1).max(0) as usize;
+            let next = next_non_closed[first];
+            if next >= n {
                 return HiddenBlockKind::None;
             }
-            if first <= n && hidden_run[first] > 0 {
-                HiddenBlockKind::Hidden
-            } else {
-                HiddenBlockKind::None
+            match rows[next].line.visibility {
+                LineVisibility::VisibleBlock => {
+                    let prev_is_block = row >= 0
+                        && rows[row as usize].line.visibility == LineVisibility::VisibleBlock;
+                    if prev_is_block {
+                        HiddenBlockKind::None
+                    } else {
+                        HiddenBlockKind::Revealed
+                    }
+                }
+                LineVisibility::Hidden => HiddenBlockKind::Hidden,
+                LineVisibility::Visible => HiddenBlockKind::None,
             }
         };
         self.header_block = mark_after(&self.rows, -1);
+        let mut open_groups: Vec<(usize, usize)> = Vec::new();
         for r in 0..n {
             let mark = mark_after(&self.rows, r as isize);
+            let depth = group_depth(&self.rows[r].line);
+            while let Some(&(top_depth, header_row)) = open_groups.last() {
+                if depth <= top_depth {
+                    open_groups.pop();
+                    let count = self.rows[header_row].group_member_count;
+                    if let Some(&(_, parent_row)) = open_groups.last() {
+                        self.rows[parent_row].group_member_count += count;
+                    }
+                } else {
+                    break;
+                }
+            }
             let group_closed = if r + 1 < n && self.rows[r].line.group == GroupMarker::Description {
-                let level = group_depth(&self.rows[r].line);
                 let next = group_memberships(&self.rows[r + 1].line);
-                next.get(level) == Some(&GroupMarker::Closed)
+                next.get(depth) == Some(&GroupMarker::Closed)
             } else {
                 false
             };
             self.rows[r].block_mark = mark;
             self.rows[r].group_closed = group_closed;
+            if self.rows[r].line.group == GroupMarker::Description {
+                open_groups.push((depth, r));
+            } else if let Some(&(_, header_row)) = open_groups.last() {
+                self.rows[header_row].group_member_count += 1;
+            }
+        }
+        while let Some((_, header_row)) = open_groups.pop() {
+            let count = self.rows[header_row].group_member_count;
+            if let Some(&(_, parent_row)) = open_groups.last() {
+                self.rows[parent_row].group_member_count += count;
+            }
         }
 
         self.find_karaoke_blocks();
@@ -1936,6 +1969,10 @@ impl LineTableModel {
 
     pub fn group_closed(&self, row: usize) -> bool {
         self.shown_row(row).is_some_and(|r| r.group_closed)
+    }
+
+    pub fn group_member_count(&self, row: usize) -> usize {
+        self.shown_row(row).map_or(0, |r| r.group_member_count)
     }
 
     pub fn group_depth_at(&self, row: usize) -> usize {

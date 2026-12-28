@@ -340,3 +340,100 @@ fn made_rows_sit_below_their_shown_source_and_never_join_the_selection() {
     assert_eq!(s.active, Some(LineId(5)));
     assert_eq!(s.selected, ids(&[1, 2, 3, 4, 5]));
 }
+
+#[test]
+fn collapsed_groups_do_not_produce_filter_hidden_block_marks_and_count_members() {
+    let grouped_only = load(
+        "[Events]\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Outer\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_opened][tree_description],0,0,0,,Inner\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened][tree_closed],0,0,0,,a\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_opened][tree_closed],0,0,0,,b\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,[tree_opened],0,0,0,,c\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Closed\n\
+         Dialogue: 0,0:00:04.00,0:00:05.00,Default,[tree_closed],0,0,0,,d\n\
+         Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,tail\n",
+    );
+    let mut model = LineTableModel::new();
+    model.set_document(&grouped_only, None);
+    assert!(!is_filtered(&grouped_only));
+    assert!(!model.is_filtered());
+    assert_eq!(model.header_block(), HiddenBlockKind::None);
+    assert!(!model.group_closed(0));
+    assert!(model.group_closed(1));
+    assert!(model.group_closed(5));
+    assert_eq!(model.group_member_count(0), 3);
+    assert_eq!(model.group_member_count(1), 2);
+    assert_eq!(model.group_member_count(5), 1);
+    for row in 0..model.row_count() {
+        assert_eq!(model.block_mark(row), HiddenBlockKind::None);
+        assert_eq!(
+            hidden_block_after(&grouped_only, row as isize),
+            HiddenBlockKind::None
+        );
+    }
+
+    let mixed = load(
+        "[Events]\n\
+         Dialogue: 0,0:00:00.00,0:00:01.00,Default,[hidden],0,0,0,,filtered_top\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Closed\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_closed],0,0,0,,member\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,shown\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,[hidden],0,0,0,,filtered_mid\n\
+         Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,end\n",
+    );
+    model.set_document(&mixed, None);
+    assert!(is_filtered(&mixed));
+    assert!(model.is_filtered());
+    assert_eq!(model.header_block(), HiddenBlockKind::Hidden);
+    assert!(model.group_closed(1));
+    assert_eq!(model.block_mark(1), HiddenBlockKind::None);
+    assert_eq!(hidden_block_after(&mixed, 1), HiddenBlockKind::None);
+    assert_eq!(model.block_mark(3), HiddenBlockKind::Hidden);
+    assert_eq!(hidden_block_after(&mixed, 3), HiddenBlockKind::Hidden);
+
+    let adjacent = load(
+        "[Events]\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Closed\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_closed],0,0,0,,m1\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_closed],0,0,0,,m2\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,[hidden],0,0,0,,f1\n\
+         Dialogue: 0,0:00:04.00,0:00:05.00,Default,[hidden],0,0,0,,f2\n\
+         Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,tail\n",
+    );
+    let mut session = DocumentSession::new(adjacent, false);
+    model.set_document(session.document(), None);
+    assert!(is_filtered(session.document()));
+    assert!(model.is_filtered());
+    assert!(model.group_closed(0));
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
+    assert_eq!(
+        hidden_block_after(session.document(), 0),
+        HiddenBlockKind::Hidden
+    );
+
+    toggle_hidden_block(&mut session, 0).expect("reveal adjacent filter block");
+    assert_eq!(hidden_str(&session), "vhhbbv");
+    model.set_document(session.document(), None);
+    assert!(model.group_closed(0));
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Revealed);
+    assert_eq!(
+        hidden_block_after(session.document(), 0),
+        HiddenBlockKind::Revealed
+    );
+    assert_eq!(model.block_mark(3), HiddenBlockKind::None);
+    assert_eq!(
+        hidden_block_after(session.document(), 3),
+        HiddenBlockKind::None
+    );
+
+    toggle_hidden_block(&mut session, 0).expect("re-hide adjacent filter block");
+    assert_eq!(hidden_str(&session), "vhhhhv");
+    model.set_document(session.document(), None);
+    assert!(model.group_closed(0));
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
+    assert_eq!(
+        hidden_block_after(session.document(), 0),
+        HiddenBlockKind::Hidden
+    );
+}
