@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use gpui::accesskit::Role;
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, DragMoveEvent, Empty, EventEmitter,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
@@ -45,6 +45,19 @@ pub struct TabReview {
 }
 
 const NEW_TAB_GAP: f32 = 4.0;
+const TAB_ACCENT_HEIGHT: f32 = 2.0;
+const TAB_ACCENT_INSET_X: f32 = 8.0;
+const TAB_DIVIDER_INSET_Y: f32 = 9.0;
+const TAB_MODIFIED_DOT_SIZE: f32 = 7.0;
+const TAB_HOVER_INSET_X: f32 = 3.0;
+const TAB_HOVER_INSET_Y: f32 = 4.0;
+
+fn tab_group(id: TabId) -> SharedString {
+    match id {
+        TabId::Document(id) => format!("document-tab-{}", id.0).into(),
+        TabId::View(id) => format!("view-tab-{}", id.0).into(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DocumentTabBarEvent {
@@ -105,6 +118,7 @@ pub struct DocumentTabBar {
     scroll: ScrollHandle,
     drawn: Vec<TabId>,
     dragged: Option<(TabId, WeakEntity<Empty>)>,
+    hovered_tab: Option<TabId>,
     shown_tab: Option<TabId>,
     focus: HashMap<TabId, FocusHandle>,
     reviews: HashMap<DocumentId, TabReview>,
@@ -144,6 +158,7 @@ impl DocumentTabBar {
             scroll: ScrollHandle::new(),
             drawn: Vec::new(),
             dragged: None,
+            hovered_tab: None,
             shown_tab: None,
             focus: HashMap::new(),
             reviews: HashMap::new(),
@@ -458,12 +473,14 @@ impl DocumentTabBar {
         &self,
         index: usize,
         tab: &DocumentTab,
+        show_divider: bool,
         window_active: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let high_contrast = theme.theme_type.is_high_contrast();
         let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
         let ink = if !window_active {
             roles.disabled()
@@ -475,6 +492,7 @@ impl DocumentTabBar {
         let hover = colour_to_rgba(roles.hover());
         let pressed = colour_to_rgba(roles.pressed());
         let id = tab.id;
+        let group = tab_group(id);
         let close_label = {
             let i18n = cx.global::<I18nHandle>().0.read(cx);
             let mut args = FluentArgs::new();
@@ -491,15 +509,27 @@ impl DocumentTabBar {
         let focus = self.focus[&id].clone();
         let focus_frame = tab_focused(&focus, window, cx);
         let review_badge = (review.waiting > 0).then(|| {
-            let (fill, badge_ink, icon_ink, icon_accent) = if tab.current {
+            let (fill, border, badge_ink, icon_ink, icon_accent) = if tab.current {
                 (
-                    Some(roles.accent()),
+                    roles.accent(),
+                    roles.accent(),
                     roles.on_accent(),
                     roles.on_accent(),
                     roles.on_accent(),
                 )
             } else {
-                (None, roles.text(), roles.text(), roles.accent())
+                let border = if high_contrast {
+                    roles.accent()
+                } else {
+                    roles.accent().with_alpha(0x66)
+                };
+                (
+                    theme.tint_fill(roles.accent(), 0.14),
+                    border,
+                    roles.text(),
+                    roles.text(),
+                    roles.accent(),
+                )
             };
             div()
                 .id("review")
@@ -508,48 +538,83 @@ impl DocumentTabBar {
                 .flex()
                 .flex_row_for(LayoutDirection::from_rtl(rtl))
                 .items_center()
-                .gap(px(2.0))
-                .px(px(4.0))
+                .gap(px(3.0))
+                .px(px(5.0))
                 .py(px(1.0))
                 .rounded_full()
                 .border_1()
-                .border_color(colour_to_rgba(roles.accent()))
-                .when_some(fill, |d, fill| d.bg(colour_to_rgba(fill)))
+                .border_color(colour_to_rgba(border))
+                .bg(colour_to_rgba(fill))
                 .children(icon("review-keep", 12.0, icon_ink, icon_accent, window, cx))
                 .child(
                     div()
                         .text_size(hikari_shell::type_role_size(11.0, cx))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(colour_to_rgba(badge_ink))
                         .child(review.waiting.to_string()),
                 )
         });
+        let slot_size = px(ThemeMetrics::SMALL_CONTROL_HEIGHT);
         let close = icon_tool_button(
             ("document-tab-close", index),
             "tab-close",
             ToolButtonState {
-                enabled: tab.current,
+                enabled: true,
                 ..Default::default()
             },
             window,
             cx,
         )
-        .size(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
-        .when(!tab.current, |d| d.opacity(0.0))
-        .when(tab.current, |d| {
-            d.role(Role::Button)
-                .aria_label(close_label.clone())
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(DocumentTabBarEvent::CloseRequested(id));
-                }))
-                .tooltip(text_tooltip(close_label))
+        .size(slot_size)
+        .role(Role::Button)
+        .aria_label(close_label.clone())
+        .tooltip(text_tooltip(close_label))
+        .on_mouse_down(MouseButton::Left, keep_focus_and_window)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            cx.emit(DocumentTabBarEvent::CloseRequested(id));
+        }))
+        .when(!tab.current || tab.modified, |d| {
+            d.opacity(0.0)
+                .group_hover(group.clone(), |s| s.opacity(1.0))
         });
+        let trailing = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(slot_size)
+            .when(tab.modified, |d| {
+                let dot_colour = if window_active {
+                    roles.accent()
+                } else {
+                    roles.disabled()
+                };
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(group.clone(), |s| s.opacity(0.0))
+                        .child(
+                            div()
+                                .size(px(TAB_MODIFIED_DOT_SIZE))
+                                .rounded_full()
+                                .bg(colour_to_rgba(dot_colour)),
+                        ),
+                )
+            })
+            .child(close);
 
         div()
             .id(match id {
                 TabId::Document(id) => ("document-tab", id.0),
                 TabId::View(id) => ("view-tab", id.0),
             })
+            .group(group.clone())
             .role(Role::Tab)
             .aria_label(tab.title.clone())
             .aria_selected(tab.current)
@@ -562,40 +627,83 @@ impl DocumentTabBar {
             .flex_none()
             .items_center()
             .h_full()
-            .pl(px(if rtl { 4.0 } else { 12.0 }))
-            .pr(px(if rtl { 12.0 } else { 4.0 }))
-            .gap(px(4.0))
+            .pl(px(if rtl { 6.0 } else { 12.0 }))
+            .pr(px(if rtl { 12.0 } else { 6.0 }))
+            .gap(px(6.0))
             .text_color(colour_to_rgba(ink))
-            .when(tab.current, |d| {
-                d.bg(colour_to_rgba(roles.panel())).child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(2.0))
-                        .bg(colour_to_rgba(if window_active {
-                            roles.accent()
-                        } else {
-                            roles.disabled()
-                        })),
-                )
+            .border_t_1()
+            .border_l_1()
+            .border_r_1()
+            .border_color(if tab.current {
+                colour_to_rgba(roles.line())
+            } else {
+                transparent_black().into()
             })
-            .when(theme.theme_type.is_high_contrast(), |d| {
-                d.border_1().border_color(if tab.current {
-                    colour_to_rgba(roles.line())
-                } else {
-                    gpui::rgba(0x0000_0000)
-                })
+            .when(tab.current, |d| {
+                d.font_weight(FontWeight::MEDIUM)
+                    .rounded_t(px(ThemeMetrics::POPUP_RADIUS))
+                    .bg(colour_to_rgba(roles.panel()))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .left(px(TAB_ACCENT_INSET_X))
+                            .right(px(TAB_ACCENT_INSET_X))
+                            .h(px(TAB_ACCENT_HEIGHT))
+                            .rounded_full()
+                            .bg(colour_to_rgba(if window_active {
+                                roles.accent()
+                            } else {
+                                roles.disabled()
+                            })),
+                    )
             })
             .when(!tab.current, |d| {
-                d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
+                let line = colour_to_rgba(roles.line());
+                d.when(window_active, |d| {
+                    let active_ink = colour_to_rgba(roles.text());
+                    d.hover(move |s| s.text_color(active_ink))
+                })
+                .child(
+                    div()
+                        .id(("document-tab-hover", index))
+                        .absolute()
+                        .left(px(TAB_HOVER_INSET_X))
+                        .right(px(TAB_HOVER_INSET_X))
+                        .top(px(TAB_HOVER_INSET_Y))
+                        .bottom(px(TAB_HOVER_INSET_Y))
+                        .rounded(px(ThemeMetrics::POPUP_RADIUS))
+                        .group_hover(group.clone(), move |s| {
+                            let s = s.bg(hover);
+                            if high_contrast {
+                                s.border_1().border_color(line)
+                            } else {
+                                s
+                            }
+                        })
+                        .group_active(group.clone(), move |s| s.bg(pressed)),
+                )
+            })
+            .when(show_divider, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(TAB_DIVIDER_INSET_Y))
+                        .bottom(px(TAB_DIVIDER_INSET_Y))
+                        .when(rtl, |d| d.left_0())
+                        .when(!rtl, |d| d.right_0())
+                        .w(px(1.0))
+                        .rounded_full()
+                        .bg(colour_to_rgba(roles.line()))
+                        .group_hover(group.clone(), |s| s.opacity(0.0)),
+                )
             })
             .when(focus_frame, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .inset(px(1.0))
+                        .inset(px(2.0))
+                        .rounded(px(ThemeMetrics::RADIUS))
                         .border_1()
                         .border_color(colour_to_rgba(roles.focus())),
                 )
@@ -608,17 +716,27 @@ impl DocumentTabBar {
                 let ring = ("document-tab-loading", index);
                 d.child(busy_ring(ring, 16.0, &ControlColours::active(cx)))
             })
-            .when(tab.modified, |d| {
-                d.children(icon("document-modified", 16.0, ink, ink, window, cx))
-            })
             .child(
                 div()
                     .whitespace_nowrap()
                     .child(SharedString::from(tab.name.clone())),
             )
             .children(review_badge)
-            .child(close)
+            .child(trailing)
             .tooltip(text_tooltip(tip))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let next = if *hovered {
+                    Some(id)
+                } else if this.hovered_tab == Some(id) {
+                    None
+                } else {
+                    return;
+                };
+                if this.hovered_tab != next {
+                    this.hovered_tab = next;
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 this.on_tab_key(id, event, window, cx);
             }))
@@ -667,6 +785,11 @@ impl Render for DocumentTabBar {
         let tabs = Self::tabs(self.window, cx);
         self.sync_focus(&tabs, window, cx);
         self.drawn = tabs.iter().map(|tab| tab.id).collect();
+        if let Some(hovered) = self.hovered_tab
+            && !self.drawn.contains(&hovered)
+        {
+            self.hovered_tab = None;
+        }
         if tabs.is_empty() {
             return div()
                 .id("document-tab-bar")
@@ -690,7 +813,15 @@ impl Render for DocumentTabBar {
         let rendered: Vec<_> = tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| self.render_tab(index, tab, window_active, window, cx))
+            .map(|(index, tab)| {
+                let show_divider = !tab.current
+                    && tabs.get(index + 1).is_some_and(|next| {
+                        !next.current
+                            && self.hovered_tab != Some(tab.id)
+                            && self.hovered_tab != Some(next.id)
+                    });
+                self.render_tab(index, tab, show_divider, window_active, window, cx)
+            })
             .collect();
         let new_tab = icon_tool_button(
             "document-tab-new",
@@ -748,6 +879,14 @@ impl Render for DocumentTabBar {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{Modifiers, TestAppContext, size};
+    use hikari_document::DocumentSession;
+    use hikari_i18n::I18n;
+    use hikari_shell::{I18nEntity, ensure_theme_initialized};
+
     use super::*;
 
     #[test]
@@ -770,5 +909,114 @@ mod tests {
         assert_eq!(dragged_place(&widths, 0, 430.0), 3);
         assert_eq!(dragged_place(&widths, 1, 59.0), 0);
         assert_eq!(dragged_place(&widths, 3, 10.0), 0);
+    }
+
+    #[gpui::test]
+    fn closing_an_inactive_tab_emits_close_without_activating_it(cx: &mut TestAppContext) {
+        let window_id = WindowId(0);
+        let events: Rc<RefCell<Vec<DocumentTabBarEvent>>> = Rc::default();
+        let (ws, first, second, third) = cx.update(|cx| {
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(i18n));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            let (first, second, third) = ws.update(cx, |ws, cx| {
+                let first = ws.create_new_in(window_id, cx);
+                ws.set_title(first, "first-document.ass", cx);
+                let second = ws.create_unsaved_in(
+                    window_id,
+                    DocumentSession::new_empty_ass().document().clone(),
+                    cx,
+                );
+                ws.set_title(second, "second-modified.ass", cx);
+                let third = ws.create_new_in(window_id, cx);
+                ws.set_title(third, "third-active.ass", cx);
+                (first, second, third)
+            });
+            (
+                ws,
+                TabId::Document(first),
+                TabId::Document(second),
+                TabId::Document(third),
+            )
+        });
+
+        let (bar, vcx) = cx.add_window_view(|_, cx| DocumentTabBar::new(window_id, cx));
+        let events_for_sub = Rc::clone(&events);
+        vcx.update(|_, cx| {
+            cx.subscribe(&bar, move |_, event: &DocumentTabBarEvent, _| {
+                events_for_sub.borrow_mut().push(*event);
+            })
+            .detach();
+        });
+        vcx.simulate_resize(size(px(800.0), px(ThemeMetrics::TITLE_BAR_HEIGHT)));
+        vcx.run_until_parked();
+
+        let (first_bounds, second_bounds) = vcx.read(|cx| {
+            let view = bar.read(cx);
+            (
+                view.tab_bounds(first).expect("first tab bounds"),
+                view.tab_bounds(second).expect("second tab bounds"),
+            )
+        });
+
+        let close_center = |bounds: Bounds<Pixels>| {
+            point(
+                bounds.right() - px(1.0 + 6.0 + ThemeMetrics::SMALL_CONTROL_HEIGHT / 2.0),
+                bounds.center().y,
+            )
+        };
+
+        let first_close = close_center(first_bounds);
+        vcx.simulate_mouse_move(first_close, None, Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_click(first_close, Modifiers::default());
+        vcx.run_until_parked();
+
+        assert_eq!(
+            *events.borrow(),
+            vec![DocumentTabBarEvent::CloseRequested(first)]
+        );
+        assert_eq!(
+            vcx.read(|cx| ws.read(cx).current_tab(window_id)),
+            Some(third)
+        );
+
+        let second_close = close_center(second_bounds);
+        vcx.simulate_mouse_move(second_close, None, Modifiers::default());
+        vcx.run_until_parked();
+        vcx.simulate_click(second_close, Modifiers::default());
+        vcx.run_until_parked();
+
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                DocumentTabBarEvent::CloseRequested(first),
+                DocumentTabBarEvent::CloseRequested(second),
+            ]
+        );
+        assert_eq!(
+            vcx.read(|cx| ws.read(cx).current_tab(window_id)),
+            Some(third)
+        );
+
+        let second_state = vcx.read(|cx| {
+            let tabs = DocumentTabBar::tabs(window_id, cx);
+            let tab = tabs.iter().find(|t| t.id == second).expect("second tab");
+            (tab.modified, DocumentTabBar::state_text(tab, cx))
+        });
+        assert!(second_state.0);
+        assert!(!second_state.1.is_empty());
+
+        let first_label = point(first_bounds.left() + px(24.0), first_bounds.center().y);
+        vcx.simulate_click(first_label, Modifiers::default());
+        vcx.run_until_parked();
+
+        assert_eq!(
+            vcx.read(|cx| ws.read(cx).current_tab(window_id)),
+            Some(first)
+        );
+        assert_eq!(events.borrow().len(), 2);
     }
 }

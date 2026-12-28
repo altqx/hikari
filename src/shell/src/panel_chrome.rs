@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window,
+    div, prelude::*, px,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled, bundled_icon_svg};
 
@@ -14,7 +14,10 @@ pub const PANEL_CONTENT_PADDING: f32 = ThemeMetrics::SPACING[2];
 /// Standard empty-state SVG icon size in logical pixels (#1663, #1579).
 pub const EMPTY_STATE_ICON_SIZE: f32 = 32.0;
 
+const EMPTY_STATE_ICON_BADGE_SIZE: f32 = 56.0;
+const EMPTY_STATE_ICON_BADGE_RADIUS: f32 = 12.0;
 const EMPTY_STATE_MAX_WIDTH: f32 = 360.0;
+const EMPTY_STATE_TITLE_ROLE: TypeRole = TypeRole::new(14.0, FontWeight::SEMIBOLD);
 
 pub fn panel_padding_px() -> Pixels {
     px(PANEL_CONTENT_PADDING)
@@ -70,18 +73,38 @@ impl EmptyStateView {
 
 impl RenderOnce for EmptyStateView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let icon_ink = if theme.theme_type.is_high_contrast() {
+            roles.text()
+        } else {
+            roles.muted()
+        };
         let icon = self
             .icon
             .as_deref()
             .and_then(empty_state_icon_role)
             .map(|role| {
-                icon_shape(role, EMPTY_STATE_ICON_SIZE, cx)
-                    .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+                div()
+                    .mb(px(ThemeMetrics::SPACING[0]))
+                    .size(px(EMPTY_STATE_ICON_BADGE_SIZE))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(EMPTY_STATE_ICON_BADGE_RADIUS))
+                    .bg(colour_to_rgba(roles.raised()))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.line()))
+                    .child(
+                        icon_shape(role, EMPTY_STATE_ICON_SIZE, cx)
+                            .text_color(colour_to_rgba(icon_ink)),
+                    )
             });
         let has_actions = !self.actions.is_empty();
         let actions = div()
             .w_full()
-            .mt(px(ThemeMetrics::SPACING[0]))
+            .mt(px(ThemeMetrics::SPACING[1]))
             .flex()
             .flex_row_for(program_direction(cx))
             .flex_wrap()
@@ -89,7 +112,27 @@ impl RenderOnce for EmptyStateView {
             .justify_center()
             .gap(px(ThemeMetrics::SPACING[1]))
             .children(self.actions);
-        let id = ElementId::Name(self.title.clone());
+        let copy = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .w_full()
+                    .type_role(EMPTY_STATE_TITLE_ROLE, cx)
+                    .text_color(colour_to_rgba(roles.text()))
+                    .child(self.title.clone()),
+            )
+            .children(self.details.into_iter().map(|detail| {
+                div()
+                    .w_full()
+                    .type_role(TypeRole::BODY, cx)
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(detail)
+            }));
+        let id = ElementId::Name(self.title);
         let column = div()
             .my_auto()
             .flex_none()
@@ -101,12 +144,7 @@ impl RenderOnce for EmptyStateView {
             .text_center()
             .gap(px(ThemeMetrics::SPACING[1]))
             .children(icon)
-            .child(div().w_full().child(self.title))
-            .children(
-                self.details
-                    .into_iter()
-                    .map(|detail| div().w_full().child(detail)),
-            )
+            .child(copy)
             .when(has_actions, |column| column.child(actions));
 
         div()
@@ -118,7 +156,7 @@ impl RenderOnce for EmptyStateView {
             .flex_col()
             .items_center()
             .type_role(TypeRole::BODY, cx)
-            .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
+            .text_color(colour_to_rgba(roles.muted()))
             .child(column)
     }
 }
