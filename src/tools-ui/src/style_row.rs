@@ -480,9 +480,12 @@ pub(crate) fn style_row(
                 .children(unapplied_dot)
                 .children(count)
                 .when(focused, |d| {
-                    d.child(hikari_shell::controls::row_focus_frame(
-                        &hikari_shell::controls::ControlColours::active(cx),
-                    ))
+                    d.child(
+                        hikari_shell::controls::row_focus_frame(
+                            &hikari_shell::controls::ControlColours::active(cx),
+                        )
+                        .rounded(px(ROW_RADIUS)),
+                    )
                 })
                 .on_click(on_click),
         )

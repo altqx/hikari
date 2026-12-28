@@ -91,14 +91,19 @@ fn bar_pill_button(
         .hover(move |s| s.bg(rgba(hover)).border_color(hover_border))
         .active(move |s| s.bg(rgba(down)))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if !event.keystroke.modifiers.modified()
+            if !event.is_held
+                && !event.keystroke.modifiers.modified()
                 && matches!(event.keystroke.key.as_str(), "enter" | "space")
             {
                 on_key(window, cx);
                 cx.stop_propagation();
             }
         })
-        .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
+        .on_click(move |event: &ClickEvent, window, cx| {
+            if !matches!(event, ClickEvent::Keyboard(_)) {
+                on_click(window, cx);
+            }
+        })
         .children(icon_element(spec.icon, 15.0, icon_ink, false, window, cx))
         .children(ring);
     with_tooltip(
@@ -498,7 +503,8 @@ impl Render for FontCatalogBarView {
             .hover(move |s| s.bg(rgba(face_hover)).border_color(rgba(face_hover_border)))
             .active(move |s| s.bg(rgba(face_down)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if !event.keystroke.modifiers.modified()
+                if !event.is_held
+                    && !event.keystroke.modifiers.modified()
                     && matches!(event.keystroke.key.as_str(), "enter" | "space" | "down")
                 {
                     this.toggle_popup(BarPopup::Choice, cx);
@@ -538,7 +544,11 @@ impl Render for FontCatalogBarView {
                 .right(px(-1.0)),
             )
             .children(face_ring)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_popup(BarPopup::Choice, cx)));
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if !matches!(event, ClickEvent::Keyboard(_)) {
+                    this.toggle_popup(BarPopup::Choice, cx);
+                }
+            }));
         let choice_popup = open.then(|| self.choice_popup(cx)).flatten();
         let add_menu = add_open.then(|| self.add_menu(window, cx));
         let bar = cx.entity().downgrade();
@@ -642,4 +652,104 @@ impl FontCatalogBarProvider for FontsUiCatalogBarProvider {
 
 pub(crate) fn register_catalog_bar_provider(cx: &mut App) {
     hikari_shell::register_font_catalog_bar_provider(FontsUiCatalogBarProvider, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Keystroke, TestAppContext};
+    use hikari_fonts::FontServicePort;
+    use hikari_i18n::I18n;
+    use hikari_seams::NoopFontResolver;
+    use hikari_shell::{I18nEntity, ensure_theme_initialized};
+
+    use super::*;
+    use crate::FallbackFontService;
+
+    #[gpui::test]
+    fn keyboard_activation_toggles_bar_controls_once_and_ignores_held_keys(
+        cx: &mut TestAppContext,
+    ) {
+        let dir =
+            std::env::temp_dir().join(format!("hikari-catalog-bar-kb-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let service: Arc<dyn FontServicePort> =
+            Arc::new(FallbackFontService::new(Arc::new(NoopFontResolver)));
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(i18n));
+        });
+
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let catalogs =
+                cx.new(|cx| FontCatalogsEntity::new(dir.clone(), service, None, None, None, cx));
+            let fonts = cx.new(|_| FontCatalogBarFonts::default());
+            FontCatalogBarView::new(catalogs, None, fonts, cx)
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+
+        cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+            numpad: false,
+        });
+        assert!(bar.read_with(cx, |v, _| v.popup.is_none()));
+
+        cx.simulate_keystrokes("enter");
+        assert!(bar.read_with(cx, |v, _| v.popup == Some(BarPopup::Choice)));
+        bar.update(cx, |v, cx| v.close_popup(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("space");
+        assert!(bar.read_with(cx, |v, _| v.popup == Some(BarPopup::Choice)));
+        bar.update(cx, |v, cx| v.close_popup(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.focus_next(cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+            numpad: false,
+        });
+        assert!(bar.read_with(cx, |v, _| v.popup.is_none()));
+        cx.simulate_keystrokes("enter");
+        assert!(bar.read_with(cx, |v, _| v.popup == Some(BarPopup::Add)));
+        cx.simulate_keystrokes("space");
+        assert!(bar.read_with(cx, |v, _| v.popup.is_none()));
+
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.focus_next(cx);
+        });
+        cx.run_until_parked();
+
+        assert!(!bar.read_with(cx, |v, _| v.filter_on));
+        cx.simulate_keystrokes("space");
+        assert!(bar.read_with(cx, |v, _| v.filter_on));
+
+        cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+            numpad: false,
+        });
+        assert!(bar.read_with(cx, |v, _| v.filter_on));
+
+        cx.simulate_keystrokes("enter");
+        assert!(!bar.read_with(cx, |v, _| v.filter_on));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -97,7 +97,7 @@ const FIX_MENU_ROW: &str = "problems.fix";
 const ROW_MIN_HEIGHT: f32 = 26.0;
 const ROW_HEIGHT: Pixels = px(ROW_MIN_HEIGHT);
 const ROW_RADIUS: f32 = 6.0;
-const CHIP_HEIGHT: f32 = 22.0;
+const CHIP_HEIGHT: f32 = 24.0;
 const LIST_OVERDRAW: Pixels = px(200.0);
 
 pub(super) struct PillChipSpec {
@@ -2922,7 +2922,8 @@ impl ProblemsPanelView {
             .flex_row_for(dir)
             .items_center()
             .gap(px(5.0))
-            .h(px(CHIP_HEIGHT))
+            .min_h(px(CHIP_HEIGHT))
+            .py(px(2.0))
             .px(px(8.0))
             .rounded_full()
             .bg(rgba(base))
