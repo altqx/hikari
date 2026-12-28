@@ -3524,7 +3524,7 @@ impl Element for SubtitleGridElement {
                     None
                 };
                 let group_pill_room = group_count_pill.as_ref().map_or(0.0, GroupCountPill::room);
-                let group_band_span = if is_group_header {
+                let mut group_band_span = if is_group_header {
                     view.model.group_time_span(src).map(|(earliest, latest)| {
                         let span_text = format!(
                             "{} – {}",
@@ -3568,17 +3568,22 @@ impl Element for SubtitleGridElement {
                             0.0
                         };
                         let band_indent = (group_depth as f32) * GROUP_INDENT;
-                        let span_room = group_band_span
-                            .as_ref()
-                            .map_or(0.0, |s| f32::from(s.width) + crate::folds::GROUP_PILL_GAP);
-                        let band_room = (viewport_width
+                        let base_room = (viewport_width
                             - block_strip
                             - num_w
                             - CELL_PAD_X * 2.0
                             - band_indent
-                            - group_pill_room
-                            - span_room)
-                            .max(40.0);
+                            - group_pill_room)
+                            .max(0.0);
+                        let span_room = group_band_span
+                            .as_ref()
+                            .map_or(0.0, |s| f32::from(s.width) + crate::folds::GROUP_PILL_GAP);
+                        let band_room = if base_room - span_room >= 40.0 {
+                            base_room - span_room
+                        } else {
+                            group_band_span = None;
+                            base_room.max(40.0)
+                        };
                         let ink_colour = palette.text;
                         let ink = colour_to_hsla(ink_colour);
                         let shaped = view.text_shape_cache.get_or_shape(

@@ -1300,6 +1300,9 @@ impl LineTableModel {
                     || old_row.line.outer_groups() != new_line.outer_groups()
                     || is_foldable_generated_line(&old_row.line)
                         != is_foldable_generated_line(new_line)
+                    || (group_depth(&old_row.line) > 0
+                        && (old_row.line.start.value != new_line.start.value
+                            || old_row.line.end.value != new_line.end.value))
                 {
                     return false;
                 }

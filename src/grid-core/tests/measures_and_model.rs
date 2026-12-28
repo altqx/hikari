@@ -301,19 +301,18 @@ fn minimap_handles_empty_model_and_zero_buckets() {
 
 #[test]
 fn group_header_hides_fake_cells_and_tracks_real_member_span() {
-    use hikari_subtitle::DocumentTime;
+    use hikari_subtitle::{DocumentTime, SharedLine, TimeField};
 
-    let mut model = LineTableModel::new();
-    model.set_document(
-        &load(
-            "[Events]\n\
-             Comment: 0,0:00:00.00,0:00:00.00,ED-ROMAJI,[tree_description],0,0,0,,ED\n\
-             Dialogue: 0,0:00:12.50,0:00:15.00,ED-ROMAJI,[tree_opened],0,0,0,,first\n\
-             Dialogue: 0,0:00:20.00,0:00:25.25,ED-ROMAJI,[tree_opened],0,0,0,,second\n\
-             Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Empty\n",
-        ),
-        None,
+    let mut doc = load(
+        "[Events]\n\
+         Comment: 0,0:00:00.00,0:00:00.00,ED-ROMAJI,[tree_description],0,0,0,,ED\n\
+         Dialogue: 0,0:00:12.50,0:00:15.00,ED-ROMAJI,[tree_opened],0,0,0,,first\n\
+         Comment: 0,0:00:00.00,0:00:00.00,ED-ROMAJI,[tree_opened][tree_description],0,0,0,,Chorus\n\
+         Dialogue: 0,0:00:20.00,0:00:25.25,ED-ROMAJI,[tree_opened][tree_opened],0,0,0,,nested\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Empty\n",
     );
+    let mut model = LineTableModel::new();
+    model.set_document(&doc, None);
 
     assert_eq!(model.display_text(0, GridColumn::Text), "ED");
     for col in [
@@ -347,8 +346,70 @@ fn group_header_hides_fake_cells_and_tracks_real_member_span() {
             DocumentTime::from_microseconds(25_250_000),
         ))
     );
-    assert_eq!(model.group_member_count(3), 0);
-    assert_eq!(model.group_time_span(3), None);
+    assert_eq!(model.group_member_count(2), 1);
+    assert_eq!(
+        model.group_time_span(2),
+        Some((
+            DocumentTime::from_microseconds(20_000_000),
+            DocumentTime::from_microseconds(25_250_000),
+        ))
+    );
+    assert_eq!(model.group_member_count(4), 0);
+    assert_eq!(model.group_time_span(4), None);
+
+    let first_id = model.line_at(1).unwrap();
+    let mut edited_first = (**doc.line(first_id).unwrap()).clone();
+    edited_first.start = TimeField::canonical(5_000);
+    assert!(doc.replace_line(SharedLine::new(edited_first)));
+    model.set_document(&doc, None);
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(5_000_000),
+            DocumentTime::from_microseconds(25_250_000),
+        ))
+    );
+
+    let nested_id = model.line_at(3).unwrap();
+    let mut edited_nested = (**doc.line(nested_id).unwrap()).clone();
+    edited_nested.start = TimeField::canonical(3_000);
+    edited_nested.end = TimeField::canonical(40_000);
+    assert!(doc.replace_line(SharedLine::new(edited_nested)));
+    model.set_document(&doc, None);
+    assert_eq!(
+        model.group_time_span(2),
+        Some((
+            DocumentTime::from_microseconds(3_000_000),
+            DocumentTime::from_microseconds(40_000_000),
+        ))
+    );
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(3_000_000),
+            DocumentTime::from_microseconds(40_000_000),
+        ))
+    );
+
+    let mut shrunk_nested = (**doc.line(nested_id).unwrap()).clone();
+    shrunk_nested.start = TimeField::canonical(10_000);
+    shrunk_nested.end = TimeField::canonical(12_000);
+    assert!(doc.replace_line(SharedLine::new(shrunk_nested)));
+    model.set_document(&doc, None);
+    assert_eq!(
+        model.group_time_span(2),
+        Some((
+            DocumentTime::from_microseconds(10_000_000),
+            DocumentTime::from_microseconds(12_000_000),
+        ))
+    );
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(5_000_000),
+            DocumentTime::from_microseconds(15_000_000),
+        ))
+    );
 }
 
 #[test]
