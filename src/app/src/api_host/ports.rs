@@ -12,8 +12,8 @@ use hikari_api::{
     AI_EXCLUDE_DEFAULTS, APP_SETTINGS, AiReviewHost, AppPlaces, AttachedMotionTrack, DocumentHost,
     FileHost, FontHost, GrammarFinding, GrammarHost, GrammarHostError, Kept, KeptFiles, MotionHost,
     MotionTrackKind, NODE_GRAPH_FOLDER, OpenDocumentOutcome, PresenceHost, ProjectHost,
-    ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, SpellingHost,
-    SpellingHostError, StagedFile, TranslationHost, WorkspaceDocument, WorkspaceHost,
+    ProjectList, ProjectState, ReloadDocumentOutcome, SettingInfo, SettingRefusal, SettingsHost,
+    SpellingHost, SpellingHostError, StagedFile, TranslationHost, WorkspaceDocument, WorkspaceHost,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write,
@@ -111,10 +111,7 @@ pub(super) struct ReviewPort {
 }
 
 fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(limit as u64).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    hikari_api::read_regular_file_prefix(Path::new(path), limit).ok()
 }
 
 pub(super) struct FilesPort<'a, 'b>(pub(super) AppCell<'a, 'b>);
@@ -725,6 +722,7 @@ impl ProjectHost for ProjectPort<'_, '_> {
 pub(super) struct WorkspacePort<'a, 'b> {
     pub(super) cx: AppCell<'a, 'b>,
     pub(super) after: AfterCallQueue,
+    pub(super) slow: &'a RefCell<SlowWork>,
 }
 
 impl WorkspaceHost for WorkspacePort<'_, '_> {
@@ -785,6 +783,21 @@ impl WorkspaceHost for WorkspacePort<'_, '_> {
         }));
         OpenDocumentOutcome::Queued {
             path: canon.to_string_lossy().into_owned(),
+        }
+    }
+
+    fn reload_document(
+        &mut self,
+        document: DocumentId,
+        force: bool,
+    ) -> Option<ReloadDocumentOutcome> {
+        match self
+            .slow
+            .borrow_mut()
+            .ask(Wanted::ReloadDocument { document, force })
+        {
+            Some(Done::ReloadDocument(outcome)) => Some(outcome),
+            _ => None,
         }
     }
 }
@@ -875,6 +888,10 @@ impl AiReviewHost for ReviewPort {
     fn staged(&self, path: &str) -> Option<Vec<u8>> {
         self.controller
             .with_review(|review| review.staged(path).map(<[u8]>::to_vec))
+    }
+
+    fn has_pending_document_edits(&self, document: DocumentId, session: &DocumentSession) -> bool {
+        self.controller.waiting(document, session) > 0
     }
 
     fn record_document_edit(
@@ -973,6 +990,113 @@ pub(super) struct SettingsPort<'a, 'b> {
     pub(super) after: AfterCallQueue,
 }
 
+fn humanize_setting_word(word: &str) -> String {
+    let lower = word.to_ascii_lowercase();
+    match lower.as_str() {
+        "ai" => "AI".to_owned(),
+        "api" => "API".to_owned(),
+        "ass" => "ASS".to_owned(),
+        "bom" => "BOM".to_owned(),
+        "cjk" => "CJK".to_owned(),
+        "cli" => "CLI".to_owned(),
+        "cpl" => "CPL".to_owned(),
+        "cps" => "CPS".to_owned(),
+        "fps" => "FPS".to_owned(),
+        "gpu" => "GPU".to_owned(),
+        "hss" => "HSS".to_owned(),
+        "http" => "HTTP".to_owned(),
+        "id" => "ID".to_owned(),
+        "ids" => "IDs".to_owned(),
+        "json" => "JSON".to_owned(),
+        "ltr" => "LTR".to_owned(),
+        "mcp" => "MCP".to_owned(),
+        "mfa" => "MFA".to_owned(),
+        "mkv" => "MKV".to_owned(),
+        "ms" => "ms".to_owned(),
+        "os" => "OS".to_owned(),
+        "png" => "PNG".to_owned(),
+        "qc" => "QC".to_owned(),
+        "rgb" => "RGB".to_owned(),
+        "rgba" => "RGBA".to_owned(),
+        "rpc" => "RPC".to_owned(),
+        "rtl" => "RTL".to_owned(),
+        "sdh" => "SDH".to_owned(),
+        "srt" => "SRT".to_owned(),
+        "srv3" => "SRV3".to_owned(),
+        "tls" => "TLS".to_owned(),
+        "ttml" => "TTML".to_owned(),
+        "ui" => "UI".to_owned(),
+        "url" => "URL".to_owned(),
+        "urls" => "URLs".to_owned(),
+        "utf" | "utf8" => "UTF-8".to_owned(),
+        "vcs" => "VCS".to_owned(),
+        "vtt" => "VTT".to_owned(),
+        _ => {
+            let mut chars = lower.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = String::with_capacity(lower.len());
+                    out.extend(first.to_uppercase());
+                    out.push_str(chars.as_str());
+                    out
+                }
+                None => String::new(),
+            }
+        }
+    }
+}
+
+fn split_identifier_words(ident: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = ident.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '_' || ch == '-' {
+            if !cur.is_empty() {
+                words.push(humanize_setting_word(&cur));
+                cur.clear();
+            }
+            continue;
+        }
+        let prev_lower = i > 0 && chars[i - 1].is_ascii_lowercase();
+        let next_lower = i + 1 < chars.len() && chars[i + 1].is_ascii_lowercase();
+        if ch.is_ascii_uppercase() && !cur.is_empty() && (prev_lower || next_lower) {
+            words.push(humanize_setting_word(&cur));
+            cur.clear();
+        }
+        cur.push(ch);
+    }
+    if !cur.is_empty() {
+        words.push(humanize_setting_word(&cur));
+    }
+    words
+}
+
+pub(super) fn fallback_setting_title(key: &str) -> String {
+    let parts: Vec<&str> = key.split('.').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let category = split_identifier_words(parts[0]).join(" ");
+    if parts.len() == 1 {
+        return category;
+    }
+    let rest_slice = if parts[0] == "grammar" && parts.len() >= 3 && parts[1] == "group" {
+        &parts[2..]
+    } else {
+        &parts[1..]
+    };
+    let rest: Vec<String> = rest_slice
+        .iter()
+        .flat_map(|seg| split_identifier_words(seg))
+        .collect();
+    if rest.is_empty() {
+        category
+    } else {
+        format!("{category}: {}", rest.join(" "))
+    }
+}
+
 impl SettingsPort<'_, '_> {
     fn infos(
         &self,
@@ -985,17 +1109,26 @@ impl SettingsPort<'_, '_> {
             let hub = settings.0.read(cx).hub();
             with_i18n(cx, |i18n| {
                 definitions
-                    .map(|def| SettingInfo {
-                        key: def.id.to_owned(),
-                        title: with_numbered_places(&catalogue_label(def.id, &|ftl| i18n.get(ftl))),
-                        value: setting_value_to_json(&hub.value(def, WindowId::YOURS)),
-                        default_value: setting_value_to_json(&def.default.to_value()),
-                        setting_type: setting_type_name(def.setting_type).to_owned(),
-                        scope: def.scope.name().to_owned(),
-                        source: APP_SETTINGS.to_owned(),
-                        projectable: def.projectable(),
-                        secret: false,
-                        user_only: def.guard().is_some(),
+                    .map(|def| {
+                        let label =
+                            with_numbered_places(&catalogue_label(def.id, &|ftl| i18n.get(ftl)));
+                        let title = if label.is_empty() {
+                            fallback_setting_title(def.id)
+                        } else {
+                            label
+                        };
+                        SettingInfo {
+                            key: def.id.to_owned(),
+                            title,
+                            value: setting_value_to_json(&hub.value(def, WindowId::YOURS)),
+                            default_value: setting_value_to_json(&def.default.to_value()),
+                            setting_type: setting_type_name(def.setting_type).to_owned(),
+                            scope: def.scope.name().to_owned(),
+                            source: APP_SETTINGS.to_owned(),
+                            projectable: def.projectable(),
+                            secret: false,
+                            user_only: def.guard().is_some(),
+                        }
                     })
                     .collect()
             })

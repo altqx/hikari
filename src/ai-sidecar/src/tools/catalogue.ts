@@ -8,21 +8,21 @@ export { defaultAnnotations, tool, type Tool, type ToolAnnotations, type ToolOpt
 
 /** The core tools are always offered; the others come through search_tools. */
 export const kGroups = {
-    core: "Documents, Lines, Styles, selection, video/audio facts, granted files, commands.",
+    core: "Documents, lines, styles, selection, media info, files, commands.",
     typeset: "Typesetting: frames, ink bounds, colours, keyframes, tag solvers, render check.",
-    visual: "Frame color, offscreen bbox, 4-point perspective, motion tracking, image tracing.",
+    visual: "Color, bbox, perspective, tracking, tracing.",
     fonts: "Fonts: list, search, coverage, audit, collect, attach.",
     qc: "QC & linguistics: audit, spelling, grammar, Japanese tokenize, compare.",
     translate: "Translation passes, glossary, characters, tag rules.",
     karaoke: "Karaoke: audio peaks, vocal onsets, syllables, kanji/furigana, templater, aligner.",
     timing: "Timing & alignment: silence, keyframe snap, overlaps, lead/shift, align.",
     automation: "Automation macros and AI-written Lua.",
-    hss: ".hss check and patch.",
+    hss: ".hss check, patch, convert.",
     effects: "Node-effect catalogue, graphs, .hss generated lines.",
     plugins: "Plugins: manifests, commands, formats, approved installs.",
     git: "Git: status, diffs, commits, branches, stashes, push/pull, PRs.",
     media: "Media inspect, audio clips, MKV cut/mux, hardsub preview clips.",
-    workspace: "Project tabs, files, resample, export.",
+    workspace: "Tabs, files, reload, resample, export.",
     app: "Panels, settings, Problems quick fixes.",
 } as const;
 export type Group = keyof typeof kGroups;
@@ -80,6 +80,7 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "blocks.list": { group: "core" },
     "hss.check": { group: "hss" },
     "hss.patch": { group: "hss", annotations: { destructiveHint: false, idempotentHint: false } },
+    "hss.convert": { group: "hss" },
     "generated.bake": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
     "generated.remove": { group: "effects", annotations: { destructiveHint: true, idempotentHint: true } },
     "generated.reroll": { group: "effects", annotations: { destructiveHint: false, idempotentHint: false } },
@@ -255,6 +256,7 @@ const kPlacements: Partial<Record<OperationName, Placement>> = {
     "project.open_document": { group: "workspace", annotations: { destructiveHint: false, idempotentHint: true } },
     "document.resample": { group: "workspace", annotations: { destructiveHint: false, idempotentHint: false } },
     "document.export": { group: "workspace", annotations: { destructiveHint: true, idempotentHint: true } },
+    "document.reload": { group: "workspace", annotations: { destructiveHint: false, idempotentHint: true } },
 };
 
 /**

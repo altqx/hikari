@@ -183,51 +183,141 @@ pub fn is_font_extension(ext: &str) -> bool {
     )
 }
 
+fn family_name_tokens(family: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut prev_lower = false;
+    for ch in family.chars() {
+        if !ch.is_alphanumeric() {
+            if !cur.is_empty() {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if prev_lower && ch.is_uppercase() && !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+        for lc in ch.to_lowercase() {
+            cur.push(lc);
+        }
+        prev_lower = ch.is_lowercase();
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
 /// Infers monospace flag and coarse category from a family name when SFNT bytes are unavailable.
 pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
-    let lower = family.to_ascii_lowercase();
-    if lower.contains("mono")
-        || lower.contains("code")
-        || lower.contains("courier")
-        || lower.contains("consolas")
-        || lower.contains("fixed")
-        || lower.contains("terminal")
+    let tokens = family_name_tokens(family);
+    let has_token = |wanted: &[&str]| tokens.iter().any(|t| wanted.contains(&t.as_str()));
+    let has_prefix = |prefixes: &[&str]| {
+        tokens
+            .iter()
+            .any(|t| prefixes.iter().any(|p| t.starts_with(p)))
+    };
+
+    if has_token(&[
+        "mono",
+        "monospace",
+        "code",
+        "courier",
+        "consolas",
+        "fixed",
+        "terminal",
+        "menlo",
+        "monaco",
+        "inconsolata",
+        "jetbrains",
+        "cascadia",
+        "iosevka",
+    ]) || has_prefix(&["mono", "courier", "consola"])
     {
         return (true, FontCategory::Monospace);
     }
-    if lower.contains("sans")
-        || lower.contains("gothic")
-        || lower.contains("grotesk")
-        || lower.contains("grotesque")
-        || lower.contains("arial")
-        || lower.contains("helvetica")
-        || lower.contains("verdana")
-        || lower.contains("inter")
-        || lower.contains("roboto")
-    {
+    if has_token(&[
+        "sans",
+        "gothic",
+        "grotesk",
+        "grotesque",
+        "arial",
+        "helvetica",
+        "verdana",
+        "inter",
+        "roboto",
+        "sarabun",
+        "kanit",
+        "prompt",
+        "mitr",
+        "athiti",
+        "chakra",
+        "jamjuree",
+        "krub",
+        "niramit",
+        "thasadith",
+        "garuda",
+        "loma",
+        "waree",
+        "umpush",
+        "sawasdee",
+        "tahoma",
+        "segoe",
+        "calibri",
+        "ubuntu",
+        "cantarell",
+        "lato",
+        "montserrat",
+        "poppins",
+        "nunito",
+        "meiryo",
+        "malgun",
+        "pretendard",
+    ]) {
         return (false, FontCategory::Sans);
     }
-    if lower.contains("serif")
-        || lower.contains("mincho")
-        || lower.contains("song")
-        || lower.contains("ming")
-        || lower.contains("times")
-        || lower.contains("georgia")
-        || lower.contains("garamond")
-        || lower.contains("palatino")
-        || lower.contains("baskerville")
-    {
+    if has_token(&[
+        "serif",
+        "mincho",
+        "song",
+        "songti",
+        "ming",
+        "mingti",
+        "times",
+        "georgia",
+        "garamond",
+        "palatino",
+        "baskerville",
+        "cambria",
+        "didot",
+        "bodoni",
+        "merriweather",
+        "playfair",
+        "lora",
+        "norasi",
+        "kinnari",
+        "taviraj",
+        "pridi",
+        "trirong",
+        "maitree",
+    ]) {
         return (false, FontCategory::Serif);
     }
-    if lower.contains("script")
-        || lower.contains("hand")
-        || lower.contains("brush")
-        || lower.contains("cursive")
-        || lower.contains("callig")
+    if has_token(&[
+        "script",
+        "hand",
+        "handwriting",
+        "brush",
+        "cursive",
+        "calligraphy",
+        "sriracha",
+        "charmonman",
+    ]) || has_prefix(&["callig"])
     {
         return (false, FontCategory::Script);
     }
-    if lower.contains("display") || lower.contains("poster") || lower.contains("impact") {
+    if has_token(&["display", "poster", "impact"]) {
         return (false, FontCategory::Display);
     }
     (false, FontCategory::Unknown)
@@ -327,6 +417,15 @@ pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceT
             3 => category = FontCategory::Script,
             4 => category = FontCategory::Display,
             _ => {}
+        }
+        if category == FontCategory::Unknown {
+            match (os2.s_family_class() >> 8) as u8 {
+                1..=5 | 7 => category = FontCategory::Serif,
+                8 => category = FontCategory::Sans,
+                9 => category = FontCategory::Display,
+                10 => category = FontCategory::Script,
+                _ => {}
+            }
         }
     }
 
@@ -456,5 +555,22 @@ mod tests {
         assert_eq!(detect_char_script('A'), Some("latin"));
         assert_eq!(detect_char_script('1'), None);
         assert_eq!(detect_char_script('♪'), None);
+        assert_eq!(
+            infer_traits_from_name("Winter Serif"),
+            (false, FontCategory::Serif)
+        );
+        assert_eq!(infer_traits_from_name("Inter"), (false, FontCategory::Sans));
+        assert_eq!(
+            infer_traits_from_name("YuMincho"),
+            (false, FontCategory::Serif)
+        );
+        assert_eq!(
+            infer_traits_from_name("Consolas"),
+            (true, FontCategory::Monospace)
+        );
+        assert_eq!(
+            infer_traits_from_name("Sarabun"),
+            (false, FontCategory::Sans)
+        );
     }
 }

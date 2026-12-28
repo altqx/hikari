@@ -1,19 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
 
-use hikari_ass::load_subtitle;
 use hikari_audio_core::{
     ReadingWord, hiragana, morae, run_syllables, suggest_readings, syllable_text,
 };
-use hikari_document::SubtitleDocument;
+use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_fonts::detect_char_script;
 use hikari_grammar::{SpanKind, checked_text, project, raw_range, utf16_to_byte};
-use hikari_hss_session::{HssBinding, open_hss};
+use hikari_hss_session::{HssBinding, LineKind, LineKinds};
 use hikari_line_measures::{MeasureOptions, measure_line};
 use hikari_override_tags::{TagName, TokenKind, tokenize_bytes};
 use hikari_seams::{MorphToken, SpellMark, SpellMarkKind};
 use hikari_spelling::{is_all_upper_case, legacy_case_mapping};
-use hikari_subtitle::{Line, LineId, SubtitleFormat, decode_styles};
+use hikari_subtitle::{GroupMarker, Line, LineId, SubtitleFormat, decode_styles};
 use hikari_tools::problems::ProblemSeverity;
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use hikari_tools::script_resolution::{Resolution, layout_resolution};
@@ -22,13 +20,10 @@ use hikari_tools::subtitle_comparison::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::file_ops::{KeptInFolder, granted_folder, may_read, project_folder};
-use crate::folder::path_inside;
+use crate::file_ops::load_confined_subtitle_document;
 use crate::host::{ApiHost, GrammarHostError, SpellingHostError};
 use crate::operations::{can_see_document, target};
-use crate::registry::{
-    Api, ApiError, ApiResult, Caller, GrantedFolder, err, err_with, errors, fail_with,
-};
+use crate::registry::{Api, ApiError, ApiResult, Caller, err, err_with, errors, fail_with};
 
 const DEFAULT_QC_LINE_LIMIT: usize = 5000;
 const MAX_QC_LINE_LIMIT: usize = 5000;
@@ -42,7 +37,6 @@ const DEFAULT_SUGGESTIONS: usize = 5;
 const MAX_SUGGESTIONS: usize = 20;
 const DEFAULT_COMPARE_LIMIT: usize = 100;
 const MAX_COMPARE_LIMIT: usize = 500;
-const MAX_COMPARE_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TOKENIZE_LINES: usize = 200;
 const MAX_TOKENIZE_TEXT_BYTES: usize = 64 * 1024;
 const MAX_MYERS_D: usize = 512;
@@ -667,14 +661,215 @@ fn check_thai_unicode(visible: &str) -> Vec<ThaiUnicodeDefect> {
     defects
 }
 
-pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let (doc_id, session) = target(host, caller, params)?;
-    let document = session.document();
+fn has_karaoke_tags(raw: &[u8]) -> bool {
+    tokenize_bytes(raw).into_iter().any(|tok| {
+        matches!(
+            tok.kind,
+            TokenKind::Tag {
+                name: TagName::K | TagName::Kf | TagName::Ko | TagName::Kt,
+                ..
+            }
+        )
+    })
+}
+
+fn is_karaoke_or_template_line(line: &Line, kinds: &LineKinds<'_>, format: SubtitleFormat) -> bool {
+    matches!(
+        kinds.kind(line),
+        LineKind::Karaoke | LineKind::KaraokePart | LineKind::Generated | LineKind::Template
+    ) || (format == SubtitleFormat::Ass && has_karaoke_tags(&line.text))
+}
+
+fn is_positioned_sign_line(raw: &[u8]) -> bool {
+    tokenize_bytes(raw).into_iter().any(|tok| {
+        matches!(
+            tok.kind,
+            TokenKind::Tag {
+                name: TagName::Pos | TagName::Move | TagName::Org,
+                ..
+            }
+        )
+    })
+}
+
+fn is_synthetic_group_line(line: &Line) -> bool {
+    line.group == GroupMarker::Description
+}
+
+fn normalized_style_name(raw: &[u8]) -> String {
+    String::from_utf8_lossy(raw)
+        .trim()
+        .trim_start_matches('*')
+        .to_ascii_lowercase()
+}
+
+fn is_non_latin_script_language(lang: &str) -> bool {
+    let base = lang
+        .trim()
+        .to_ascii_lowercase()
+        .split(['_', '-'])
+        .next()
+        .unwrap_or("")
+        .to_owned();
+    matches!(
+        base.as_str(),
+        "th" | "thai"
+            | "ja"
+            | "jp"
+            | "japanese"
+            | "zh"
+            | "chinese"
+            | "ko"
+            | "korean"
+            | "ar"
+            | "arabic"
+            | "he"
+            | "iw"
+            | "hebrew"
+            | "ru"
+            | "uk"
+            | "bg"
+            | "sr"
+            | "mk"
+            | "be"
+            | "el"
+            | "greek"
+            | "hi"
+            | "mr"
+            | "ne"
+            | "sa"
+            | "ta"
+            | "te"
+            | "kn"
+            | "ml"
+            | "bn"
+            | "pa"
+            | "gu"
+            | "lo"
+            | "km"
+            | "my"
+            | "ka"
+            | "hy"
+    )
+}
+
+fn is_pure_ascii_latin_token(word: &str) -> bool {
+    word.is_ascii() && word.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+fn is_english_language(lang: &str) -> bool {
+    let norm = lang.trim().replace('-', "_").to_ascii_lowercase();
+    norm == "en"
+        || norm.starts_with("en_")
+        || matches!(
+            norm.as_str(),
+            "english" | "american" | "british" | "canadian" | "australian"
+        )
+}
+
+fn document_language(document: &SubtitleDocument) -> Option<String> {
+    if let Some(binding) = HssBinding::of(document)
+        && let Some(lang) = binding.hss().header.language.as_deref()
+        && !lang.trim().is_empty()
+    {
+        return Some(lang.trim().to_owned());
+    }
+    document
+        .script_info(b"Language")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn is_predominantly_non_latin(text: &str) -> bool {
+    let mut latin = 0usize;
+    let mut non_latin = 0usize;
+    for ch in text.chars() {
+        match detect_char_script(ch) {
+            Some("latin" | "latin_extended") => latin += 1,
+            Some(_) => non_latin += 1,
+            None => {}
+        }
+    }
+    non_latin > 0 && non_latin >= latin
+}
+
+fn check_path_vs_document_params(
+    params: &Value,
+) -> Result<Option<(String, Option<String>)>, Box<ApiError>> {
+    let has_doc = params.get("document").is_some();
+    let path_param = params.get("path").and_then(Value::as_str);
+    let folder_param = params.get("folder").and_then(Value::as_str);
+    if has_doc && path_param.is_some() {
+        return Err(bad_param("", "provide either document or path, not both"));
+    }
+    if folder_param.is_some() && path_param.is_none() {
+        return Err(bad_param("/folder", "folder is only used with path"));
+    }
+    Ok(path_param.map(|p| (p.to_owned(), folder_param.map(str::to_owned))))
+}
+
+pub(crate) fn op_qc_audit(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    let owned_doc: Option<SubtitleDocument>;
+    let (doc_id, revision, display_path, document): (
+        Option<DocumentId>,
+        u64,
+        Option<String>,
+        &SubtitleDocument,
+    ) = if let Some((raw_path, folder)) = check_path_vs_document_params(params)? {
+        let (loaded, file) = load_confined_subtitle_document(
+            api,
+            host,
+            caller,
+            &raw_path,
+            folder.as_deref(),
+            "/path",
+        )?;
+        owned_doc = Some(loaded);
+        (
+            None,
+            0,
+            Some(file.display_path),
+            owned_doc.as_ref().expect("just set"),
+        )
+    } else {
+        let (doc_id, session) = target(host, caller, params)?;
+        (Some(doc_id), session.revision(), None, session.document())
+    };
     let format = document.parts().format;
     let include_comments = params
         .get("includeComments")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let exclude_karaoke = params
+        .get("excludeKaraoke")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let exclude_drawings = params
+        .get("excludeDrawings")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let exclude_positioned_signs = params
+        .get("excludePositionedSigns")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let exclude_styles: HashSet<String> = params
+        .get("excludeStyles")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().trim_start_matches('*').to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     let max_findings = params
         .get("maxFindings")
         .and_then(Value::as_u64)
@@ -704,6 +899,29 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
         MAX_QC_LINE_LIMIT,
         include_comments,
     )?;
+    let kinds = LineKinds::of(document);
+    let is_excluded_style = |line: &Line| {
+        !exclude_styles.is_empty() && exclude_styles.contains(&normalized_style_name(&line.style))
+    };
+    let skip_dialogue_rules = |line: &Line| -> bool {
+        if is_synthetic_group_line(line) || is_excluded_style(line) {
+            return true;
+        }
+        if exclude_drawings && format == SubtitleFormat::Ass && is_drawing_line(&line.text) {
+            return true;
+        }
+        if exclude_karaoke && is_karaoke_or_template_line(line, &kinds, format) {
+            return true;
+        }
+        if exclude_positioned_signs
+            && format == SubtitleFormat::Ass
+            && is_positioned_sign_line(&line.text)
+        {
+            return true;
+        }
+        false
+    };
+
     let selected_ids: HashSet<LineId> = selected.iter().map(|(_, l)| l.id).collect();
     let thresholds = resolve_qc_thresholds(host, document, params);
     let video_res = host.media.as_deref().filter(|m| m.video_open()).map(|m| {
@@ -739,13 +957,16 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
     };
 
     for &(line_index, line) in &selected {
+        if is_synthetic_group_line(line) || is_excluded_style(line) {
+            continue;
+        }
         let raw = String::from_utf8_lossy(&line.text);
         let start_ms = ms_of(&line.start);
         let end_ms = ms_of(&line.end);
         let duration_ms = end_ms - start_ms;
-        let drawing = format == SubtitleFormat::Ass && is_drawing_line(&line.text);
+        let skip_dialogue = skip_dialogue_rules(line);
 
-        if !drawing {
+        if !skip_dialogue {
             let measured = measure_line(&raw, format, measure_opts);
 
             if wants_cat(QcCategory::Cps) && measured.chars > 0 && duration_ms > 0 {
@@ -928,7 +1149,7 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
             .lines()
             .enumerate()
             .filter_map(|(idx, line)| {
-                if line.comment || (format == SubtitleFormat::Ass && is_drawing_line(&line.text)) {
+                if line.comment || skip_dialogue_rules(line) {
                     return None;
                 }
                 let s = ms_of(&line.start);
@@ -972,7 +1193,7 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
     if wants_cat(QcCategory::DuplicateConsecutive) {
         let mut prev: Option<(LineId, usize, String)> = None;
         for (idx, line) in document.lines().enumerate() {
-            if line.comment {
+            if line.comment || skip_dialogue_rules(line) {
                 continue;
             }
             let raw = String::from_utf8_lossy(&line.text);
@@ -1003,6 +1224,7 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
     }
 
     if wants_cat(QcCategory::Problem)
+        && let Some(doc_id) = doc_id
         && let Some(problems) = host.problems.as_deref()
     {
         for held in problems.of(doc_id.0) {
@@ -1050,9 +1272,9 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
         .map(|f| f.to_json())
         .collect();
 
-    Ok(json!({
-        "document": doc_id.0,
-        "revision": session.revision(),
+    let mut out = json!({
+        "document": doc_id.map(|id| Value::from(id.0)).unwrap_or(Value::Null),
+        "revision": revision,
         "inspectedLines": selected.len() as u64,
         "totalFindings": total_findings as u64,
         "truncated": truncated,
@@ -1072,7 +1294,13 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
             "byCategory": by_category,
         },
         "findings": findings_json,
-    }))
+    });
+    if let Some(path) = display_path
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("path".to_owned(), Value::String(path));
+    }
+    Ok(out)
 }
 
 struct VisibleCharPos {
@@ -1193,7 +1421,12 @@ impl VisibleTextMap {
     }
 }
 
-pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+pub(crate) fn op_spelling_check(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
     let Some(spelling_host) = host.spelling else {
         return fail_with(
             errors::UNAVAILABLE,
@@ -1201,7 +1434,32 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
             json!({ "reason": "no_spelling_host" }),
         );
     };
-    let (doc_id, session) = target(host, caller, params)?;
+    let owned_doc: Option<SubtitleDocument>;
+    let (doc_id, revision, display_path, document): (
+        Option<DocumentId>,
+        u64,
+        Option<String>,
+        &SubtitleDocument,
+    ) = if let Some((raw_path, folder)) = check_path_vs_document_params(params)? {
+        let (loaded, file) = load_confined_subtitle_document(
+            api,
+            host,
+            caller,
+            &raw_path,
+            folder.as_deref(),
+            "/path",
+        )?;
+        owned_doc = Some(loaded);
+        (
+            None,
+            0,
+            Some(file.display_path),
+            owned_doc.as_ref().expect("just set"),
+        )
+    } else {
+        let (doc_id, session) = target(host, caller, params)?;
+        (Some(doc_id), session.revision(), None, session.document())
+    };
     let requested_lang = params.get("language").and_then(Value::as_str);
     let available = spelling_host.available_languages();
     let checker = match spelling_host.checker_for(requested_lang) {
@@ -1242,7 +1500,13 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
         );
     }
 
-    let document = session.document();
+    let language = requested_lang
+        .map(str::to_owned)
+        .or_else(|| checker.active_language())
+        .or_else(|| spelling_host.active_language())
+        .unwrap_or_default();
+    let skip_ascii_latin = is_non_latin_script_language(&language);
+
     let format = document.parts().format;
     let field = params
         .get("field")
@@ -1280,6 +1544,9 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
     let mut total_findings = 0usize;
 
     for &(line_index, line) in &selected {
+        if is_synthetic_group_line(line) {
+            continue;
+        }
         let raw_bytes = field_bytes(line, field);
         let raw = String::from_utf8_lossy(raw_bytes);
         if raw.is_empty() {
@@ -1331,6 +1598,7 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
             let word = &vis_map.visible[span.byte_start..span.byte_end];
             if word.is_empty()
                 || (ignore_uppercase && is_all_upper_case(word, legacy_case_mapping(true)))
+                || (skip_ascii_latin && is_pure_ascii_latin_token(word))
             {
                 continue;
             }
@@ -1358,25 +1626,26 @@ pub(crate) fn op_spelling_check(host: &ApiHost<'_>, caller: &Caller, params: &Va
         }
     }
 
-    let language = requested_lang
-        .map(str::to_owned)
-        .or_else(|| checker.active_language())
-        .or_else(|| spelling_host.active_language())
-        .unwrap_or_default();
-
-    Ok(json!({
-        "document": doc_id.0,
-        "revision": session.revision(),
+    let mut out = json!({
+        "document": doc_id.map(|id| Value::from(id.0)).unwrap_or(Value::Null),
+        "revision": revision,
         "language": language,
         "availableLanguages": available,
         "inspectedLines": selected.len() as u64,
         "totalFindings": total_findings as u64,
         "truncated": total_findings > max_findings,
         "findings": findings,
-    }))
+    });
+    if let Some(path) = display_path
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("path".to_owned(), Value::String(path));
+    }
+    Ok(out)
 }
 
 pub(crate) fn op_grammar_check(
+    api: &Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,
     params: &Value,
@@ -1398,6 +1667,15 @@ pub(crate) fn op_grammar_check(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let dialect = params.get("dialect").and_then(Value::as_str);
+    let explicit_language = params
+        .get("language")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let force = params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let rule_filter: Option<HashSet<String>> =
         params.get("rules").and_then(Value::as_array).map(|arr| {
             arr.iter()
@@ -1412,9 +1690,34 @@ pub(crate) fn op_grammar_check(
             (n as usize).clamp(1, MAX_FINDING_LIMIT)
         });
 
-    let (doc_id, revision, prepared) = {
-        let (doc_id, session) = target(host, caller, params)?;
-        let document = session.document();
+    let path_spec = check_path_vs_document_params(params)?;
+    let (doc_id, revision, display_path, doc_lang, prepared, skipped_non_english) = {
+        let owned_doc: Option<SubtitleDocument>;
+        let (doc_id, revision, display_path, document): (
+            Option<DocumentId>,
+            u64,
+            Option<String>,
+            &SubtitleDocument,
+        ) = if let Some((raw_path, folder)) = path_spec {
+            let (loaded, file) = load_confined_subtitle_document(
+                api,
+                host,
+                caller,
+                &raw_path,
+                folder.as_deref(),
+                "/path",
+            )?;
+            owned_doc = Some(loaded);
+            (
+                None,
+                0,
+                Some(file.display_path),
+                owned_doc.as_ref().expect("just set"),
+            )
+        } else {
+            let (doc_id, session) = target(host, caller, params)?;
+            (Some(doc_id), session.revision(), None, session.document())
+        };
         let format = document.parts().format;
         let selected = select_lines(
             document,
@@ -1423,13 +1726,45 @@ pub(crate) fn op_grammar_check(
             MAX_GRAMMAR_LIMIT,
             include_comments,
         )?;
+        let detected_lang = explicit_language
+            .map(str::to_owned)
+            .or_else(|| document_language(document));
+        let explicit_english = explicit_language.is_some_and(is_english_language);
+        let skip_whole_doc = !force
+            && detected_lang
+                .as_deref()
+                .is_some_and(|lang| !is_english_language(lang));
+        let kinds = LineKinds::of(document);
         let mut prepared = Vec::with_capacity(selected.len());
+        let mut skipped = 0usize;
         for (line_index, line) in selected {
+            if is_synthetic_group_line(line) {
+                continue;
+            }
+            if skip_whole_doc {
+                skipped += 1;
+                continue;
+            }
+            if !force && !explicit_english && is_karaoke_or_template_line(line, &kinds, format) {
+                skipped += 1;
+                continue;
+            }
             let raw = String::from_utf8_lossy(field_bytes(line, field)).into_owned();
             let checked = checked_text(&raw, format);
+            if !force && !explicit_english && is_predominantly_non_latin(&checked.text) {
+                skipped += 1;
+                continue;
+            }
             prepared.push((line.id, line_index, checked));
         }
-        (doc_id, session.revision(), prepared)
+        (
+            doc_id,
+            revision,
+            display_path,
+            detected_lang,
+            prepared,
+            skipped,
+        )
     };
 
     let plain_texts: Vec<String> = prepared.iter().map(|(_, _, c)| c.text.clone()).collect();
@@ -1445,35 +1780,39 @@ pub(crate) fn op_grammar_check(
         .or_else(|| grammar.dialect())
         .unwrap_or_default();
 
-    let batch = match grammar.check_texts(&plain_texts, dialect) {
-        Ok(Some(results)) => results,
-        Ok(None) => {
-            return fail_with(
-                errors::UNAVAILABLE,
-                "Grammar check is waiting for the grammar service.",
-                json!({ "reason": "grammar_pending" }),
-            );
-        }
-        Err(GrammarHostError::Disabled(msg)) => {
-            return fail_with(
-                errors::UNAVAILABLE,
-                msg,
-                json!({ "reason": "grammar_disabled" }),
-            );
-        }
-        Err(GrammarHostError::Unavailable(msg)) => {
-            return fail_with(
-                errors::UNAVAILABLE,
-                msg,
-                json!({ "reason": "grammar_unavailable" }),
-            );
-        }
-        Err(GrammarHostError::Failed(msg)) => {
-            return fail_with(
-                errors::UNAVAILABLE,
-                msg,
-                json!({ "reason": "grammar_failed" }),
-            );
+    let batch = if plain_texts.is_empty() {
+        Vec::new()
+    } else {
+        match grammar.check_texts(&plain_texts, dialect) {
+            Ok(Some(results)) => results,
+            Ok(None) => {
+                return fail_with(
+                    errors::UNAVAILABLE,
+                    "Grammar check is waiting for the grammar service.",
+                    json!({ "reason": "grammar_pending" }),
+                );
+            }
+            Err(GrammarHostError::Disabled(msg)) => {
+                return fail_with(
+                    errors::UNAVAILABLE,
+                    msg,
+                    json!({ "reason": "grammar_disabled" }),
+                );
+            }
+            Err(GrammarHostError::Unavailable(msg)) => {
+                return fail_with(
+                    errors::UNAVAILABLE,
+                    msg,
+                    json!({ "reason": "grammar_unavailable" }),
+                );
+            }
+            Err(GrammarHostError::Failed(msg)) => {
+                return fail_with(
+                    errors::UNAVAILABLE,
+                    msg,
+                    json!({ "reason": "grammar_failed" }),
+                );
+            }
         }
     };
 
@@ -1521,15 +1860,30 @@ pub(crate) fn op_grammar_check(
         }
     }
 
-    Ok(json!({
-        "document": doc_id.0,
+    let mut out = json!({
+        "document": doc_id.map(|id| Value::from(id.0)).unwrap_or(Value::Null),
         "revision": revision,
         "dialect": effective_dialect,
         "inspectedLines": prepared.len() as u64,
         "totalFindings": total_findings as u64,
         "truncated": total_findings > max_findings,
         "findings": findings,
-    }))
+    });
+    if let Some(obj) = out.as_object_mut() {
+        if let Some(path) = display_path {
+            obj.insert("path".to_owned(), Value::String(path));
+        }
+        if let Some(lang) = doc_lang {
+            obj.insert("language".to_owned(), Value::String(lang));
+        }
+        if skipped_non_english > 0 {
+            obj.insert(
+                "skippedLines".to_owned(),
+                Value::from(skipped_non_english as u64),
+            );
+        }
+    }
+    Ok(out)
 }
 
 fn katakana_to_hiragana_str(text: &str) -> String {
@@ -1769,201 +2123,6 @@ pub(crate) fn op_japanese_tokenize(
     }
 }
 
-fn reject_symlink_chain(root: &Path, relative: &str) -> Result<(), Box<ApiError>> {
-    let mut cur = fs::canonicalize(root).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            "The granted folder is not accessible.",
-            json!({ "path": relative }),
-        )
-    })?;
-    for part in relative.split('/').filter(|p| !p.is_empty()) {
-        cur.push(part);
-        let meta = fs::symlink_metadata(&cur).map_err(|_| {
-            err_with(
-                errors::NOT_FOUND,
-                format!("\"{relative}\" was not found."),
-                json!({ "path": relative }),
-            )
-        })?;
-        if meta.file_type().is_symlink() {
-            return Err(err_with(
-                errors::REFUSED,
-                format!("\"{relative}\" traverses a symbolic link, which is refused."),
-                json!({ "path": relative, "reason": "symlink" }),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn resolve_confined_compare_file(
-    api: &Api,
-    host: &ApiHost<'_>,
-    caller: &Caller,
-    other_path: &str,
-    other_folder: Option<&str>,
-) -> Result<(PathBuf, String), Box<ApiError>> {
-    if other_path.is_empty() || other_path.bytes().any(|b| b == 0 || b < 0x20 || b == 0x7F) {
-        return Err(bad_param("/otherPath", "path contains invalid characters"));
-    }
-
-    let resolve_in_folder =
-        |folder: &GrantedFolder, rel: &str| -> Result<(PathBuf, String), Box<ApiError>> {
-            let normalized = rel.replace('\\', "/");
-            if normalized.starts_with('/') {
-                return Err(err_with(
-                    errors::NOT_GRANTED,
-                    format!("\"{rel}\" must be a relative path inside the folder."),
-                    json!({ "path": rel }),
-                ));
-            }
-            let real = path_inside(Path::new(&folder.path), &normalized).map_err(|why| {
-                err_with(
-                    errors::NOT_GRANTED,
-                    format!("\"{rel}\": {why}."),
-                    json!({ "path": rel }),
-                )
-            })?;
-            reject_symlink_chain(Path::new(&folder.path), &normalized)?;
-            if let Some(kept) = KeptInFolder::new(host, caller, folder) {
-                kept.check(&normalized, &real, false)?;
-            }
-            Ok((real, normalized))
-        };
-
-    if let Some(handle) = other_folder {
-        let folder = granted_folder(api, host, caller, handle)?;
-        return resolve_in_folder(&folder, other_path);
-    }
-
-    let candidate = Path::new(other_path);
-    if !candidate.is_absolute() {
-        let mut folders: Vec<GrantedFolder> = Vec::new();
-        if let Some(proj) = project_folder(host, caller) {
-            folders.push(proj);
-        }
-        if let Some(grants) = api.caller_grants(&caller.id) {
-            folders.extend(grants.folders.iter().cloned());
-        }
-        if folders.is_empty() {
-            return Err(err_with(
-                errors::NOT_GRANTED,
-                "No project or granted folder is available to resolve otherPath.",
-                json!({ "path": other_path }),
-            ));
-        }
-        let mut last_err = None;
-        for folder in &folders {
-            match resolve_in_folder(folder, other_path) {
-                Ok(found) => return Ok(found),
-                Err(e) => {
-                    if e.code == errors::REFUSED {
-                        return Err(e);
-                    }
-                    last_err = Some(e);
-                }
-            }
-        }
-        return Err(last_err.unwrap_or_else(|| {
-            err_with(
-                errors::NOT_GRANTED,
-                format!("\"{other_path}\" is not accessible."),
-                json!({ "path": other_path }),
-            )
-        }));
-    }
-
-    if candidate
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(err_with(
-            errors::NOT_GRANTED,
-            format!("\"{other_path}\" must not contain parent-directory traversal."),
-            json!({ "path": other_path }),
-        ));
-    }
-
-    let mut folders: Vec<GrantedFolder> = Vec::new();
-    if let Some(proj) = project_folder(host, caller) {
-        folders.push(proj);
-    }
-    if let Some(grants) = api.caller_grants(&caller.id) {
-        folders.extend(grants.folders.iter().cloned());
-    }
-    for folder in &folders {
-        let raw_root = Path::new(&folder.path);
-        let canon_root = fs::canonicalize(raw_root).ok();
-        let rel = candidate.strip_prefix(raw_root).ok().or_else(|| {
-            canon_root
-                .as_deref()
-                .and_then(|root| candidate.strip_prefix(root).ok())
-        });
-        if let Some(rel_path) = rel {
-            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
-            if rel_str.is_empty() {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{other_path}\" is not a regular file."),
-                    json!({ "path": other_path, "reason": "not_regular_file" }),
-                ));
-            }
-            let (real, _) = resolve_in_folder(folder, &rel_str)?;
-            return Ok((real, other_path.to_owned()));
-        }
-    }
-
-    let granted_match = api
-        .caller_grants(&caller.id)
-        .and_then(|grants| {
-            grants
-                .files
-                .iter()
-                .find(|granted| Path::new(&granted.path) == candidate)
-        })
-        .map(|granted| granted.path.clone());
-    let Some(granted_path) = granted_match else {
-        return Err(err_with(
-            errors::NOT_GRANTED,
-            format!("\"{other_path}\" is outside granted folders or excluded by ai.exclude."),
-            json!({ "path": other_path }),
-        ));
-    };
-
-    let sym = fs::symlink_metadata(candidate).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            format!("\"{other_path}\" was not found."),
-            json!({ "path": other_path }),
-        )
-    })?;
-    if sym.file_type().is_symlink() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{other_path}\" is a symbolic link, which is refused."),
-            json!({ "path": other_path, "reason": "symlink" }),
-        ));
-    }
-    let real = fs::canonicalize(candidate).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            format!("\"{other_path}\" was not found."),
-            json!({ "path": other_path }),
-        )
-    })?;
-    if !fs::canonicalize(&granted_path).is_ok_and(|p| p == real)
-        || !may_read(api, host, caller, candidate)
-    {
-        return Err(err_with(
-            errors::NOT_GRANTED,
-            format!("\"{other_path}\" is outside granted folders or excluded by ai.exclude."),
-            json!({ "path": other_path }),
-        ));
-    }
-    Ok((real, other_path.to_owned()))
-}
-
 fn load_confined_document(
     api: &Api,
     host: &ApiHost<'_>,
@@ -1971,73 +2130,13 @@ fn load_confined_document(
     other_path: &str,
     other_folder: Option<&str>,
 ) -> Result<(SubtitleDocument, String, String), Box<ApiError>> {
-    let Some(files) = host.files.as_deref() else {
-        return Err(err(errors::UNAVAILABLE, "Files are not available."));
-    };
-    let (real, display_path) =
-        resolve_confined_compare_file(api, host, caller, other_path, other_folder)?;
-
-    let meta = fs::metadata(&real).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            format!("\"{display_path}\" cannot be read."),
-            json!({ "path": display_path }),
-        )
-    })?;
-    if !meta.is_file() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{display_path}\" is not a regular file."),
-            json!({ "path": display_path, "reason": "not_regular_file" }),
-        ));
-    }
-    if meta.len() > MAX_COMPARE_FILE_BYTES as u64 {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{display_path}\" exceeds the 16 MiB comparison size limit."),
-            json!({ "path": display_path, "reason": "too_large" }),
-        ));
-    }
-
-    let real_str = real.to_string_lossy().into_owned();
-    let staged = host
-        .review
-        .as_deref()
-        .filter(|_| caller.reviewed)
-        .and_then(|review| review.staged(&real_str));
-    let Some(bytes) = staged.or_else(|| files.read(&real_str, MAX_COMPARE_FILE_BYTES + 1)) else {
-        return Err(err_with(
-            errors::NOT_FOUND,
-            format!("\"{display_path}\" cannot be read."),
-            json!({ "path": display_path }),
-        ));
-    };
-    if bytes.len() > MAX_COMPARE_FILE_BYTES {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{display_path}\" exceeds the 16 MiB comparison size limit."),
-            json!({ "path": display_path, "reason": "too_large" }),
-        ));
-    }
-
-    let ext = real.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    let doc = if ext.eq_ignore_ascii_case("hss") {
-        SubtitleDocument::new(open_hss(&bytes, None).document)
-    } else {
-        let Some(loaded) = load_subtitle(&bytes, ext) else {
-            return Err(err_with(
-                errors::REFUSED,
-                format!("\"{display_path}\" could not be parsed as a subtitle script."),
-                json!({ "path": display_path, "reason": "parse_failed" }),
-            ));
-        };
-        SubtitleDocument::new(loaded.document)
-    };
-    let title = real.file_name().map_or_else(
-        || display_path.clone(),
+    let (doc, file) =
+        load_confined_subtitle_document(api, host, caller, other_path, other_folder, "/otherPath")?;
+    let title = file.real.file_name().map_or_else(
+        || file.display_path.clone(),
         |n| n.to_string_lossy().into_owned(),
     );
-    Ok((doc, title, display_path))
+    Ok((doc, title, file.display_path))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2361,10 +2460,12 @@ fn build_compare_changes_aligned(
     let mut matched_other = HashSet::new();
 
     for (i, line1) in base_lines.iter().enumerate() {
-        if ignore_comments && line1.comment {
+        if is_synthetic_group_line(line1) || (ignore_comments && line1.comment) {
             continue;
         }
-        if let Some(j) = cmp.first[i].matched_row {
+        if let Some(j) = cmp.first[i].matched_row
+            && !is_synthetic_group_line(other_lines[j])
+        {
             matched_other.insert(j);
             let line2 = other_lines[j];
             let (deltas, text_diff) = field_deltas(
@@ -2404,7 +2505,10 @@ fn build_compare_changes_aligned(
     }
 
     for (j, line2) in other_lines.iter().enumerate() {
-        if (ignore_comments && line2.comment) || matched_other.contains(&j) {
+        if is_synthetic_group_line(line2)
+            || (ignore_comments && line2.comment)
+            || matched_other.contains(&j)
+        {
             continue;
         }
         added += 1;
@@ -2431,13 +2535,13 @@ fn build_compare_changes_myers(
     let base_rows: Vec<(usize, &Line)> = base_doc
         .lines()
         .enumerate()
-        .filter(|(_, l)| !ignore_comments || !l.comment)
+        .filter(|(_, l)| !is_synthetic_group_line(l) && (!ignore_comments || !l.comment))
         .map(|(i, l)| (i, &**l))
         .collect();
     let other_rows: Vec<(usize, &Line)> = other_doc
         .lines()
         .enumerate()
-        .filter(|(_, l)| !ignore_comments || !l.comment)
+        .filter(|(_, l)| !is_synthetic_group_line(l) && (!ignore_comments || !l.comment))
         .map(|(i, l)| (i, &**l))
         .collect();
 

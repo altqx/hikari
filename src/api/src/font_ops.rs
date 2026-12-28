@@ -20,7 +20,10 @@ use hikari_subtitle::{
 use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
 
-use crate::file_ops::{KeptInFolder, check_write_place, granted_folder, project_folder};
+use crate::file_ops::{
+    KeptInFolder, check_write_place, granted_folder, load_confined_subtitle_document,
+    project_folder,
+};
 use crate::folder::{path_inside, weakly_canonical};
 use crate::host::{ApiHost, FontHost, StagedFile};
 use crate::operations::{resolve_document, target};
@@ -306,10 +309,36 @@ fn extract_attached_fonts(doc: &SubtitleDocument) -> Vec<AttachedFontRecord> {
     out
 }
 
+fn dedup_blank_variable_faces(entries: &mut Vec<FontEntry>) {
+    let named_keys: HashSet<(FontTier, String, String)> = entries
+        .iter()
+        .filter(|e| !e.style.is_empty() || !e.postscript_name.is_empty())
+        .map(|e| {
+            (
+                e.tier,
+                normalize_family(&e.family),
+                e.display_file.to_ascii_lowercase(),
+            )
+        })
+        .collect();
+    if named_keys.is_empty() {
+        return;
+    }
+    entries.retain(|e| {
+        !e.style.is_empty()
+            || !e.postscript_name.is_empty()
+            || !named_keys.contains(&(
+                e.tier,
+                normalize_family(&e.family),
+                e.display_file.to_ascii_lowercase(),
+            ))
+    });
+}
+
 fn build_inventory(
     host: &ApiHost<'_>,
     caller: &Caller,
-    doc: Option<(DocumentId, &SubtitleDocument)>,
+    doc: Option<(Option<DocumentId>, &SubtitleDocument)>,
     tiers: Option<&HashSet<FontTier>>,
 ) -> FontInventory {
     let want = |tier: FontTier| tiers.is_none_or(|set| set.contains(&tier));
@@ -358,7 +387,7 @@ fn build_inventory(
         }
     }
 
-    let doc_id = doc.map(|(id, _)| id);
+    let doc_id = doc.and_then(|(id, _)| id);
     let project_root = project_root_for(host, caller, doc_id);
     if want(FontTier::Project)
         && let Some(ref root) = project_root
@@ -544,6 +573,8 @@ fn build_inventory(
             });
         }
     }
+
+    dedup_blank_variable_faces(&mut entries);
 
     let service_env = FontServiceEnvironment {
         generation: 0,
@@ -798,7 +829,7 @@ pub(crate) fn op_fonts_list(host: &ApiHost<'_>, caller: &Caller, params: &Value)
     let mut inv = build_inventory(
         host,
         caller,
-        doc.map(|(id, session)| (id, session.document())),
+        doc.map(|(id, session)| (Some(id), session.document())),
         sources.as_ref(),
     );
 
@@ -1463,8 +1494,49 @@ fn suggest_for_script_mismatch(
         .collect()
 }
 
-pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let (id, session) = target(host, caller, params)?;
+pub(crate) fn op_fonts_audit(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    let has_doc = params.get("document").is_some();
+    let path_param = params.get("path").and_then(Value::as_str);
+    let folder_param = params.get("folder").and_then(Value::as_str);
+    if has_doc && path_param.is_some() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Provide either document or path, not both.",
+            json!({ "pointer": "" }),
+        );
+    }
+    if folder_param.is_some() && path_param.is_none() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /folder: folder is only used with path.",
+            json!({ "pointer": "/folder" }),
+        );
+    }
+    let owned_doc: Option<SubtitleDocument>;
+    let (doc_id, revision, display_path, document): (
+        Option<DocumentId>,
+        u64,
+        Option<String>,
+        &SubtitleDocument,
+    ) = if let Some(raw_path) = path_param {
+        let (loaded, file) =
+            load_confined_subtitle_document(api, host, caller, raw_path, folder_param, "/path")?;
+        owned_doc = Some(loaded);
+        (
+            None,
+            0,
+            Some(file.display_path),
+            owned_doc.as_ref().expect("just set"),
+        )
+    } else {
+        let (id, session) = target(host, caller, params)?;
+        (Some(id), session.revision(), None, session.document())
+    };
     let include_unused_styles = params
         .get("includeUnusedStyles")
         .and_then(Value::as_bool)
@@ -1475,14 +1547,14 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         .map(|v| (v as usize).clamp(1, 1000))
         .unwrap_or(DEFAULT_MAX_MISSING_GLYPHS);
 
-    let inv = build_inventory(host, caller, Some((id, session.document())), None);
+    let inv = build_inventory(host, caller, Some((doc_id, document)), None);
     let installed_families = build_installed_families(&inv.entries);
     let available_family_names: Vec<String> = installed_families
         .values()
         .map(|f| f.display_name.clone())
         .collect();
     let service = host.fonts.and_then(FontHost::service);
-    let scan = scan_document_fonts(session.document());
+    let scan = scan_document_fonts(document);
     let mut cache = HashMap::new();
 
     let mut used_fonts = Vec::new();
@@ -1679,8 +1751,8 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         && script_mismatches.is_empty()
         && faux_styles.is_empty();
     let mut result = json!({
-        "document": id.0,
-        "revision": session.revision(),
+        "document": doc_id.map(|id| Value::from(id.0)).unwrap_or(Value::Null),
+        "revision": revision,
         "ok": ok,
         "summary": {
             "stylesCount": scan.styles_count,
@@ -1698,6 +1770,11 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         "attachedFonts": attached_fonts,
         "unusedAttachments": unused_attachments,
     });
+    if let Some(path) = display_path
+        && let Some(obj) = result.as_object_mut()
+    {
+        obj.insert("path".to_owned(), Value::String(path));
+    }
     if !script_mismatches.is_empty()
         && let Some(obj) = result.as_object_mut()
     {
@@ -1753,7 +1830,7 @@ pub(crate) fn op_fonts_check_coverage(
     let inv = build_inventory(
         host,
         caller,
-        doc.map(|(id, session)| (id, session.document())),
+        doc.map(|(id, session)| (Some(id), session.document())),
         None,
     );
     let service = host.fonts.and_then(FontHost::service);
@@ -1905,7 +1982,7 @@ pub(crate) fn op_fonts_search(host: &ApiHost<'_>, caller: &Caller, params: &Valu
     let inv = build_inventory(
         host,
         caller,
-        doc.map(|(id, session)| (id, session.document())),
+        doc.map(|(id, session)| (Some(id), session.document())),
         sources.as_ref(),
     );
     let service = host.fonts.and_then(FontHost::service);
@@ -2326,7 +2403,7 @@ pub(crate) fn op_fonts_collect(
         let inv = build_inventory(
             host,
             caller,
-            doc.map(|(id, session)| (id, session.document())),
+            doc.map(|(id, session)| (Some(id), session.document())),
             None,
         );
         let kept = KeptInFolder::new(host, caller, &folder);
@@ -2575,7 +2652,7 @@ pub(crate) fn op_fonts_attach(
         }
     }
 
-    let inv = build_inventory(host, caller, Some((id, &doc_snapshot)), None);
+    let inv = build_inventory(host, caller, Some((Some(id), &doc_snapshot)), None);
     let scan = scan_document_fonts(&doc_snapshot);
     let mut cache = HashMap::new();
 

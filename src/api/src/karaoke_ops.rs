@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use hikari_ass::{KaraokeProblemKind, check_karaoke_default};
+use hikari_ass::{KaraokeProblemKind, check_karaoke_default, load_ass};
 use hikari_audio_core::{
     AudioKaraoke, KaraokeCharClass, KaraokeLine, KaraokeSplitRules, ONSET_SNAP_WINDOW_MS,
     kanji_output, kanji_syllables, kanji_text, snap_to_onset, suggest_groups, suggest_readings,
@@ -11,10 +12,15 @@ use hikari_automation::{
     template_preview_snapshot,
 };
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_hss::{
+    CompileOptions, HssBlock, IncludeResolver, NoopGeneratorProvider, compile_to_ass, parse_hss,
+};
+use hikari_hss_session::HssBinding;
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Map, Value, json};
 
-use crate::host::{AlignRequest, ApiHost};
+use crate::host::{AlignRequest, ApiHost, HssTemplatePreviewOutcome};
+use crate::hss_patch_ops::{ConfinedIncludeResolver, DenyIncludeResolver};
 use crate::media_ops::no_line;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
@@ -532,10 +538,140 @@ fn preview_line_json(line: &Line) -> Value {
 }
 
 pub(crate) fn op_karaoke_template_preview(
+    api: &Api,
     host: &mut ApiHost<'_>,
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
+    let (doc_id, line) = one_line(host, caller, params, "line")?;
+    let source = line.id;
+
+    let hss_context = {
+        let Some(docs) = host.documents.as_deref() else {
+            return fail(errors::UNAVAILABLE, "No documents are available.");
+        };
+        let Some(session) = docs.session(doc_id) else {
+            return fail_with(
+                errors::NOT_FOUND,
+                format!("No open Document has id {}.", doc_id.0),
+                json!({ "document": doc_id.0 }),
+            );
+        };
+        HssBinding::of(session.document()).map(|binding| {
+            let bytes = binding
+                .encode(session.document())
+                .map(|save| save.bytes)
+                .unwrap_or_else(|_| binding.hss().source.to_vec());
+            let block_id = binding.hss_id(source);
+            let doc_path = docs.path(doc_id).map(PathBuf::from);
+            let project_root = host
+                .project
+                .and_then(|proj| proj.project_of(doc_id))
+                .map(|state| PathBuf::from(state.root));
+            let has_pending_review = host
+                .review
+                .as_deref()
+                .is_some_and(|review| review.has_pending_document_edits(doc_id, session));
+            (bytes, block_id, doc_path, project_root, has_pending_review)
+        })
+    };
+
+    if let Some((source_bytes, block_id, doc_path, project_root, has_pending_review)) = hss_context
+    {
+        if has_pending_review {
+            return Err(lua_not_trusted());
+        }
+        let resolver = doc_path.as_deref().map(|path| {
+            ConfinedIncludeResolver::build(
+                api,
+                host,
+                caller,
+                &source_bytes,
+                path,
+                project_root.as_deref(),
+            )
+        });
+        let resolver_ref: &dyn IncludeResolver = match resolver.as_ref() {
+            Some(r) => r,
+            None => &DenyIncludeResolver,
+        };
+        if let Some(hss_templates) = host.hss_templates.as_deref_mut() {
+            let Some(outcome) = hss_templates.preview_karaoke_line(
+                doc_id,
+                &source_bytes,
+                doc_path.as_deref(),
+                project_root.as_deref(),
+                resolver_ref,
+                block_id.as_ref(),
+            ) else {
+                return fail(
+                    errors::UNAVAILABLE,
+                    "Template preview is waiting for the host.",
+                );
+            };
+            return match outcome {
+                HssTemplatePreviewOutcome::Lines(lines) => Ok(json!({
+                    "line": source.0,
+                    "lines": lines.iter().map(preview_line_json).collect::<Vec<_>>(),
+                })),
+                HssTemplatePreviewOutcome::Untrusted => Err(lua_not_trusted()),
+                HssTemplatePreviewOutcome::Failed(error) => templater_failed(&error),
+            };
+        }
+
+        let has_legacy_templater = host
+            .karaoke
+            .as_deref_mut()
+            .and_then(|k| k.templater())
+            .is_some_and(|t| t.available());
+        if !has_legacy_templater {
+            let parsed = parse_hss(&source_bytes);
+            let has_generators = parsed.document.blocks.iter().any(|b| {
+                matches!(
+                    b,
+                    HssBlock::Template(_)
+                        | HssBlock::Graph(_)
+                        | HssBlock::Effect(_)
+                        | HssBlock::Motion(_)
+                )
+            });
+            if !has_generators {
+                let root_path = doc_path
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("untitled.hss");
+                let options = CompileOptions {
+                    app_version: env!("CARGO_PKG_VERSION"),
+                    root_path,
+                    ..CompileOptions::default()
+                };
+                if let Ok(compiled) = compile_to_ass(
+                    &parsed.document,
+                    Some(resolver_ref),
+                    &NoopGeneratorProvider,
+                    &options,
+                ) {
+                    let ass_doc = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
+                    let matched: Vec<Value> = ass_doc
+                        .lines()
+                        .zip(&compiled.sources)
+                        .filter(|(_, src)| {
+                            !src.is_for_aegisub
+                                && block_id.as_ref().is_none_or(|bid| &src.block == bid)
+                        })
+                        .map(|(l, _)| preview_line_json(l))
+                        .collect();
+                    return Ok(json!({
+                        "line": source.0,
+                        "lines": matched,
+                    }));
+                }
+            }
+            return no_templater();
+        }
+    }
+
     let available = host
         .karaoke
         .as_deref_mut()
@@ -544,8 +680,6 @@ pub(crate) fn op_karaoke_template_preview(
     if !available {
         return no_templater();
     }
-    let (doc_id, line) = one_line(host, caller, params, "line")?;
-    let source = line.id;
     let snapshot = {
         let Some(docs) = host.documents.as_deref() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");

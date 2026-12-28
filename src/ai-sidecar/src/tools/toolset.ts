@@ -94,6 +94,24 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function notFoundHint(details: unknown): string {
+    if (isObject(details)) {
+        if ("setting" in details)
+            return "Look the setting id up again, with settings_list.";
+        if ("panel" in details)
+            return "Look the panel id up again, with panels_list.";
+        if ("command" in details)
+            return "Look the command id up again, with search_commands.";
+        if ("plugin" in details)
+            return "Look the plugin id up again, with plugins_list.";
+        if ("block" in details)
+            return "Look the block id up again, with blocks_list.";
+        if ("file" in details || "folder" in details)
+            return "Look the file or folder handle up again, with files_list.";
+    }
+    return kHints.not_found!;
+}
+
 /** An error as the model reads it: what happened and what to do next. */
 function worded(tool: string, error: unknown, catalogue: Catalogue): string {
     if (!(error instanceof RpcError))
@@ -104,7 +122,11 @@ function worded(tool: string, error: unknown, catalogue: Catalogue): string {
         return `HikariSub couldn't run ${tool}: ${error.message}`;
     const code = String(error.data.code);
     const details = error.data.data;
-    const hint = code === "not_granted" && isObject(details) && "document" in details ? kDocumentHint : kHints[code];
+    const hint = code === "not_granted" && isObject(details) && "document" in details
+        ? kDocumentHint
+        : code === "not_found"
+            ? notFoundHint(details)
+            : kHints[code];
     const current = code === "stale_revision" && isObject(details) && typeof details.current === "number"
         ? `It is now at revision ${details.current}.` : undefined;
     return [catalogue.forModel(error.message), current, hint].filter(Boolean).join(" ");
@@ -149,12 +171,27 @@ export const kExternalMcpAllowedWriteOperations: ReadonlySet<OperationName> = ne
     "document.apply",
     "hss.patch",
     "project.open_document",
+    "document.reload",
+]);
+
+export const kExternalMcpDryRunOnlyOperations: ReadonlySet<OperationName> = new Set([
+    "document.export",
+    "document.resample",
+    "fonts.collect",
+    "timing.snap_to_keyframes",
+    "timing.fix_overlaps",
+    "timing.apply_lead",
+    "motion.apply_tracking",
+    "node.trace_image",
 ]);
 
 function allowedInExternalMcp(entry: Entry): boolean {
     if (entry.tool.annotations.readOnlyHint || entry.tool.name === "document_script")
         return true;
-    return entry.operation !== undefined && kExternalMcpAllowedWriteOperations.has(entry.operation);
+    return entry.operation !== undefined && (
+        kExternalMcpAllowedWriteOperations.has(entry.operation)
+        || kExternalMcpDryRunOnlyOperations.has(entry.operation)
+    );
 }
 
 export interface ToolSetOptions {
@@ -220,6 +257,12 @@ export class ToolSet {
             return failure(`${name} takes a JSON object of arguments.`);
         if (source)
             return source.call(name, params, context).catch((error: unknown) => failure(worded(name, error, this.catalogue)));
+        if (this.externalMcp && entry!.operation !== undefined) {
+            if (kExternalMcpDryRunOnlyOperations.has(entry!.operation) && params.dryRun !== true)
+                return failure(`Over external MCP, ${name} is limited to read-only previews; pass dryRun: true.`);
+            if (entry!.operation === "document.reload" && params.force === true)
+                return failure("Over external MCP, document_reload only reloads unmodified tabs (force: true is not allowed).");
+        }
         try {
             if (name === "search_tools")
                 return this.searchTools(params);

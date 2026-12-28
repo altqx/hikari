@@ -240,7 +240,8 @@ describe("the tool catalogue", () => {
     test("offers workspace tools in workspace group and marks vcs_stage/vcs_commit destructive without amend", () => {
         const workspace = kOwn.entries.filter((e) => e.group === "workspace");
         expect(workspace.map((e) => e.tool.name).sort()).toEqual([
-            "document_export", "document_resample", "project_list_files", "project_open_document", "project_status",
+            "document_export", "document_reload", "document_resample",
+            "project_list_files", "project_open_document", "project_status",
         ]);
         const byWs = new Map(workspace.map((e) => [e.tool.name, e.tool]));
         for (const name of ["project_status", "project_list_files"]) {

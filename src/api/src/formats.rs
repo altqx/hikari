@@ -23,6 +23,7 @@ pub fn built_in_formats() -> Vec<FormatInfo> {
             can_export,
         };
     vec![
+        entry("hss", "HikariSub Source", &["hss"], true, true),
         entry(
             "ass",
             "Advanced SubStation Alpha",

@@ -104,6 +104,14 @@ pub trait AiReviewHost {
     fn stage_file(&mut self, file: StagedFile<'_>);
     /// The content a file has in the review, when a write to it waits there.
     fn staged(&self, path: &str) -> Option<Vec<u8>>;
+    /// Whether `document` currently has unaccepted AI edits awaiting user review.
+    fn has_pending_document_edits(
+        &self,
+        _document: DocumentId,
+        _session: &DocumentSession,
+    ) -> bool {
+        false
+    }
     #[allow(clippy::too_many_arguments)]
     fn record_document_edit(
         &mut self,
@@ -899,10 +907,114 @@ pub enum OpenDocumentOutcome {
     Failed(String),
 }
 
-/// Host port for switching tabs and opening confined subtitle documents.
+/// Outcome of asking the host workspace to reload an open document from disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReloadDocumentOutcome {
+    Reloaded {
+        document: DocumentId,
+        revision: u64,
+        lines: usize,
+    },
+    Unchanged {
+        document: DocumentId,
+        revision: u64,
+    },
+    Dirty,
+    PendingReview,
+    NoFileOnDisk,
+    Saving,
+    TooLarge,
+    UnsupportedFormat,
+    NotFound,
+    Failed(String),
+}
+
+/// Host port for switching tabs, opening confined subtitle documents, and reloading from disk.
 pub trait WorkspaceHost {
     fn activate_document(&mut self, document: DocumentId) -> bool;
     fn open_file(&mut self, path: &Path) -> OpenDocumentOutcome;
+    /// Reloads `document` from disk; returns `None` while async slow work runs.
+    fn reload_document(
+        &mut self,
+        _document: DocumentId,
+        _force: bool,
+    ) -> Option<ReloadDocumentOutcome> {
+        Some(ReloadDocumentOutcome::Failed(
+            "Document reload is not available on this host.".to_owned(),
+        ))
+    }
+}
+
+/// Request to evaluate `.hss` generator blocks when trusted.
+pub struct HssTemplateEvalRequest<'a> {
+    pub document: Option<DocumentId>,
+    pub source: &'a [u8],
+    pub file_path: Option<&'a Path>,
+    pub project_root: Option<&'a Path>,
+    pub resolver: &'a dyn hikari_hss::IncludeResolver,
+}
+
+/// Outcome of trusted `.hss` template/generator evaluation for `hss.check`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HssTemplateEvalOutcome {
+    Evaluated {
+        compiled_lines: usize,
+        diagnostics: Vec<hikari_hss_compile::CheckDiagnostic>,
+        not_run_blocks: Vec<String>,
+        valid: bool,
+    },
+    Untrusted,
+}
+
+/// Outcome of previewing `.hss` `[template]` output for one karaoke source line.
+#[derive(Clone, Debug)]
+pub enum HssTemplatePreviewOutcome {
+    Lines(Vec<hikari_subtitle::Line>),
+    Untrusted,
+    Failed(String),
+}
+
+/// Host port for trusted `.hss` `[template]` and generator evaluation.
+pub trait HssTemplateHost {
+    /// Evaluates `.hss` generator blocks when trusted; returns `None` while slow work runs.
+    fn evaluate_templates(
+        &mut self,
+        request: HssTemplateEvalRequest<'_>,
+    ) -> Option<HssTemplateEvalOutcome>;
+
+    /// Evaluates a batch of `.hss` files in one background job; returns `None` while slow work runs.
+    fn evaluate_templates_batch(
+        &mut self,
+        requests: &[HssTemplateEvalRequest<'_>],
+    ) -> Option<Vec<HssTemplateEvalOutcome>> {
+        let mut outcomes = Vec::with_capacity(requests.len());
+        for req in requests {
+            let outcome = self.evaluate_templates(HssTemplateEvalRequest {
+                document: req.document,
+                source: req.source,
+                file_path: req.file_path,
+                project_root: req.project_root,
+                resolver: req.resolver,
+            })?;
+            outcomes.push(outcome);
+        }
+        Some(outcomes)
+    }
+
+    /// Previews `.hss` `[template]` output for `block_id`; returns `None` while slow work runs.
+    fn preview_karaoke_line(
+        &mut self,
+        _document: DocumentId,
+        _source: &[u8],
+        _file_path: Option<&Path>,
+        _project_root: Option<&Path>,
+        _resolver: &dyn hikari_hss::IncludeResolver,
+        _block_id: Option<&hikari_hss::HssId>,
+    ) -> Option<HssTemplatePreviewOutcome> {
+        Some(HssTemplatePreviewOutcome::Failed(
+            "No karaoke templater is loaded.".to_owned(),
+        ))
+    }
 }
 
 pub trait GitHost {
@@ -942,6 +1054,7 @@ pub struct ApiHost<'a> {
     pub grammar: Option<&'a mut dyn GrammarHost>,
     pub morph: Option<&'a dyn MorphAnalyzer>,
     pub karaoke: Option<&'a mut dyn KaraokeHost>,
+    pub hss_templates: Option<&'a mut dyn HssTemplateHost>,
     pub problems: Option<&'a mut Problems>,
     pub marks: Option<&'a mut RowMarks>,
     pub regex: Option<&'a dyn RegexEngine>,

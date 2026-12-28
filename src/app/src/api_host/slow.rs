@@ -1,24 +1,32 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
 use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, ApiError, ApiResult, AskedGit, BurnClipRequest,
-    BurnModeChoice, ClipStore, ExtractAudioRequest, GrammarFinding, LuaRun, LuaScript, LuaStart,
-    MacroRequest, MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect,
-    SmallFrames, VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay,
+    BurnModeChoice, ClipStore, ExtractAudioRequest, GrammarFinding, HssTemplateEvalOutcome,
+    HssTemplatePreviewOutcome, LuaRun, LuaScript, LuaStart, MacroRequest, MacroStart,
+    MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, ReloadDocumentOutcome, SmallFrames,
+    TemplatePreviewOutcome, VcsFailure, VideoFrameData, VideoFrameRequest, composite_overlay,
     errors as api_errors,
     media_mux_ops::{
         check_mux_output_conflict, execute_burn_clip_exact, execute_burn_clip_fast,
         execute_extract_audio, execute_media_inspect, execute_mux_plan, execute_mux_run,
     },
 };
+use hikari_ass::load_ass;
 use hikari_audio_core::{DisplayAudio, detect_vocal_onsets};
+use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
+use hikari_hss::{CompileOptions, HssId, IncludeError, IncludeResolver, compile_to_ass, parse_hss};
+use hikari_hss_compile::{CheckDiagnostic, CheckSeverity};
+use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, Stop};
+use hikari_lua_protocol::MacroSnapshot;
 use hikari_matroska::ffmpeg::{FfmpegError, find_ffmpeg};
 use hikari_matroska::mux::find_mkvtoolnix;
 use hikari_media_helper::shrink::shrink_frame;
@@ -32,6 +40,8 @@ use hikari_video::overlay::FontLease;
 use hikari_video::properties::MatrixInput;
 use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::Value;
+
+use crate::line_generators::LineGenerators;
 
 /// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
 #[derive(Clone)]
@@ -96,6 +106,35 @@ pub(super) struct ExactBurnVideo {
     pub(super) look: TitleLook,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HssEvalKey {
+    pub(super) file_path: PathBuf,
+    pub(super) digest: [u8; 20],
+    pub(super) block_id: Option<HssId>,
+}
+
+#[derive(Clone)]
+pub(super) struct HssTemplateEvalItem {
+    pub(super) source: Vec<u8>,
+    pub(super) file_path: PathBuf,
+    pub(super) includes: PreloadedIncludes,
+    pub(super) generators: LineGenerators,
+}
+
+#[derive(Clone)]
+pub(super) struct PreloadedIncludes {
+    pub(super) files: Arc<HashMap<String, Result<Vec<u8>, IncludeError>>>,
+}
+
+impl IncludeResolver for PreloadedIncludes {
+    fn load(&self, rel_path: &str) -> Result<Vec<u8>, IncludeError> {
+        match self.files.get(rel_path) {
+            Some(res) => res.clone(),
+            None => Err(IncludeError::OutsideProject(rel_path.to_owned())),
+        }
+    }
+}
+
 /// Work an operation waits for: slow work off the UI thread, or a script that runs.
 #[derive(Clone)]
 pub(super) enum Wanted {
@@ -132,6 +171,26 @@ pub(super) enum Wanted {
         texts: Vec<String>,
         backend: Arc<dyn GrammarBackend>,
     },
+    ReloadDocument {
+        document: DocumentId,
+        force: bool,
+    },
+    HssTemplateEval {
+        key: HssEvalKey,
+        payload: Option<Box<HssTemplateEvalItem>>,
+    },
+    HssTemplateEvalBatch {
+        keys: Vec<HssEvalKey>,
+        payload: Option<Vec<Option<HssTemplateEvalItem>>>,
+    },
+    HssKaraokePreview {
+        key: HssEvalKey,
+        payload: Option<Box<(HssTemplateEvalItem, Option<HssId>)>>,
+    },
+    KaraokeTemplatePreview {
+        script: String,
+        snapshot: Box<MacroSnapshot>,
+    },
 }
 
 impl Wanted {
@@ -151,6 +210,30 @@ impl Wanted {
                     backend: bb,
                 },
             ) => a == b && Arc::ptr_eq(ba, bb),
+            (
+                Self::ReloadDocument {
+                    document: da,
+                    force: fa,
+                },
+                Self::ReloadDocument {
+                    document: db,
+                    force: fb,
+                },
+            ) => da == db && fa == fb,
+            (Self::HssTemplateEval { key: ka, .. }, Self::HssTemplateEval { key: kb, .. }) => {
+                ka == kb
+            }
+            (
+                Self::HssTemplateEvalBatch { keys: ka, .. },
+                Self::HssTemplateEvalBatch { keys: kb, .. },
+            ) => ka == kb,
+            (Self::HssKaraokePreview { key: ka, .. }, Self::HssKaraokePreview { key: kb, .. }) => {
+                ka == kb
+            }
+            (
+                Self::KaraokeTemplatePreview { script: sa, .. },
+                Self::KaraokeTemplatePreview { script: sb, .. },
+            ) => sa == sb,
             (Self::Align { .. }, Self::Align { .. })
             | (Self::Macro { .. }, Self::Macro { .. })
             | (Self::Script(_), Self::Script(_))
@@ -161,6 +244,15 @@ impl Wanted {
             | (Self::MuxRun(_), Self::MuxRun(_))
             | (Self::BurnClip { .. }, Self::BurnClip { .. }) => true,
             _ => false,
+        }
+    }
+
+    fn strip_payload(&mut self) {
+        match self {
+            Self::HssTemplateEval { payload, .. } => *payload = None,
+            Self::HssTemplateEvalBatch { payload, .. } => *payload = None,
+            Self::HssKaraokePreview { payload, .. } => *payload = None,
+            _ => {}
         }
     }
 }
@@ -178,6 +270,11 @@ pub(super) enum Done {
     Git(Result<Value, VcsFailure>),
     MediaMux(ApiResult),
     Grammar(Result<Vec<Vec<GrammarFinding>>, String>),
+    ReloadDocument(ReloadDocumentOutcome),
+    HssTemplateEval(HssTemplateEvalOutcome),
+    HssTemplateEvalBatch(Vec<HssTemplateEvalOutcome>),
+    HssKaraokePreview(HssTemplatePreviewOutcome),
+    KaraokeTemplatePreview(TemplatePreviewOutcome),
 }
 
 /// Slow work for one API call: the call asks, stops at the first answer that isn't here yet, and
@@ -216,7 +313,8 @@ impl SlowWork {
         self.missing.take()
     }
 
-    pub(super) fn give(&mut self, wanted: Wanted, done: Done) {
+    pub(super) fn give(&mut self, mut wanted: Wanted, done: Done) {
+        wanted.strip_payload();
         self.done.push((wanted, done));
     }
 }
@@ -408,7 +506,116 @@ impl Studio {
                     Done::MediaMux(res)
                 });
             }
-            Wanted::Macro { .. } | Wanted::Script(_) | Wanted::Git(_) | Wanted::Grammar { .. } => {}
+            Wanted::HssTemplateEval { payload, .. } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(DEFAULT_LUA_TIMEOUT),
+                    move |cancel| {
+                        let Some(mut item) = payload else {
+                            return Done::HssTemplateEval(HssTemplateEvalOutcome::Untrusted);
+                        };
+                        item.generators.inputs.stop = Stop::from(cancel);
+                        item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
+                        Done::HssTemplateEval(run_hss_template_eval(
+                            &item.source,
+                            &item.file_path,
+                            &item.includes,
+                            &item.generators,
+                        ))
+                    },
+                );
+            }
+            Wanted::HssTemplateEvalBatch { keys, payload } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                let batch_timeout =
+                    Duration::from_secs((keys.len().min(6) as u64).saturating_mul(10).max(10));
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(batch_timeout),
+                    move |cancel| {
+                        let Some(items) = payload else {
+                            return Done::HssTemplateEvalBatch(vec![
+                                HssTemplateEvalOutcome::Untrusted;
+                                keys.len()
+                            ]);
+                        };
+                        let stop = Stop::from(Arc::clone(&cancel));
+                        let mut outcomes = Vec::with_capacity(items.len());
+                        for item in items {
+                            if cancel.load(Ordering::SeqCst) {
+                                outcomes.push(HssTemplateEvalOutcome::Evaluated {
+                                    compiled_lines: 0,
+                                    diagnostics: vec![CheckDiagnostic {
+                                        line: 1,
+                                        column: 1,
+                                        severity: CheckSeverity::Error,
+                                        code: "template_timeout".to_owned(),
+                                        message: format!(
+                                            "{:?}",
+                                            hikari_hss::GeneratorFailure::Stopped
+                                        ),
+                                        excerpt: None,
+                                    }],
+                                    not_run_blocks: Vec::new(),
+                                    valid: false,
+                                });
+                                continue;
+                            }
+                            let Some(mut item) = item else {
+                                outcomes.push(HssTemplateEvalOutcome::Untrusted);
+                                continue;
+                            };
+                            item.generators.inputs.stop = stop.clone();
+                            item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
+                            outcomes.push(run_hss_template_eval(
+                                &item.source,
+                                &item.file_path,
+                                &item.includes,
+                                &item.generators,
+                            ));
+                        }
+                        Done::HssTemplateEvalBatch(outcomes)
+                    },
+                );
+            }
+            Wanted::HssKaraokePreview { payload, .. } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(DEFAULT_LUA_TIMEOUT),
+                    move |cancel| {
+                        let Some(boxed) = payload else {
+                            return Done::HssKaraokePreview(HssTemplatePreviewOutcome::Untrusted);
+                        };
+                        let (mut item, block_id) = *boxed;
+                        item.generators.inputs.stop = Stop::from(cancel);
+                        item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
+                        Done::HssKaraokePreview(run_hss_karaoke_preview(
+                            &item.source,
+                            &item.file_path,
+                            &item.includes,
+                            &item.generators,
+                            block_id.as_ref(),
+                        ))
+                    },
+                );
+            }
+            Wanted::Macro { .. }
+            | Wanted::Script(_)
+            | Wanted::Git(_)
+            | Wanted::Grammar { .. }
+            | Wanted::ReloadDocument { .. }
+            | Wanted::KaraokeTemplatePreview { .. } => {}
         }
         done
     }
@@ -420,6 +627,18 @@ impl Studio {
         waiting: StillWaiting,
         work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
     ) {
+        self.spawn_cancellable_with_timeout(reply, quitting, waiting, None, work);
+    }
+
+    fn spawn_cancellable_with_timeout(
+        &self,
+        reply: Reply,
+        quitting: Arc<AtomicBool>,
+        waiting: StillWaiting,
+        timeout: Option<Duration>,
+        work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
+    ) {
+        let deadline = timeout.map(|d| Instant::now() + d);
         let started = run_apart(reply, move || {
             let cancel = Arc::new(AtomicBool::new(false));
             let done_flag = Arc::new(AtomicBool::new(false));
@@ -429,7 +648,10 @@ impl Studio {
                 .name("api-cancel-watch".to_owned())
                 .spawn(move || {
                     while !done_watch.load(Ordering::SeqCst) {
-                        if !waiting() || quitting.load(Ordering::SeqCst) {
+                        if !waiting()
+                            || quitting.load(Ordering::SeqCst)
+                            || deadline.is_some_and(|at| Instant::now() >= at)
+                        {
                             cancel_watch.store(true, Ordering::SeqCst);
                             break;
                         }
@@ -941,6 +1163,118 @@ fn run_burn_clip_job(
         Some(cancel),
         |_| {},
     )
+}
+
+fn run_hss_template_eval(
+    source: &[u8],
+    file_path: &Path,
+    includes: &PreloadedIncludes,
+    generators: &LineGenerators,
+) -> HssTemplateEvalOutcome {
+    let parsed = parse_hss(source);
+    let root_path = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("untitled.hss");
+    let options = CompileOptions {
+        app_version: env!("CARGO_PKG_VERSION"),
+        root_path,
+        ..CompileOptions::default()
+    };
+    generators.run(file_path, |provider| {
+        match compile_to_ass(&parsed.document, Some(includes), provider, &options) {
+            Ok(compiled) => {
+                let ass_doc = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
+                let mut diagnostics = Vec::new();
+                for d in compiled.diagnostics {
+                    let severity = match d.severity {
+                        hikari_hss::HssSeverity::Error => CheckSeverity::Error,
+                        hikari_hss::HssSeverity::Warning => CheckSeverity::Warning,
+                        hikari_hss::HssSeverity::Info => CheckSeverity::Info,
+                    };
+                    diagnostics.push(CheckDiagnostic {
+                        line: d.pos.line,
+                        column: d.pos.column,
+                        severity,
+                        code: "template_compile".to_owned(),
+                        message: format!("{:?}", d.kind),
+                        excerpt: None,
+                    });
+                }
+                let not_run_blocks: Vec<String> = compiled
+                    .not_run
+                    .iter()
+                    .map(|block| block.as_str().to_owned())
+                    .collect();
+                let has_errors = diagnostics
+                    .iter()
+                    .any(|d| d.severity == CheckSeverity::Error);
+                HssTemplateEvalOutcome::Evaluated {
+                    compiled_lines: ass_doc.lines().count(),
+                    diagnostics,
+                    not_run_blocks,
+                    valid: !has_errors,
+                }
+            }
+            Err(hikari_hss::CompileError::Generator {
+                failure: hikari_hss::GeneratorFailure::LuaNotAllowed,
+                ..
+            }) => HssTemplateEvalOutcome::Untrusted,
+            Err(err) => HssTemplateEvalOutcome::Evaluated {
+                compiled_lines: 0,
+                diagnostics: vec![CheckDiagnostic {
+                    line: 1,
+                    column: 1,
+                    severity: CheckSeverity::Error,
+                    code: "generator_error".to_owned(),
+                    message: format!("{err:?}"),
+                    excerpt: None,
+                }],
+                not_run_blocks: Vec::new(),
+                valid: false,
+            },
+        }
+    })
+}
+
+fn run_hss_karaoke_preview(
+    source: &[u8],
+    file_path: &Path,
+    includes: &PreloadedIncludes,
+    generators: &LineGenerators,
+    block_id: Option<&HssId>,
+) -> HssTemplatePreviewOutcome {
+    let parsed = parse_hss(source);
+    let root_path = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("untitled.hss");
+    let options = CompileOptions {
+        app_version: env!("CARGO_PKG_VERSION"),
+        root_path,
+        ..CompileOptions::default()
+    };
+    generators.run(file_path, |provider| {
+        match compile_to_ass(&parsed.document, Some(includes), provider, &options) {
+            Ok(compiled) => {
+                let ass_doc = SubtitleDocument::new(load_ass(&compiled.ass_bytes).document);
+                let matched: Vec<hikari_subtitle::Line> = ass_doc
+                    .lines()
+                    .zip(&compiled.sources)
+                    .filter(|(_, src)| {
+                        !src.is_for_aegisub && block_id.is_none_or(|bid| &src.block == bid)
+                    })
+                    .map(|(line, _)| (**line).clone())
+                    .collect();
+                HssTemplatePreviewOutcome::Lines(matched)
+            }
+            Err(hikari_hss::CompileError::Generator {
+                failure: hikari_hss::GeneratorFailure::LuaNotAllowed,
+                ..
+            }) => HssTemplatePreviewOutcome::Untrusted,
+            Err(err) => HssTemplatePreviewOutcome::Failed(format!("{err:?}")),
+        }
+    })
 }
 
 #[cfg(test)]

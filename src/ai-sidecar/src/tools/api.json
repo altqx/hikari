@@ -2669,7 +2669,7 @@
     {
       "name": "video.ink_bounds",
       "access": "read",
-      "summary": "Where one Line's ink, or every Line's, lies on a video frame, in video pixels.",
+      "summary": "Where one Line's rendered ink, or every Line's (including active renderer, compiled FX, and override transforms), lies on a video frame, in video pixels.",
       "since": 1,
       "params": {
         "type": "object",
@@ -5021,7 +5021,7 @@
               "properties": {
                 "id": {
                   "type": "string",
-                  "description": "ass, srt, … or plugin:<plugin id>/<format id>."
+                  "description": "ass, srt, \u2026 or plugin:<plugin id>/<format id>."
                 },
                 "title": {
                   "type": "string"
@@ -9397,21 +9397,21 @@
     {
       "name": "blocks.list",
       "access": "read",
-      "summary": "The blocks of an open .hss as they are now, a page at a time; none for other formats.",
+      "summary": "Blocks of an open or confined .hss, paged.",
       "since": 1,
       "params": {
         "type": "object",
         "properties": {
           "document": {
             "$ref": "#/$defs/DocumentId",
-            "description": "Defaults to the active Document."
+            "description": "Active Document if omitted."
           },
           "kinds": {
             "type": "array",
             "items": {
               "$ref": "#/$defs/BlockKind"
             },
-            "description": "Only blocks of these kinds."
+            "description": "Filter by block kind."
           },
           "ids": {
             "type": "array",
@@ -9420,7 +9420,7 @@
             },
             "minItems": 1,
             "maxItems": 5000,
-            "description": "Only the blocks with these ids."
+            "description": "Filter by block id."
           },
           "offset": {
             "type": "integer",
@@ -9430,7 +9430,17 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 5000,
-            "description": "1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given."
+            "description": "Default 1000; 4 MiB page cap."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Confined .hss path."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Folder for path."
           }
         },
         "additionalProperties": false
@@ -9451,6 +9461,10 @@
             "items": {
               "$ref": "#/$defs/Block"
             }
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path inspected when path was supplied."
           }
         },
         "required": [
@@ -9846,6 +9860,16 @@
             "minimum": 1,
             "maximum": 1000,
             "description": "Cap on missing glyph entries returned; defaults to 200."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a confined .ass or .hss file inside folder; mutually exclusive with document."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path; defaults to project."
           }
         },
         "additionalProperties": false
@@ -9854,7 +9878,15 @@
         "type": "object",
         "properties": {
           "document": {
-            "$ref": "#/$defs/DocumentId"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Document id, or null when auditing a disk path."
           },
           "revision": {
             "$ref": "#/$defs/Revision"
@@ -10239,6 +10271,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path audited when path was supplied."
           }
         },
         "required": [
@@ -11158,7 +11194,7 @@
     {
       "name": "hss.check",
       "access": "read",
-      "summary": "Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics.",
+      "summary": "Validates and compile-checks an open .hss Document, an inline source string, or confined project .hss path(s) without modifying state, reporting unevaluated Lua/generator blocks.",
       "since": 1,
       "params": {
         "type": "object",
@@ -11170,6 +11206,30 @@
           "source": {
             "type": "string",
             "description": "Optional candidate .hss source to validate instead of the open Document."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a confined .hss file inside folder; mutually exclusive with source, document, and paths."
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "maxItems": 64,
+            "description": "Up to 64 relative paths to confined .hss files inside folder; mutually exclusive with source, document, and path."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path or paths; defaults to project."
+          },
+          "checkTemplates": {
+            "type": "boolean",
+            "description": "When true on a trusted document or project, evaluate [template] and generator blocks to report real compiledLines; untrusted documents skip Lua with templatesSkipped: \"lua_untrusted\"."
           }
         },
         "additionalProperties": false
@@ -11196,6 +11256,82 @@
           "compiledLines": {
             "type": "integer",
             "minimum": 0
+          },
+          "luaEvaluated": {
+            "type": "boolean",
+            "description": "Whether Lua [template] or generator blocks were evaluated during this check."
+          },
+          "templatesSkipped": {
+            "enum": [
+              "not_evaluated",
+              "lua_untrusted"
+            ],
+            "description": "Present when generator blocks exist in the document or its includes and were not evaluated."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path checked when path was supplied."
+          },
+          "totalFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total files checked in a batch paths call."
+          },
+          "passedFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of valid files in a batch paths call."
+          },
+          "failedFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of invalid files in a batch paths call."
+          },
+          "results": {
+            "type": "array",
+            "description": "Per-file check results when paths was supplied.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "valid": {
+                  "type": "boolean"
+                },
+                "diagnostics": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/HssDiagnostic"
+                  }
+                },
+                "blockCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "compiledLines": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "luaEvaluated": {
+                  "type": "boolean"
+                },
+                "templatesSkipped": {
+                  "enum": [
+                    "not_evaluated",
+                    "lua_untrusted"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "valid",
+                "diagnostics",
+                "blockCount",
+                "luaEvaluated"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -11244,6 +11380,10 @@
           "dry_run": {
             "type": "boolean",
             "description": "Validate and return diagnostics without mutating the Document."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "Alias for dry_run: validate edits and return diagnostics without modifying the Document."
           }
         },
         "required": [
@@ -11279,6 +11419,17 @@
           "compiledLines": {
             "type": "integer",
             "minimum": 0
+          },
+          "luaEvaluated": {
+            "type": "boolean",
+            "description": "Whether Lua [template] or generator blocks were evaluated during patch validation."
+          },
+          "templatesSkipped": {
+            "enum": [
+              "not_evaluated",
+              "lua_untrusted"
+            ],
+            "description": "Present when generator blocks exist in the patched document or its includes and were not evaluated."
           }
         },
         "required": [
@@ -13493,6 +13644,36 @@
               }
             },
             "additionalProperties": false
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a confined subtitle file inside folder; mutually exclusive with document."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path; defaults to project."
+          },
+          "excludeKaraoke": {
+            "type": "boolean",
+            "description": "Exclude karaoke, template, and generated FX lines from dialogue rules (cps, cpl, max_lines, duration, overlap, duplicate_consecutive); defaults to true."
+          },
+          "excludeDrawings": {
+            "type": "boolean",
+            "description": "Exclude ASS vector drawing (\\p1+) lines from dialogue rules; defaults to true."
+          },
+          "excludePositionedSigns": {
+            "type": "boolean",
+            "description": "Exclude positioned sign lines (\\pos, \\move, \\org) from dialogue rules; defaults to false."
+          },
+          "excludeStyles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Style names to exclude from QC findings (case-insensitive)."
           }
         },
         "additionalProperties": false
@@ -13501,7 +13682,15 @@
         "type": "object",
         "properties": {
           "document": {
-            "$ref": "#/$defs/DocumentId"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Document id, or null when auditing a disk path."
           },
           "revision": {
             "$ref": "#/$defs/Revision"
@@ -13670,6 +13859,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path audited when path was supplied."
           }
         },
         "required": [
@@ -13744,6 +13937,16 @@
             "minimum": 1,
             "maximum": 500,
             "description": "Maximum findings returned (default 200)."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a confined subtitle file inside folder; mutually exclusive with document."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path; defaults to project."
           }
         },
         "additionalProperties": false
@@ -13752,7 +13955,15 @@
         "type": "object",
         "properties": {
           "document": {
-            "$ref": "#/$defs/DocumentId"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Document id, or null when checking a disk path."
           },
           "revision": {
             "$ref": "#/$defs/Revision"
@@ -13841,6 +14052,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path checked when path was supplied."
           }
         },
         "required": [
@@ -13914,6 +14129,25 @@
             "minimum": 1,
             "maximum": 500,
             "description": "Maximum findings returned (default 200)."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a confined subtitle file inside folder; mutually exclusive with document."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path; defaults to project."
+          },
+          "language": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional language tag override; non-English documents and karaoke romaji lines are skipped unless force is true or an English language is specified."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Force running English Harper rules even on non-English documents, non-Latin lines, or karaoke lines (default false)."
           }
         },
         "additionalProperties": false
@@ -13922,7 +14156,15 @@
         "type": "object",
         "properties": {
           "document": {
-            "$ref": "#/$defs/DocumentId"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DocumentId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Document id, or null when checking a disk path."
           },
           "revision": {
             "$ref": "#/$defs/Revision"
@@ -14009,6 +14251,19 @@
               ],
               "additionalProperties": false
             }
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative path checked when path was supplied."
+          },
+          "language": {
+            "type": "string",
+            "description": "Resolved document or requested language tag, when known."
+          },
+          "skippedLines": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of non-English or karaoke lines skipped by language-aware filtering."
           }
         },
         "required": [
@@ -14715,7 +14970,7 @@
     {
       "name": "visual.measure_text_bbox",
       "access": "read",
-      "summary": "Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics.",
+      "summary": "Measures a raw subtitle line's offscreen bounding box on a transparent canvas using the active subtitle renderer (without compiled .hss FX or video frame context) and optionally checks collision against another line.",
       "since": 1,
       "params": {
         "type": "object",
@@ -16570,7 +16825,7 @@
     {
       "name": "document.export",
       "access": "write",
-      "summary": "Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory.",
+      "summary": "Exports the active .hss or .ass Document to .ass, .srt, .vtt, .ttml, or .srv3 with configurable export filters inside a confined output directory.",
       "since": 1,
       "params": {
         "type": "object",
@@ -16584,6 +16839,7 @@
               "ass",
               "srt",
               "vtt",
+              "ttml",
               "srv3"
             ],
             "description": "Target subtitle export format."
@@ -16676,6 +16932,7 @@
               "ass",
               "srt",
               "vtt",
+              "ttml",
               "srv3"
             ]
           },
@@ -16742,6 +16999,192 @@
           "written",
           "staged",
           "dryRun"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hss.convert",
+      "access": "read",
+      "summary": "Converts an open .ass Document or confined project .ass file into canonical .hss source without writing to disk.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Open .ass Document to convert; defaults to the active Document when path is omitted."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative path to a confined .ass file inside folder; mutually exclusive with document."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Granted folder handle for path; defaults to project."
+          },
+          "stripFx": {
+            "type": "boolean",
+            "description": "Drop lines whose effect is \"fx\" before converting (default false)."
+          },
+          "karaokeBlocks": {
+            "type": "boolean",
+            "description": "Convert karaoke and template lines into canonical [karaoke] and [template] blocks (default true)."
+          },
+          "extractStylesPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional relative .hss include path (e.g. \"styles.hss\") to split [style] blocks into a separate stylesHss payload."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "hss": {
+            "type": "string",
+            "description": "Converted canonical .hss UTF-8 source."
+          },
+          "stylesHss": {
+            "type": "string",
+            "description": "Extracted styles .hss source when extractStylesPath was set."
+          },
+          "stylesInclude": {
+            "type": "string",
+            "description": "Relative include path inserted for stylesHss."
+          },
+          "addedFiles": {
+            "type": "array",
+            "description": "Metadata for embedded attachments that would be written alongside the .hss file.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "path",
+                "bytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notCarried": {
+            "type": "array",
+            "description": "ASS elements that .hss conversion does not carry over.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "undrawnReadings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "strippedFxLines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scripts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hss",
+          "notCarried",
+          "notes",
+          "groups",
+          "undrawnReadings",
+          "strippedFxLines",
+          "scripts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "document.reload",
+      "access": "write",
+      "summary": "Reloads an open subtitle Document from its file on disk, refusing dirty or pending-review tabs unless force is true.",
+      "since": 1,
+      "params": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId",
+            "description": "Defaults to the active Document."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Discard unsaved edits and pending AI review changes when reloading (default false; disallowed over external MCP)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "$ref": "#/$defs/DocumentId"
+          },
+          "reloaded": {
+            "type": "boolean"
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/$defs/Revision"
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "reloaded",
+          "unchanged",
+          "revision"
         ],
         "additionalProperties": false
       }

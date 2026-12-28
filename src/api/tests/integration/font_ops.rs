@@ -1356,3 +1356,221 @@ fn fonts_audit_flags_script_mismatches_and_suggests_installed_canonical_equivale
         json!("Sarabun")
     );
 }
+
+#[test]
+fn fonts_audit_confined_path_and_search_dedups_variable_faces_with_category_fallback() {
+    let workspace = TempDir::new("rc5-p4-fonts");
+    let ass = ass_script(
+        &[
+            "Style: Default,Sarabun,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &["Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,สวัสดี"],
+    );
+    fs::write(workspace.path.join("ep01.ass"), &ass).unwrap();
+    fs::write(workspace.path.join(".env"), "SECRET=1\n").unwrap();
+
+    struct VariableFontService {
+        faces: Vec<SystemFace>,
+    }
+    impl FontServicePort for VariableFontService {
+        fn resolve(
+            &self,
+            _environment: &FontServiceEnvironment,
+            _requests: &[FontRequest],
+        ) -> Result<FontReport, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+        fn system_faces(&self) -> Vec<SystemFace> {
+            self.faces.clone()
+        }
+        fn collect(
+            &self,
+            _script: &[u8],
+            _environment: &FontServiceEnvironment,
+            _cancel: Option<&AtomicBool>,
+        ) -> Result<FontCollection, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+        fn verify_reimport(
+            &self,
+            _script: &[u8],
+            _collection: &FontCollection,
+            _default_family: &str,
+        ) -> Result<ReimportCheck, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+    }
+    struct WrapHost(VariableFontService);
+    impl FontHost for WrapHost {
+        fn service(&self) -> Option<&dyn FontServicePort> {
+            Some(&self.0)
+        }
+    }
+
+    let font_host = WrapHost(VariableFontService {
+        faces: vec![
+            SystemFace {
+                listed_family: "Sarabun".to_owned(),
+                families: vec!["Sarabun".to_owned()],
+                style: String::new(),
+                postscript_name: String::new(),
+                path: "/fonts/Sarabun-VF.ttf".to_owned(),
+                index: 0,
+                weight: 400,
+                width: 100,
+                italic: false,
+                ..SystemFace::default()
+            },
+            SystemFace {
+                listed_family: "Sarabun".to_owned(),
+                families: vec!["Sarabun".to_owned()],
+                style: "Regular".to_owned(),
+                postscript_name: "Sarabun-Regular".to_owned(),
+                path: "/fonts/Sarabun-VF.ttf".to_owned(),
+                index: 0,
+                weight: 400,
+                width: 100,
+                italic: false,
+                ..SystemFace::default()
+            },
+            SystemFace {
+                listed_family: "Sarabun".to_owned(),
+                families: vec!["Sarabun".to_owned()],
+                style: "Bold".to_owned(),
+                postscript_name: "Sarabun-Bold".to_owned(),
+                path: "/fonts/Sarabun-VF.ttf".to_owned(),
+                index: 1,
+                weight: 700,
+                width: 100,
+                italic: false,
+                ..SystemFace::default()
+            },
+            SystemFace {
+                listed_family: "Yu Mincho".to_owned(),
+                families: vec!["Yu Mincho".to_owned()],
+                style: "Regular".to_owned(),
+                postscript_name: "YuMincho-Regular".to_owned(),
+                path: "/fonts/YuMincho.ttf".to_owned(),
+                index: 0,
+                weight: 400,
+                width: 100,
+                italic: false,
+                ..SystemFace::default()
+            },
+            SystemFace {
+                listed_family: "Consolas".to_owned(),
+                families: vec!["Consolas".to_owned()],
+                style: "Regular".to_owned(),
+                postscript_name: "Consolas".to_owned(),
+                path: "/fonts/Consolas.ttf".to_owned(),
+                index: 0,
+                weight: 400,
+                width: 100,
+                italic: false,
+                ..SystemFace::default()
+            },
+        ],
+    });
+
+    let mut api = Api::new();
+    api.grant_folder("ai:font-test", &workspace.path.to_string_lossy(), false);
+    let caller = ai_caller(&workspace.path);
+    let project = FakeProjectHost(workspace.path.clone());
+    let mut settings = ExcludeSetting(json!([".env"]));
+    let mut files = DiskFiles {
+        app_places: AppPlaces::default(),
+    };
+    let mut host = ApiHost {
+        project: Some(&project),
+        settings: Some(&mut settings),
+        files: Some(&mut files),
+        fonts: Some(&font_host),
+        ..ApiHost::default()
+    };
+
+    let search = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.search",
+            &json!({ "query": "Sarabun" }),
+        )
+        .unwrap();
+    assert_result_matches_schema("fonts.search", &search);
+    let matches = search["matches"].as_array().unwrap();
+    assert_eq!(
+        matches.len(),
+        2,
+        "blank VF default instance must be deduplicated: {matches:?}"
+    );
+    assert!(
+        matches
+            .iter()
+            .all(|m| !m["style"].as_str().unwrap().is_empty())
+    );
+    assert_eq!(matches[0]["category"], json!("sans"));
+
+    let serif = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.search",
+            &json!({ "category": "serif" }),
+        )
+        .unwrap();
+    assert!(
+        serif["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["family"] == json!("Yu Mincho"))
+    );
+    let mono = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.search",
+            &json!({ "category": "monospace" }),
+        )
+        .unwrap();
+    assert!(
+        mono["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["family"] == json!("Consolas"))
+    );
+
+    let audit = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.audit",
+            &json!({ "path": "ep01.ass" }),
+        )
+        .unwrap();
+    assert_result_matches_schema("fonts.audit", &audit);
+    assert_eq!(audit["path"], json!("ep01.ass"));
+    assert_eq!(audit["document"], Value::Null);
+
+    assert_eq!(
+        api.call(
+            &mut host,
+            &caller,
+            "fonts.audit",
+            &json!({ "document": 1, "path": "ep01.ass" }),
+        )
+        .unwrap_err()
+        .code,
+        errors::INVALID_PARAMS
+    );
+    assert!(
+        api.call(
+            &mut host,
+            &caller,
+            "fonts.audit",
+            &json!({ "path": ".env" })
+        )
+        .is_err()
+    );
+}

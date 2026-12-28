@@ -570,3 +570,113 @@ fn without_the_app_the_tools_that_need_it_are_unavailable() {
     assert_eq!(err.code, errors::UNAVAILABLE);
     assert!(h.call("karaoke.split", json!({ "lines": [1] })).is_ok());
 }
+
+#[test]
+fn karaoke_template_preview_runs_hss_templates_with_trust_gate() {
+    use hikari_api::{
+        HssTemplateEvalOutcome, HssTemplateEvalRequest, HssTemplateHost, HssTemplatePreviewOutcome,
+    };
+    use hikari_hss_session::open_hss;
+    use hikari_subtitle::Line;
+
+    struct StubHssPreview {
+        trusted: bool,
+    }
+    impl HssTemplateHost for StubHssPreview {
+        fn evaluate_templates(
+            &mut self,
+            _request: HssTemplateEvalRequest<'_>,
+        ) -> Option<HssTemplateEvalOutcome> {
+            Some(HssTemplateEvalOutcome::Untrusted)
+        }
+
+        fn preview_karaoke_line(
+            &mut self,
+            _document: DocumentId,
+            _source: &[u8],
+            _file_path: Option<&std::path::Path>,
+            _project_root: Option<&std::path::Path>,
+            _resolver: &dyn hikari_hss::IncludeResolver,
+            _block_id: Option<&hikari_hss::HssId>,
+        ) -> Option<HssTemplatePreviewOutcome> {
+            if !self.trusted {
+                return Some(HssTemplatePreviewOutcome::Untrusted);
+            }
+            let line = Line {
+                start: hikari_subtitle::TimeField::canonical(1000),
+                end: hikari_subtitle::TimeField::canonical(2000),
+                style: b"Default".to_vec().into(),
+                effect: b"fx".to_vec(),
+                text: b"{\\fad(100,100)}Generated syl".to_vec(),
+                ..Line::default()
+            };
+            Some(HssTemplatePreviewOutcome::Lines(vec![line]))
+        }
+    }
+
+    let hss = "\
+HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+[template k2m3n4p5]
+match: syl
+lua:
+    return {}
+
+@k3m5x2qa 1 2
+style: Default
+> {\\k50}Ge{\\k50}n
+";
+    let mut docs = FakeDocs {
+        session: DocumentSession::new(
+            SubtitleDocument::new(open_hss(hss.as_bytes(), None).document),
+            false,
+        ),
+    };
+    let line_id = docs.session.document().lines().next().unwrap().id.0;
+    let mut api = Api::new();
+    let caller = ai_caller();
+
+    let mut untrusted = StubHssPreview { trusted: false };
+    let err = {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            hss_templates: Some(&mut untrusted),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "karaoke.template_preview",
+            &json!({ "line": line_id }),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(err.code, errors::REFUSED);
+    assert_eq!(err.data["reason"], json!("lua_not_trusted"));
+
+    let mut trusted = StubHssPreview { trusted: true };
+    let res = {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            hss_templates: Some(&mut trusted),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "karaoke.template_preview",
+            &json!({ "line": line_id }),
+        )
+        .unwrap()
+    };
+    assert_eq!(res["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(res["lines"][0]["effect"], json!("fx"));
+    assert_eq!(
+        res["lines"][0]["text"],
+        json!("{\\fad(100,100)}Generated syl")
+    );
+}

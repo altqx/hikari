@@ -712,6 +712,7 @@ dependencies = [
  "hikari-vcs",
  "hikari-visual-tools",
  "hikari-workspace",
+ "libc",
  "regex",
  "serde",
  "serde_json",

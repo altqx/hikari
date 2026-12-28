@@ -1786,17 +1786,20 @@ function Change:set_info(key, value) end
 
 ---The params of blocks.list.
 ---@class hikari.BlocksListParams
----@field document? hikari.DocumentId Defaults to the active Document.
----@field kinds? hikari.BlockKind[] Only blocks of these kinds.
----@field ids? hikari.BlockId[] Only the blocks with these ids.
+---@field document? hikari.DocumentId Active Document if omitted.
+---@field kinds? hikari.BlockKind[] Filter by block kind.
+---@field ids? hikari.BlockId[] Filter by block id.
 ---@field offset? integer
----@field limit? integer 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given.
+---@field limit? integer Default 1000; 4 MiB page cap.
+---@field path? string Confined .hss path.
+---@field folder? string Folder for path.
 
 ---The result of blocks.list.
 ---@class hikari.BlocksListResult
 ---@field revision hikari.Revision
 ---@field total integer How many blocks match, on all pages.
 ---@field blocks hikari.Block[]
+---@field path? string Relative path inspected when path was supplied.
 
 ---The params of generated.bake.
 ---@class hikari.GeneratedBakeParams
@@ -1857,10 +1860,12 @@ function Change:set_info(key, value) end
 ---@field document? hikari.DocumentId Defaults to the active Document.
 ---@field includeUnusedStyles? boolean Also audit styles with no dialogue lines; defaults to true.
 ---@field maxMissingGlyphs? integer Cap on missing glyph entries returned; defaults to 200.
+---@field path? string Relative path to a confined .ass or .hss file inside folder; mutually exclusive with document.
+---@field folder? string Granted folder handle for path; defaults to project.
 
 ---The result of fonts.audit.
 ---@class hikari.FontsAuditResult
----@field document hikari.DocumentId
+---@field document hikari.DocumentId|hikari.Null Open Document id, or null when auditing a disk path.
 ---@field revision hikari.Revision
 ---@field ok boolean
 ---@field summary { stylesCount: integer, usedFamiliesCount: integer, missingFamiliesCount: integer, missingGlyphsCount: integer, fauxStylesCount: integer, attachedFontsCount: integer, unusedAttachmentsCount: integer }
@@ -1871,6 +1876,7 @@ function Change:set_info(key, value) end
 ---@field fauxStyles { family: string, requestedWeight: integer, requestedItalic: boolean, fauxBold: boolean, fauxItalic: boolean, styles: string[], lineIds: hikari.LineId[] }[]
 ---@field attachedFonts { name: string, families: string[], size: integer, used: boolean }[]
 ---@field unusedAttachments { name: string, families: string[], size: integer }[]
+---@field path? string Relative path audited when path was supplied.
 
 ---The params of fonts.check_coverage.
 ---@class hikari.FontsCheckCoverageParams
@@ -1974,6 +1980,10 @@ function Change:set_info(key, value) end
 ---@class hikari.HssCheckParams
 ---@field document? hikari.DocumentId Defaults to the active Document.
 ---@field source? string Optional candidate .hss source to validate instead of the open Document.
+---@field path? string Relative path to a confined .hss file inside folder; mutually exclusive with source, document, and paths.
+---@field paths? string[] Up to 64 relative paths to confined .hss files inside folder; mutually exclusive with source, document, and path.
+---@field folder? string Granted folder handle for path or paths; defaults to project.
+---@field checkTemplates? boolean When true on a trusted document or project, evaluate [template] and generator blocks to report real compiledLines; untrusted documents skip Lua with templatesSkipped: "lua_untrusted".
 
 ---The result of hss.check.
 ---@class hikari.HssCheckResult
@@ -1982,6 +1992,13 @@ function Change:set_info(key, value) end
 ---@field diagnostics hikari.HssDiagnostic[]
 ---@field blockCount integer
 ---@field compiledLines? integer
+---@field luaEvaluated? boolean Whether Lua [template] or generator blocks were evaluated during this check.
+---@field templatesSkipped? "not_evaluated"|"lua_untrusted" Present when generator blocks exist in the document or its includes and were not evaluated.
+---@field path? string Relative path checked when path was supplied.
+---@field totalFiles? integer Total files checked in a batch paths call.
+---@field passedFiles? integer Number of valid files in a batch paths call.
+---@field failedFiles? integer Number of invalid files in a batch paths call.
+---@field results? { path: string, valid: boolean, diagnostics: hikari.HssDiagnostic[], blockCount: integer, compiledLines?: integer, luaEvaluated: boolean, templatesSkipped?: "not_evaluated"|"lua_untrusted" }[] Per-file check results when paths was supplied.
 
 ---The params of hss.patch.
 ---@class hikari.HssPatchParams
@@ -1991,6 +2008,7 @@ function Change:set_info(key, value) end
 ---@field edits hikari.HssPatchEdit[] Ordered block, line-range, or text edits.
 ---@field allow_errors? boolean Apply even when compile diagnostics contain errors.
 ---@field dry_run? boolean Validate and return diagnostics without mutating the Document.
+---@field dryRun? boolean Alias for dry_run: validate edits and return diagnostics without modifying the Document.
 
 ---The result of hss.patch.
 ---@class hikari.HssPatchResult
@@ -2001,6 +2019,8 @@ function Change:set_info(key, value) end
 ---@field diagnostics hikari.HssDiagnostic[]
 ---@field blockCount integer
 ---@field compiledLines? integer
+---@field luaEvaluated? boolean Whether Lua [template] or generator blocks were evaluated during patch validation.
+---@field templatesSkipped? "not_evaluated"|"lua_untrusted" Present when generator blocks exist in the patched document or its includes and were not evaluated.
 
 ---The params of media.inspect.
 ---@class hikari.MediaInspectParams
@@ -2366,10 +2386,16 @@ function Change:set_info(key, value) end
 ---@field minSeverity? "error"|"warning"|"info"|"hint" Return findings at or above this severity.
 ---@field includeComments? boolean Include commented Lines in per-line checks (default false).
 ---@field thresholds? { cpsWarning?: number, cpsError?: number, maxCpl?: integer, maxLines?: integer, flashDurationMs?: integer, minDurationMs?: integer, maxDurationMs?: integer, allCharsForCps?: boolean, allCharsForWraps?: boolean }
+---@field path? string Relative path to a confined subtitle file inside folder; mutually exclusive with document.
+---@field folder? string Granted folder handle for path; defaults to project.
+---@field excludeKaraoke? boolean Exclude karaoke, template, and generated FX lines from dialogue rules (cps, cpl, max_lines, duration, overlap, duplicate_consecutive); defaults to true.
+---@field excludeDrawings? boolean Exclude ASS vector drawing (\p1+) lines from dialogue rules; defaults to true.
+---@field excludePositionedSigns? boolean Exclude positioned sign lines (\pos, \move, \org) from dialogue rules; defaults to false.
+---@field excludeStyles? string[] Style names to exclude from QC findings (case-insensitive).
 
 ---The result of qc.audit.
 ---@class hikari.QcAuditResult
----@field document hikari.DocumentId
+---@field document hikari.DocumentId|hikari.Null Open Document id, or null when auditing a disk path.
 ---@field revision hikari.Revision
 ---@field inspectedLines integer
 ---@field totalFindings integer
@@ -2377,6 +2403,7 @@ function Change:set_info(key, value) end
 ---@field thresholds { cpsWarning: number, cpsError: number, maxCpl: integer, maxLines: integer, flashDurationMs: integer, minDurationMs: integer, maxDurationMs: integer, playResX: integer, playResY: integer }
 ---@field summary { bySeverity: { error: integer, warning: integer, info: integer, hint: integer }, byCategory: table<string, integer> }
 ---@field findings { lineId: hikari.LineId, lineIndex: integer, severity: "error"|"warning"|"info"|"hint", category: "cps"|"cpl"|"max_lines"|"flash_duration"|"short_duration"|"long_duration"|"overlap"|"malformed_tags"|"missing_style"|"out_of_frame"|"duplicate_consecutive"|"problem", metric: number, threshold: number, detail: string }[]
+---@field path? string Relative path audited when path was supplied.
 
 ---The params of spelling.check.
 ---@class hikari.SpellingCheckParams
@@ -2390,10 +2417,12 @@ function Change:set_info(key, value) end
 ---@field ignoreUppercase? boolean
 ---@field maxSuggestions? integer Maximum suggestions per word (default 5).
 ---@field maxFindings? integer Maximum findings returned (default 200).
+---@field path? string Relative path to a confined subtitle file inside folder; mutually exclusive with document.
+---@field folder? string Granted folder handle for path; defaults to project.
 
 ---The result of spelling.check.
 ---@class hikari.SpellingCheckResult
----@field document hikari.DocumentId
+---@field document hikari.DocumentId|hikari.Null Open Document id, or null when checking a disk path.
 ---@field revision hikari.Revision
 ---@field language string
 ---@field availableLanguages string[]
@@ -2401,6 +2430,7 @@ function Change:set_info(key, value) end
 ---@field totalFindings integer
 ---@field truncated boolean
 ---@field findings { lineId: hikari.LineId, lineIndex: integer, word: string, start: integer, end: integer, byteStart: integer, byteEnd: integer, rawByteStart: integer, rawByteEnd: integer, ruleId: string, suggestions: string[] }[]
+---@field path? string Relative path checked when path was supplied.
 
 ---The params of grammar.check.
 ---@class hikari.GrammarCheckParams
@@ -2413,16 +2443,23 @@ function Change:set_info(key, value) end
 ---@field includeComments? boolean
 ---@field rules? string[] Filter findings to these rule IDs.
 ---@field maxFindings? integer Maximum findings returned (default 200).
+---@field path? string Relative path to a confined subtitle file inside folder; mutually exclusive with document.
+---@field folder? string Granted folder handle for path; defaults to project.
+---@field language? string Optional language tag override; non-English documents and karaoke romaji lines are skipped unless force is true or an English language is specified.
+---@field force? boolean Force running English Harper rules even on non-English documents, non-Latin lines, or karaoke lines (default false).
 
 ---The result of grammar.check.
 ---@class hikari.GrammarCheckResult
----@field document hikari.DocumentId
+---@field document hikari.DocumentId|hikari.Null Open Document id, or null when checking a disk path.
 ---@field revision hikari.Revision
 ---@field dialect string
 ---@field inspectedLines integer
 ---@field totalFindings integer
 ---@field truncated boolean
 ---@field findings { lineId: hikari.LineId, lineIndex: integer, ruleId: string, message: string, text: string, start: integer, end: integer, byteStart: integer, byteEnd: integer, rawByteStart: integer, rawByteEnd: integer, suggestions: string[] }[]
+---@field path? string Relative path checked when path was supplied.
+---@field language? string Resolved document or requested language tag, when known.
+---@field skippedLines? integer Number of non-English or karaoke lines skipped by language-aware filtering.
 
 ---The params of japanese.tokenize.
 ---@class hikari.JapaneseTokenizeParams
@@ -2713,7 +2750,7 @@ function Change:set_info(key, value) end
 ---The params of document.export.
 ---@class hikari.DocumentExportParams
 ---@field document? hikari.DocumentId Defaults to the active Document.
----@field format "ass"|"srt"|"vtt"|"srv3" Target subtitle export format.
+---@field format "ass"|"srt"|"vtt"|"ttml"|"srv3" Target subtitle export format.
 ---@field path string Relative output path inside the granted folder with an extension matching format.
 ---@field folder? string Granted folder handle; defaults to project.
 ---@field overwrite? boolean Allow replacing an existing output file (default false).
@@ -2723,7 +2760,7 @@ function Change:set_info(key, value) end
 ---The result of document.export.
 ---@class hikari.DocumentExportResult
 ---@field document hikari.DocumentId
----@field format "ass"|"srt"|"vtt"|"srv3"
+---@field format "ass"|"srt"|"vtt"|"ttml"|"srv3"
 ---@field path string
 ---@field bytes integer
 ---@field linesWritten integer
@@ -2736,6 +2773,44 @@ function Change:set_info(key, value) end
 ---@field written boolean
 ---@field staged boolean
 ---@field dryRun boolean
+
+---The params of hss.convert.
+---@class hikari.HssConvertParams
+---@field document? hikari.DocumentId Open .ass Document to convert; defaults to the active Document when path is omitted.
+---@field path? string Relative path to a confined .ass file inside folder; mutually exclusive with document.
+---@field folder? string Granted folder handle for path; defaults to project.
+---@field stripFx? boolean Drop lines whose effect is "fx" before converting (default false).
+---@field karaokeBlocks? boolean Convert karaoke and template lines into canonical [karaoke] and [template] blocks (default true).
+---@field extractStylesPath? string Optional relative .hss include path (e.g. "styles.hss") to split [style] blocks into a separate stylesHss payload.
+
+---The result of hss.convert.
+---@class hikari.HssConvertResult
+---@field hss string Converted canonical .hss UTF-8 source.
+---@field stylesHss? string Extracted styles .hss source when extractStylesPath was set.
+---@field stylesInclude? string Relative include path inserted for stylesHss.
+---@field addedFiles? { path: string, bytes: integer }[] Metadata for embedded attachments that would be written alongside the .hss file.
+---@field notCarried { kind: string, detail: string }[] ASS elements that .hss conversion does not carry over.
+---@field notes integer
+---@field groups integer
+---@field undrawnReadings integer
+---@field strippedFxLines integer
+---@field scripts string[]
+---@field document? hikari.DocumentId
+---@field path? string
+
+---The params of document.reload.
+---@class hikari.DocumentReloadParams
+---@field document? hikari.DocumentId Defaults to the active Document.
+---@field force? boolean Discard unsaved edits and pending AI review changes when reloading (default false; disallowed over external MCP).
+
+---The result of document.reload.
+---@class hikari.DocumentReloadResult
+---@field document hikari.DocumentId
+---@field reloaded boolean
+---@field unchanged boolean
+---@field revision hikari.Revision
+---@field lines? integer
+---@field path? string
 
 ---The window the user works in opened or closed a Project, or the user moved to a window with another one.
 ---@class hikari.ProjectChangedData
@@ -3349,6 +3424,8 @@ function hikari.presence.set_text(text) end
 ---@overload fun(operation: "project.open_document", params?: hikari.ProjectOpenDocumentParams): hikari.ProjectOpenDocumentResult?, hikari.Error?
 ---@overload fun(operation: "document.resample", params: hikari.DocumentResampleParams): hikari.DocumentResampleResult?, hikari.Error?
 ---@overload fun(operation: "document.export", params: hikari.DocumentExportParams): hikari.DocumentExportResult?, hikari.Error?
+---@overload fun(operation: "hss.convert", params?: hikari.HssConvertParams): hikari.HssConvertResult?, hikari.Error?
+---@overload fun(operation: "document.reload", params?: hikari.DocumentReloadParams): hikari.DocumentReloadResult?, hikari.Error?
 ---@param operation string
 ---@param params? table
 ---@return any result

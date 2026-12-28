@@ -41,6 +41,34 @@ const kPageSize = 5000;
 const kClipIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const kStrictClipIdPattern = /^[a-z0-9][a-z0-9_-]{7,31}$/;
 
+function sniffClipMimeType(base64Data: string | undefined): string | undefined {
+    if (!base64Data)
+        return undefined;
+    const head = Buffer.from(base64Data.slice(0, 32), "base64");
+    if (head.length >= 12 && head.subarray(0, 4).toString("ascii") === "RIFF"
+        && head.subarray(8, 12).toString("ascii") === "WAVE")
+        return "audio/wav";
+    if (head.length >= 8 && head.subarray(4, 8).toString("ascii") === "ftyp")
+        return "video/mp4";
+    if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3)
+        return "video/webm";
+    if (head.length >= 4 && head.subarray(0, 4).toString("ascii") === "OggS")
+        return "audio/opus";
+    if (head.length >= 4 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47)
+        return "image/png";
+    if ((head.length >= 3 && head.subarray(0, 3).toString("ascii") === "ID3")
+        || (head.length >= 2 && head[0] === 0xff && (head[1]! & 0xe0) === 0xe0))
+        return "audio/mpeg";
+    return undefined;
+}
+
+function resolveClipMimeType(rawMime: string | undefined, base64Data?: string): string {
+    const trimmed = rawMime?.trim();
+    if (trimmed && (trimmed.startsWith("video/") || trimmed.startsWith("audio/") || trimmed.startsWith("image/")))
+        return trimmed;
+    return sniffClipMimeType(base64Data) ?? "application/octet-stream";
+}
+
 const kParts: { part: DocPart; title: string; description: string }[] = [
     { part: "lines", title: "Lines", description: "Every Line, with its id, row and fields." },
     { part: "styles", title: "Styles", description: "The Document's styles." },
@@ -206,12 +234,13 @@ export class Resources {
         try {
             const clips = await this.api.call("clips.list");
             for (const clip of clips?.clips ?? []) {
+                const mimeType = resolveClipMimeType(clip.mimeType);
                 resources.push({
                     uri: clip.uri,
                     name: `clip-${clip.clipId}`,
                     title: `Clip ${clip.clipId}`,
-                    description: `${clip.mimeType} clip (${clip.durationMs} ms, ${clip.bytes} bytes).`,
-                    mimeType: clip.mimeType,
+                    description: `${mimeType} clip (${clip.durationMs} ms, ${clip.bytes} bytes).`,
+                    mimeType,
                 });
             }
         } catch {
@@ -278,13 +307,15 @@ export class Resources {
                 const clip = await this.clipResolver(id);
                 if (!clip)
                     throw notFound(uri);
-                return { contents: [{ ...clip, uri }] };
+                const mimeType = resolveClipMimeType(clip.mimeType, clip.blob);
+                return { contents: [{ ...clip, uri, mimeType }] };
             }
             if (!kStrictClipIdPattern.test(id))
                 throw notFound(uri);
             try {
                 const clip = await this.api.call("clips.read", { clipId: id });
-                return { contents: [{ uri, mimeType: clip.mimeType, blob: clip.data }] };
+                const mimeType = resolveClipMimeType(clip.mimeType, clip.data);
+                return { contents: [{ uri, mimeType, blob: clip.data }] };
             } catch (error) {
                 const code = error instanceof RpcError && error.code === ErrorCode.hikariApi
                     && typeof error.data === "object" && error.data !== null

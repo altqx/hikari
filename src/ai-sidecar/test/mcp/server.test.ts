@@ -391,23 +391,35 @@ describe("McpServer, 2026-07-28", () => {
         const fullList = await ext.send(request(2, "tools/list"), "http:e1", http("tools/list"), { profile: "full" });
         const fullNames = fullList.reply.result.tools.map((t: { name: string }) => t.name);
         expect(fullNames).toContain("hss_patch");
+        expect(fullNames).toContain("hss_convert");
         expect(fullNames).toContain("project_open_document");
+        expect(fullNames).toContain("document_reload");
+        expect(fullNames).toContain("document_export");
         expect(fullNames).toContain("document_apply");
         expect(fullNames).toContain("document_script");
         expect(fullNames).not.toContain("files_write");
-        expect(fullNames).not.toContain("document_export");
+        expect(fullNames).not.toContain("vcs_push");
         expect(fullNames).not.toContain("p_write");
 
         const wsSearch = await ext.send(request(3, "tools/call", { name: "search_tools", arguments: { group: "workspace" } }));
         expect(wsSearch.reply.result.structuredContent.tools.map((t: { name: string }) => t.name).sort())
-            .toEqual(["project_list_files", "project_open_document", "project_status"]);
+            .toEqual([
+                "document_export", "document_reload", "document_resample",
+                "project_list_files", "project_open_document", "project_status",
+            ]);
 
         const hssSearch = await ext.send(request(4, "tools/call", { name: "search_tools", arguments: { group: "hss" } }));
         expect(hssSearch.reply.result.structuredContent.tools.map((t: { name: string }) => t.name).sort())
-            .toEqual(["hss_check", "hss_patch"]);
+            .toEqual(["hss_check", "hss_convert", "hss_patch"]);
 
         const blockedCall = await ext.send(request(5, "tools/call", { name: "files_write", arguments: {} }));
         expect(blockedCall.reply.error.code).toBe(McpError.invalidParams);
+
+        const nonDryRunExport = await ext.send(request(6, "tools/call", {
+            name: "document_export",
+            arguments: { format: "srt", destinationPath: "out.srt" },
+        }));
+        expect(nonDryRunExport.reply.result.isError).toBe(true);
 
         const sent: Record<string, unknown>[] = [];
         const peer = new Peer((line) => sent.push(JSON.parse(line)), () => {});
@@ -437,12 +449,16 @@ describe("McpServer, 2026-07-28", () => {
         const chanTools = JSON.parse((sent.find((m) => m.id === 4 && "result" in m)!.result as { reply: string }).reply)
             .result.tools.map((t: { name: string }) => t.name);
         expect(extTools).toContain("hss_patch");
+        expect(extTools).toContain("hss_convert");
         expect(extTools).toContain("project_open_document");
+        expect(extTools).toContain("document_reload");
+        expect(extTools).toContain("document_export");
         expect(extTools).toContain("document_apply");
         expect(extTools).toContain("document_script");
         expect(extTools).not.toContain("files_write");
-        expect(extTools).not.toContain("document_export");
+        expect(extTools).not.toContain("vcs_push");
         expect(chanTools).toContain("files_write");
+        expect(chanTools).toContain("vcs_push");
         expect(chanTools).toContain("document_export");
         expect(chanTools).toContain("hss_patch");
         expect(chanTools).toContain("project_open_document");
@@ -1226,21 +1242,33 @@ describe("McpServer resources", () => {
     });
 
     test("lists and reads hikari://clips/{clipId} binary blobs and rejects traversal URIs", async () => {
+        const mp4Bytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
+        const wavBytes = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ", "binary");
         const clip = {
             clipId: "abcd1234ef567890",
             uri: "hikari://clips/abcd1234ef567890",
-            mimeType: "video/mp4",
+            mimeType: "text/plain",
             durationMs: 3000,
-            bytes: 128,
-            data: Buffer.from("fake-mp4-bytes").toString("base64"),
+            bytes: mp4Bytes.length,
+            data: mp4Bytes.toString("base64"),
         };
+        const audioClip = {
+            clipId: "1234abcd5678ef90",
+            uri: "hikari://clips/1234abcd5678ef90",
+            mimeType: "text/plain",
+            durationMs: 1200,
+            bytes: wavBytes.length,
+            data: wavBytes.toString("base64"),
+        };
+        const byId = new Map([[clip.clipId, clip], [audioClip.clipId, audioClip]]);
         const { send } = server({
             "documents.list": { documents: [] },
-            "clips.list": { clips: [clip] },
+            "clips.list": { clips: [clip, audioClip] },
             "clips.read": (p: { clipId: string }) => {
-                if (p.clipId !== clip.clipId)
+                const found = byId.get(p.clipId);
+                if (!found)
                     throw new RpcError(ErrorCode.hikariApi, "Clip not found", { code: "not_found" });
-                return clip;
+                return found;
             },
         });
         const listed = await send(request(1, "resources/list"));
@@ -1251,6 +1279,8 @@ describe("McpServer resources", () => {
 
         const read = await send(request(3, "resources/read", { uri: clip.uri }));
         expect(read.reply.result.contents).toEqual([{ uri: clip.uri, mimeType: "video/mp4", blob: clip.data }]);
+        const readAudio = await send(request(31, "resources/read", { uri: audioClip.uri }));
+        expect(readAudio.reply.result.contents).toEqual([{ uri: audioClip.uri, mimeType: "audio/wav", blob: audioClip.data }]);
 
         for (const bad of ["hikari://clips/../../etc/passwd", "hikari://clips/-badid123", "hikari://clips/short"]) {
             const rejected = await send(request(4, "resources/read", { uri: bad }));

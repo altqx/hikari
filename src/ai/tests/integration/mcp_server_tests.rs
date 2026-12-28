@@ -448,7 +448,7 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
         if op["access"] == "read"
             || matches!(
                 name,
-                "document.apply" | "hss.patch" | "project.open_document"
+                "document.apply" | "hss.patch" | "project.open_document" | "document.reload"
             )
         {
             let caller = answer.unwrap_or_else(|e| panic!("{name}: {e:?}"));
@@ -459,17 +459,58 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
             assert_eq!(err.code, api_errors::REFUSED, "{name}");
             assert_eq!(
                 err.message,
-                "Through MCP, only document.apply and hss.patch write (landing in review), and project.open_document opens tabs.",
+                "Through MCP, only document.apply and hss.patch write (landing in review), project.open_document opens tabs, clean document.reload reloads unmodified tabs, and supported operations may preview with dryRun: true.",
                 "{name}"
             );
         }
     }
-    for allowed in ["document.apply", "hss.patch", "project.open_document"] {
+    for allowed in [
+        "document.apply",
+        "hss.patch",
+        "project.open_document",
+        "document.reload",
+        "hss.convert",
+    ] {
         let caller = server
             .caller_for(&mcp, allowed)
             .unwrap_or_else(|e| panic!("{allowed}: {e:?}"));
         assert!(caller.reviewed, "{allowed}");
     }
+    for dry_run_op in [
+        "document.export",
+        "document.resample",
+        "fonts.collect",
+        "timing.snap_to_keyframes",
+        "timing.fix_overlaps",
+        "timing.apply_lead",
+        "motion.apply_tracking",
+        "node.trace_image",
+    ] {
+        let ok = server
+            .caller_for_call(&mcp, dry_run_op, &json!({ "dryRun": true }))
+            .unwrap_or_else(|e| panic!("{dry_run_op} dryRun=true: {e:?}"));
+        assert!(ok.reviewed, "{dry_run_op}");
+        let refused = server
+            .caller_for_call(&mcp, dry_run_op, &json!({ "dryRun": false }))
+            .unwrap_err();
+        assert_eq!(
+            refused.code,
+            api_errors::REFUSED,
+            "{dry_run_op} dryRun=false"
+        );
+    }
+    let clean_reload = server
+        .caller_for_call(&mcp, "document.reload", &json!({ "document": 1 }))
+        .expect("clean document.reload allowed");
+    assert!(clean_reload.reviewed);
+    let forced_reload = server
+        .caller_for_call(
+            &mcp,
+            "document.reload",
+            &json!({ "document": 1, "force": true }),
+        )
+        .unwrap_err();
+    assert_eq!(forced_reload.code, api_errors::REFUSED);
     for refused in [
         "files.write",
         "document.export",
