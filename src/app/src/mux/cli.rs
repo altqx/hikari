@@ -922,6 +922,121 @@ mod tests {
         assert_eq!(muxed.tracks[2].effective_language(), "th");
         assert_eq!(muxed.tracks[2].flags.default, Some(true));
 
+        let dual_flac_mkv = folder.join("dual_flac.mkv");
+        let dual_gen = Command::new(&ff.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=4:size=320x180:rate=24",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4:sample_rate=48000",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:duration=4:sample_rate=44100",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-map",
+                "2:a:0",
+                "-c:v",
+                "libx264",
+                "-g",
+                "24",
+                "-keyint_min",
+                "24",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "flac",
+                dual_flac_mkv.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(dual_gen.success());
+
+        let reordered_hss = folder.join("reordered_dual_flac.hss");
+        fs::write(
+            &reordered_hss,
+            "HikariSub Source 1\n\n[style Default]\nfont: 40 HikariAttachedTest\n\n\
+             @aaaaaaaa 0:00:03.50 0:00:04.00\nstyle: Default\n> ShiftedIn\n\n\
+             [mux]\nsource: dual_flac.mkv\nsplit: parts:00:00:01.000-00:00:03.000\n\n\
+             [mux-track source video]\n\n\
+             [mux-track source audio 2]\nname: Commentary\nlanguage: en\n\n\
+             [mux-track source audio 1]\nname: Japanese\nlanguage: ja\n\n\
+             [mux-track this]\nname: Thai\nlanguage: th\ndefault: yes\ndelay: -0:00:02.000\n",
+        )
+        .unwrap();
+
+        let self_overwrite = [
+            reordered_hss.display().to_string(),
+            "-o".to_owned(),
+            dual_flac_mkv.display().to_string(),
+            "--force".to_owned(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&self_overwrite).unwrap(), cx)),
+            Ended::Failed
+        );
+
+        let reordered_out = folder.join("reordered_dual_out.mkv");
+        let reordered_args = [
+            reordered_hss.display().to_string(),
+            "-o".to_owned(),
+            reordered_out.display().to_string(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&reordered_args).unwrap(), cx)),
+            Ended::WithWarnings
+        );
+        let reordered = read_source(&tools, &reordered_out, None).unwrap();
+        let reordered_types: Vec<_> = reordered.tracks.iter().map(|t| t.track_type).collect();
+        assert_eq!(
+            reordered_types,
+            [
+                hikari_matroska::mux::TrackType::Video,
+                hikari_matroska::mux::TrackType::Audio,
+                hikari_matroska::mux::TrackType::Audio,
+                hikari_matroska::mux::TrackType::Subtitles,
+            ]
+        );
+        assert_eq!(reordered.tracks[1].codec, "FLAC");
+        assert_eq!(reordered.tracks[1].name.as_deref(), Some("Commentary"));
+        assert_eq!(reordered.tracks[1].effective_language(), "en");
+        assert_eq!(reordered.tracks[2].codec, "FLAC");
+        assert_eq!(reordered.tracks[2].name.as_deref(), Some("Japanese"));
+        assert_eq!(reordered.tracks[2].effective_language(), "ja");
+        let probed = hikari_matroska::ffmpeg::probe_media(&ff, &reordered_out, None).unwrap();
+        let audio_rates: Vec<_> = probed
+            .streams
+            .iter()
+            .filter(|s| s.codec_type == "audio")
+            .map(|s| s.sample_rate)
+            .collect();
+        assert_eq!(audio_rates, [Some(44_100), Some(48_000)]);
+        assert_eq!(reordered.tracks[3].name.as_deref(), Some("Thai"));
+        assert_eq!(reordered.tracks[3].effective_language(), "th");
+        assert_eq!(reordered.tracks[3].flags.default, Some(true));
+
+        let extracted_sub = folder.join("reordered_sub.ass");
+        hikari_matroska::mux::extract_to_files(
+            &tools,
+            &reordered_out,
+            hikari_matroska::mux::MatroskaPart::Tracks,
+            &[(reordered.tracks[3].id, extracted_sub.clone())],
+            None,
+        )
+        .unwrap();
+        let sub_text = fs::read_to_string(&extracted_sub).unwrap();
+        assert!(sub_text.contains("ShiftedIn"), "{sub_text}");
+
         fs::remove_dir_all(&folder).unwrap();
     }
 }

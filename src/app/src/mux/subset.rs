@@ -20,7 +20,8 @@ use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::split::{FlacSplitMode, build_ffmpeg_stream_maps, plan_flac_split_mode};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MatroskaPart, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError,
-    MuxPlan, MuxTrackPlan, TrackType, extract_to_files, font_mime_type, read_chapters, read_source,
+    MuxPlan, SourceTrack, TrackType, extract_to_files, font_mime_type, is_same_file, read_chapters,
+    read_source,
 };
 
 use super::fonts::{Font, FontProof, Text};
@@ -389,6 +390,9 @@ fn stage_flac_cut(
     report: &mut impl FnMut(&GuiMessage),
 ) -> Result<(FlacCutStage, Vec<String>), MuxError> {
     let video_path = plan.video_file().ok_or(MuxError::NoVideo)?.to_path_buf();
+    if is_same_file(&video_path, &plan.output_path) {
+        return Err(MuxError::OutputReplacesInput);
+    }
     let source = read_source(tools, &video_path, Some(cancel))?;
     let ff = find_ffmpeg(None, None).map_err(|why| MuxError::ToolNotStarted {
         tool: "ffmpeg".to_owned(),
@@ -420,21 +424,39 @@ fn stage_flac_cut(
     })?;
 
     let cut_source = read_source(tools, &cut_path, Some(cancel))?;
-    let kept_source_tracks: Vec<MuxTrackPlan> = plan
+    let kept_source_ids: BTreeSet<u64> = plan
         .tracks
         .iter()
         .filter(|t| t.from_source && t.keep)
-        .cloned()
+        .map(|t| t.source_track_id)
         .collect();
-    if !cut_source.has_video() || cut_source.tracks.len() != kept_source_tracks.len() {
+    let mapped_source_tracks: Vec<&SourceTrack> = source
+        .tracks
+        .iter()
+        .filter(|t| kept_source_ids.contains(&t.id))
+        .collect();
+    if !cut_source.has_video() || cut_source.tracks.len() != mapped_source_tracks.len() {
         return Err(MuxError::ToolFailed {
             tool: "ffmpeg".to_owned(),
             said: format!(
                 "cut segment produced {} track(s), expected {}",
                 cut_source.tracks.len(),
-                kept_source_tracks.len()
+                mapped_source_tracks.len()
             ),
         });
+    }
+    let mut cut_by_source_id: BTreeMap<u64, &SourceTrack> = BTreeMap::new();
+    for (orig_track, cut_track) in mapped_source_tracks.into_iter().zip(&cut_source.tracks) {
+        if cut_track.track_type != orig_track.track_type {
+            return Err(MuxError::ToolFailed {
+                tool: "ffmpeg".to_owned(),
+                said: format!(
+                    "cut segment track {} had type {:?}, expected {:?}",
+                    cut_track.id, cut_track.track_type, orig_track.track_type
+                ),
+            });
+        }
+        cut_by_source_id.insert(orig_track.id, cut_track);
     }
 
     let min_ts_ns = cut_source
@@ -458,27 +480,25 @@ fn stage_flac_cut(
         .map(|ns| ((ns + 500_000) / 1_000_000) as i64)
         .unwrap_or(offset_ms);
 
-    let mut cut_tracks = kept_source_tracks
-        .into_iter()
-        .zip(&cut_source.tracks)
-        .map(|(mut planned, cut_track)| {
-            planned.source_file = cut_path.clone();
-            planned.source_track_id = cut_track.id;
-            planned.codec = cut_track.codec.clone();
-            planned.source_bytes = cut_track.bytes;
-            planned.delay_ms = shift_delay(planned.delay_ms, offset_ms);
-            planned
-        })
-        .collect::<Vec<_>>()
-        .into_iter();
-
     let mut rewritten_tracks = Vec::with_capacity(plan.tracks.len());
     for (idx, mut track) in std::mem::take(&mut plan.tracks).into_iter().enumerate() {
         if track.from_source {
-            if track.keep
-                && let Some(cut_track) = cut_tracks.next()
-            {
-                rewritten_tracks.push(cut_track);
+            if track.keep {
+                let cut_track = cut_by_source_id
+                    .get(&track.source_track_id)
+                    .ok_or_else(|| MuxError::ToolFailed {
+                        tool: "ffmpeg".to_owned(),
+                        said: format!(
+                            "missing cut track for source track {}",
+                            track.source_track_id
+                        ),
+                    })?;
+                track.source_file = cut_path.clone();
+                track.source_track_id = cut_track.id;
+                track.codec = cut_track.codec.clone();
+                track.source_bytes = cut_track.bytes;
+                track.delay_ms = shift_delay(track.delay_ms, offset_ms);
+                rewritten_tracks.push(track);
             }
             continue;
         }
@@ -491,7 +511,8 @@ fn stage_flac_cut(
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("ass"))
             {
                 let bytes = fs::read(&track.source_file).map_err(unreadable(&track.source_file))?;
-                let trimmed = trim_ass_for_cut(&bytes, end_ms);
+                let trim_end_ms = end_ms.saturating_sub(track.delay_ms.unwrap_or(0));
+                let trimmed = trim_ass_for_cut(&bytes, trim_end_ms);
                 let staged_ass = stage.path.join(format!("sub_{idx}.ass"));
                 fs::write(&staged_ass, trimmed).map_err(not_writable(&staged_ass))?;
                 track.source_file = staged_ass;

@@ -1435,13 +1435,23 @@ fn build_ffmpeg_stream_maps(
     matroska_ffmpeg_stream_maps(source, plan).map_err(map_mux_error)
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    let mut chars = text.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
+fn truncate_glyph_sample(text: &str, max_items: usize) -> String {
+    if text.starts_with("U+") && text.contains(", U+") {
+        let mut parts = text.split(", ");
+        let head: Vec<&str> = parts.by_ref().take(max_items).collect();
+        if parts.next().is_some() {
+            format!("{}…", head.join(", "))
+        } else {
+            head.join(", ")
+        }
     } else {
-        head
+        let mut chars = text.chars();
+        let head: String = chars.by_ref().take(max_items).collect();
+        if chars.next().is_some() {
+            format!("{head}…")
+        } else {
+            head
+        }
     }
 }
 
@@ -1494,7 +1504,7 @@ pub fn format_font_diff_details(items: &[FontDiffItem]) -> Vec<String> {
                     }
                 }
                 FontDiffKind::MissingCharacters { characters } => {
-                    let sample = truncate_chars(characters, 12);
+                    let sample = truncate_glyph_sample(characters, 12);
                     match prefix {
                         Some(p) => format!("{p}: missing glyphs \"{sample}\""),
                         None => format!("Missing glyphs \"{sample}\""),
@@ -1504,7 +1514,7 @@ pub fn format_font_diff_details(items: &[FontDiffItem]) -> Vec<String> {
                     characters,
                     fallback_font,
                 } => {
-                    let sample = truncate_chars(characters, 12);
+                    let sample = truncate_glyph_sample(characters, 12);
                     let tail = if fallback_font.is_empty() {
                         format!("fallback glyphs \"{sample}\"")
                     } else {
@@ -3198,5 +3208,19 @@ mod tests {
         ] {
             assert!(msg.contains(expected), "missing `{expected}` in `{msg}`");
         }
+
+        let codepoint_review = CollectorReview {
+            missing_glyphs: vec![0x0E01, 0x0E02, 0x0E03],
+            fallback_glyphs: vec![0x2605, 0x2606],
+            ..CollectorReview::default()
+        };
+        let cp_warnings = format_mux_font_warnings(&codepoint_review);
+        assert_eq!(
+            cp_warnings,
+            vec![
+                "Missing glyphs \"U+0E01, U+0E02, U+0E03\"".to_owned(),
+                "fallback glyphs \"U+2605, U+2606\"".to_owned(),
+            ]
+        );
     }
 }
