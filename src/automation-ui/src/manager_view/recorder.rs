@@ -30,29 +30,38 @@ pub(super) struct Recording {
     refusal: Option<SharedString>,
 }
 
-struct ReassignShortcutDialogView {
+pub(super) struct ReassignShortcutDialogView {
     panel: WeakEntity<AutomationPanelView>,
     i18n: Entity<I18nEntity>,
     keys: String,
     holders: String,
     macro_name: String,
     can_keep_both: bool,
+    committed: bool,
     reassign_focus: FocusHandle,
     dialog: Option<DialogWindowHandle>,
 }
 
 impl ReassignShortcutDialogView {
-    fn choose(&self, take: bool, cx: &mut Context<Self>) {
+    pub(super) fn choose(&mut self, take: bool, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
         let _ = self.panel.update(cx, |panel, cx| {
             panel.apply_reassign(take, cx);
         });
-        if let Some(dialog) = self.dialog.clone() {
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.accept(cx));
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.clone() {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.reject(cx));
         }
     }
@@ -174,7 +183,7 @@ impl AutomationPanelView {
             let asking = this
                 .reassign_dialog
                 .as_ref()
-                .is_some_and(|dialog| dialog.is_open(cx));
+                .is_some_and(|(_, dialog)| dialog.is_open(cx));
             if !asking {
                 this.end_recording(cx);
             }
@@ -183,7 +192,7 @@ impl AutomationPanelView {
     }
 
     fn end_recording(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.reassign_dialog.take()
+        if let Some((_, dialog)) = self.reassign_dialog.take()
             && dialog.is_open(cx)
         {
             dialog.reject(cx);
@@ -289,7 +298,7 @@ impl AutomationPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(prev) = self.reassign_dialog.take()
+        if let Some((_, prev)) = self.reassign_dialog.take()
             && prev.is_open(cx)
         {
             prev.reject(cx);
@@ -303,6 +312,7 @@ impl AutomationPanelView {
             holders,
             macro_name,
             can_keep_both,
+            committed: false,
             reassign_focus: cx.focus_handle().tab_stop(true),
             dialog: None,
         });
@@ -314,23 +324,37 @@ impl AutomationPanelView {
             let _ = enter_view.update(cx, |this, cx| this.choose(true, cx));
         }));
         let accept_panel = panel.clone();
+        let accept_view = view.downgrade();
         spec.on_accept = Some(Rc::new(move |window, cx| {
             let _ = accept_panel.update(cx, |this, cx| {
-                this.reassign_dialog = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
+                if this
+                    .reassign_dialog
+                    .as_ref()
+                    .is_some_and(|(v, _)| Some(v) == accept_view.upgrade().as_ref())
+                {
+                    this.reassign_dialog = None;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
             });
         }));
         let reject_panel = panel;
+        let reject_view = view.downgrade();
         spec.on_reject = Some(Rc::new(move |window, cx| {
             let _ = reject_panel.update(cx, |this, cx| {
-                this.reassign_dialog = None;
-                this.stop_recording(window, cx);
+                if this
+                    .reassign_dialog
+                    .as_ref()
+                    .is_some_and(|(v, _)| Some(v) == reject_view.upgrade().as_ref())
+                {
+                    this.reassign_dialog = None;
+                    this.stop_recording(window, cx);
+                }
             });
         }));
         if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
             view.update(cx, |this, _| this.dialog = Some(handle.clone()));
-            self.reassign_dialog = Some(handle);
+            self.reassign_dialog = Some((view, handle));
         }
         cx.notify();
     }
@@ -513,5 +537,178 @@ impl AutomationPanelView {
                 .child(text)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use hikari_i18n::I18n;
+    use hikari_shell::{DialogHost, ensure_theme_initialized};
+
+    use super::*;
+    use crate::runtime::AutomationRuntimeConfig;
+
+    #[gpui::test]
+    fn reassign_shortcut_dialog_guards_stale_reject_and_commits_once(cx: &mut TestAppContext) {
+        struct Host {
+            panel: Entity<AutomationPanelView>,
+            dialogs: Entity<DialogHost>,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(self.panel.clone())
+                    .child(self.dialogs.clone())
+            }
+        }
+
+        let i18n = cx.update(|cx| {
+            gpui_component::init(cx);
+            ensure_theme_initialized(cx);
+            let keymap = cx.new(|_| hikari_shell::KeymapEntity::with_defaults());
+            cx.set_global(KeymapHandle(keymap));
+            cx.new(|_| I18nEntity::new(I18n::bundled()))
+        });
+        let runtime = cx.update(|cx| {
+            let rt = cx.new(|cx| {
+                AutomationRuntime::new(
+                    AutomationRuntimeConfig {
+                        helper_path: "no-helper".into(),
+                        shipped_dir: "no-scripts".into(),
+                        user_dir: None,
+                        behind_drive: None,
+                    },
+                    None,
+                    cx,
+                )
+            });
+            cx.set_global(AutomationRuntimeHandle(rt.clone()));
+            rt
+        });
+        let (root, vcx) = cx.add_window_view(|window, cx| Host {
+            panel: cx.new(|cx| AutomationPanelView::new(runtime.clone(), i18n.clone(), window, cx)),
+            dialogs: cx.new(|_| DialogHost::new(i18n.clone())),
+        });
+        let (panel, dialogs) = vcx.read(|cx| {
+            let r = root.read(cx);
+            (r.panel.clone(), r.dialogs.clone())
+        });
+        let settle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        };
+        settle(vcx);
+
+        let macro_id = macro_keys::shortcut_id("/tmp/sample.lua", 0);
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.recording = Some(Recording {
+                    id: macro_id.clone(),
+                    name: "Sample macro".to_owned(),
+                    pressed: Some(Pressed {
+                        accel: "Ctrl+Alt+S".to_owned(),
+                        keys: "Ctrl+Alt+S".into(),
+                    }),
+                    blocked: None,
+                    refusal: None,
+                });
+                p.open_reassign_dialog(
+                    "Ctrl+Alt+S".to_owned(),
+                    "Other Action".to_owned(),
+                    "Sample macro".to_owned(),
+                    true,
+                    window,
+                    cx,
+                );
+                p.open_reassign_dialog(
+                    "Ctrl+Alt+S".to_owned(),
+                    "Other Action".to_owned(),
+                    "Sample macro".to_owned(),
+                    true,
+                    window,
+                    cx,
+                );
+            });
+        });
+        settle(vcx);
+
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some(REASSIGN_DIALOG_ID.to_owned())
+        );
+        assert!(
+            vcx.read(|cx| panel.read(cx).reassign_dialog.is_some()),
+            "stale on_reject from superseded dialog must not clear active reassign_dialog"
+        );
+        assert!(
+            vcx.read(|cx| panel.read(cx).recording.is_some()),
+            "stale on_reject from superseded dialog must not cancel active recording"
+        );
+
+        let dialog_view = vcx.read(|cx| {
+            panel
+                .read(cx)
+                .reassign_dialog
+                .as_ref()
+                .expect("active dialog")
+                .0
+                .clone()
+        });
+        vcx.update(|_, cx| {
+            dialog_view.update(cx, |d, cx| {
+                d.choose(true, cx);
+                d.choose(true, cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(vcx.read(|cx| panel.read(cx).reassign_dialog.is_none()));
+        let saved = vcx.read(|cx| {
+            cx.global::<KeymapHandle>()
+                .0
+                .read(cx)
+                .script_registry()
+                .saved_bindings()
+                .into_iter()
+                .find(|b| b.id == macro_id)
+                .map(|b| b.shortcut)
+        });
+        assert_eq!(saved.as_deref(), Some("Alt-Ctrl-S"));
+
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.recording = Some(Recording {
+                    id: macro_id.clone(),
+                    name: "Sample macro".to_owned(),
+                    pressed: Some(Pressed {
+                        accel: "Ctrl+Alt+D".to_owned(),
+                        keys: "Ctrl+Alt+D".into(),
+                    }),
+                    blocked: None,
+                    refusal: None,
+                });
+                p.open_reassign_dialog(
+                    "Ctrl+Alt+D".to_owned(),
+                    "Other Action".to_owned(),
+                    "Sample macro".to_owned(),
+                    false,
+                    window,
+                    cx,
+                );
+            });
+        });
+        settle(vcx);
+        let dialog_win = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
+        let mut in_dialog = VisualTestContext::from_window(dialog_win, vcx);
+        in_dialog.run_until_parked();
+        in_dialog.simulate_keystrokes("escape");
+        in_dialog.run_until_parked();
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+        assert!(vcx.read(|cx| panel.read(cx).recording.is_none()));
     }
 }

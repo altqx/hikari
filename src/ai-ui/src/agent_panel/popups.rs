@@ -6,7 +6,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, Render, Rgba, SharedString, Stateful, Styled as _,
     Subscription, WeakEntity, Window, WindowId, accesskit, canvas, div, prelude::*, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{Enter as InputEnter, InputEvent, InputState};
 use hikari_ai::thread::WorkflowMode;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, CheckBox, FooterRole, TextField, footer_order, theme_icon};
@@ -80,6 +80,7 @@ pub(super) fn workflow_mode_detail_id(mode: WorkflowMode) -> &'static str {
 pub(super) struct FullAccessDialogView {
     panel: WeakEntity<AgentPanelView>,
     dont_warn: bool,
+    committed: bool,
     cancel_focus: FocusHandle,
     dialog: Option<DialogWindowHandle>,
 }
@@ -95,17 +96,25 @@ impl FullAccessDialogView {
     }
 
     pub(super) fn confirm(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
         let dont_warn = self.dont_warn;
         let _ = self.panel.update(cx, |panel, cx| {
             panel.apply_full_access(dont_warn, cx);
         });
-        if let Some(dialog) = self.dialog.clone() {
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.accept(cx));
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.clone() {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.reject(cx));
         }
     }
@@ -166,6 +175,7 @@ pub(super) struct DeleteThreadDialogView {
     panel: WeakEntity<AgentPanelView>,
     thread_id: String,
     title: String,
+    committed: bool,
     cancel_focus: FocusHandle,
     dialog: Option<DialogWindowHandle>,
 }
@@ -176,17 +186,25 @@ impl DeleteThreadDialogView {
     }
 
     pub(super) fn confirm(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
         let id = self.thread_id.clone();
         let _ = self.panel.update(cx, |panel, cx| {
             panel.apply_delete_thread(&id, cx);
         });
-        if let Some(dialog) = self.dialog.clone() {
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.accept(cx));
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.clone() {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.reject(cx));
         }
     }
@@ -242,6 +260,7 @@ pub(super) struct RenameThreadDialogView {
     draft: String,
     input: Option<Entity<InputState>>,
     _input_sub: Option<Subscription>,
+    committed: bool,
     dialog: Option<DialogWindowHandle>,
 }
 
@@ -299,21 +318,29 @@ impl RenameThreadDialogView {
     }
 
     pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
         let title = self.current_value(cx).trim().to_owned();
         if title.is_empty() {
             return;
         }
+        self.committed = true;
         let id = self.thread_id.clone();
         let _ = self.panel.update(cx, |panel, cx| {
             panel.apply_rename_thread(&id, &title, cx);
         });
-        if let Some(dialog) = self.dialog.clone() {
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.accept(cx));
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.clone() {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.reject(cx));
         }
     }
@@ -324,6 +351,7 @@ impl Render for RenameThreadDialogView {
         let input = self.ensure_input(window, cx);
         let body = div()
             .id("agentRenameThreadInput")
+            .on_action(|_: &InputEnter, _, _| {})
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -365,6 +393,7 @@ pub(super) struct CreateGroupDialogView {
     draft: String,
     input: Option<Entity<InputState>>,
     _input_sub: Option<Subscription>,
+    committed: bool,
     dialog: Option<DialogWindowHandle>,
 }
 
@@ -419,21 +448,29 @@ impl CreateGroupDialogView {
     }
 
     pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
         let name = self.current_value(cx).trim().to_owned();
         if name.is_empty() {
             return;
         }
+        self.committed = true;
         let thread_id = self.thread_id.clone();
         let _ = self.panel.update(cx, |panel, cx| {
             panel.apply_create_group(&thread_id, &name, cx);
         });
-        if let Some(dialog) = self.dialog.clone() {
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.accept(cx));
         }
     }
 
-    fn cancel(&self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.clone() {
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.committed {
+            return;
+        }
+        self.committed = true;
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.reject(cx));
         }
     }
@@ -444,6 +481,7 @@ impl Render for CreateGroupDialogView {
         let input = self.ensure_input(window, cx);
         let body = div()
             .id("agentCreateGroupInput")
+            .on_action(|_: &InputEnter, _, _| {})
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -491,6 +529,7 @@ impl AgentPanelView {
         let view = cx.new(|cx| FullAccessDialogView {
             panel: panel.clone(),
             dont_warn: false,
+            committed: false,
             cancel_focus: cx.focus_handle().tab_stop(true),
             dialog: None,
         });
@@ -502,40 +541,26 @@ impl AgentPanelView {
         spec.on_enter = Some(Rc::new(move |_, cx| {
             let _ = enter_view.update(cx, |this, cx| this.cancel(cx));
         }));
-        let accept_panel = panel.clone();
-        let accept_view = view.downgrade();
-        spec.on_accept = Some(Rc::new(move |window, cx| {
-            let _ = accept_panel.update(cx, |this, cx| {
-                if this
-                    .full_access_dialog
-                    .as_ref()
-                    .is_some_and(|(v, _)| Some(v) == accept_view.upgrade().as_ref())
-                {
-                    this.full_access_dialog = None;
-                }
-                this.composer_view
-                    .update(cx, |composer, cx| composer.notify_changed(cx));
-                this.focus_composer(window, cx);
-                cx.notify();
-            });
-        }));
-        let reject_panel = panel;
-        let reject_view = view.downgrade();
-        spec.on_reject = Some(Rc::new(move |window, cx| {
-            let _ = reject_panel.update(cx, |this, cx| {
-                if this
-                    .full_access_dialog
-                    .as_ref()
-                    .is_some_and(|(v, _)| Some(v) == reject_view.upgrade().as_ref())
-                {
-                    this.full_access_dialog = None;
-                }
-                this.composer_view
-                    .update(cx, |composer, cx| composer.notify_changed(cx));
-                this.focus_composer(window, cx);
-                cx.notify();
-            });
-        }));
+        let on_done = |panel: WeakEntity<AgentPanelView>,
+                       view: WeakEntity<FullAccessDialogView>| {
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = panel.update(cx, |this, cx| {
+                    if this
+                        .full_access_dialog
+                        .as_ref()
+                        .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
+                    {
+                        this.full_access_dialog = None;
+                        this.composer_view
+                            .update(cx, |composer, cx| composer.notify_changed(cx));
+                        this.focus_composer(window, cx);
+                        cx.notify();
+                    }
+                });
+            })
+        };
+        spec.on_accept = Some(on_done(panel.clone(), view.downgrade()));
+        spec.on_reject = Some(on_done(panel, view.downgrade()));
         if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
             view.update(cx, |this, _| this.dialog = Some(handle.clone()));
             self.full_access_dialog = Some((view, handle));
@@ -566,6 +591,7 @@ impl AgentPanelView {
             panel: panel.clone(),
             thread_id: id.to_owned(),
             title: title.to_owned(),
+            committed: false,
             cancel_focus: cx.focus_handle().tab_stop(true),
             dialog: None,
         });
@@ -587,9 +613,9 @@ impl AgentPanelView {
                         .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
                     {
                         this.delete_thread_dialog = None;
+                        this.focus_panel(window, cx);
+                        cx.notify();
                     }
-                    this.focus_panel(window, cx);
-                    cx.notify();
                 });
             })
         };
@@ -630,6 +656,7 @@ impl AgentPanelView {
             draft: current_title.to_owned(),
             input: None,
             _input_sub: None,
+            committed: false,
             dialog: None,
         });
         let mut spec =
@@ -649,9 +676,9 @@ impl AgentPanelView {
                         .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
                     {
                         this.rename_thread_dialog = None;
+                        this.focus_panel(window, cx);
+                        cx.notify();
                     }
-                    this.focus_panel(window, cx);
-                    cx.notify();
                 });
             })
         };
@@ -691,6 +718,7 @@ impl AgentPanelView {
             draft: String::new(),
             input: None,
             _input_sub: None,
+            committed: false,
             dialog: None,
         });
         let mut spec = DialogWindowSpec::titled(CREATE_GROUP_DIALOG_ID, "agent-create-group");
@@ -709,9 +737,9 @@ impl AgentPanelView {
                         .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
                     {
                         this.create_group_dialog = None;
+                        this.focus_panel(window, cx);
+                        cx.notify();
                     }
-                    this.focus_panel(window, cx);
-                    cx.notify();
                 });
             })
         };

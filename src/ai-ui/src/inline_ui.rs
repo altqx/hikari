@@ -11,7 +11,7 @@ use gpui::{
     WindowId, anchored, canvas, deferred, div, list, point, px,
 };
 use gpui_component::Sizable as _;
-use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_ai::inline_controller::{
     InlineAiController, InlineAsk, InlineNotice, InlinePlan, InlineProgress, InlineResultRow,
@@ -737,6 +737,7 @@ pub struct InlineAiBoxView {
     placeholders_dirty: bool,
     open: bool,
     dialog: Option<DialogWindowHandle>,
+    dialog_generation: u64,
     _field_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
 }
@@ -782,6 +783,7 @@ impl InlineAiBoxView {
             placeholders_dirty: false,
             open: false,
             dialog: None,
+            dialog_generation: 0,
             _field_subs: Vec::new(),
             _subs: subs,
         }
@@ -1005,6 +1007,8 @@ impl InlineAiBoxView {
             return;
         }
         self.opener_window = Some(opener.window_handle().window_id());
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
+        let generation = self.dialog_generation;
         let mut spec = DialogWindowSpec::new(INLINE_AI_OVERLAY_ID, title);
         spec.modality = Modality::Window;
         let enter_view = cx.entity().downgrade();
@@ -1020,10 +1024,12 @@ impl InlineAiBoxView {
             let view = close_view.clone();
             Rc::new(move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |this, cx| {
-                    this.open = false;
-                    this.pending_focus = None;
-                    this.dialog = None;
-                    cx.notify();
+                    if this.dialog_generation == generation {
+                        this.open = false;
+                        this.pending_focus = None;
+                        this.dialog = None;
+                        cx.notify();
+                    }
                 });
             })
         };
@@ -1031,6 +1037,10 @@ impl InlineAiBoxView {
         spec.on_reject = Some(on_done());
         let entity = cx.entity();
         self.dialog = open_dialog_window(opener, cx, entity, spec);
+        if self.dialog.is_none() {
+            self.open = false;
+            self.pending_focus = None;
+        }
         cx.notify();
     }
 
@@ -1039,6 +1049,7 @@ impl InlineAiBoxView {
         if !self.open && dialog.is_none() {
             return;
         }
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
         self.open = false;
         self.pending_focus = None;
         if let Some(dialog) = dialog
@@ -1057,6 +1068,9 @@ impl InlineAiBoxView {
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
         if (self.typed() && self.instruction_text(cx).is_empty())
             || (self.translating() && self.language_text(cx).is_empty())
             || self.plan.send == 0
@@ -1074,6 +1088,7 @@ impl InlineAiBoxView {
             cx.notify();
             return;
         }
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
         self.start(cx);
         let dialog = self.dialog.take();
         self.open = false;
@@ -1197,6 +1212,7 @@ impl InlineAiBoxView {
         let mut body = div()
             .id("inlineAiBox")
             .track_focus(&self.focus_handle)
+            .on_action(|_: &InputEnter, _, _| {})
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -1353,7 +1369,7 @@ impl Render for InlineAiBoxView {
         {
             match target {
                 FocusTarget::Box => {
-                    let focus = self.run_focus.clone();
+                    let focus = self.focus_handle.clone();
                     window.defer(cx, move |window, cx| window.focus(&focus, cx));
                 }
                 FocusTarget::Instruction => {
@@ -1705,5 +1721,264 @@ mod tests {
                 .collect()
         });
         assert_eq!(restored, en_outputs);
+    }
+
+    #[gpui::test]
+    fn inline_ai_box_single_enter_stops_at_cost_confirmation_and_guards_lifecycle(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use gpui::VisualTestContext;
+        use hikari_ai::config_store::JsonConfigStore;
+        use hikari_ai::features::{AiFeaturePorts, AiFeatures};
+        use hikari_ai::inline_controller::{
+            InlineDocumentHost, InlineLineEdit, InlineRequestsPort,
+        };
+        use hikari_ai::providers::{Model, Preset, Role, StreamId, preset_provider};
+        use hikari_ai::requests::{EventSink, TranslateSink};
+        use hikari_ass::load_ass;
+        use hikari_document::{LineId, SubtitleDocument};
+        use hikari_settings::{Defaults, ids as setting_ids};
+        use hikari_shell::{DialogHost, SettingsEntity, ensure_theme_initialized};
+
+        use crate::settings_bridge::new_ai_settings_store;
+
+        struct CountingRequests(Arc<AtomicUsize>);
+        impl InlineRequestsPort for CountingRequests {
+            fn complete(
+                &self,
+                _role: Role,
+                _request: serde_json::Value,
+                _sink: EventSink,
+                _project: &str,
+            ) -> StreamId {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                1
+            }
+
+            fn request_translation(
+                &self,
+                _params: serde_json::Value,
+                _sink: TranslateSink,
+                _project: &str,
+            ) -> StreamId {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                1
+            }
+
+            fn cancel(&self, _id: StreamId) {}
+        }
+
+        struct CostlyDocHost {
+            script: String,
+            selected: Vec<LineId>,
+            requests: Arc<dyn InlineRequestsPort>,
+        }
+        impl InlineDocumentHost for CostlyDocHost {
+            fn editing_target(&self) -> Option<u64> {
+                Some(1)
+            }
+            fn document(&self, doc_id: u64) -> Option<SubtitleDocument> {
+                (doc_id == 1)
+                    .then(|| SubtitleDocument::new(load_ass(self.script.as_bytes()).document))
+            }
+            fn selection(&self, _doc_id: u64) -> (Option<LineId>, Vec<LineId>) {
+                (self.selected.first().copied(), self.selected.clone())
+            }
+            fn revision(&self, _doc_id: u64) -> i64 {
+                1
+            }
+            fn translation_mode(&self, _doc_id: u64) -> bool {
+                false
+            }
+            fn apply_edits(
+                &self,
+                _doc_id: u64,
+                _revision: i64,
+                _history_name: &str,
+                _review_turn: &str,
+                _edits: &[InlineLineEdit],
+            ) -> bool {
+                true
+            }
+            fn requests_override(&self) -> Option<Arc<dyn InlineRequestsPort>> {
+                Some(Arc::clone(&self.requests))
+            }
+        }
+
+        let i18n = cx.update(|cx| {
+            gpui_component::init(cx);
+            ensure_theme_initialized(cx);
+            let entity = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+
+        let mut script = String::from(
+            "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        );
+        for idx in 0..55 {
+            script.push_str(&format!(
+                "Dialogue: 0,0:00:{:02}.00,0:00:{:02}.50,Default,,0,0,0,,Subtitle line {idx}\n",
+                idx % 60,
+                idx % 60,
+            ));
+        }
+        let parsed = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+        let selected: Vec<LineId> = parsed.lines().map(|line| line.id).collect();
+        assert_eq!(selected.len(), 55);
+
+        let starts = Arc::new(AtomicUsize::new(0));
+        let host = Arc::new(CostlyDocHost {
+            script,
+            selected,
+            requests: Arc::new(CountingRequests(Arc::clone(&starts))),
+        });
+
+        let cfg_dir =
+            std::env::temp_dir().join(format!("hikari-inline-box-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&cfg_dir);
+        let cfg_path = cfg_dir.join("providers.json");
+        let _ = std::fs::remove_file(&cfg_path);
+
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
+        store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, false)
+            .expect("ai on");
+        let ports = AiFeaturePorts {
+            config_store: Some(Arc::new(move || {
+                Box::new(JsonConfigStore::new(cfg_path.clone()))
+            })),
+            ..AiFeaturePorts::default()
+        };
+        let features = AiFeatures::new(Arc::clone(&store), ports);
+        if let Some(providers) = features.providers() {
+            let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
+            provider.needs_key = false;
+            provider.models.push(Model {
+                id: "gpt-test".to_owned(),
+                name: "GPT Test".to_owned(),
+                ..Model::default()
+            });
+            providers
+                .lock()
+                .expect("providers")
+                .add(provider, "")
+                .expect("add provider");
+        }
+        let controller = InlineAiController::new(features, store, host);
+        let catch_up: CatchUp = Rc::new(|_| {});
+
+        let request = InlineBoxRequest {
+            ask: InlineAsk {
+                action: "rewrite".to_owned(),
+                instruction: "Tighten phrasing".to_owned(),
+                ..InlineAsk::default()
+            },
+            ..InlineBoxRequest::default()
+        };
+
+        let (bare_box, bare_vcx) = cx.add_window_view(|_, cx| {
+            InlineAiBoxView::new(controller.clone(), Rc::clone(&catch_up), cx)
+        });
+        bare_vcx.update(|window, cx| {
+            bare_box.update(cx, |b, cx| {
+                b.begin(request.clone(), false, None, cx);
+                assert!(b.is_open());
+                b.present(window, cx);
+            });
+        });
+        assert!(
+            !bare_vcx.read(|cx| bare_box.read(cx).is_open()),
+            "present without a DialogHost must reset open to false"
+        );
+
+        struct DialogOpener {
+            dialogs: Entity<DialogHost>,
+        }
+        impl Render for DialogOpener {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.dialogs.clone())
+            }
+        }
+
+        let (opener, vcx) = cx.add_window_view(|_, cx| DialogOpener {
+            dialogs: cx.new(|_| DialogHost::new(i18n.clone())),
+        });
+        let dialogs = vcx.read(|cx| opener.read(cx).dialogs.clone());
+        let settle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        };
+        settle(vcx);
+
+        let box_view = vcx.new(|cx| InlineAiBoxView::new(controller.clone(), catch_up, cx));
+        vcx.update(|window, cx| {
+            box_view.update(cx, |b, cx| {
+                b.begin(request.clone(), false, None, cx);
+                assert!(b.plan.confirm);
+                b.present(window, cx);
+            });
+        });
+        settle(vcx);
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
+        assert_eq!(
+            vcx.read(|cx| dialogs.read(cx).top_id().map(str::to_owned)),
+            Some(INLINE_AI_OVERLAY_ID.to_owned())
+        );
+
+        let dialog_win = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
+        let mut in_dialog = VisualTestContext::from_window(dialog_win, vcx);
+        in_dialog.run_until_parked();
+        in_dialog.update(|window, cx| window.draw(cx).clear(cx));
+        in_dialog.run_until_parked();
+        in_dialog.simulate_keystrokes("enter");
+        in_dialog.run_until_parked();
+        in_dialog.update(|window, cx| window.draw(cx).clear(cx));
+        in_dialog.run_until_parked();
+        settle(vcx);
+
+        assert!(
+            vcx.read(|cx| box_view.read(cx).confirming),
+            "first Enter must transition to cost confirmation"
+        );
+        assert!(
+            vcx.read(|cx| box_view.read(cx).is_open()),
+            "first Enter must keep dialog open for confirmation"
+        );
+        assert_eq!(
+            starts.load(Ordering::SeqCst),
+            0,
+            "single Enter must not bypass cost confirmation and start the request"
+        );
+
+        in_dialog.simulate_keystrokes("enter");
+        in_dialog.run_until_parked();
+        settle(vcx);
+        assert!(starts.load(Ordering::SeqCst) >= 1);
+        assert!(!vcx.read(|cx| box_view.read(cx).is_open()));
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
+
+        vcx.update(|window, cx| {
+            box_view.update(cx, |b, cx| {
+                b.begin(request.clone(), false, None, cx);
+                b.present(window, cx);
+                let first_handle = b.dialog.clone().expect("first dialog handle");
+                first_handle.reject(cx);
+                b.begin(request.clone(), false, None, cx);
+                b.present(window, cx);
+            });
+        });
+        settle(vcx);
+        assert!(
+            vcx.read(|cx| box_view.read(cx).is_open()),
+            "stale deferred on_done from closed dialog must not clobber reopened InlineAiBoxView"
+        );
+        assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 1);
     }
 }

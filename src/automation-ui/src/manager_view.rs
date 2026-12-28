@@ -35,7 +35,7 @@ use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntim
 use crate::widgets::{icon, small_px};
 use listed_rows::{HeldBack, MissingMacro};
 use recommended::{RecommendedEvent, RecommendedView};
-use recorder::Recording;
+use recorder::{ReassignShortcutDialogView, Recording};
 use row_menu::{MenuAnchors, menu_anchor};
 use runs_view::RunsView;
 
@@ -101,7 +101,7 @@ pub struct AutomationPanelView {
     focus: FocusHandle,
     recording: Option<Recording>,
     recorder: FocusHandle,
-    reassign_dialog: Option<DialogWindowHandle>,
+    reassign_dialog: Option<(Entity<ReassignShortcutDialogView>, DialogWindowHandle)>,
     recorder_blur: Option<Subscription>,
     _recorder_keys: Subscription,
     _subs: Vec<Subscription>,
@@ -177,7 +177,7 @@ impl AutomationPanelView {
             }
         });
         subs.push(cx.on_release(|this: &mut Self, cx| {
-            if let Some(dialog) = this.reassign_dialog.take() {
+            if let Some((_, dialog)) = this.reassign_dialog.take() {
                 dialog.reject(cx);
             }
         }));

@@ -5708,20 +5708,32 @@ mod tests {
                 .0
                 .clone()
         });
-        vcx.update(|window, cx| {
+        let group_window = vcx.read(|cx| dialogs.read(cx).dialog_windows()[0]);
+        let mut in_group_dialog = VisualTestContext::from_window(group_window, vcx);
+        in_group_dialog.run_until_parked();
+        in_group_dialog.update(|window, cx| {
             group_dialog.update(cx, |d, cx| {
                 d.set_draft("Episode 05".to_owned(), window, cx);
-                d.commit(cx);
             });
+        });
+        in_group_dialog.simulate_keystrokes("enter");
+        in_group_dialog.run_until_parked();
+        vcx.update(|_, cx| {
+            group_dialog.update(cx, |d, cx| d.commit(cx));
         });
         settle(vcx);
         assert_eq!(vcx.read(|cx| dialogs.read(cx).depth()), 0);
-        let group_id = controller
+        let matching_groups: Vec<_> = controller
             .groups()
             .into_iter()
-            .find(|g| g.name == "Episode 05")
-            .expect("group created")
-            .id;
+            .filter(|g| g.name == "Episode 05")
+            .collect();
+        assert_eq!(
+            matching_groups.len(),
+            1,
+            "Enter or double-commit in CreateGroupDialogView must create exactly one group"
+        );
+        let group_id = matching_groups[0].id.clone();
         assert_eq!(
             controller
                 .threads()

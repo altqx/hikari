@@ -116,6 +116,7 @@ pub(super) struct WorkflowManagerDialogView {
     controller: AgentController,
     opener_window: WindowId,
     fields_window: Option<WindowId>,
+    closing: bool,
     dialog: Option<DialogWindowHandle>,
     close_focus: FocusHandle,
     pub editing_id: Option<String>,
@@ -151,6 +152,7 @@ impl WorkflowManagerDialogView {
             controller,
             opener_window,
             fields_window: None,
+            closing: false,
             dialog: None,
             close_focus: cx.focus_handle().tab_stop(true),
             editing_id: None,
@@ -481,13 +483,17 @@ impl WorkflowManagerDialogView {
     }
 
     fn run_workflow(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         let id = id.to_owned();
         let launched = self
             .panel
             .update(cx, |panel, cx| panel.launch_workflow_template_only(&id, cx))
             .unwrap_or(Err("panel closed".to_owned()));
         if launched.is_ok() {
-            if let Some(dialog) = self.dialog.clone() {
+            self.closing = true;
+            if let Some(dialog) = self.dialog.take() {
                 cx.defer(move |cx| dialog.accept(cx));
             }
         } else if let Err(err) = launched {
@@ -496,8 +502,12 @@ impl WorkflowManagerDialogView {
         }
     }
 
-    fn close(&self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.dialog.clone() {
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.reject(cx));
         }
     }
@@ -916,9 +926,9 @@ impl AgentPanelView {
                     .is_some_and(|(v, _)| Some(v) == accept_view.upgrade().as_ref())
                 {
                     this.workflow_manager_dialog = None;
+                    this.focus_composer(window, cx);
+                    cx.notify();
                 }
-                this.focus_composer(window, cx);
-                cx.notify();
             });
         }));
         let reject_panel = panel_weak;
@@ -931,9 +941,9 @@ impl AgentPanelView {
                     .is_some_and(|(v, _)| Some(v) == reject_view.upgrade().as_ref())
                 {
                     this.workflow_manager_dialog = None;
+                    this.focus_panel(window, cx);
+                    cx.notify();
                 }
-                this.focus_panel(window, cx);
-                cx.notify();
             });
         }));
         if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
