@@ -228,6 +228,7 @@ pub struct StatusBarInputs {
     pub frame_width: i32,
     pub frame_height: i32,
     pub zoom_percent: f32,
+    pub zoom_fit: bool,
     pub duration_ms: i64,
     pub fps: f32,
     pub aspect: AspectPair,
@@ -250,13 +251,13 @@ fn format_resolution(width: i32, height: i32) -> String {
     format!("{width} \u{00D7} {height}")
 }
 
-fn format_srt_time_ms(ms: i64) -> String {
+fn format_duration_ms(ms: i64) -> String {
     let ms = ms.max(0);
     let hours = ms / 3_600_000;
     let minutes = (ms / 60_000) % 60;
     let seconds = (ms / 1_000) % 60;
     let millis = ms % 1_000;
-    format!("{hours:02}:{minutes:02}:{seconds:02},{millis:03}")
+    format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
 }
 
 fn format_ass_time_ms(ms: i64) -> String {
@@ -298,14 +299,14 @@ impl StatusBarController {
         if input.video {
             if input.frame_width > 0 {
                 let scale = ((input.client_width as f32 / input.frame_width as f32) * 100.0) as i32;
-                let zoom = (input.zoom_percent * 100.0) as i32;
+                let zoom = (input.zoom_percent * 100.0).round() as i32;
                 out.text[StatusBarField::VideoScale as usize] = scale.to_string();
                 out.text[StatusBarField::VideoZoom as usize] = zoom.to_string();
                 out.text[StatusBarField::VideoResolution as usize] =
                     format_resolution(input.frame_width, input.frame_height);
             }
             out.text[StatusBarField::VideoDuration as usize] =
-                format_srt_time_ms(input.duration_ms);
+                format_duration_ms(input.duration_ms);
             out.text[StatusBarField::FramesPerSecond as usize] = format_legacy_float(input.fps);
             out.text[StatusBarField::AspectRatio as usize] =
                 format!("{} : {}", input.aspect.width, input.aspect.height);
@@ -1074,8 +1075,12 @@ impl StatusBarHost {
         };
 
         if input.video {
-            let zoom_pct = fmt1("status-bar-text", fields.get(StatusBarField::VideoZoom));
-            let zoom_text = fmt1("status-bar-zoom", &zoom_pct);
+            let zoom_value = if input.zoom_fit {
+                i18n.get("video-fit").into_owned()
+            } else {
+                fmt1("status-bar-text", fields.get(StatusBarField::VideoZoom))
+            };
+            let zoom_text = fmt1("status-bar-zoom", &zoom_value);
             let dur_text = fmt1(
                 "status-bar-length",
                 fields.get(StatusBarField::VideoDuration),
@@ -2008,7 +2013,31 @@ impl Render for StatusBarHost {
 mod tests {
     use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 
-    use super::{RightStatusGroup, StatusBarPalette, right_group, right_rank};
+    use super::{
+        RightStatusGroup, StatusBarController, StatusBarField, StatusBarInputs, StatusBarPalette,
+        right_group, right_rank,
+    };
+
+    #[test]
+    fn duration_uses_dot_milliseconds_and_zoom_rounds_exact_percentages() {
+        for (duration_ms, expected_duration, zoom_percent, expected_zoom) in [
+            (90_090, "00:01:30.090", 0.29, "29"),
+            (3_723_005, "01:02:03.005", 0.57, "57"),
+            (0, "00:00:00.000", 1.14, "114"),
+            (-500, "00:00:00.000", 1.0, "100"),
+        ] {
+            let fields = StatusBarController::fields_for(&StatusBarInputs {
+                video: true,
+                frame_width: 1920,
+                frame_height: 1080,
+                zoom_percent,
+                duration_ms,
+                ..StatusBarInputs::default()
+            });
+            assert_eq!(fields.get(StatusBarField::VideoDuration), expected_duration);
+            assert_eq!(fields.get(StatusBarField::VideoZoom), expected_zoom);
+        }
+    }
 
     #[test]
     fn warning_and_danger_pills_keep_aa_contrast_across_all_builtin_themes() {

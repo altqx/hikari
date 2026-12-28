@@ -30,15 +30,24 @@ fn status_inputs(
             input.frame_width = video.width;
             input.frame_height = video.height;
             input.zoom_percent = 1.0;
+            input.zoom_fit = true;
             if let Some(panel) = video_panel {
                 let panel = panel.read(cx);
-                input.zoom_percent = panel.zoom() as f32;
+                let fitted = !panel.is_zoomed_or_panned();
+                input.zoom_fit = fitted;
+                input.zoom_percent = if fitted {
+                    1.0
+                } else {
+                    panel.zoom_readout_percent() as f32 / 100.0
+                };
                 input.client_width = panel.viewport().image_rect.width.round() as i32;
             }
             let timecodes = timeline.timecodes();
             input.fps = legacy_fps(timecodes);
             input.duration_ms = match timecodes.frame_count() {
-                count if count > 0 => timecodes.ms_at_frame(count - 1).unwrap_or(0),
+                count if count > 0 => timecodes
+                    .ms_at_frame_for(count - 1, true)
+                    .unwrap_or(video.duration_ms),
                 _ => video.duration_ms,
             };
             input.aspect = source_aspect(SourceGeometry {
@@ -241,9 +250,11 @@ mod tests {
     use hikari_ass::load_ass;
     use hikari_document::{DocumentId, SubtitleDocument};
     use hikari_seams::VideoMetadata;
+    use hikari_settings::Defaults;
     use hikari_shell::{
-        I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle, StatusBarHost,
-        WorkspaceEntity, install_shell_globals, install_status_bar, register_shell_window,
+        I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle, SettingsEntity,
+        SettingsHandle, StatusBarHost, WorkspaceEntity, install_shell_globals, install_status_bar,
+        note_window_panel, register_shell_window,
     };
 
     use super::*;
@@ -366,6 +377,120 @@ mod tests {
         assert_eq!(
             names(cx),
             ["first.mkv", "second.mkv"].map(|name| Some(name.to_owned()))
+        );
+    }
+
+    #[gpui::test]
+    fn status_bar_reports_true_video_duration_and_syncs_fit_and_zoom_with_video_panel(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let session = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(session));
+        });
+        let shell_slot = Rc::new(std::cell::Cell::new(WindowId(0)));
+        let shell_out = Rc::clone(&shell_slot);
+        let (panel, vcx) = cx.add_window_view(move |window, cx| {
+            let shell = register_shell_window(window, cx);
+            shell_out.set(shell);
+            note_window_panel(&cx.entity(), window, cx);
+            let i18n = cx.global::<I18nHandle>().0.clone();
+            let bar = cx.new(|_| StatusBarHost::new(i18n.clone()));
+            install_status_bar(shell, bar, cx);
+            let mut panel = VideoPanelView::new(shell, i18n, cx);
+            panel.set_dummy_video(1920, 1080, cx);
+            panel
+        });
+        vcx.simulate_resize(gpui::size(gpui::px(672.0), gpui::px(480.0)));
+        let shell = shell_slot.get();
+        let _subs = vcx.update(|_, cx| subscriptions(shell, cx));
+
+        let draw = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.run_until_parked();
+        };
+        let set_timeline =
+            |timecodes: Timecodes, duration_ms: i64, vcx: &mut gpui::VisualTestContext| {
+                vcx.update(|_, cx| {
+                    let media = media_session_in(shell, cx).expect("media session");
+                    media.update(cx, |media, cx| {
+                        let video = VideoMetadata {
+                            width: 1920,
+                            height: 1080,
+                            duration_ms,
+                            frame_count: timecodes.frame_count(),
+                            ..VideoMetadata::default()
+                        };
+                        media.update_timeline(
+                            |timeline| {
+                                timeline.set_video(
+                                    Some("episode.mkv".into()),
+                                    video,
+                                    timecodes,
+                                    Vec::new(),
+                                );
+                            },
+                            cx,
+                        );
+                    });
+                });
+                draw(vcx);
+            };
+        let segment = |id: &str, vcx: &mut gpui::VisualTestContext| {
+            vcx.read(|cx| {
+                status_bar_in(shell, cx)
+                    .and_then(|bar| bar.read(cx).segment(id).map(|seg| seg.text.to_string()))
+            })
+        };
+
+        set_timeline(Timecodes::cfr(24_000, 1_001, 2_160), 90_090, vcx);
+        assert_eq!(
+            segment("video_duration", vcx).as_deref(),
+            Some("Length 00:01:30.090")
+        );
+        assert_eq!(panel.read_with(vcx, |p, cx| p.zoom_readout_text(cx)), "Fit");
+        assert_eq!(segment("video_zoom", vcx).as_deref(), Some("Zoom Fit"));
+
+        panel.update(vcx, |panel, cx| panel.zoom_to_percent(50.0, cx));
+        draw(vcx);
+        assert_eq!(
+            panel.read_with(vcx, |p, cx| p.zoom_readout_text(cx)),
+            "50 %"
+        );
+        assert_eq!(segment("video_zoom", vcx).as_deref(), Some("Zoom 50 %"));
+
+        panel.update(vcx, |panel, cx| panel.zoom_to_percent(100.0, cx));
+        draw(vcx);
+        assert_eq!(
+            panel.read_with(vcx, |p, cx| p.zoom_readout_text(cx)),
+            "100 %"
+        );
+        assert_eq!(segment("video_zoom", vcx).as_deref(), Some("Zoom 100 %"));
+
+        panel.update(vcx, |panel, cx| panel.reset_zoom_and_pan(cx));
+        draw(vcx);
+        assert_eq!(panel.read_with(vcx, |p, cx| p.zoom_readout_text(cx)), "Fit");
+        assert_eq!(segment("video_zoom", vcx).as_deref(), Some("Zoom Fit"));
+
+        set_timeline(
+            Timecodes::vfr(vec![0, 42, 83], 1000.0 / (24_000.0 / 1_001.0)),
+            0,
+            vcx,
+        );
+        assert_eq!(
+            segment("video_duration", vcx).as_deref(),
+            Some("Length 00:00:00.125")
+        );
+
+        set_timeline(Timecodes::None, 5_432, vcx);
+        assert_eq!(
+            segment("video_duration", vcx).as_deref(),
+            Some("Length 00:00:05.432")
         );
     }
 }
