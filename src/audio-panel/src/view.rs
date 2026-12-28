@@ -14,7 +14,8 @@ use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
     AudioLineSpan, AudioLiveSettings, AudioTiming, AudioTimingOptions, AudioTimingSelection,
     AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine, KaraokeMousePort,
-    KaraokeTap, PlayMode, PlayRange, SPECTRUM_DOUBLE_LENGTH, STOP_AFTER_END_SAMPLES, SpectrumCurve,
+    KaraokeTap, PlayMode, PlayRange, SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH,
+    SPECTRUM_ECHO_DEFAULT, SPECTRUM_INNER_DEFAULT, STOP_AFTER_END_SAMPLES, SpectrumCurve,
     TimingKeysEverywhere, audio_cursor, audio_scale_from_slider, commit_audio_times, follow_cursor,
     karaoke_overlay, karaoke_syllables_played, legacy_add_lead, legacy_inactive_lines,
     legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range, legacy_play_request,
@@ -75,7 +76,7 @@ use canvas_cache::{
 };
 use scroll_track::{AudioScrollTrackView, ScrollTrackSnapshot};
 use slider_column::{AudioSliderColumnView, SliderColumnSnapshot};
-use waveform_cache::WaveformCache;
+use waveform_cache::{WaveformCache, canonical_scale_bits};
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
@@ -302,6 +303,8 @@ pub struct AudioPanelView {
     display_options: AudioDisplayOptions,
     audio_settings: AudioLiveSettings,
     applied_spectrum_curve: SpectrumCurve,
+    applied_spectrum_scale_bits: u32,
+    applied_spectrum_colours: (u32, u32, u32),
     playback_volume: f64,
     last_key_action: Option<(String, Instant)>,
     previous_active_index: Option<i32>,
@@ -626,6 +629,12 @@ impl AudioPanelView {
             display_options: AudioDisplayOptions::default(),
             audio_settings: default_settings,
             applied_spectrum_curve: SpectrumCurve::Linear,
+            applied_spectrum_scale_bits: canonical_scale_bits(1.0),
+            applied_spectrum_colours: (
+                SPECTRUM_BACKGROUND_DEFAULT,
+                SPECTRUM_ECHO_DEFAULT,
+                SPECTRUM_INNER_DEFAULT,
+            ),
             playback_volume: initial_volume,
             last_key_action: None,
             previous_active_index: None,
@@ -2307,6 +2316,28 @@ impl Render for AudioPanelView {
             self.applied_spectrum_curve = self.audio_settings.spectrum_curve;
         }
 
+        let scale = self.view.scale();
+        let scale_bits = canonical_scale_bits(scale);
+        if self.applied_spectrum_scale_bits != scale_bits {
+            self.spectrum_tiles.set_scaling(scale, window);
+            self.applied_spectrum_scale_bits = scale_bits;
+        }
+
+        let spectrum_colours = (
+            options.spectrum_background,
+            options.spectrum_echo,
+            options.spectrum_inner,
+        );
+        if self.applied_spectrum_colours != spectrum_colours {
+            self.spectrum_tiles.set_colours(
+                spectrum_colours.0,
+                spectrum_colours.1,
+                spectrum_colours.2,
+                window,
+            );
+            self.applied_spectrum_colours = spectrum_colours;
+        }
+
         if (!self.spectrum_mode
             || audio.is_none()
             || self.spectrum_tiles_generation != self.audio_generation)
@@ -2438,16 +2469,6 @@ impl Render for AudioPanelView {
         let promoted = if !self.spectrum_mode
             && let Some(ref a) = audio
         {
-            let scale_bits = {
-                let s = self.view.scale();
-                if s.is_nan() {
-                    f32::NAN.to_bits()
-                } else if s == 0.0 {
-                    0.0_f32.to_bits()
-                } else {
-                    s.to_bits()
-                }
-            };
             let wave_key = WaveformImageKey {
                 audio_generation: self.audio_generation,
                 decoded_samples: a.decoded(),
@@ -3845,5 +3866,252 @@ mod tests {
             );
             assert!(p.spectrum_tiles.is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn spectrum_vertical_zoom_and_theme_colours_rerender_tiles_and_preserve_cache_when_unchanged(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{Modifiers, ScrollDelta, point};
+        use hikari_audio_core::ram_audio_store;
+        use hikari_shell::set_active_theme;
+        use hikari_theme::{BuiltinTheme, Colour, ThemePicks, builtin_resolved};
+
+        fn rich_audio() -> Arc<DisplayAudio> {
+            let rate = 48_000i32;
+            let count = i64::from(rate) * 6;
+            let audio = Arc::new(DisplayAudio::new(rate, count, Some(ram_audio_store(1))));
+            let mut chunk = vec![0i16; 4096];
+            let mut seed = 12_345u32;
+            let mut written = 0i64;
+            while written < count {
+                let n = (count - written).min(chunk.len() as i64) as usize;
+                for (i, sample) in chunk.iter_mut().take(n).enumerate() {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    let t = (written + i as i64) as f64 / f64::from(rate);
+                    let tone = 180.0 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()
+                        + 90.0 * (2.0 * std::f64::consts::PI * 3150.0 * t).sin()
+                        + (f64::from((seed >> 16) & 0x7FFF) - 16_384.0) / 160.0;
+                    *sample = tone.round() as i16;
+                }
+                audio.append_frames(&chunk[..n], n as i64, 1);
+                written += n as i64;
+            }
+            audio.finish();
+            audio
+        }
+
+        fn tile_luma_sum(img: &RenderImage) -> u64 {
+            img.as_bytes(0)
+                .expect("BGRA tile bytes")
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]))
+                .sum()
+        }
+
+        cx.update(install_shell_globals);
+        let shared = AudioPanelShared {
+            audio: Arc::new(Mutex::new(Some(rich_audio()))),
+            ..AudioPanelShared::default()
+        };
+        let (panel, vcx) = cx.add_window_view(|_, cx| {
+            let mut panel = AudioPanelView::new(shared, cx);
+            panel.set_spectrum_mode(true, cx);
+            panel.set_horizontal_zoom(50, 0.5, cx);
+            panel
+        });
+        vcx.simulate_resize(gpui::size(px(640.0), px(200.0)));
+        for _ in 0..2 {
+            panel.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+
+        let first_tile = |vcx: &mut gpui::VisualTestContext| {
+            panel.read_with(vcx, |p, cx| {
+                let tiles = &p.backdrop_view.read(cx).snapshot().spectrum_tiles;
+                assert!(!tiles.is_empty(), "expected visible spectrum tiles");
+                Arc::clone(&tiles[0].2)
+            })
+        };
+
+        for (curve_index, curve) in [
+            (0_i64, SpectrumCurve::Linear),
+            (1_i64, SpectrumCurve::Speech),
+            (2_i64, SpectrumCurve::Logarithmic),
+        ] {
+            panel.update(vcx, |p, cx| {
+                p.set_spectrum_curve(curve_index, cx);
+                p.set_vertical_zoom(15, cx);
+            });
+            vcx.run_until_parked();
+            let low_tile = first_tile(vcx);
+            let low_bytes = low_tile.as_bytes(0).expect("low bytes").to_vec();
+            let low_luma = tile_luma_sum(&low_tile);
+            let (computed_low, dropped_low, backdrop_low) = panel.read_with(vcx, |p, cx| {
+                (
+                    p.spectrum_tiles.computed_count(),
+                    p.spectrum_tiles.dropped_count(),
+                    p.backdrop_view.read(cx).render_count(),
+                )
+            });
+
+            panel.update(vcx, |p, cx| {
+                p.hover_x = Some(120.0);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+            let cached_tile = first_tile(vcx);
+            assert!(
+                Arc::ptr_eq(&low_tile, &cached_tile),
+                "re-render at unchanged scale must reuse cached tile for {curve:?}"
+            );
+            panel.read_with(vcx, |p, cx| {
+                assert_eq!(
+                    p.spectrum_tiles.computed_count(),
+                    computed_low,
+                    "unchanged vertical zoom must not recompute tiles for {curve:?}"
+                );
+                assert_eq!(
+                    p.spectrum_tiles.dropped_count(),
+                    dropped_low,
+                    "unchanged vertical zoom must not drop tiles for {curve:?}"
+                );
+                assert_eq!(
+                    p.backdrop_view.read(cx).render_count(),
+                    backdrop_low,
+                    "unchanged vertical zoom must not thrash backdrop view for {curve:?}"
+                );
+            });
+
+            panel.update(vcx, |p, cx| p.set_vertical_zoom(50, cx));
+            vcx.run_until_parked();
+            let mid_tile = first_tile(vcx);
+            let mid_bytes = mid_tile.as_bytes(0).expect("mid bytes").to_vec();
+            let mid_luma = tile_luma_sum(&mid_tile);
+            let (computed_mid, dropped_mid) = panel.read_with(vcx, |p, _| {
+                (
+                    p.spectrum_tiles.computed_count(),
+                    p.spectrum_tiles.dropped_count(),
+                )
+            });
+            assert!(computed_mid > computed_low);
+            assert!(dropped_mid > dropped_low);
+            assert_ne!(
+                mid_bytes, low_bytes,
+                "mid vs low vertical zoom must change pixels for {curve:?}"
+            );
+            assert!(
+                mid_luma > low_luma,
+                "expected mid zoom luma ({mid_luma}) > low zoom luma ({low_luma}) for {curve:?}"
+            );
+
+            panel.update(vcx, |p, cx| p.set_vertical_zoom(90, cx));
+            vcx.run_until_parked();
+            let high_tile = first_tile(vcx);
+            let high_bytes = high_tile.as_bytes(0).expect("high bytes").to_vec();
+            let high_luma = tile_luma_sum(&high_tile);
+            let (computed_high, dropped_high) = panel.read_with(vcx, |p, _| {
+                (
+                    p.spectrum_tiles.computed_count(),
+                    p.spectrum_tiles.dropped_count(),
+                )
+            });
+            assert!(computed_high > computed_mid);
+            assert!(dropped_high > dropped_mid);
+            assert_ne!(
+                high_bytes, mid_bytes,
+                "high vs mid vertical zoom must change pixels for {curve:?}"
+            );
+            assert!(
+                high_luma > mid_luma,
+                "expected high zoom luma ({high_luma}) > mid zoom luma ({mid_luma}) for {curve:?}"
+            );
+        }
+
+        let before_wheel = first_tile(vcx);
+        let wheel_pos = panel.read_with(vcx, |p, _| {
+            let bounds = p.canvas_bounds.expect("canvas bounds after layout");
+            point(
+                bounds.origin.x + bounds.size.width * 0.5,
+                bounds.origin.y + bounds.size.height * 0.5,
+            )
+        });
+        panel.update(vcx, |p, cx| {
+            p.on_wheel(
+                &ScrollEvent {
+                    position: wheel_pos,
+                    delta: ScrollDelta::Lines(point(0.0, -9.0)),
+                    modifiers: Modifiers::control(),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+        let after_wheel = first_tile(vcx);
+        assert_eq!(
+            panel.read_with(vcx, |p, _| p.audio_settings.vertical_zoom),
+            87
+        );
+        assert!(!Arc::ptr_eq(&before_wheel, &after_wheel));
+        assert_ne!(
+            before_wheel.as_bytes(0).expect("before wheel"),
+            after_wheel.as_bytes(0).expect("after wheel")
+        );
+
+        panel.update(vcx, |p, cx| {
+            assert!(p.run_level_menu_row("audio.reset_zoom", &serde_json::Value::Null, cx));
+        });
+        vcx.run_until_parked();
+        let after_reset = first_tile(vcx);
+        assert_eq!(
+            panel.read_with(vcx, |p, _| p.audio_settings.vertical_zoom),
+            50
+        );
+        assert!(!Arc::ptr_eq(&after_wheel, &after_reset));
+
+        let before_theme_bytes = after_reset.as_bytes(0).expect("before theme").to_vec();
+        let (computed_before_theme, dropped_before_theme) = panel.read_with(vcx, |p, _| {
+            (
+                p.spectrum_tiles.computed_count(),
+                p.spectrum_tiles.dropped_count(),
+            )
+        });
+        vcx.update(|_, cx| {
+            let mut themed = builtin_resolved(BuiltinTheme::Dark, &ThemePicks::default());
+            themed.content.audio.spectrum_background = Colour(0xFF10_2030);
+            themed.content.audio.spectrum_echo = Colour(0xFF20_C080);
+            themed.content.audio.spectrum_inner = Colour(0xFFFF_D040);
+            set_active_theme("custom-spectrum", themed, cx);
+        });
+        panel.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        let after_theme = first_tile(vcx);
+        assert_ne!(
+            after_theme.as_bytes(0).expect("after theme"),
+            before_theme_bytes.as_slice(),
+            "theme spectrum colour change must re-render tiles with the new palette"
+        );
+        let (computed_after_theme, dropped_after_theme) = panel.read_with(vcx, |p, _| {
+            (
+                p.spectrum_tiles.computed_count(),
+                p.spectrum_tiles.dropped_count(),
+            )
+        });
+        assert!(computed_after_theme > computed_before_theme);
+        assert!(dropped_after_theme > dropped_before_theme);
+
+        panel.update(vcx, |p, cx| {
+            p.hover_x = Some(200.0);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(Arc::ptr_eq(&after_theme, &first_tile(vcx)));
+        assert_eq!(
+            panel.read_with(vcx, |p, _| p.spectrum_tiles.computed_count()),
+            computed_after_theme
+        );
     }
 }

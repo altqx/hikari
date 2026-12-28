@@ -15,7 +15,7 @@ struct WaveformCacheKey {
     scale_bits: u32,
 }
 
-fn canonical_scale_bits(scale: f32) -> u32 {
+pub(super) fn canonical_scale_bits(scale: f32) -> u32 {
     if scale.is_nan() {
         f32::NAN.to_bits()
     } else if scale == 0.0 {
