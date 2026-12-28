@@ -409,7 +409,7 @@ impl HelperMatroskaPort {
                                 done,
                                 ..
                             } => {
-                                if failed.is_some() {
+                                if failed.is_some() || done.is_none() {
                                     (None, None)
                                 } else {
                                     match decode_subtitle_packets_chunk(
@@ -425,6 +425,7 @@ impl HelperMatroskaPort {
                                         Err(err) => {
                                             let is_limit =
                                                 err.failure == MatroskaFailure::LimitExceeded;
+                                            *packets = Vec::new();
                                             *failed = Some(err.clone());
                                             if is_limit {
                                                 let req_id = op.host_request_id;
@@ -632,7 +633,8 @@ fn take_done_call_mut(kind: &mut OpKind, err: Result<(), MatroskaError>) -> Opti
     };
     match kind {
         OpKind::SubtitleTracks { done } => done.take().map(|cb| PendingCall::Tracks(cb, Err(err))),
-        OpKind::Subtitles { done, .. } => {
+        OpKind::Subtitles { packets, done, .. } => {
+            *packets = Vec::new();
             done.take().map(|cb| PendingCall::Subtitles(cb, Err(err)))
         }
         OpKind::Attachments { done, .. } => {
@@ -764,7 +766,14 @@ fn decode_packet_records(
                 "malformed reply",
             ));
         }
-        let Some(next_total) = total_bytes.checked_add(line.len()) else {
+        let Some(packet_bytes) = std::mem::size_of::<MatroskaPacket>().checked_add(line.len())
+        else {
+            return Err(MatroskaError::new(
+                MatroskaFailure::LimitExceeded,
+                "subtitle payload exceeds 512 MiB limit",
+            ));
+        };
+        let Some(next_total) = total_bytes.checked_add(packet_bytes) else {
             return Err(MatroskaError::new(
                 MatroskaFailure::LimitExceeded,
                 "subtitle payload exceeds 512 MiB limit",
@@ -1068,6 +1077,16 @@ mod tests {
 
         let mut capped = Vec::new();
         let err = decode_subtitle_packets_chunk(&chunk_one, &mut capped, 0, 8).unwrap_err();
+        assert_eq!(err.failure, MatroskaFailure::LimitExceeded);
+
+        let mut empty_writer = replies::Packets::default();
+        for i in 0..8 {
+            empty_writer.push(i, 0, b"");
+        }
+        let empty_chunk = empty_writer.take_chunk();
+        let empty_limit = std::mem::size_of::<MatroskaPacket>() * 4;
+        let err = decode_subtitle_packets_chunk(&empty_chunk, &mut Vec::new(), 0, empty_limit)
+            .unwrap_err();
         assert_eq!(err.failure, MatroskaFailure::LimitExceeded);
 
         let err = decode_subtitles_into(&terminal, Vec::new(), 0, 10).unwrap_err();
