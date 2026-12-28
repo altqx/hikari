@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
-use futures::channel::mpsc::unbounded;
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::{FutureExt, StreamExt};
 use gpui::{App, Task};
 use hikari_audio_core::{
-    AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, HelperAudioClient, LogLevel,
-    SourceError, audio_box::ChooserAnswerFn, delete_old_audio_cache, legacy_accepted_streams,
+    AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, DisplayAudioPort, HelperAudioClient,
+    LogLevel, SourceError, audio_box::ChooserAnswerFn, delete_old_audio_cache,
+    legacy_accepted_streams,
 };
 use hikari_seams::MediaIndex;
 use hikari_settings::{WindowId, ids};
@@ -41,7 +42,11 @@ pub(crate) enum AudioStep {
     Indexing {
         percent: i64,
     },
-    Reading(Arc<DisplayAudio>, f32),
+    Reading {
+        audio: Arc<DisplayAudio>,
+        progress: f32,
+        track: i32,
+    },
     Ready {
         audio: Arc<DisplayAudio>,
         track: i32,
@@ -63,6 +68,7 @@ enum BoxEvent {
 pub(crate) enum TrackToOpen {
     AskIfSeveral,
     Chosen(i32),
+    Remembered(i32),
 }
 
 pub(crate) fn cache_settings(folders: Option<&AudioFolders>, cx: &App) -> AudioCacheSettings {
@@ -96,10 +102,33 @@ pub(crate) fn accepted_streams(cx: &App) -> Vec<String> {
 }
 
 fn new_box(helper: &Path, settings: &AudioCacheSettings) -> AudioBox {
-    let audio_box = AudioBox::new(Arc::new(HelperAudioClient::new(helper)));
+    new_box_with_port(Arc::new(HelperAudioClient::new(helper)), settings)
+}
+
+fn new_box_with_port(port: Arc<dyn DisplayAudioPort>, settings: &AudioCacheSettings) -> AudioBox {
+    let audio_box = AudioBox::new(port);
     let settings = settings.clone();
     audio_box.set_settings(Some(Arc::new(move || settings.clone())));
     audio_box
+}
+
+fn make_box_channel(
+    port: Arc<dyn DisplayAudioPort>,
+    settings: &AudioCacheSettings,
+) -> (Arc<AudioBox>, UnboundedReceiver<BoxEvent>) {
+    let audio_box = Arc::new(new_box_with_port(port, settings));
+    let (events, heard) = unbounded();
+    let (log, ask) = (events.clone(), events.clone());
+    audio_box.set_observer(Some(Arc::new(move || {
+        let _ = events.unbounded_send(BoxEvent::Changed);
+    })));
+    audio_box.set_log(Some(Arc::new(move |text, level| {
+        let _ = log.unbounded_send(BoxEvent::Log(text.to_owned(), level));
+    })));
+    audio_box.set_chooser(Some(Arc::new(move |rows, answer| {
+        let _ = ask.unbounded_send(BoxEvent::ChooseTrack(rows, answer));
+    })));
+    (audio_box, heard)
 }
 
 fn trim_cache(in_use: &Path, settings: &AudioCacheSettings) {
@@ -121,32 +150,44 @@ pub(crate) fn open_in_background(
     video_index: Option<MediaIndex>,
     helper: &Path,
     settings: AudioCacheSettings,
+    on_step: impl FnMut(AudioStep, &mut App) + 'static,
+    cx: &mut App,
+) -> AudioOpen {
+    let helper = helper.to_path_buf();
+    open_in_background_with_port(
+        path,
+        track,
+        video_index,
+        settings,
+        move || Arc::new(HelperAudioClient::new(&helper)),
+        on_step,
+        cx,
+    )
+}
+
+fn open_in_background_with_port(
+    path: &Path,
+    track: TrackToOpen,
+    video_index: Option<MediaIndex>,
+    settings: AudioCacheSettings,
+    make_port: impl Fn() -> Arc<dyn DisplayAudioPort> + 'static,
     mut on_step: impl FnMut(AudioStep, &mut App) + 'static,
     cx: &mut App,
 ) -> AudioOpen {
     let window = media_window(cx);
-    let audio_box = Arc::new(new_box(helper, &settings));
-    let (events, mut heard) = unbounded();
-    let (log, ask) = (events.clone(), events.clone());
-    audio_box.set_observer(Some(Arc::new(move || {
-        let _ = events.unbounded_send(BoxEvent::Changed);
-    })));
-    audio_box.set_log(Some(Arc::new(move |text, level| {
-        let _ = log.unbounded_send(BoxEvent::Log(text.to_owned(), level));
-    })));
-    audio_box.set_chooser(Some(Arc::new(move |rows, answer| {
-        let _ = ask.unbounded_send(BoxEvent::ChooseTrack(rows, answer));
-    })));
+    let (mut audio_box, mut heard) = make_box_channel(make_port(), &settings);
     let (opened, path) = (Arc::clone(&audio_box), path.to_string_lossy().into_owned());
     let track_index = video_index.as_ref().and_then(|index| {
         let file = index.file().to_string_lossy().into_owned();
         Some((index.audio_track()?, file))
     });
+    let fallback_path = path.clone();
+    let fallback_index = track_index.clone();
     cx.background_executor()
         .spawn(async move {
             match track {
                 TrackToOpen::AskIfSeveral => opened.open_with_index(&path, track_index),
-                TrackToOpen::Chosen(track) => {
+                TrackToOpen::Chosen(track) | TrackToOpen::Remembered(track) => {
                     let index = track_index.filter(|(indexed, _)| *indexed == track);
                     let index_file = index.map(|(_, file)| file).unwrap_or_default();
                     opened.open_from_video(&path, track, false, &index_file);
@@ -156,11 +197,17 @@ pub(crate) fn open_in_background(
         .detach();
     let follow = cx.spawn(async move |cx| {
         let _kept_until_read = video_index;
+        let mut fallback = matches!(track, TrackToOpen::Remembered(_));
+        let mut held_logs: Vec<(String, LogLevel)> = Vec::new();
         let last = loop {
             let state = match heard.next().await {
                 None => return,
                 Some(BoxEvent::Log(text, level)) => {
-                    cx.update(|cx| report(text, level, cx));
+                    if fallback {
+                        held_logs.push((text, level));
+                    } else {
+                        cx.update(|cx| report(text, level, cx));
+                    }
                     continue;
                 }
                 Some(BoxEvent::ChooseTrack(rows, answer)) => {
@@ -180,16 +227,56 @@ pub(crate) fn open_in_background(
                     }
                 }
                 (AudioBoxState::Loading, Some(audio)) => {
-                    AudioStep::Reading(audio, audio_box.progress())
+                    if fallback {
+                        fallback = false;
+                        for (text, level) in held_logs.drain(..) {
+                            cx.update(|cx| report(text, level, cx));
+                        }
+                    }
+                    AudioStep::Reading {
+                        audio,
+                        progress: audio_box.progress(),
+                        track: audio_box.track(),
+                    }
                 }
                 (AudioBoxState::Loading, None) => continue,
                 (AudioBoxState::Ready, Some(audio)) => {
+                    for (text, level) in held_logs.drain(..) {
+                        cx.update(|cx| report(text, level, cx));
+                    }
                     break AudioStep::Ready {
                         audio,
                         track: audio_box.track(),
                     };
                 }
                 (AudioBoxState::Ready, None) | (AudioBoxState::Closed, _) => {
+                    if fallback
+                        && !audio_box.declined()
+                        && !matches!(
+                            audio_box.error(),
+                            Some(
+                                SourceError::Cancelled
+                                    | SourceError::HelperLost
+                                    | SourceError::MissingDependency
+                            )
+                        )
+                    {
+                        fallback = false;
+                        held_logs.clear();
+                        let (next_box, next_heard) = make_box_channel(make_port(), &settings);
+                        audio_box = next_box;
+                        heard = next_heard;
+                        let retry = Arc::clone(&audio_box);
+                        let retry_path = fallback_path.clone();
+                        let retry_index = fallback_index.clone();
+                        cx.background_executor()
+                            .spawn(async move { retry.open_with_index(&retry_path, retry_index) })
+                            .detach();
+                        continue;
+                    }
+                    for (text, level) in held_logs.drain(..) {
+                        cx.update(|cx| report(text, level, cx));
+                    }
                     break AudioStep::Failed {
                         declined: audio_box.declined(),
                         error: audio_box.error(),
@@ -307,4 +394,140 @@ pub(crate) fn ask_track(
 
 pub(crate) fn dismiss_track_question(cx: &mut App) {
     dismiss_from(TRACK_QUESTION, media_window(cx), cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::TestAppContext;
+    use hikari_audio_core::port::{OpenedCallback, ProbedCallback, ProgressCallback, ReadCallback};
+    use hikari_audio_core::{
+        AudioBlock, AudioFailure, AudioInfo, AudioStage, AudioTrack, BlockRead, DisplayAudioOpened,
+        MediaProbe, SampleFormat,
+    };
+    use hikari_shell::{LogPost, install_shell_globals, set_app_log_sink};
+
+    use super::*;
+
+    struct FallbackAudioPort {
+        available_track: i32,
+        tried_tracks: Arc<Mutex<Vec<i32>>>,
+        probed: Arc<Mutex<usize>>,
+    }
+
+    impl DisplayAudioPort for FallbackAudioPort {
+        fn probe(&self, _: &str, done: ProbedCallback) {
+            *self.probed.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            done(Ok(MediaProbe {
+                has_video: false,
+                audio: vec![AudioTrack {
+                    index: self.available_track,
+                    ..AudioTrack::default()
+                }],
+            }));
+        }
+
+        fn open_display_audio(
+            &self,
+            _: &str,
+            track: i32,
+            _: &str,
+            _: ProgressCallback,
+            done: OpenedCallback,
+        ) {
+            self.tried_tracks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(track);
+            if track != self.available_track {
+                done(Err(AudioFailure {
+                    error: SourceError::InvalidInput,
+                    stage: AudioStage::Source,
+                    message: format!("track {track} missing"),
+                    samples: Vec::new(),
+                }));
+                return;
+            }
+            done(Ok(DisplayAudioOpened {
+                info: AudioInfo {
+                    track,
+                    format: SampleFormat::S16,
+                    sample_rate: 44_100,
+                    bits_per_sample: 16,
+                    channels: 1,
+                    sample_count: 1024,
+                    ..AudioInfo::default()
+                },
+                new_index: false,
+            }));
+        }
+
+        fn display_audio(&self, read: BlockRead, done: ReadCallback) {
+            done(Ok(AudioBlock {
+                start: read.start,
+                count: read.frames,
+                channels: 1,
+                samples: vec![0; (read.frames as usize) * 2],
+            }));
+        }
+
+        fn cancel_display(&self) {}
+    }
+
+    #[gpui::test]
+    fn remembered_missing_track_falls_back_cleanly_without_leaking_error_notices(
+        cx: &mut TestAppContext,
+    ) {
+        let tried = Arc::new(Mutex::new(Vec::new()));
+        let probed = Arc::new(Mutex::new(0));
+        let notices: Rc<RefCell<Vec<LogPost>>> = Rc::default();
+        let ready_tracks: Rc<RefCell<Vec<i32>>> = Rc::default();
+        let failures: Rc<RefCell<Vec<Option<SourceError>>>> = Rc::default();
+
+        let _open = cx.update(|cx| {
+            install_shell_globals(cx);
+            let notices_sink = Rc::clone(&notices);
+            set_app_log_sink(cx, move |post, _| notices_sink.borrow_mut().push(post));
+            let tried_port = Arc::clone(&tried);
+            let probed_port = Arc::clone(&probed);
+            let ready_out = Rc::clone(&ready_tracks);
+            let fail_out = Rc::clone(&failures);
+            let settings = AudioCacheSettings {
+                ram: true,
+                ..AudioCacheSettings::default()
+            };
+            open_in_background_with_port(
+                Path::new("/a/replaced.mka"),
+                TrackToOpen::Remembered(5),
+                None,
+                settings,
+                move || {
+                    Arc::new(FallbackAudioPort {
+                        available_track: 0,
+                        tried_tracks: Arc::clone(&tried_port),
+                        probed: Arc::clone(&probed_port),
+                    })
+                },
+                move |step, _| match step {
+                    AudioStep::Ready { track, .. } => ready_out.borrow_mut().push(track),
+                    AudioStep::Failed { error, .. } => fail_out.borrow_mut().push(error),
+                    AudioStep::Indexing { .. } | AudioStep::Reading { .. } => {}
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+
+        assert_eq!(*tried.lock().unwrap_or_else(|e| e.into_inner()), vec![5, 0]);
+        assert_eq!(*probed.lock().unwrap_or_else(|e| e.into_inner()), 1);
+        assert_eq!(*ready_tracks.borrow(), vec![0]);
+        assert!(failures.borrow().is_empty());
+        assert!(
+            notices.borrow().is_empty(),
+            "stale attempt-1 error notice must not leak: {:?}",
+            notices.borrow()
+        );
+    }
 }

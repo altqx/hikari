@@ -36,6 +36,7 @@ pub(crate) struct TabMedia {
     pub(crate) audio_from_video: bool,
     /// The audio loaded for this document, the video's own included.
     pub(crate) opened_audio: String,
+    pub(crate) audio_track: Option<i32>,
     /// Files the user closed, so a save removes their rows from the subtitle file.
     pub(crate) dropped: Vec<MediaFile>,
     /// The frame and width / height the subtitle file names for its video, until that video opens.
@@ -62,6 +63,9 @@ impl TabMedia {
         if !video.is_empty() {
             self.mark_dropped(MediaFile::Video, false);
         }
+        if self.video != video && self.audio.is_empty() {
+            self.audio_track = None;
+        }
         self.video = video;
         self.position_ms = 0;
         self.file_frame = None;
@@ -75,6 +79,17 @@ impl TabMedia {
         self.keyframes = other.keyframes;
         self.file_frame = other.file_frame;
         self.file_aspect = other.file_aspect;
+        if self.audio.is_empty() && other.audio.is_empty() {
+            self.audio_track = other.audio_track;
+        }
+    }
+
+    pub(crate) fn wanted_audio(&self) -> String {
+        if self.audio.is_empty() {
+            audio_of_video(&self.video)
+        } else {
+            self.audio.clone()
+        }
     }
 
     /// Records the audio that is loaded, which may be the video's own.
@@ -82,6 +97,9 @@ impl TabMedia {
         let from_video = !audio.is_empty() && audio == audio_of_video(&self.video);
         if !audio.is_empty() {
             self.mark_dropped(MediaFile::Audio, false);
+        }
+        if audio.is_empty() || audio != self.wanted_audio() {
+            self.audio_track = None;
         }
         self.audio_from_video &= from_video;
         self.audio = if from_video {
@@ -226,6 +244,7 @@ mod tests {
             video: "episode.mkv".into(),
             position_ms: 1500,
             keyframes: "episode.key".into(),
+            audio_track: Some(2),
             ..TabMedia::default()
         };
         cx.update(|cx| update_tab_media(old, cx, |media| *media = recorded.clone()));
@@ -242,6 +261,59 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(tab_media(new.expect("open"), cx), Some(&recorded));
             assert_eq!(tab_media(old, cx), None);
+        });
+    }
+
+    #[gpui::test]
+    fn audio_track_resets_only_when_the_media_file_changes_and_carries_across_replacements(
+        cx: &mut TestAppContext,
+    ) {
+        let mut media = TabMedia::default();
+        media.set_video("/v/ep1.mkv".into());
+        media.audio_track = Some(2);
+        media.set_video("/v/ep1.mkv".into());
+        assert_eq!(media.audio_track, Some(2));
+        media.set_audio("/v/ep1.mkv".into());
+        assert_eq!(media.audio_track, Some(2));
+
+        let saved = media.clone();
+        media.set_video("/v/ep2.mkv".into());
+        assert_eq!(media.audio_track, None);
+        media.take_video_of(saved);
+        assert_eq!(media.audio_track, Some(2));
+
+        media.audio = "/a/dub.mka".into();
+        media.audio_track = Some(1);
+        media.set_video("/v/ep3.mkv".into());
+        assert_eq!(media.audio_track, Some(1));
+        media.set_audio("/a/dub.mka".into());
+        assert_eq!(media.audio_track, Some(1));
+        media.set_audio("/a/other.mka".into());
+        assert_eq!(media.audio_track, None);
+
+        media.audio_track = Some(3);
+        media.set_audio(String::new());
+        assert_eq!(media.audio_track, None);
+
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            install(cx);
+            workspace
+        });
+        let old = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let replacement = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        cx.update(|cx| {
+            update_tab_media(old, cx, |media| {
+                media.set_video("/v/ep1.mkv".into());
+                media.audio_track = Some(2);
+                media.set_audio("/v/ep1.mkv".into());
+            });
+            carry_tab_media(old, replacement, cx);
+            let carried = tab_media(replacement, cx).expect("carried media");
+            assert_eq!(carried.video, "");
+            assert_eq!(carried.audio, "/v/ep1.mkv");
+            assert_eq!(carried.audio_track, Some(2));
         });
     }
 }

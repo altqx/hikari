@@ -1441,6 +1441,223 @@ mod tests {
         assert_eq!(live.path(), Some(old));
     }
 
+    struct RecordingTrackFactory {
+        tracks: Vec<i32>,
+        opened_tracks: Arc<Mutex<Vec<Option<i32>>>>,
+    }
+    impl VideoDecoderFactory for RecordingTrackFactory {
+        fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            NamedDummyFactory.open(path)
+        }
+        fn prober(&self) -> Option<Arc<dyn VideoProber>> {
+            Some(Arc::new(Self {
+                tracks: self.tracks.clone(),
+                opened_tracks: Arc::clone(&self.opened_tracks),
+            }))
+        }
+    }
+    impl VideoProber for RecordingTrackFactory {
+        fn probe(
+            &self,
+            _: &Path,
+            _: &mut dyn FnMut() -> bool,
+        ) -> Result<Box<dyn ProbedVideo>, VideoDecodeError> {
+            let audio = self
+                .tracks
+                .iter()
+                .map(|&index| AudioTrack {
+                    index,
+                    ..AudioTrack::default()
+                })
+                .collect();
+            Ok(Box::new(RecordingProbed {
+                probe: MediaProbe {
+                    has_video: true,
+                    audio,
+                },
+                opened_tracks: Arc::clone(&self.opened_tracks),
+            }))
+        }
+    }
+    struct RecordingProbed {
+        probe: MediaProbe,
+        opened_tracks: Arc<Mutex<Vec<Option<i32>>>>,
+    }
+    impl ProbedVideo for RecordingProbed {
+        fn tracks(&self) -> &MediaProbe {
+            &self.probe
+        }
+        fn open(
+            self: Box<Self>,
+            track: Option<i32>,
+            _: &mut dyn FnMut(i64, i64) -> bool,
+        ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+            self.opened_tracks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(track);
+            NamedDummyFactory.open(Path::new("any.mkv"))
+        }
+    }
+
+    #[gpui::test]
+    fn switching_tabs_restores_each_tabs_audio_track_without_reprompting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let opened_tracks: Arc<Mutex<Vec<Option<i32>>>> = Arc::default();
+        let workspace = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            crate::tab_media::install(cx);
+            install_video_wiring(
+                cx,
+                Arc::new(RecordingTrackFactory {
+                    tracks: vec![1, 2],
+                    opened_tracks: Arc::clone(&opened_tracks),
+                }),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::default(),
+                    created: Arc::default(),
+                }),
+            );
+            crate::media_tabs::install_media_tabs(cx);
+            workspace
+        });
+        let tab_a = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let tab_b = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let tab_c = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let same_video = media_path(PathBuf::from("/v/dual.mkv"));
+        let same_str = same_video.to_string_lossy().into_owned();
+        cx.update(|cx| {
+            crate::tab_media::update_tab_media(tab_a, cx, |media| {
+                media.set_video(same_str.clone());
+                media.audio_track = Some(1);
+                media.set_audio(same_str.clone());
+            });
+            crate::tab_media::update_tab_media(tab_b, cx, |media| {
+                media.set_video(same_str.clone());
+                media.audio_track = Some(2);
+                media.set_audio(same_str.clone());
+            });
+        });
+
+        let show = |doc, cx: &mut gpui::TestAppContext| {
+            workspace.update(cx, |ws, cx| ws.set_active(doc, cx));
+            cx.run_until_parked();
+        };
+        show(tab_a, cx);
+        show(tab_b, cx);
+        show(tab_c, cx);
+        show(tab_a, cx);
+
+        assert_eq!(
+            *opened_tracks.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![Some(1), Some(2), Some(1)]
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                crate::tab_media::tab_media(tab_a, cx).and_then(|m| m.audio_track),
+                Some(1)
+            );
+            assert_eq!(
+                crate::tab_media::tab_media(tab_b, cx).and_then(|m| m.audio_track),
+                Some(2)
+            );
+        });
+
+        cx.update(|cx| {
+            crate::video_open::open_video_with_track_then(
+                PathBuf::from("/v/dual.mkv"),
+                VideoAudio::Own,
+                Some(9),
+                |_, _| {},
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            opened_tracks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .len(),
+            3,
+            "missing remembered track falls back to track prompt"
+        );
+        cx.update(|cx| {
+            cancel_video_open(cx);
+        });
+    }
+
+    #[gpui::test]
+    fn accepting_saved_ass_association_opens_saved_audio_track_without_prompting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir =
+            std::env::temp_dir().join(format!("hikari-ass-audio-track-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let video = dir.join("ep01.mkv");
+        fs::write(&video, b"video").expect("write video");
+        let ass = dir.join("ep01.ass");
+        fs::write(
+            &ass,
+            "[Script Info]\nScriptType: v4.00+\n\n[Aegisub Project Garbage]\nVideo File: ep01.mkv\nAudio File: ep01.mkv\nAudio Track: 2\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello\n",
+        )
+        .expect("write ass");
+
+        let opened_tracks: Arc<Mutex<Vec<Option<i32>>>> = Arc::default();
+        cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            crate::tab_media::install(cx);
+            install_video_wiring(
+                cx,
+                Arc::new(RecordingTrackFactory {
+                    tracks: vec![1, 2],
+                    opened_tracks: Arc::clone(&opened_tracks),
+                }),
+                Arc::new(RecordingSubtitleFactory {
+                    scripts: Arc::default(),
+                    created: Arc::default(),
+                }),
+            );
+            crate::media_tabs::install_media_tabs(cx);
+            crate::media_association::install_media_association(cx);
+
+            open_subtitle_file(&ass, cx).expect("open ass");
+            let id = workspace.read(cx).active_document().expect("active doc");
+            crate::media_tabs::follow_current_tab(cx);
+            crate::media_association::offer_associations(id, cx);
+            let answer = CommandRegistry::dispatch_global(
+                hikari_panel_video::ANSWER_ASSOCIATION_COMMAND,
+                &json!({ "answer": 0 }),
+                None,
+                cx,
+            )
+            .expect("answer association");
+            assert_eq!(answer["loaded"], true);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            *opened_tracks.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![Some(2)]
+        );
+        cx.update(|cx| {
+            assert_eq!(
+                crate::media_tabs::shown_media(cx).and_then(|m| m.audio_track),
+                Some(2)
+            );
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     struct CountingFactory(Arc<AtomicUsize>);
     impl VideoDecoderFactory for CountingFactory {
         fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {

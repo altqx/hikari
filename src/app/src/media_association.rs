@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 
 use crate::audio_wiring::main_dock;
 use crate::lifecycle::hss_video::with_files_on_this_computer;
-use crate::media_commands::{open_audio, open_keyframes, open_timecodes_path};
-use crate::media_tabs::{seek_shown_video, window_showing};
+use crate::media_commands::{open_audio_with_track, open_keyframes, open_timecodes_path};
+use crate::media_tabs::{is_dummy_media, seek_shown_video, window_showing};
 use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
-use crate::video_open::{VideoAudio, open_video_then};
+use crate::video_open::{VideoAudio, open_video_with_track_then};
 use crate::video_wiring::ensure_video_panel_visible;
 use crate::window_media::{
     for_document, for_window, main_window, media_window, window_video_panel,
@@ -258,27 +258,46 @@ fn answer_association(
         HashMap::new()
     };
     let load = association_load(&offer, answer);
-    load_associations(document, &load, cx);
+    let use_saved_track = answer == AssociationAnswer::LoadAssociated;
+    load_associations(document, &load, use_saved_track, cx);
     for (other, offer) in others {
-        load_associations(other, &association_load(&offer, answer), cx);
+        load_associations(
+            other,
+            &association_load(&offer, answer),
+            use_saved_track,
+            cx,
+        );
     }
     Ok(json!({ "loaded": load.loads_anything() }))
 }
 
-fn load_associations(document: DocumentId, load: &AssociationLoad, cx: &mut App) {
+fn load_associations(
+    document: DocumentId,
+    load: &AssociationLoad,
+    use_saved_track: bool,
+    cx: &mut App,
+) {
+    let saved = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
+        let workspace = workspace.0.read(cx);
+        let session = workspace.session(document, cx)?;
+        let named = workspace
+            .source_file(document)
+            .and_then(|path| with_files_on_this_computer(session.document(), path, cx));
+        Some(saved_view(named.as_ref().unwrap_or(session.document())))
+    });
+    let audio_track = saved
+        .as_ref()
+        .filter(|_| use_saved_track)
+        .and_then(|view| view.audio_track);
     match window_showing(document, cx) {
         Some(window) => {
-            for_window(window, cx, |cx| load_into_shown_tab(load, cx));
+            for_window(window, cx, |cx| load_into_shown_tab(load, audio_track, cx));
         }
-        None => load_into_hidden_tab(document, load, cx),
+        None => load_into_hidden_tab(document, load, audio_track, cx),
     }
     if load.video.is_empty() {
         return;
     }
-    let saved = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
-        let session = workspace.0.read(cx).session(document, cx)?;
-        Some(saved_view(session.document()))
-    });
     if let Some(saved) = saved {
         update_tab_media(document, cx, |media| {
             media.file_frame = saved.video_position;
@@ -287,17 +306,17 @@ fn load_associations(document: DocumentId, load: &AssociationLoad, cx: &mut App)
     }
 }
 
-fn load_into_shown_tab(load: &AssociationLoad, cx: &mut App) {
-    if !load.video.is_empty() {
-        let audio = if load.video_audio {
-            VideoAudio::Own
-        } else {
-            VideoAudio::KeepLoaded
-        };
-        open_video_then(PathBuf::from(&load.video), audio, |_, _| {}, cx);
-    }
+fn load_into_shown_tab(load: &AssociationLoad, audio_track: Option<i32>, cx: &mut App) {
     if !load.audio.is_empty() {
-        open_audio(PathBuf::from(&load.audio), cx);
+        open_audio_with_track(PathBuf::from(&load.audio), audio_track, cx);
+    }
+    if !load.video.is_empty() {
+        let (audio, track) = if load.video_audio {
+            (VideoAudio::Own, audio_track)
+        } else {
+            (VideoAudio::KeepLoaded, None)
+        };
+        open_video_with_track_then(PathBuf::from(&load.video), audio, track, |_, _| {}, cx);
     }
     if !load.keyframes.is_empty() {
         open_keyframes(PathBuf::from(&load.keyframes), cx);
@@ -307,13 +326,30 @@ fn load_into_shown_tab(load: &AssociationLoad, cx: &mut App) {
     }
 }
 
-fn load_into_hidden_tab(document: DocumentId, load: &AssociationLoad, cx: &mut App) {
+fn load_into_hidden_tab(
+    document: DocumentId,
+    load: &AssociationLoad,
+    audio_track: Option<i32>,
+    cx: &mut App,
+) {
     update_tab_media(document, cx, |media| {
         if !load.video.is_empty() {
             media.set_video(load.video.clone());
         }
         if !load.audio.is_empty() {
             media.set_audio(load.audio.clone());
+        }
+        if let Some(track) = audio_track.filter(|&track| track >= 0) {
+            let target = if !load.audio.is_empty() {
+                Some(load.audio.as_str())
+            } else if !load.video.is_empty() && load.video_audio {
+                Some(load.video.as_str())
+            } else {
+                None
+            };
+            if target.is_some_and(|path| !is_dummy_media(path)) {
+                media.audio_track = Some(track);
+            }
         }
         if !load.keyframes.is_empty() {
             media.keyframes = load.keyframes.clone();

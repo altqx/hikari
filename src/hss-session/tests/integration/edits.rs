@@ -345,6 +345,11 @@ fn edits_that_dont_fit_refuse_the_save_and_name_what() {
         refused(|d| assert!(d.set_project_garbage(b"Someone's Key", b"1".to_vec()))),
         [project_key("Someone's Key")]
     );
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let mut with_track = open(EPISODE, &includes);
+    assert!(with_track.set_project_garbage(b"Audio Track", b"2".to_vec()));
+    let saved = encode(&with_track).expect("Audio Track project key is allowed on .hss save");
+    assert_eq!(String::from_utf8(saved.bytes).unwrap(), EPISODE);
     assert_eq!(
         refused(|d| {
             add_text(d, SectionKind::ScriptInfo, "; checked by Mika");

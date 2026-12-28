@@ -2,7 +2,7 @@ use hikari_ass::load_ass;
 use hikari_subtitle::{Document, SharedLine};
 use hikari_workspace::{
     AssociationAnswer, MediaKind, MissingMedia, TabMediaPaths, VIDEO_EXTENSIONS, association_load,
-    association_offer, find_same_named_file, resolve_media_associations,
+    association_offer, find_same_named_file, resolve_media_associations, saved_view,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -284,4 +284,24 @@ fn fixtures() {
         Path::new(&offer2.directory_video).file_name().unwrap(),
         "ep02.mp4"
     );
+}
+
+#[test]
+fn saved_view_reads_non_negative_audio_track() {
+    let cases = [
+        ("[Aegisub Project Garbage]\nAudio Track: 2\n", Some(2)),
+        ("[Aegisub Project Garbage]\nAudio Track: 0\n", Some(0)),
+        ("[Script Info]\nAudio Track: 3\n", Some(3)),
+        (
+            "[Script Info]\nAudio Track: 1\n\n[Aegisub Project Garbage]\nAudio Track: 4\n",
+            Some(4),
+        ),
+        ("[Aegisub Project Garbage]\nAudio Track: -1\n", None),
+        ("[Aegisub Project Garbage]\nAudio Track: \n", None),
+        ("[Aegisub Project Garbage]\nAudio Track: invalid\n", None),
+        ("[Aegisub Project Garbage]\nVideo File: ep1.mkv\n", None),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(saved_view(&parse(text)).audio_track, expected, "{text}");
+    }
 }

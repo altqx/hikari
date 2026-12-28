@@ -23,13 +23,14 @@ use serde_json::{Value, json};
 use super::dialog_window::{tr, tr_args};
 use crate::document_commands::document_to_save;
 use crate::media_tabs::{is_dummy_media, media_document, window_showing};
-use crate::tab_media::tab_media;
+use crate::tab_media::{MediaFile, tab_media};
 
 const USE_THIS_VIDEO: &str = "app.hss.use_this_video";
 const CLOSE_OTHER_VIDEO: &str = "app.hss.close_other_video";
 const CLOSE_LOCAL_VIDEO: &str = "app.hss.close_local_video";
 const OPEN_VIDEO: &str = "GLOBAL_OPEN_VIDEO";
 const VIDEO_KEY: &str = "Video File";
+const AUDIO_TRACK_KEY: &str = "Audio Track";
 const FILE_KEYS: [&str; 4] = [VIDEO_KEY, "Audio File", "Keyframes File", "Timecodes File"];
 
 /// The files of each `.hss` that it can't name, by the `.hss` and then by the key they'd have in it.
@@ -224,7 +225,8 @@ pub(super) fn keep_on_this_computer(
     let Some(store) = cx.default_global::<VideoBars>().store.clone() else {
         return left_out;
     };
-    let named: Vec<&str> = tab_media(id, cx).map_or_else(Vec::new, |media| {
+    let media = tab_media(id, cx).cloned();
+    let named: Vec<&str> = media.as_ref().map_or_else(Vec::new, |media| {
         let held = [
             &media.video,
             &media.opened_audio,
@@ -246,6 +248,24 @@ pub(super) fn keep_on_this_computer(
     for local in &left_out {
         if FILE_KEYS.contains(&local.key.as_str()) {
             kept.insert(local.key.clone(), local.path.clone());
+        }
+    }
+    if let Some(media) = media.as_ref() {
+        if !media.opened_audio.is_empty() {
+            let track = (!is_dummy_media(&media.opened_audio))
+                .then_some(media.audio_track)
+                .flatten()
+                .filter(|&track| track >= 0);
+            match track {
+                Some(track) => {
+                    kept.insert(AUDIO_TRACK_KEY.to_owned(), track.to_string());
+                }
+                None => {
+                    kept.remove(AUDIO_TRACK_KEY);
+                }
+            }
+        } else if media.dropped.contains(&MediaFile::Audio) {
+            kept.remove(AUDIO_TRACK_KEY);
         }
     }
     if let Some(video) = kept.get(VIDEO_KEY)
@@ -381,6 +401,86 @@ mod tests {
             desk.save(id, "again", None, cx);
             assert!(drain(cx).is_empty());
             assert!(local_video_bar(id, cx).is_none(), "said once for a path");
+        });
+    }
+
+    #[gpui::test]
+    fn hss_save_persists_and_clears_audio_track_in_local_store(cx: &mut TestAppContext) {
+        let (desk, id, file) = cx.update(|cx| {
+            let desk = Desk::new("hss-audio-track", cx);
+            install_project_garbage(cx);
+            cx.default_global::<VideoBars>().store = Some(desk.folder.join("user/local.json"));
+            let project = desk.folder.join("show");
+            fs::create_dir_all(project.join(".hikari")).unwrap();
+            let file = project.join("ep04.hss");
+            fs::write(&file, EPISODE).unwrap();
+            let args = json!({ "file": file });
+            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
+            let id = desk.workspace.read(cx).active_document().unwrap();
+            let video = project.join("ep04.mkv");
+            update_tab_media(id, cx, |media| {
+                let video = video.to_string_lossy().into_owned();
+                media.set_video(video.clone());
+                media.audio_track = Some(2);
+                media.set_audio(video);
+            });
+            desk.save(id, "save-track-2", None, cx);
+            desk.start.send(()).unwrap();
+            assert!(drain(cx).is_empty());
+            (desk, id, file)
+        });
+        cx.update(|cx| {
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            let named = with_files_on_this_computer(session.document(), &file, cx).unwrap();
+            assert_eq!(hikari_workspace::saved_view(&named).audio_track, Some(2));
+            assert!(local_video_bar(id, cx).is_none());
+
+            update_tab_media(id, cx, |media| media.audio_track = Some(0));
+            desk.save(id, "save-track-0", None, cx);
+            assert!(drain(cx).is_empty());
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            let named = with_files_on_this_computer(session.document(), &file, cx).unwrap();
+            assert_eq!(hikari_workspace::saved_view(&named).audio_track, Some(0));
+
+            update_tab_media(id, cx, |media| {
+                media.set_audio("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=44100".into());
+                media.audio_track = Some(2);
+            });
+            desk.save(id, "dummy-audio", None, cx);
+            assert!(drain(cx).is_empty());
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            assert!(with_files_on_this_computer(session.document(), &file, cx).is_none());
+
+            let replacement = desk.folder.join("show/ep04.mkv");
+            update_tab_media(id, cx, |media| {
+                let replacement = replacement.to_string_lossy().into_owned();
+                media.set_audio(replacement);
+                media.audio_track = Some(1);
+            });
+            desk.save(id, "save-track-1", None, cx);
+            assert!(drain(cx).is_empty());
+            update_tab_media(id, cx, |media| {
+                media.set_audio(
+                    desk.folder
+                        .join("show/alt.mka")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                media.audio_track = None;
+            });
+            desk.save(id, "replaced-audio-no-track", None, cx);
+            assert!(drain(cx).is_empty());
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            assert!(with_files_on_this_computer(session.document(), &file, cx).is_none());
+
+            update_tab_media(id, cx, |media| {
+                media.set_audio(String::new());
+                media.mark_dropped(MediaFile::Audio, true);
+            });
+            desk.save(id, "drop-audio", None, cx);
+            assert!(drain(cx).is_empty());
+            let session = desk.workspace.read(cx).session(id, cx).unwrap();
+            assert!(with_files_on_this_computer(session.document(), &file, cx).is_none());
         });
     }
 }

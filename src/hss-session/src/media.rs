@@ -11,6 +11,7 @@ pub(crate) const PROJECT_GARBAGE: &[u8] = b"[Aegisub Project Garbage]";
 
 const VIDEO: &str = "Video File";
 const AUDIO: &str = "Audio File";
+const AUDIO_TRACK: &str = "Audio Track";
 const KEYFRAMES: &str = "Keyframes File";
 const TIMECODES: &str = "Timecodes File";
 const AR_MODE: &str = "Video AR Mode";
@@ -253,7 +254,11 @@ pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdi
             SectionKind::Unknown if section.header.eq_ignore_ascii_case(PROJECT_GARBAGE) => {
                 out.extend(
                     keys()
-                        .filter(|key| !KEYS.contains(&key.as_str()) && !is_view_state_key(key))
+                        .filter(|key| {
+                            !KEYS.contains(&key.as_str())
+                                && !is_view_state_key(key)
+                                && !key.eq_ignore_ascii_case(AUDIO_TRACK)
+                        })
                         .map(|key| UnsupportedEdit::ProjectKeyNotKept { key }),
                 );
             }

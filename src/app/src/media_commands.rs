@@ -38,11 +38,12 @@ pub(crate) use timecodes::{
 };
 
 use crate::audio_wiring::{
-    AppAudioHandle, open_audio_file_in_background, reload_audio_in_background,
+    AppAudioHandle, open_audio_file_with_track_in_background, reload_audio_in_background,
 };
 use crate::media_tabs::{
-    audio_asked, audio_closed_by_user, audio_of_video, keep_keyframes_for_next_video, media_path,
-    seek_shown_video, shown_media, update_shown_media, video_is_shown,
+    audio_asked, audio_closed_by_user, audio_of_video, is_dummy_media,
+    keep_keyframes_for_next_video, media_path, seek_shown_video, shown_media, update_shown_media,
+    video_is_shown,
 };
 use crate::tab_media::MediaFile;
 use crate::video_open::{
@@ -694,9 +695,17 @@ fn open_audio_command(
 }
 
 pub(crate) fn open_audio(path: PathBuf, cx: &mut App) {
+    open_audio_with_track(path, None, cx);
+}
+
+pub(crate) fn open_audio_with_track(path: PathBuf, track: Option<i32>, cx: &mut App) {
     let path = media_path(path);
+    let track = track.filter(|&track| track >= 0 && !is_dummy_media(&path.to_string_lossy()));
     audio_asked(&path, cx);
-    open_audio_file_in_background(path, cx);
+    if let Some(track) = track {
+        update_shown_media(cx, |media| media.audio_track = Some(track));
+    }
+    open_audio_file_with_track_in_background(path, track, cx);
 }
 
 fn audio_from_video_command(

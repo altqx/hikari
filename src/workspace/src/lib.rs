@@ -23,9 +23,9 @@ pub mod toml_file;
 mod workspace;
 
 pub use associated_files::{
-    AssociationAnswer, AssociationLoad, AssociationOffer, KEYFRAMES_FILE_KEY, MediaAssociations,
-    MediaKind, MediaReference, MissingMedia, SavedView, TIMECODES_FILE_KEY, TabMediaPaths,
-    VIDEO_EXTENSIONS, association_load, association_offer, find_same_named_file,
+    AUDIO_TRACK_KEY, AssociationAnswer, AssociationLoad, AssociationOffer, KEYFRAMES_FILE_KEY,
+    MediaAssociations, MediaKind, MediaReference, MissingMedia, SavedView, TIMECODES_FILE_KEY,
+    TabMediaPaths, VIDEO_EXTENSIONS, association_load, association_offer, find_same_named_file,
     is_video_extension, project_value, resolve_media_associations, saved_view,
 };
 pub use background_open::{

@@ -10,7 +10,9 @@ use hikari_shell::{
 };
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
-use crate::audio_wiring::{AppAudioHandle, close_audio, open_audio_file_in_background};
+use crate::audio_wiring::{
+    AppAudioHandle, close_audio, loaded_audio_track, open_audio_file_with_track_in_background,
+};
 use crate::media_association::show_saved_view;
 use crate::media_commands::{
     read_tab_timecodes, show_tab_frame_times, show_tab_keyframes, warn_short_timecodes,
@@ -161,22 +163,35 @@ fn show_media_of(document: DocumentId, from_home: bool, cx: &mut App) {
             close_audio(cx);
         }
         let audio = loaded_audio(cx);
-        update_tab_media(document, cx, |media| media.set_audio(audio));
+        let track = loaded_audio_track(cx);
+        update_tab_media(document, cx, |media| {
+            media.set_audio(audio);
+            if !media.opened_audio.is_empty() {
+                media.audio_track = track;
+            }
+        });
         return;
     };
     read_tab_timecodes(document, cx);
-    let wanted = if media.audio.is_empty() {
-        audio_of_video(&media.video)
-    } else {
-        media.audio.clone()
-    };
-    if wanted.is_empty() || loaded_audio(cx) != wanted {
+    let wanted = media.wanted_audio();
+    if !audio_matches_loaded(&wanted, media.audio_track, cx) {
         close_audio(cx);
         if !media.audio.is_empty() {
-            open_audio_file_in_background(PathBuf::from(&media.audio), cx);
+            open_audio_file_with_track_in_background(
+                PathBuf::from(&media.audio),
+                media.audio_track,
+                cx,
+            );
         }
     }
     show_tab_video(cx);
+}
+
+fn audio_matches_loaded(wanted: &str, wanted_track: Option<i32>, cx: &App) -> bool {
+    if wanted.is_empty() || loaded_audio(cx) != wanted {
+        return false;
+    }
+    wanted_track.is_none_or(|track| loaded_audio_track(cx) == Some(track))
 }
 
 /// Opens the shown document's video where it was left.
@@ -188,15 +203,22 @@ fn show_tab_video(cx: &mut App) {
     if media.video.is_empty() {
         return;
     }
-    let audio = if media.audio.is_empty() && loaded_audio(cx) != audio_of_video(&media.video) {
-        VideoAudio::Own
+    let video_audio = audio_of_video(&media.video);
+    let (audio, audio_track) = if media.audio.is_empty() {
+        let mode = if audio_matches_loaded(&video_audio, media.audio_track, cx) {
+            VideoAudio::KeepLoaded
+        } else {
+            VideoAudio::Own
+        };
+        (mode, media.audio_track)
     } else {
-        VideoAudio::KeepLoaded
+        (VideoAudio::KeepLoaded, None)
     };
     start_video_open(
         PathBuf::from(&media.video),
         audio,
         OpenedFor::Tab,
+        audio_track,
         move |_, cx| {
             if media.position_ms > 0 {
                 seek_shown_video_to_ms(media.position_ms, cx);
@@ -221,9 +243,9 @@ fn reopen_shown_media(document: DocumentId, file: MediaFile, cx: &mut App) {
             show_tab_video(cx);
         }
         MediaFile::Audio => {
-            let audio = shown_media(cx).map(|media| media.audio.clone());
-            if let Some(audio) = audio.filter(|audio| !audio.is_empty()) {
-                open_audio_file_in_background(PathBuf::from(audio), cx);
+            let audio = shown_media(cx).map(|media| (media.audio.clone(), media.audio_track));
+            if let Some((audio, track)) = audio.filter(|(audio, _)| !audio.is_empty()) {
+                open_audio_file_with_track_in_background(PathBuf::from(audio), track, cx);
             }
         }
         MediaFile::Keyframes => {
@@ -349,11 +371,16 @@ pub(crate) fn audio_asked(path: &Path, cx: &mut App) {
     }
     let audio = path.to_string_lossy().into_owned();
     update_shown_media(cx, |media| {
-        media.audio = if audio == audio_of_video(&media.video) {
+        let wanted = if audio == audio_of_video(&media.video) {
             String::new()
         } else {
-            audio
+            audio.clone()
         };
+        if media.audio != wanted || (!media.opened_audio.is_empty() && media.opened_audio != audio)
+        {
+            media.audio_track = None;
+        }
+        media.audio = wanted;
     });
 }
 
@@ -369,4 +396,75 @@ pub(crate) fn audio_closed_by_user(cx: &mut App) {
         media.set_audio(String::new());
         media.mark_dropped(MediaFile::Audio, had_audio);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_audio_core::SharedAudioPeaks;
+    use hikari_shell::{WorkspaceEntity, WorkspaceHandle, install_shell_globals};
+
+    use super::*;
+    use crate::audio_open::AudioSources;
+    use crate::audio_wiring::install_audio_wiring;
+    use crate::window_media::window_state_mut;
+
+    #[gpui::test]
+    fn switching_between_tabs_on_the_same_file_keeps_matching_track_and_reloads_different_track(
+        cx: &mut TestAppContext,
+    ) {
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            install_audio_wiring(
+                cx,
+                Arc::new(SharedAudioPeaks::new()),
+                AudioSources::default(),
+            );
+            install_media_tabs(cx);
+            workspace
+        });
+        let same = "/v/dual.mkv".to_owned();
+        let tab_a1 = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let tab_a2 = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let tab_b = workspace.update(cx, |ws, cx| ws.create_new(cx));
+        cx.update(|cx| {
+            for (tab, track) in [(tab_a1, 1), (tab_a2, 1), (tab_b, 2)] {
+                update_tab_media(tab, cx, |media| {
+                    media.set_video(same.clone());
+                    media.audio_track = Some(track);
+                    media.set_audio(same.clone());
+                });
+            }
+        });
+
+        workspace.update(cx, |ws, cx| ws.set_active(tab_a1, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let handle = window_state_mut::<AppAudioHandle>(cx).expect("audio handle");
+            handle.path = Some(PathBuf::from(&same));
+            handle.set_track_for_test(Some(1));
+        });
+
+        workspace.update(cx, |ws, cx| ws.set_active(tab_a2, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(loaded_audio(cx), same);
+            assert_eq!(loaded_audio_track(cx), Some(1));
+        });
+
+        workspace.update(cx, |ws, cx| ws.set_active(tab_b, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                loaded_audio(cx),
+                "",
+                "different track on same file must close previous track"
+            );
+            assert_eq!(loaded_audio_track(cx), None);
+        });
+    }
 }
