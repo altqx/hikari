@@ -24,8 +24,9 @@ pub use catalogs::{
 };
 pub use collector::{
     Block, BlockHeader, CollectedFile, CollectorAction, CollectorDocument, CollectorOutput,
-    CollectorResult, CollectorReview, FileReader, FontCollector, Note, NoteKind, ReimportStatus,
-    RendererFile, Scan, Tag, UsedFace, UsedFaceStatus, Variant, parse_tags, scan, variant_key,
+    CollectorResult, CollectorReview, FileReader, FontCollector, FontDiffItem, FontDiffKind, Note,
+    NoteKind, ReimportStatus, RendererFile, Scan, Tag, UsedFace, UsedFaceStatus, Variant,
+    parse_tags, scan, variant_key,
 };
 pub use faces::{
     CachedTextMeasurePort, FontFacePreview, FontFaces, FontPreviewSource, SfntGlyphOutlinePort,

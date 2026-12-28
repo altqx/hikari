@@ -142,6 +142,8 @@ pub(super) fn track_from_source(source_file: &Path, from: &SourceTrack) -> MuxTr
     };
     if from.track_type == TrackType::Subtitles {
         track.flags.default = Some(false);
+    } else {
+        track.flags.default = from.flags.default.filter(|&on| on);
     }
     track
 }

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_base64::encode as b64_encode;
 use hikari_document::SubtitleDocument;
+use hikari_fonts::{CollectorReview, FontDiffItem, FontDiffKind};
 use hikari_matroska::ffmpeg::{
     AudioClipFormat, AudioExtractParams, CutSegmentParams, DEFAULT_BURN_CLIP_MAX_MS,
     FastBurnParams, FfmpegError, FfmpegTools, HARD_BURN_CLIP_MAX_MS, MAX_AUDIO_EXTRACT_MS,
@@ -17,7 +18,8 @@ use hikari_matroska::mux::chapters::write_chapters_xml;
 use hikari_matroska::mux::recipes::build_mkvmerge_options;
 use hikari_matroska::mux::runner::{GuiMessage, run_mkvmerge};
 use hikari_matroska::mux::split::{
-    is_unsplittable_split_codec, parse_single_part_range_ms, split_parts,
+    FlacSplitMode, build_ffmpeg_stream_maps as matroska_ffmpeg_stream_maps,
+    parse_single_part_range_ms, plan_flac_split_mode, plan_has_unsplittable_audio, split_parts,
 };
 use hikari_matroska::mux::{
     ChapterSourceChoice, MatroskaPart, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError,
@@ -763,6 +765,8 @@ fn build_mux_plan_from_spec(
         };
         if track.track_type == TrackType::Subtitles {
             planned.flags.default = Some(false);
+        } else {
+            planned.flags.default = planned.flags.default.filter(|&on| on);
         }
         tracks.push(planned);
     }
@@ -1416,15 +1420,6 @@ impl Drop for MuxStagingDir {
     }
 }
 
-fn plan_has_unsplittable_audio(plan: &MuxPlan) -> bool {
-    plan.tracks.iter().any(|t| {
-        t.from_source
-            && t.keep
-            && t.track_type == TrackType::Audio
-            && is_unsplittable_split_codec(&t.codec)
-    })
-}
-
 fn cut_range_for_ffmpeg_fallback(spec: &MuxJobSpec, plan: &MuxPlan) -> Option<(i64, i64)> {
     if plan.split.is_none() || !plan_has_unsplittable_audio(plan) {
         return None;
@@ -1437,50 +1432,160 @@ fn build_ffmpeg_stream_maps(
     source: &MuxSource,
     plan: &MuxPlan,
 ) -> Result<Vec<String>, Box<ApiError>> {
-    let kept_ids: BTreeSet<u64> = plan
-        .tracks
-        .iter()
-        .filter(|t| t.from_source && t.keep)
-        .map(|t| t.source_track_id)
-        .collect();
-    let (mut v_idx, mut a_idx, mut s_idx) = (0usize, 0usize, 0usize);
-    let mut maps = Vec::new();
-    for track in &source.tracks {
-        let spec = match track.track_type {
-            TrackType::Video => {
-                let idx = v_idx;
-                v_idx += 1;
-                Some(format!("0:v:{idx}"))
-            }
-            TrackType::Audio => {
-                let idx = a_idx;
-                a_idx += 1;
-                Some(format!("0:a:{idx}"))
-            }
-            TrackType::Subtitles => {
-                let idx = s_idx;
-                s_idx += 1;
-                Some(format!("0:s:{idx}"))
-            }
-            TrackType::Buttons => None,
+    matroska_ffmpeg_stream_maps(source, plan).map_err(map_mux_error)
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn format_font_diff_prefix(item: &FontDiffItem) -> Option<String> {
+    let family = item.family.as_deref()?;
+    let mut parts = Vec::new();
+    if !item.styles.is_empty() {
+        let label = if item.styles.len() == 1 {
+            "style"
+        } else {
+            "styles"
         };
-        if kept_ids.contains(&track.id) {
-            let Some(map_spec) = spec else {
-                return Err(err(
-                    errors::INVALID_PARAMS,
-                    "Button tracks cannot be cut with the ffmpeg FLAC fallback.",
-                ));
-            };
-            maps.push(map_spec);
+        parts.push(format!("{label} {}", item.styles.join(", ")));
+    }
+    if !item.sample_lines.is_empty() {
+        let label = if item.sample_lines.len() == 1 {
+            "line"
+        } else {
+            "lines"
+        };
+        let nums: Vec<String> = item.sample_lines.iter().map(usize::to_string).collect();
+        parts.push(format!("{label} {}", nums.join(", ")));
+    }
+    if parts.is_empty() {
+        Some(format!("Font \"{family}\""))
+    } else {
+        Some(format!("Font \"{family}\" ({})", parts.join(", ")))
+    }
+}
+
+/// Formats structured font-diff items into concise human-readable details shared by CLI and `mux.plan`.
+pub fn format_font_diff_details(items: &[FontDiffItem]) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| {
+            let prefix = format_font_diff_prefix(item);
+            match &item.kind {
+                FontDiffKind::MissingFamily => match prefix {
+                    Some(p) => format!("{p}: missing"),
+                    None => "Missing font family".to_owned(),
+                },
+                FontDiffKind::SubstitutedFamily { replacement } => {
+                    let tail = match replacement.as_deref().filter(|r| !r.is_empty()) {
+                        Some(r) => format!("substituted with {r}"),
+                        None => "substituted by another font".to_owned(),
+                    };
+                    match prefix {
+                        Some(p) => format!("{p}: {tail}"),
+                        None => tail,
+                    }
+                }
+                FontDiffKind::MissingCharacters { characters } => {
+                    let sample = truncate_chars(characters, 12);
+                    match prefix {
+                        Some(p) => format!("{p}: missing glyphs \"{sample}\""),
+                        None => format!("Missing glyphs \"{sample}\""),
+                    }
+                }
+                FontDiffKind::FallbackCharacters {
+                    characters,
+                    fallback_font,
+                } => {
+                    let sample = truncate_chars(characters, 12);
+                    let tail = if fallback_font.is_empty() {
+                        format!("fallback glyphs \"{sample}\"")
+                    } else {
+                        format!("fallback glyphs \"{sample}\" drawn by {fallback_font}")
+                    };
+                    match prefix {
+                        Some(p) => format!("{p}: {tail}"),
+                        None => tail,
+                    }
+                }
+                FontDiffKind::SimulatedStyle {
+                    faux_bold,
+                    faux_italic,
+                } => {
+                    let style = match (*faux_bold, *faux_italic) {
+                        (true, true) => "faux bold+italic",
+                        (true, false) => "faux bold",
+                        (false, true) => "faux italic",
+                        (false, false) => "simulated style",
+                    };
+                    match prefix {
+                        Some(p) => format!("{p}: {style}"),
+                        None => style.to_owned(),
+                    }
+                }
+                FontDiffKind::RendererOnlyFile { file, roles } => {
+                    let tail = if roles.is_empty() {
+                        format!("renderer used uncollected font {file}")
+                    } else {
+                        format!(
+                            "renderer used uncollected font {file} ({})",
+                            roles.join(", ")
+                        )
+                    };
+                    match prefix {
+                        Some(p) => format!("{p}: {tail}"),
+                        None => tail,
+                    }
+                }
+                FontDiffKind::NameClash { file_name } => {
+                    format!("Duplicate font filename \"{file_name}\" (only one copy can be kept)")
+                }
+                FontDiffKind::UnrenderedTrack { track_index } => {
+                    format!(
+                        "Track {}: subtitle renderer could not render track",
+                        track_index + 1
+                    )
+                }
+                FontDiffKind::ReimportDiff {
+                    differing_frames,
+                    total_frames,
+                } => {
+                    if *total_frames > 0 {
+                        format!(
+                            "{differing_frames} of {total_frames} rendered frame(s) differ with only attached fonts"
+                        )
+                    } else {
+                        "Rendered output differs with only attached fonts".to_owned()
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
+/// Builds pre-flight mux font warnings from a [`CollectorReview`], aligned between CLI and MCP `mux.plan`.
+pub fn format_mux_font_warnings(review: &CollectorReview) -> Vec<String> {
+    if review.retrieve_failed {
+        return vec!["Font renderer is unavailable; could not verify attached fonts.".to_owned()];
+    }
+    let details = format_font_diff_details(&review.font_diff_items());
+    if !review.looks_the_same() {
+        if details.is_empty() {
+            return vec!["Subtitles render differently with only these fonts.".to_owned()];
         }
+        return vec![format!(
+            "Subtitles render differently with only these fonts: {}",
+            details.join("; ")
+        )];
     }
-    if maps.is_empty() {
-        return Err(err(
-            errors::INVALID_PARAMS,
-            "No kept source tracks remain to cut.",
-        ));
-    }
-    Ok(maps)
+    details
 }
 
 fn trim_ass_for_cut(ass_bytes: &[u8], end_ms: i64) -> Vec<u8> {
@@ -1708,6 +1813,10 @@ pub fn execute_mux_plan(
             "FLAC audio track detected: mkvmerge --split does not support FLAC; execution will cut with ffmpeg stream copy (snapping to the preceding IDR keyframe) before muxing subtitles, fonts, and chapters with mkvmerge."
                 .to_owned(),
         );
+    } else if let Some(FlacSplitMode::Unsupported { split }) = plan_flac_split_mode(&plan) {
+        warnings.push(format!(
+            "FLAC audio track detected: mkvmerge --split \"{split}\" does not support FLAC; use a single-part \"parts:<start>-<end>\" split to cut via ffmpeg stream copy."
+        ));
     }
 
     let tracks: Vec<Value> = plan
@@ -2963,5 +3072,131 @@ mod tests {
         assert!(!ws.join("cancelled_flac.mkv").exists());
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn mux_font_warnings_report_family_style_glyphs_faux_and_frame_diffs() {
+        use hikari_fonts::{
+            Block, BlockHeader, CollectorReview, Note, NoteKind, ReimportStatus, RendererFile,
+            UsedFace, UsedFaceStatus,
+        };
+        use std::collections::BTreeMap;
+
+        let clean = CollectorReview {
+            reimports: vec![ReimportStatus {
+                tab: 0,
+                frames: 3,
+                identical: true,
+                differing_frames: Vec::new(),
+            }],
+            ..CollectorReview::default()
+        };
+        assert!(format_mux_font_warnings(&clean).is_empty());
+
+        let mut found = BTreeMap::new();
+        found.insert(
+            "TH Sarabun".to_owned(),
+            Block {
+                header: BlockHeader::Found,
+                family: "TH Sarabun".to_owned(),
+                not_found: false,
+                styles: BTreeMap::from([("Default".to_owned(), vec![0])]),
+                lines: BTreeMap::new(),
+                infos: Vec::new(),
+                warnings: vec![
+                    Note::new(NoteKind::MissingCharacters, "TH Sarabun").with_a("กข"),
+                    Note::new(NoteKind::FallbackCharacters, "TH Sarabun")
+                        .with_a("ก")
+                        .with_b("/usr/share/fonts/NotoSansThai.ttf"),
+                ],
+            },
+        );
+        found.insert(
+            "SignSans".to_owned(),
+            Block {
+                header: BlockHeader::Found,
+                family: "SignSans".to_owned(),
+                not_found: false,
+                styles: BTreeMap::from([("Sign".to_owned(), vec![0])]),
+                lines: BTreeMap::from([(11, vec![0])]),
+                infos: Vec::new(),
+                warnings: Vec::new(),
+            },
+        );
+        let mut not_found = BTreeMap::new();
+        not_found.insert(
+            "GhostFont".to_owned(),
+            Block {
+                header: BlockHeader::NotFound,
+                family: "GhostFont".to_owned(),
+                not_found: true,
+                styles: BTreeMap::from([("Credits".to_owned(), vec![0])]),
+                lines: BTreeMap::new(),
+                infos: Vec::new(),
+                warnings: Vec::new(),
+            },
+        );
+
+        let review = CollectorReview {
+            found,
+            not_found,
+            faces: vec![
+                UsedFace {
+                    family: "TH Sarabun".to_owned(),
+                    status: UsedFaceStatus::Found,
+                    lines: 2,
+                    first_use: (0, 0),
+                    sample_lines: vec![1, 4],
+                    ..UsedFace::default()
+                },
+                UsedFace {
+                    family: "SignSans".to_owned(),
+                    status: UsedFaceStatus::Simulated,
+                    simulated_bold: true,
+                    lines: 1,
+                    first_use: (0, 11),
+                    sample_lines: vec![12],
+                    ..UsedFace::default()
+                },
+                UsedFace {
+                    family: "GhostFont".to_owned(),
+                    status: UsedFaceStatus::Missing,
+                    lines: 1,
+                    first_use: (0, 19),
+                    sample_lines: vec![20],
+                    ..UsedFace::default()
+                },
+            ],
+            substituted_families: vec!["AliasFont".to_owned()],
+            renderer_files: vec![RendererFile {
+                family: "AliasFont".to_owned(),
+                shown: "/usr/share/fonts/DejaVuSans.ttf".to_owned(),
+                sha256: "abc".to_owned(),
+                roles: vec!["substitute for AliasFont".to_owned()],
+                faces: vec![0],
+            }],
+            reimports: vec![ReimportStatus {
+                tab: 0,
+                frames: 5,
+                identical: false,
+                differing_frames: vec![0, 3],
+            }],
+            ..CollectorReview::default()
+        };
+
+        let warnings = format_mux_font_warnings(&review);
+        assert_eq!(warnings.len(), 1);
+        let msg = &warnings[0];
+        for expected in [
+            "Subtitles render differently with only these fonts",
+            "Font \"GhostFont\" (style Credits, line 20): missing",
+            "Font \"AliasFont\": substituted with DejaVuSans.ttf",
+            "Font \"TH Sarabun\" (style Default, lines 1, 4): missing glyphs \"กข\"",
+            "Font \"TH Sarabun\" (style Default, lines 1, 4): fallback glyphs \"ก\" drawn by NotoSansThai.ttf",
+            "Font \"SignSans\" (style Sign, line 12): faux bold",
+            "2 of 5 rendered frame(s) differ with only attached fonts",
+        ] {
+            assert!(msg.contains(expected), "missing `{expected}` in `{msg}`");
+        }
     }
 }
