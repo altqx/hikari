@@ -3,6 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::{
     AlignHost, AlignRequest, AlignResult, HssTemplateEvalOutcome, HssTemplateEvalRequest,
     HssTemplateHost, HssTemplatePreviewOutcome, KaraokeHost, KaraokeTemplaterHost,
@@ -17,15 +18,15 @@ use hikari_document::DocumentId;
 use hikari_hss::{
     HssId, IncludeError, IncludeResolver, MAX_INCLUDED_FILES, is_absolute_path, parse_hss,
 };
-use hikari_hss_generate::{LuaPermission, Stop};
+use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, LuaPermission, Stop};
 use hikari_lua_protocol::{MacroSnapshot, ScriptState};
 use hikari_seams::MorphAnalyzer;
-use hikari_shell::{active_settings_window, document_project};
+use hikari_shell::{WorkspaceHandle, active_settings_window};
+use sha1_smol::Sha1;
 
 use super::ports::AppCell;
-use super::slow::{Done, PreloadedIncludes, SlowWork, Wanted};
+use super::slow::{Done, HssEvalKey, HssTemplateEvalItem, PreloadedIncludes, SlowWork, Wanted};
 use crate::line_generators::{LineGenerators, SavedFileGenerators};
-use crate::projects::{TrustedFolders, real_folder};
 
 type Readings = Box<dyn Fn(&[u16]) -> Vec<ReadingWord>>;
 
@@ -234,6 +235,41 @@ fn preload_includes(
     }
 }
 
+fn hss_eval_digest(
+    file_path: &Path,
+    source: &[u8],
+    includes: &PreloadedIncludes,
+    block_id: Option<&HssId>,
+) -> [u8; 20] {
+    let mut sha = Sha1::new();
+    sha.update(file_path.to_string_lossy().as_bytes());
+    sha.update(&[0]);
+    sha.update(source);
+    sha.update(&[0]);
+    let mut keys: Vec<&String> = includes.files.keys().collect();
+    keys.sort();
+    for key in keys {
+        sha.update(key.as_bytes());
+        sha.update(&[0]);
+        if let Some(Ok(bytes)) = includes.files.get(key) {
+            sha.update(bytes);
+        }
+        sha.update(&[0]);
+    }
+    if let Some(bid) = block_id {
+        sha.update(bid.as_str().as_bytes());
+    }
+    sha.digest().bytes()
+}
+
+pub(super) fn lua_permission_can_run(permission: &LuaPermission) -> bool {
+    match permission {
+        LuaPermission::Allowed => true,
+        LuaPermission::Only(codes) => !codes.is_empty(),
+        LuaPermission::Denied => false,
+    }
+}
+
 pub(super) struct HssTemplatePort<'a, 'b> {
     pub(super) cx: AppCell<'a, 'b>,
     pub(super) slow: &'a RefCell<SlowWork>,
@@ -245,27 +281,28 @@ impl HssTemplatePort<'_, '_> {
         document: Option<DocumentId>,
         source: &[u8],
         file_path: Option<&Path>,
-        project_root: Option<&Path>,
     ) -> Option<LineGenerators> {
         self.cx.read(|cx| {
-            let window = active_settings_window(cx);
-            let saved = SavedFileGenerators::for_app(window, Stop::default(), cx);
-            let trusted_folders = TrustedFolders::of(cx);
-            let is_trusted = file_path.is_some_and(|p| saved.trusts(p))
-                || project_root.is_some_and(|r| trusted_folders.hold(&real_folder(r)))
-                || document
-                    .and_then(|id| document_project(id, cx))
-                    .is_some_and(|p| p.trusted);
-            if !is_trusted {
-                return None;
-            }
             let mut gens = if let Some(id) = document {
+                if let (Some(hub), Some(ws)) = (
+                    AiReviewHub::global(cx),
+                    cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)),
+                ) && let Some(session) = ws.session(id, cx)
+                    && hub.read(cx).controller().waiting(id, session) > 0
+                {
+                    return None;
+                }
                 LineGenerators::of(id, cx)
             } else {
-                let path = file_path.unwrap_or_else(|| Path::new("untitled.hss"));
+                let path = file_path?;
+                let window = active_settings_window(cx);
+                let saved = SavedFileGenerators::for_app(window, Stop::default(), cx);
                 saved.with_own_fonts(path, source, Vec::new(), None)
             };
-            gens.inputs.lua = LuaPermission::Allowed;
+            if !lua_permission_can_run(&gens.inputs.lua) {
+                return None;
+            }
+            gens.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
             Some(gens)
         })
     }
@@ -276,12 +313,9 @@ impl HssTemplateHost for HssTemplatePort<'_, '_> {
         &mut self,
         request: HssTemplateEvalRequest<'_>,
     ) -> Option<HssTemplateEvalOutcome> {
-        let Some(generators) = self.trusted_generators(
-            request.document,
-            request.source,
-            request.file_path,
-            request.project_root,
-        ) else {
+        let Some(generators) =
+            self.trusted_generators(request.document, request.source, request.file_path)
+        else {
             return Some(HssTemplateEvalOutcome::Untrusted);
         };
         let includes = preload_includes(request.source, request.file_path, request.resolver);
@@ -289,14 +323,73 @@ impl HssTemplateHost for HssTemplatePort<'_, '_> {
             .file_path
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("untitled.hss"));
+        let key = HssEvalKey {
+            file_path: file_path.clone(),
+            digest: hss_eval_digest(&file_path, request.source, &includes, None),
+            block_id: None,
+        };
         let wanted = Wanted::HssTemplateEval {
-            source: request.source.to_vec(),
-            file_path,
-            includes,
-            generators,
+            key,
+            payload: Some(Box::new(HssTemplateEvalItem {
+                source: request.source.to_vec(),
+                file_path,
+                includes,
+                generators,
+            })),
         };
         match self.slow.borrow_mut().ask(wanted) {
             Some(Done::HssTemplateEval(outcome)) => Some(outcome),
+            _ => None,
+        }
+    }
+
+    fn evaluate_templates_batch(
+        &mut self,
+        requests: &[HssTemplateEvalRequest<'_>],
+    ) -> Option<Vec<HssTemplateEvalOutcome>> {
+        let mut keys = Vec::with_capacity(requests.len());
+        let mut items = Vec::with_capacity(requests.len());
+        let mut any_trusted = false;
+        for req in requests {
+            let file_path = req
+                .file_path
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("untitled.hss"));
+            if let Some(generators) =
+                self.trusted_generators(req.document, req.source, req.file_path)
+            {
+                let includes = preload_includes(req.source, req.file_path, req.resolver);
+                let digest = hss_eval_digest(&file_path, req.source, &includes, None);
+                keys.push(HssEvalKey {
+                    file_path: file_path.clone(),
+                    digest,
+                    block_id: None,
+                });
+                items.push(Some(HssTemplateEvalItem {
+                    source: req.source.to_vec(),
+                    file_path,
+                    includes,
+                    generators,
+                }));
+                any_trusted = true;
+            } else {
+                keys.push(HssEvalKey {
+                    file_path,
+                    digest: [0u8; 20],
+                    block_id: None,
+                });
+                items.push(None);
+            }
+        }
+        if !any_trusted {
+            return Some(vec![HssTemplateEvalOutcome::Untrusted; requests.len()]);
+        }
+        let wanted = Wanted::HssTemplateEvalBatch {
+            keys,
+            payload: Some(items),
+        };
+        match self.slow.borrow_mut().ask(wanted) {
+            Some(Done::HssTemplateEvalBatch(outcomes)) => Some(outcomes),
             _ => None,
         }
     }
@@ -306,25 +399,33 @@ impl HssTemplateHost for HssTemplatePort<'_, '_> {
         document: DocumentId,
         source: &[u8],
         file_path: Option<&Path>,
-        project_root: Option<&Path>,
+        _project_root: Option<&Path>,
         resolver: &dyn IncludeResolver,
         block_id: Option<&HssId>,
     ) -> Option<HssTemplatePreviewOutcome> {
-        let Some(generators) =
-            self.trusted_generators(Some(document), source, file_path, project_root)
-        else {
+        let Some(generators) = self.trusted_generators(Some(document), source, file_path) else {
             return Some(HssTemplatePreviewOutcome::Untrusted);
         };
         let includes = preload_includes(source, file_path, resolver);
         let file_path = file_path
             .map(Path::to_path_buf)
             .unwrap_or_else(|| PathBuf::from("untitled.hss"));
-        let wanted = Wanted::HssKaraokePreview {
-            source: source.to_vec(),
-            file_path,
-            includes,
-            generators,
+        let key = HssEvalKey {
+            file_path: file_path.clone(),
+            digest: hss_eval_digest(&file_path, source, &includes, block_id),
             block_id: block_id.cloned(),
+        };
+        let wanted = Wanted::HssKaraokePreview {
+            key,
+            payload: Some(Box::new((
+                HssTemplateEvalItem {
+                    source: source.to_vec(),
+                    file_path,
+                    includes,
+                    generators,
+                },
+                block_id.cloned(),
+            ))),
         };
         match self.slow.borrow_mut().ask(wanted) {
             Some(Done::HssKaraokePreview(outcome)) => Some(outcome),
@@ -364,5 +465,28 @@ impl AlignHost for AlignPort<'_> {
             Some(Done::Align(result)) => result,
             _ => AlignResult::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn lua_permission_gate_rejects_denied_and_empty_remembered_sets() {
+        assert!(!lua_permission_can_run(&LuaPermission::Denied));
+        assert!(!lua_permission_can_run(&LuaPermission::Only(Arc::new(
+            BTreeSet::new()
+        ))));
+        assert!(lua_permission_can_run(&LuaPermission::Allowed));
+        let mut codes = BTreeSet::new();
+        codes.insert(hikari_hss_generate::LuaCodeId::of(
+            [b"return {}".as_slice()],
+        ));
+        assert!(lua_permission_can_run(&LuaPermission::Only(Arc::new(
+            codes
+        ))));
     }
 }

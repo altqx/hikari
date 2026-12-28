@@ -568,12 +568,20 @@ pub(crate) fn op_karaoke_template_preview(
                 .project
                 .and_then(|proj| proj.project_of(doc_id))
                 .map(|state| PathBuf::from(state.root));
-            let cached_generated = docs.generated(doc_id);
-            (bytes, block_id, doc_path, project_root, cached_generated)
+            let has_pending_review = caller.reviewed
+                && host
+                    .review
+                    .as_deref()
+                    .is_some_and(|review| review.has_pending_document_edits(doc_id, session));
+            (bytes, block_id, doc_path, project_root, has_pending_review)
         })
     };
 
-    if let Some((source_bytes, block_id, doc_path, project_root, _cached_generated)) = hss_context {
+    if let Some((source_bytes, block_id, doc_path, project_root, has_pending_review)) = hss_context
+    {
+        if has_pending_review {
+            return Err(lua_not_trusted());
+        }
         let resolver = doc_path.as_deref().map(|path| {
             ConfinedIncludeResolver::build(
                 api,

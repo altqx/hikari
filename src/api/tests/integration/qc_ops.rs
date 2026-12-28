@@ -1103,7 +1103,7 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
             )
             .expect_err("absolute path via intermediate symlink to excluded dir refused");
         assert_eq!(abs_dir_symlink_excl.code, errors::REFUSED);
-        assert_eq!(abs_dir_symlink_excl.data["reason"], "symlink");
+        assert_eq!(abs_dir_symlink_excl.data["reason"], "excluded");
     }
 
     let abs_excluded = api

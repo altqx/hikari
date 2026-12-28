@@ -111,10 +111,7 @@ pub(super) struct ReviewPort {
 }
 
 fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(limit as u64).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    hikari_api::read_regular_file_bounded(Path::new(path), limit).ok()
 }
 
 pub(super) struct FilesPort<'a, 'b>(pub(super) AppCell<'a, 'b>);
@@ -891,6 +888,10 @@ impl AiReviewHost for ReviewPort {
     fn staged(&self, path: &str) -> Option<Vec<u8>> {
         self.controller
             .with_review(|review| review.staged(path).map(<[u8]>::to_vec))
+    }
+
+    fn has_pending_document_edits(&self, document: DocumentId, session: &DocumentSession) -> bool {
+        self.controller.waiting(document, session) > 0
     }
 
     fn record_document_edit(

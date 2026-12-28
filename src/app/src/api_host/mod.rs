@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::thread::{self, ThreadId};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
@@ -890,7 +891,7 @@ async fn do_wanted(wanted: Wanted, waiting: &StillWaiting, cx: &mut AsyncApp) ->
         }
         Wanted::KaraokeTemplatePreview { script, snapshot } => {
             let helper = crate::template_helper();
-            let (tx, rx) = futures::channel::oneshot::channel();
+            let (tx, mut rx) = futures::channel::oneshot::channel();
             let runner = cx.update(|cx| {
                 let runner = KaraokePreviewRunner::new(helper.path, helper.include);
                 let services = cx.try_global::<ServiceRegistryGlobal>();
@@ -916,12 +917,35 @@ async fn do_wanted(wanted: Wanted, waiting: &StillWaiting, cx: &mut AsyncApp) ->
                     });
                 }),
             );
-            let outcome = rx.await.unwrap_or_else(|_| TemplatePreviewOutcome {
-                result: None,
-                error: "The karaoke templater stopped before returning a preview.".to_owned(),
-            });
+            let deadline = Instant::now() + hikari_hss_generate::DEFAULT_LUA_TIMEOUT;
+            let outcome = loop {
+                match rx.try_recv() {
+                    Ok(Some(outcome)) => break Some(outcome),
+                    Err(_) => {
+                        break Some(TemplatePreviewOutcome {
+                            result: None,
+                            error: "cancelled".to_owned(),
+                        });
+                    }
+                    Ok(None) => {}
+                }
+                if !waiting() {
+                    runner.cancel();
+                    break None;
+                }
+                if Instant::now() >= deadline {
+                    runner.cancel();
+                    break Some(TemplatePreviewOutcome {
+                        result: None,
+                        error: "timeout".to_owned(),
+                    });
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(25))
+                    .await;
+            };
             drop(runner);
-            Some(Done::KaraokeTemplatePreview(outcome))
+            outcome.map(Done::KaraokeTemplatePreview)
         }
         wanted => {
             let done = cx.update(studio)?.run(wanted, waiting).await.ok()?;

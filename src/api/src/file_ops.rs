@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use hikari_ass::load_subtitle;
@@ -689,11 +690,90 @@ pub(crate) fn op_files_write(
     Ok(written)
 }
 
+/// Failure kinds from reading a bounded regular file without following symlinks or blocking on FIFOs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegularReadError {
+    NotFound,
+    Symlink,
+    NotRegularFile,
+    TooLarge,
+    Io,
+}
+
+/// Reads at most `max_bytes` from a regular non-symlink file, refusing symlinks, FIFOs, and TOCTOU swaps.
+pub fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Vec<u8>, RegularReadError> {
+    let pre = fs::symlink_metadata(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            RegularReadError::NotFound
+        } else {
+            RegularReadError::Io
+        }
+    })?;
+    if pre.file_type().is_symlink() {
+        return Err(RegularReadError::Symlink);
+    }
+    if !pre.is_file() {
+        return Err(RegularReadError::NotRegularFile);
+    }
+    if pre.len() > max_bytes as u64 {
+        return Err(RegularReadError::TooLarge);
+    }
+
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // O_NOFOLLOW closes symlink swap TOCTOU; O_NONBLOCK prevents blocking on a swapped FIFO.
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|e| {
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return RegularReadError::Symlink;
+        }
+        if e.kind() == io::ErrorKind::NotFound {
+            RegularReadError::NotFound
+        } else {
+            RegularReadError::Io
+        }
+    })?;
+
+    let fd_meta = file.metadata().map_err(|_| RegularReadError::Io)?;
+    if !fd_meta.is_file() {
+        return Err(RegularReadError::NotRegularFile);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if pre.dev() != fd_meta.dev() || pre.ino() != fd_meta.ino() {
+            return Err(RegularReadError::Symlink);
+        }
+    }
+    if fd_meta.len() > max_bytes as u64 {
+        return Err(RegularReadError::TooLarge);
+    }
+
+    let mut bytes = Vec::with_capacity((fd_meta.len() as usize).min(max_bytes));
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| RegularReadError::Io)?;
+    if bytes.len() > max_bytes {
+        return Err(RegularReadError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+#[derive(Debug)]
 pub(crate) struct ConfinedFile {
     pub(crate) real: PathBuf,
     pub(crate) display_path: String,
     pub(crate) bytes: Vec<u8>,
     pub(crate) project_root: Option<PathBuf>,
+    pub(crate) from_staged: bool,
 }
 
 fn reject_symlink_chain_confined(root: &Path, relative: &str) -> Result<(), Box<ApiError>> {
@@ -758,10 +838,10 @@ pub(crate) fn resolve_confined_read_path(
                 json!({ "path": rel }),
             )
         })?;
-        reject_symlink_chain_confined(Path::new(&folder.path), &normalized)?;
         if let Some(kept) = KeptInFolder::new(host, caller, folder) {
             kept.check(&normalized, &real, false)?;
         }
+        reject_symlink_chain_confined(Path::new(&folder.path), &normalized)?;
         let root = fs::canonicalize(&folder.path)
             .ok()
             .or_else(|| Some(PathBuf::from(&folder.path)));
@@ -769,7 +849,26 @@ pub(crate) fn resolve_confined_read_path(
     };
 
     if let Some(handle) = folder_handle {
-        let folder = granted_folder(api, host, caller, handle)?;
+        let folder = match granted_folder(api, host, caller, handle) {
+            Ok(folder) => folder,
+            Err(_)
+                if !caller.reviewed
+                    && handle == PROJECT_FOLDER_HANDLE
+                    && host
+                        .project
+                        .and_then(|p| p.project())
+                        .is_some_and(|p| !p.root.is_empty()) =>
+            {
+                let proj = host.project.unwrap().project().unwrap();
+                GrantedFolder {
+                    handle: PROJECT_FOLDER_HANDLE.to_owned(),
+                    name: proj.name,
+                    path: proj.root,
+                    writable: false,
+                }
+            }
+            Err(e) => return Err(e),
+        };
         return resolve_in_folder(&folder, raw_path);
     }
 
@@ -917,64 +1016,61 @@ pub(crate) fn read_confined_file(
     folder_handle: Option<&str>,
     path_pointer: &str,
 ) -> Result<ConfinedFile, Box<ApiError>> {
-    let Some(files) = host.files.as_deref() else {
+    if host.files.is_none() {
         return Err(err(errors::UNAVAILABLE, "Files are not available."));
-    };
+    }
     let (real, display_path, project_root) =
         resolve_confined_read_path(api, host, caller, raw_path, folder_handle, path_pointer)?;
-    let meta = fs::symlink_metadata(&real).map_err(|_| {
-        err_with(
-            errors::NOT_FOUND,
-            format!("\"{display_path}\" cannot be read."),
-            json!({ "path": display_path }),
-        )
-    })?;
-    if meta.file_type().is_symlink() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{display_path}\" is a symbolic link, which is refused."),
-            json!({ "path": display_path, "reason": "symlink" }),
-        ));
-    }
-    if !meta.is_file() {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{display_path}\" is not a regular file."),
-            json!({ "path": display_path, "reason": "not_regular_file" }),
-        ));
-    }
-    if meta.len() > MAX_FILE_BYTES as u64 {
-        return Err(err_with(
-            errors::REFUSED,
-            format!("\"{display_path}\" is larger than 16 MiB."),
-            json!({ "path": display_path, "reason": "too_large" }),
-        ));
-    }
     let real_str = real.to_string_lossy().into_owned();
-    let staged = host
+    if let Some(bytes) = host
         .review
         .as_deref()
         .filter(|_| caller.reviewed)
-        .and_then(|review| review.staged(&real_str));
-    let Some(bytes) = staged.or_else(|| files.read(&real_str, MAX_FILE_BYTES + 1)) else {
-        return Err(err_with(
+        .and_then(|review| review.staged(&real_str))
+    {
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err(err_with(
+                errors::REFUSED,
+                format!("\"{display_path}\" is larger than 16 MiB."),
+                json!({ "path": display_path, "reason": "too_large" }),
+            ));
+        }
+        return Ok(ConfinedFile {
+            real,
+            display_path,
+            bytes,
+            project_root,
+            from_staged: true,
+        });
+    }
+    let bytes = read_regular_file_bounded(&real, MAX_FILE_BYTES).map_err(|why| match why {
+        RegularReadError::NotFound | RegularReadError::Io => err_with(
             errors::NOT_FOUND,
             format!("\"{display_path}\" cannot be read."),
             json!({ "path": display_path }),
-        ));
-    };
-    if bytes.len() > MAX_FILE_BYTES {
-        return Err(err_with(
+        ),
+        RegularReadError::Symlink => err_with(
+            errors::REFUSED,
+            format!("\"{display_path}\" is a symbolic link, which is refused."),
+            json!({ "path": display_path, "reason": "symlink" }),
+        ),
+        RegularReadError::NotRegularFile => err_with(
+            errors::REFUSED,
+            format!("\"{display_path}\" is not a regular file."),
+            json!({ "path": display_path, "reason": "not_regular_file" }),
+        ),
+        RegularReadError::TooLarge => err_with(
             errors::REFUSED,
             format!("\"{display_path}\" is larger than 16 MiB."),
             json!({ "path": display_path, "reason": "too_large" }),
-        ));
-    }
+        ),
+    })?;
     Ok(ConfinedFile {
         real,
         display_path,
         bytes,
         project_root,
+        from_staged: false,
     })
 }
 
@@ -1032,4 +1128,162 @@ pub(crate) fn load_confined_subtitle_document(
         SubtitleDocument::new(loaded.document)
     };
     Ok((doc, file))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+    use crate::AppPlaces;
+    use crate::host::{SettingInfo, SettingRefusal, SettingsHost};
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("hikari-file-ops-{tag}-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(fs::canonicalize(&path).unwrap())
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct DiskFiles;
+    impl FileHost for DiskFiles {
+        fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
+            read_regular_file_bounded(Path::new(path), at_most).ok()
+        }
+        fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
+            false
+        }
+        fn app_places(&self) -> AppPlaces {
+            AppPlaces::default()
+        }
+    }
+
+    struct ExcludeSettings(Vec<String>);
+    impl SettingsHost for ExcludeSettings {
+        fn list(&self) -> Vec<SettingInfo> {
+            vec![SettingInfo {
+                key: "ai.exclude".to_owned(),
+                value: Value::Array(self.0.iter().cloned().map(Value::String).collect()),
+                ..SettingInfo::default()
+            }]
+        }
+        fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
+            Err(SettingRefusal::Refused)
+        }
+        fn open(&mut self, _setting: &str, _project: bool) {}
+    }
+
+    #[test]
+    fn confined_read_hides_excluded_existence_and_refuses_fifo_and_symlinks() {
+        let dir = TempDir::new("oracle-fifo");
+        let project = dir.0.join("project");
+        let outside = dir.0.join("outside");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        fs::write(project.join(".env"), b"SECRET=1\n").unwrap();
+        fs::write(project.join("ok.hss"), b"HikariSub Source 1\n").unwrap();
+        fs::write(outside.join("leak.hss"), b"leak\n").unwrap();
+
+        let mut api = Api::new();
+        api.grant_folder("ai:test", &project.to_string_lossy(), false);
+        let caller = Caller {
+            id: "ai:test".to_owned(),
+            label: "AI".to_owned(),
+            reviewed: true,
+            project: project.to_string_lossy().into_owned(),
+            ..Caller::default()
+        };
+        let mut files = DiskFiles;
+        let mut settings = ExcludeSettings(vec!["secret/*.txt".to_owned()]);
+        let host = ApiHost {
+            files: Some(&mut files),
+            settings: Some(&mut settings),
+            ..ApiHost::default()
+        };
+
+        let existing_excl =
+            read_confined_file(&api, &host, &caller, ".env", None, "/path").unwrap_err();
+        let absent_excl =
+            read_confined_file(&api, &host, &caller, ".env.absent", None, "/path").unwrap_err();
+        let absent_cred = read_confined_file(
+            &api,
+            &host,
+            &caller,
+            ".hikari/credentials.toml",
+            None,
+            "/path",
+        )
+        .unwrap_err();
+        let absent_custom =
+            read_confined_file(&api, &host, &caller, "secret/missing.txt", None, "/path")
+                .unwrap_err();
+        for err in [&existing_excl, &absent_excl, &absent_cred, &absent_custom] {
+            assert_eq!(err.code, errors::REFUSED);
+            assert_eq!(err.data["reason"], json!("excluded"));
+        }
+
+        let normal_missing =
+            read_confined_file(&api, &host, &caller, "absent.hss", None, "/path").unwrap_err();
+        assert_eq!(normal_missing.code, errors::NOT_FOUND);
+
+        let ok = read_confined_file(&api, &host, &caller, "ok.hss", None, "/path").unwrap();
+        assert_eq!(ok.bytes, b"HikariSub Source 1\n");
+        assert!(!ok.from_staged);
+
+        #[cfg(unix)]
+        {
+            let escape_link = project.join("escape_link.hss");
+            std::os::unix::fs::symlink(outside.join("leak.hss"), &escape_link).unwrap();
+            assert_eq!(
+                read_regular_file_bounded(&escape_link, 1024),
+                Err(RegularReadError::Symlink)
+            );
+            let escape_err =
+                read_confined_file(&api, &host, &caller, "escape_link.hss", None, "/path")
+                    .unwrap_err();
+            assert!(matches!(
+                escape_err.code.as_str(),
+                errors::NOT_GRANTED | errors::REFUSED
+            ));
+
+            let local_link = project.join("local_link.hss");
+            std::os::unix::fs::symlink(project.join("ok.hss"), &local_link).unwrap();
+            assert_eq!(
+                read_regular_file_bounded(&local_link, 1024),
+                Err(RegularReadError::Symlink)
+            );
+            let link_err =
+                read_confined_file(&api, &host, &caller, "local_link.hss", None, "/path")
+                    .unwrap_err();
+            assert_eq!(link_err.code, errors::REFUSED);
+            assert_eq!(link_err.data["reason"], json!("symlink"));
+
+            let fifo = project.join("pipe.hss");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("mkfifo");
+            assert!(status.success());
+            assert_eq!(
+                read_regular_file_bounded(&fifo, 1024),
+                Err(RegularReadError::NotRegularFile)
+            );
+            let fifo_err =
+                read_confined_file(&api, &host, &caller, "pipe.hss", None, "/path").unwrap_err();
+            assert_eq!(fifo_err.code, errors::REFUSED);
+            assert_eq!(fifo_err.data["reason"], json!("not_regular_file"));
+        }
+    }
 }

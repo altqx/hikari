@@ -23,6 +23,7 @@ use crate::registry::{Api, ApiError, ApiResult, Caller, err, err_with, errors, f
 
 const MAX_HSS_SOURCE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BATCH_HSS_PATHS: usize = 64;
+const MAX_BATCH_HSS_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 fn diagnostic_to_json(diag: &CheckDiagnostic) -> Value {
     let mut obj = Map::new();
@@ -705,6 +706,43 @@ struct EvaluatedCheck {
     templates_skipped: Option<&'static str>,
 }
 
+fn apply_template_outcome(
+    report: &mut CheckReport,
+    summary: &GeneratorSummary,
+    outcome: HssTemplateEvalOutcome,
+) -> (bool, Option<&'static str>) {
+    match outcome {
+        HssTemplateEvalOutcome::Evaluated {
+            compiled_lines,
+            diagnostics,
+            not_run_blocks,
+            valid,
+        } => {
+            report.compiled_lines = Some(compiled_lines);
+            report.diagnostics.extend(diagnostics);
+            for block in not_run_blocks {
+                report.diagnostics.push(CheckDiagnostic {
+                    line: 1,
+                    column: 1,
+                    severity: CheckSeverity::Info,
+                    code: "generators_not_evaluated".to_owned(),
+                    message: format!("Generator block [{block}] was not evaluated."),
+                    excerpt: None,
+                });
+            }
+            report.valid = report.valid && valid;
+            (true, None)
+        }
+        HssTemplateEvalOutcome::Untrusted => {
+            report.diagnostics.push(generators_not_evaluated_diagnostic(
+                summary,
+                "lua_untrusted",
+            ));
+            (false, Some("lua_untrusted"))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_hss_check(
     api: &Api,
@@ -715,6 +753,7 @@ fn evaluate_hss_check(
     doc_path: Option<&Path>,
     project: Option<&Path>,
     check_templates: bool,
+    allow_template_eval: bool,
 ) -> Result<EvaluatedCheck, Box<ApiError>> {
     let (mut report, resolver) = check_hss_confined(api, host, caller, source, doc_path, project);
     let summary = find_generator_blocks(source, resolver.as_ref());
@@ -735,6 +774,16 @@ fn evaluate_hss_check(
             report,
             lua_evaluated: false,
             templates_skipped: Some("not_evaluated"),
+        });
+    }
+
+    if !allow_template_eval {
+        let (lua_evaluated, templates_skipped) =
+            apply_template_outcome(&mut report, &summary, HssTemplateEvalOutcome::Untrusted);
+        return Ok(EvaluatedCheck {
+            report,
+            lua_evaluated,
+            templates_skipped,
         });
     }
 
@@ -761,33 +810,12 @@ fn evaluate_hss_check(
         None => HssTemplateEvalOutcome::Untrusted,
     };
 
-    match outcome {
-        HssTemplateEvalOutcome::Evaluated {
-            compiled_lines,
-            diagnostics,
-            valid,
-        } => {
-            report.compiled_lines = Some(compiled_lines);
-            report.diagnostics.extend(diagnostics);
-            report.valid = report.valid && valid;
-            Ok(EvaluatedCheck {
-                report,
-                lua_evaluated: true,
-                templates_skipped: None,
-            })
-        }
-        HssTemplateEvalOutcome::Untrusted => {
-            report.diagnostics.push(generators_not_evaluated_diagnostic(
-                &summary,
-                "lua_untrusted",
-            ));
-            Ok(EvaluatedCheck {
-                report,
-                lua_evaluated: false,
-                templates_skipped: Some("lua_untrusted"),
-            })
-        }
-    }
+    let (lua_evaluated, templates_skipped) = apply_template_outcome(&mut report, &summary, outcome);
+    Ok(EvaluatedCheck {
+        report,
+        lua_evaluated,
+        templates_skipped,
+    })
 }
 
 pub(crate) fn op_hss_check(
@@ -830,6 +858,7 @@ pub(crate) fn op_hss_check(
 
     if let Some(raw_path) = path_param {
         let file = read_confined_file(api, host, caller, raw_path, folder_param, "/path")?;
+        let allow_template_eval = !file.from_staged;
         let evaluated = evaluate_hss_check(
             api,
             host,
@@ -839,6 +868,7 @@ pub(crate) fn op_hss_check(
             Some(&file.real),
             file.project_root.as_deref(),
             check_templates,
+            allow_template_eval,
         )?;
         return Ok(check_response(
             &evaluated.report,
@@ -857,12 +887,14 @@ pub(crate) fn op_hss_check(
                 json!({ "pointer": "/paths" }),
             );
         }
-        let mut results = Vec::with_capacity(raw_paths.len());
-        let mut all_valid = true;
-        let mut total_blocks = 0u64;
-        let mut any_lua_evaluated = false;
-        let mut passed_files = 0u64;
-        let mut failed_files = 0u64;
+        struct BatchEntry {
+            file: crate::file_ops::ConfinedFile,
+            report: CheckReport,
+            resolver: Option<ConfinedIncludeResolver>,
+            summary: GeneratorSummary,
+        }
+        let mut entries = Vec::with_capacity(raw_paths.len());
+        let mut cumulative_bytes = 0usize;
         for (idx, item) in raw_paths.iter().enumerate() {
             let ptr = format!("/paths/{idx}");
             let Some(raw_path) = item.as_str() else {
@@ -873,30 +905,128 @@ pub(crate) fn op_hss_check(
                 );
             };
             let file = read_confined_file(api, host, caller, raw_path, folder_param, &ptr)?;
-            let evaluated = evaluate_hss_check(
+            cumulative_bytes = cumulative_bytes.saturating_add(file.bytes.len());
+            if cumulative_bytes > MAX_BATCH_HSS_TOTAL_BYTES {
+                return fail_with(
+                    errors::REFUSED,
+                    format!(
+                        "Batch hss.check exceeds cumulative {} MiB size limit.",
+                        MAX_BATCH_HSS_TOTAL_BYTES / (1024 * 1024)
+                    ),
+                    json!({
+                        "pointer": ptr,
+                        "reason": "batch_too_large",
+                        "limitBytes": MAX_BATCH_HSS_TOTAL_BYTES as u64,
+                    }),
+                );
+            }
+            let (report, resolver) = check_hss_confined(
                 api,
                 host,
                 caller,
-                None,
                 &file.bytes,
                 Some(&file.real),
                 file.project_root.as_deref(),
-                check_templates,
-            )?;
-            if evaluated.report.valid {
+            );
+            let summary = find_generator_blocks(&file.bytes, resolver.as_ref());
+            entries.push(BatchEntry {
+                file,
+                report,
+                resolver,
+                summary,
+            });
+        }
+
+        let eval_indices: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                (check_templates && e.report.valid && e.summary.count > 0 && !e.file.from_staged)
+                    .then_some(i)
+            })
+            .collect();
+
+        let mut batch_outcomes: HashMap<usize, HssTemplateEvalOutcome> = HashMap::new();
+        if !eval_indices.is_empty() {
+            if let Some(templates) = host.hss_templates.as_deref_mut() {
+                let requests: Vec<HssTemplateEvalRequest<'_>> = eval_indices
+                    .iter()
+                    .map(|&i| {
+                        let e = &entries[i];
+                        let resolver_ref: &dyn IncludeResolver = match e.resolver.as_ref() {
+                            Some(r) => r,
+                            None => &DenyIncludeResolver,
+                        };
+                        HssTemplateEvalRequest {
+                            document: None,
+                            source: &e.file.bytes,
+                            file_path: Some(&e.file.real),
+                            project_root: e.file.project_root.as_deref(),
+                            resolver: resolver_ref,
+                        }
+                    })
+                    .collect();
+                let Some(outcomes) = templates.evaluate_templates_batch(&requests) else {
+                    return Err(err(
+                        errors::UNAVAILABLE,
+                        "Template evaluation is waiting for the host.",
+                    ));
+                };
+                for (i, outcome) in eval_indices.into_iter().zip(outcomes) {
+                    batch_outcomes.insert(i, outcome);
+                }
+            } else {
+                for i in eval_indices {
+                    batch_outcomes.insert(i, HssTemplateEvalOutcome::Untrusted);
+                }
+            }
+        }
+
+        let mut results = Vec::with_capacity(entries.len());
+        let mut all_valid = true;
+        let mut total_blocks = 0u64;
+        let mut any_lua_evaluated = false;
+        let mut passed_files = 0u64;
+        let mut failed_files = 0u64;
+        for (i, mut entry) in entries.into_iter().enumerate() {
+            let (lua_evaluated, templates_skipped) = if entry.summary.count == 0 {
+                (false, None)
+            } else if !check_templates || !entry.report.valid {
+                entry
+                    .report
+                    .diagnostics
+                    .push(generators_not_evaluated_diagnostic(
+                        &entry.summary,
+                        "not_evaluated",
+                    ));
+                (false, Some("not_evaluated"))
+            } else if entry.file.from_staged {
+                apply_template_outcome(
+                    &mut entry.report,
+                    &entry.summary,
+                    HssTemplateEvalOutcome::Untrusted,
+                )
+            } else {
+                let outcome = batch_outcomes
+                    .remove(&i)
+                    .unwrap_or(HssTemplateEvalOutcome::Untrusted);
+                apply_template_outcome(&mut entry.report, &entry.summary, outcome)
+            };
+
+            if entry.report.valid {
                 passed_files += 1;
             } else {
                 all_valid = false;
                 failed_files += 1;
             }
-            total_blocks = total_blocks.saturating_add(evaluated.report.block_count as u64);
-            any_lua_evaluated |= evaluated.lua_evaluated;
+            total_blocks = total_blocks.saturating_add(entry.report.block_count as u64);
+            any_lua_evaluated |= lua_evaluated;
             results.push(check_response(
-                &evaluated.report,
+                &entry.report,
                 None,
-                evaluated.lua_evaluated,
-                evaluated.templates_skipped,
-                Some(&file.display_path),
+                lua_evaluated,
+                templates_skipped,
+                Some(&entry.file.display_path),
             ));
         }
         return Ok(json!({
@@ -933,11 +1063,12 @@ pub(crate) fn op_hss_check(
             api,
             host,
             caller,
-            doc_ctx.map(|(id, _)| id),
+            None,
             source.as_bytes(),
             doc_path.as_deref(),
             project.as_deref(),
             check_templates,
+            false,
         )?;
         return Ok(check_response(
             &evaluated.report,
@@ -948,11 +1079,23 @@ pub(crate) fn op_hss_check(
         ));
     }
 
-    let (id, revision, source, doc_path, project) = {
+    let (id, revision, source, doc_path, project, has_pending_review) = {
         let (id, session) = target(host, caller, params)?;
         let source = live_hss_source(session, id, true)?;
+        let has_pending_review = caller.reviewed
+            && host
+                .review
+                .as_deref()
+                .is_some_and(|review| review.has_pending_document_edits(id, session));
         let (doc_path, project) = document_paths(host, Some(id));
-        (id, session.revision(), source, doc_path, project)
+        (
+            id,
+            session.revision(),
+            source,
+            doc_path,
+            project,
+            has_pending_review,
+        )
     };
     let evaluated = evaluate_hss_check(
         api,
@@ -963,6 +1106,7 @@ pub(crate) fn op_hss_check(
         doc_path.as_deref(),
         project.as_deref(),
         check_templates,
+        !has_pending_review,
     )?;
     Ok(check_response(
         &evaluated.report,
@@ -2086,10 +2230,12 @@ style: Default
                 HssTemplateEvalOutcome::Evaluated {
                     compiled_lines,
                     diagnostics,
+                    not_run_blocks,
                     valid,
                 } => HssTemplateEvalOutcome::Evaluated {
                     compiled_lines: *compiled_lines,
                     diagnostics: diagnostics.clone(),
+                    not_run_blocks: not_run_blocks.clone(),
                     valid: *valid,
                 },
                 HssTemplateEvalOutcome::Untrusted => HssTemplateEvalOutcome::Untrusted,
@@ -2182,6 +2328,7 @@ style: Default
             outcome: HssTemplateEvalOutcome::Evaluated {
                 compiled_lines: 12,
                 diagnostics: Vec::new(),
+                not_run_blocks: Vec::new(),
                 valid: true,
             },
         };
@@ -2396,5 +2543,218 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,fx,Generated fx line
             .code,
             errors::REFUSED
         );
+    }
+
+    #[test]
+    fn hss_check_refuses_untrusted_inline_staged_pending_and_bounds_batch_eval() {
+        struct CountingTemplates {
+            single_calls: usize,
+            batch_calls: usize,
+        }
+        impl HssTemplateHost for CountingTemplates {
+            fn evaluate_templates(
+                &mut self,
+                _request: HssTemplateEvalRequest<'_>,
+            ) -> Option<HssTemplateEvalOutcome> {
+                self.single_calls += 1;
+                Some(HssTemplateEvalOutcome::Evaluated {
+                    compiled_lines: 3,
+                    diagnostics: Vec::new(),
+                    not_run_blocks: Vec::new(),
+                    valid: true,
+                })
+            }
+
+            fn evaluate_templates_batch(
+                &mut self,
+                requests: &[HssTemplateEvalRequest<'_>],
+            ) -> Option<Vec<HssTemplateEvalOutcome>> {
+                self.batch_calls += 1;
+                Some(
+                    requests
+                        .iter()
+                        .map(|_| HssTemplateEvalOutcome::Evaluated {
+                            compiled_lines: 2,
+                            diagnostics: Vec::new(),
+                            not_run_blocks: Vec::new(),
+                            valid: true,
+                        })
+                        .collect(),
+                )
+            }
+        }
+
+        struct PendingReviewHost {
+            staged_files: std::collections::HashMap<String, Vec<u8>>,
+            pending_doc: bool,
+        }
+        impl AiReviewHost for PendingReviewHost {
+            fn stage_file(&mut self, _file: StagedFile<'_>) {}
+            fn staged(&self, path: &str) -> Option<Vec<u8>> {
+                self.staged_files.get(path).cloned()
+            }
+            fn has_pending_document_edits(
+                &self,
+                _document: DocumentId,
+                _session: &DocumentSession,
+            ) -> bool {
+                self.pending_doc
+            }
+        }
+
+        struct DiskFiles;
+        impl crate::host::FileHost for DiskFiles {
+            fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
+                Some(fs::read(path).ok()?.into_iter().take(at_most).collect())
+            }
+            fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
+                false
+            }
+            fn app_places(&self) -> crate::AppPlaces {
+                crate::AppPlaces::default()
+            }
+        }
+
+        let template_hss = "\
+HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+[template k2m3n4p5]
+match: syl
+lua:
+    return {}
+
+@k3m5x2qa 0 2
+style: Default
+> Line
+";
+        let dir = TempDir::new("hss-lua-trust-sec");
+        let project = dir.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let disk_a = project.join("a.hss");
+        let disk_b = project.join("b.hss");
+        let staged_path = project.join("staged.hss");
+        fs::write(&disk_a, template_hss).unwrap();
+        fs::write(&disk_b, template_hss).unwrap();
+        fs::write(&staged_path, SAMPLE_HSS).unwrap();
+
+        let big_comment = format!(
+            "HikariSub Source 1\nseed: q4m7d2xa\n\n[style Default]\nfont: 48 Arial\n\n@k3m5x2qa 0 2\nstyle: Default\n> {}\n",
+            "x".repeat(12 * 1024 * 1024)
+        );
+        for name in ["big1.hss", "big2.hss", "big3.hss"] {
+            fs::write(project.join(name), &big_comment).unwrap();
+        }
+
+        let mut api = Api::new();
+        api.grant_folder("ai:test", &project.to_string_lossy(), false);
+        let mut caller = reviewed_caller();
+        caller.project = project.to_string_lossy().into_owned();
+        let mut docs = SingleDocHost::hss_at(template_hss, &disk_a, Some(&project));
+        let project_host = StaticProjectHost {
+            root: project.clone(),
+        };
+        let mut files = DiskFiles;
+        let canon_staged = fs::canonicalize(&staged_path).unwrap();
+        let mut review = PendingReviewHost {
+            staged_files: std::collections::HashMap::from([(
+                canon_staged.to_string_lossy().into_owned(),
+                template_hss.as_bytes().to_vec(),
+            )]),
+            pending_doc: true,
+        };
+        let mut templates = CountingTemplates {
+            single_calls: 0,
+            batch_calls: 0,
+        };
+
+        {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                project: Some(&project_host),
+                files: Some(&mut files),
+                review: Some(&mut review),
+                hss_templates: Some(&mut templates),
+                ..ApiHost::default()
+            };
+
+            let inline = api
+                .call(
+                    &mut host,
+                    &caller,
+                    "hss.check",
+                    &json!({ "source": template_hss, "checkTemplates": true }),
+                )
+                .unwrap();
+            assert_eq!(inline["luaEvaluated"], json!(false));
+            assert_eq!(inline["templatesSkipped"], json!("lua_untrusted"));
+
+            let staged = api
+                .call(
+                    &mut host,
+                    &caller,
+                    "hss.check",
+                    &json!({ "path": "staged.hss", "checkTemplates": true }),
+                )
+                .unwrap();
+            assert_eq!(staged["luaEvaluated"], json!(false));
+            assert_eq!(staged["templatesSkipped"], json!("lua_untrusted"));
+
+            let pending_open = api
+                .call(
+                    &mut host,
+                    &caller,
+                    "hss.check",
+                    &json!({ "checkTemplates": true }),
+                )
+                .unwrap();
+            assert_eq!(pending_open["luaEvaluated"], json!(false));
+            assert_eq!(pending_open["templatesSkipped"], json!("lua_untrusted"));
+
+            let batch_over = api
+                .call(
+                    &mut host,
+                    &caller,
+                    "hss.check",
+                    &json!({ "paths": ["big1.hss", "big2.hss", "big3.hss"] }),
+                )
+                .unwrap_err();
+            assert_eq!(batch_over.code, errors::REFUSED);
+            assert_eq!(batch_over.data["reason"], json!("batch_too_large"));
+        }
+        assert_eq!(templates.single_calls, 0);
+        assert_eq!(templates.batch_calls, 0);
+
+        {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                project: Some(&project_host),
+                files: Some(&mut files),
+                review: Some(&mut review),
+                hss_templates: Some(&mut templates),
+                ..ApiHost::default()
+            };
+            let batch_ok = api
+                .call(
+                    &mut host,
+                    &caller,
+                    "hss.check",
+                    &json!({ "paths": ["a.hss", "b.hss", "staged.hss"], "checkTemplates": true }),
+                )
+                .unwrap();
+            assert_eq!(batch_ok["luaEvaluated"], json!(true));
+            assert_eq!(batch_ok["results"][0]["luaEvaluated"], json!(true));
+            assert_eq!(batch_ok["results"][1]["luaEvaluated"], json!(true));
+            assert_eq!(batch_ok["results"][2]["luaEvaluated"], json!(false));
+            assert_eq!(
+                batch_ok["results"][2]["templatesSkipped"],
+                json!("lua_untrusted")
+            );
+        }
+        assert_eq!(templates.single_calls, 0);
+        assert_eq!(templates.batch_calls, 1);
     }
 }

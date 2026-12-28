@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
@@ -25,6 +25,7 @@ use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_external_aligner::{AlignJob, AlignOutcomeKind, AlignProgram, AudioSource, run_aligner};
 use hikari_hss::{CompileOptions, HssId, IncludeError, IncludeResolver, compile_to_ass, parse_hss};
 use hikari_hss_compile::{CheckDiagnostic, CheckSeverity};
+use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, Stop};
 use hikari_lua_protocol::MacroSnapshot;
 use hikari_matroska::ffmpeg::{FfmpegError, find_ffmpeg};
 use hikari_matroska::mux::find_mkvtoolnix;
@@ -105,6 +106,21 @@ pub(super) struct ExactBurnVideo {
     pub(super) look: TitleLook,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HssEvalKey {
+    pub(super) file_path: PathBuf,
+    pub(super) digest: [u8; 20],
+    pub(super) block_id: Option<HssId>,
+}
+
+#[derive(Clone)]
+pub(super) struct HssTemplateEvalItem {
+    pub(super) source: Vec<u8>,
+    pub(super) file_path: PathBuf,
+    pub(super) includes: PreloadedIncludes,
+    pub(super) generators: LineGenerators,
+}
+
 #[derive(Clone)]
 pub(super) struct PreloadedIncludes {
     pub(super) files: Arc<HashMap<String, Result<Vec<u8>, IncludeError>>>,
@@ -160,17 +176,16 @@ pub(super) enum Wanted {
         force: bool,
     },
     HssTemplateEval {
-        source: Vec<u8>,
-        file_path: PathBuf,
-        includes: PreloadedIncludes,
-        generators: LineGenerators,
+        key: HssEvalKey,
+        payload: Option<Box<HssTemplateEvalItem>>,
+    },
+    HssTemplateEvalBatch {
+        keys: Vec<HssEvalKey>,
+        payload: Option<Vec<Option<HssTemplateEvalItem>>>,
     },
     HssKaraokePreview {
-        source: Vec<u8>,
-        file_path: PathBuf,
-        includes: PreloadedIncludes,
-        generators: LineGenerators,
-        block_id: Option<HssId>,
+        key: HssEvalKey,
+        payload: Option<Box<(HssTemplateEvalItem, Option<HssId>)>>,
     },
     KaraokeTemplatePreview {
         script: String,
@@ -205,32 +220,16 @@ impl Wanted {
                     force: fb,
                 },
             ) => da == db && fa == fb,
+            (Self::HssTemplateEval { key: ka, .. }, Self::HssTemplateEval { key: kb, .. }) => {
+                ka == kb
+            }
             (
-                Self::HssTemplateEval {
-                    source: sa,
-                    file_path: pa,
-                    ..
-                },
-                Self::HssTemplateEval {
-                    source: sb,
-                    file_path: pb,
-                    ..
-                },
-            ) => pa == pb && sa == sb,
-            (
-                Self::HssKaraokePreview {
-                    source: sa,
-                    file_path: pa,
-                    block_id: ba,
-                    ..
-                },
-                Self::HssKaraokePreview {
-                    source: sb,
-                    file_path: pb,
-                    block_id: bb,
-                    ..
-                },
-            ) => pa == pb && sa == sb && ba == bb,
+                Self::HssTemplateEvalBatch { keys: ka, .. },
+                Self::HssTemplateEvalBatch { keys: kb, .. },
+            ) => ka == kb,
+            (Self::HssKaraokePreview { key: ka, .. }, Self::HssKaraokePreview { key: kb, .. }) => {
+                ka == kb
+            }
             (
                 Self::KaraokeTemplatePreview { script: sa, .. },
                 Self::KaraokeTemplatePreview { script: sb, .. },
@@ -245,6 +244,15 @@ impl Wanted {
             | (Self::MuxRun(_), Self::MuxRun(_))
             | (Self::BurnClip { .. }, Self::BurnClip { .. }) => true,
             _ => false,
+        }
+    }
+
+    fn strip_payload(&mut self) {
+        match self {
+            Self::HssTemplateEval { payload, .. } => *payload = None,
+            Self::HssTemplateEvalBatch { payload, .. } => *payload = None,
+            Self::HssKaraokePreview { payload, .. } => *payload = None,
+            _ => {}
         }
     }
 }
@@ -264,6 +272,7 @@ pub(super) enum Done {
     Grammar(Result<Vec<Vec<GrammarFinding>>, String>),
     ReloadDocument(ReloadDocumentOutcome),
     HssTemplateEval(HssTemplateEvalOutcome),
+    HssTemplateEvalBatch(Vec<HssTemplateEvalOutcome>),
     HssKaraokePreview(HssTemplatePreviewOutcome),
     KaraokeTemplatePreview(TemplatePreviewOutcome),
 }
@@ -304,7 +313,8 @@ impl SlowWork {
         self.missing.take()
     }
 
-    pub(super) fn give(&mut self, wanted: Wanted, done: Done) {
+    pub(super) fn give(&mut self, mut wanted: Wanted, done: Done) {
+        wanted.strip_payload();
         self.done.push((wanted, done));
     }
 }
@@ -496,37 +506,109 @@ impl Studio {
                     Done::MediaMux(res)
                 });
             }
-            Wanted::HssTemplateEval {
-                source,
-                file_path,
-                includes,
-                generators,
-            } => {
-                let _ = run_apart(reply, move || {
-                    Done::HssTemplateEval(run_hss_template_eval(
-                        &source,
-                        &file_path,
-                        &includes,
-                        &generators,
-                    ))
-                });
+            Wanted::HssTemplateEval { payload, .. } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(DEFAULT_LUA_TIMEOUT),
+                    move |cancel| {
+                        let Some(mut item) = payload else {
+                            return Done::HssTemplateEval(HssTemplateEvalOutcome::Untrusted);
+                        };
+                        item.generators.inputs.stop = Stop::from(cancel);
+                        item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
+                        Done::HssTemplateEval(run_hss_template_eval(
+                            &item.source,
+                            &item.file_path,
+                            &item.includes,
+                            &item.generators,
+                        ))
+                    },
+                );
             }
-            Wanted::HssKaraokePreview {
-                source,
-                file_path,
-                includes,
-                generators,
-                block_id,
-            } => {
-                let _ = run_apart(reply, move || {
-                    Done::HssKaraokePreview(run_hss_karaoke_preview(
-                        &source,
-                        &file_path,
-                        &includes,
-                        &generators,
-                        block_id.as_ref(),
-                    ))
-                });
+            Wanted::HssTemplateEvalBatch { keys, payload } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                let batch_timeout =
+                    Duration::from_secs((keys.len().min(6) as u64).saturating_mul(10).max(10));
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(batch_timeout),
+                    move |cancel| {
+                        let Some(items) = payload else {
+                            return Done::HssTemplateEvalBatch(vec![
+                                HssTemplateEvalOutcome::Untrusted;
+                                keys.len()
+                            ]);
+                        };
+                        let stop = Stop::from(Arc::clone(&cancel));
+                        let mut outcomes = Vec::with_capacity(items.len());
+                        for item in items {
+                            if cancel.load(Ordering::SeqCst) {
+                                outcomes.push(HssTemplateEvalOutcome::Evaluated {
+                                    compiled_lines: 0,
+                                    diagnostics: vec![CheckDiagnostic {
+                                        line: 1,
+                                        column: 1,
+                                        severity: CheckSeverity::Error,
+                                        code: "template_timeout".to_owned(),
+                                        message: format!(
+                                            "{:?}",
+                                            hikari_hss::GeneratorFailure::Stopped
+                                        ),
+                                        excerpt: None,
+                                    }],
+                                    not_run_blocks: Vec::new(),
+                                    valid: false,
+                                });
+                                continue;
+                            }
+                            let Some(mut item) = item else {
+                                outcomes.push(HssTemplateEvalOutcome::Untrusted);
+                                continue;
+                            };
+                            item.generators.inputs.stop = stop.clone();
+                            item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
+                            outcomes.push(run_hss_template_eval(
+                                &item.source,
+                                &item.file_path,
+                                &item.includes,
+                                &item.generators,
+                            ));
+                        }
+                        Done::HssTemplateEvalBatch(outcomes)
+                    },
+                );
+            }
+            Wanted::HssKaraokePreview { payload, .. } => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(DEFAULT_LUA_TIMEOUT),
+                    move |cancel| {
+                        let Some(boxed) = payload else {
+                            return Done::HssKaraokePreview(HssTemplatePreviewOutcome::Untrusted);
+                        };
+                        let (mut item, block_id) = *boxed;
+                        item.generators.inputs.stop = Stop::from(cancel);
+                        item.generators.inputs.lua_timeout = Some(DEFAULT_LUA_TIMEOUT);
+                        Done::HssKaraokePreview(run_hss_karaoke_preview(
+                            &item.source,
+                            &item.file_path,
+                            &item.includes,
+                            &item.generators,
+                            block_id.as_ref(),
+                        ))
+                    },
+                );
             }
             Wanted::Macro { .. }
             | Wanted::Script(_)
@@ -545,6 +627,18 @@ impl Studio {
         waiting: StillWaiting,
         work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
     ) {
+        self.spawn_cancellable_with_timeout(reply, quitting, waiting, None, work);
+    }
+
+    fn spawn_cancellable_with_timeout(
+        &self,
+        reply: Reply,
+        quitting: Arc<AtomicBool>,
+        waiting: StillWaiting,
+        timeout: Option<Duration>,
+        work: impl FnOnce(Arc<AtomicBool>) -> Done + Send + 'static,
+    ) {
+        let deadline = timeout.map(|d| Instant::now() + d);
         let started = run_apart(reply, move || {
             let cancel = Arc::new(AtomicBool::new(false));
             let done_flag = Arc::new(AtomicBool::new(false));
@@ -554,7 +648,10 @@ impl Studio {
                 .name("api-cancel-watch".to_owned())
                 .spawn(move || {
                     while !done_watch.load(Ordering::SeqCst) {
-                        if !waiting() || quitting.load(Ordering::SeqCst) {
+                        if !waiting()
+                            || quitting.load(Ordering::SeqCst)
+                            || deadline.is_some_and(|at| Instant::now() >= at)
+                        {
                             cancel_watch.store(true, Ordering::SeqCst);
                             break;
                         }
@@ -1104,22 +1201,18 @@ fn run_hss_template_eval(
                         excerpt: None,
                     });
                 }
-                for block in &compiled.not_run {
-                    diagnostics.push(CheckDiagnostic {
-                        line: 1,
-                        column: 1,
-                        severity: CheckSeverity::Info,
-                        code: "generators_not_evaluated".to_owned(),
-                        message: format!("Generator block [{}] was not evaluated.", block.as_str()),
-                        excerpt: None,
-                    });
-                }
+                let not_run_blocks: Vec<String> = compiled
+                    .not_run
+                    .iter()
+                    .map(|block| block.as_str().to_owned())
+                    .collect();
                 let has_errors = diagnostics
                     .iter()
                     .any(|d| d.severity == CheckSeverity::Error);
                 HssTemplateEvalOutcome::Evaluated {
                     compiled_lines: ass_doc.lines().count(),
                     diagnostics,
+                    not_run_blocks,
                     valid: !has_errors,
                 }
             }
@@ -1137,6 +1230,7 @@ fn run_hss_template_eval(
                     message: format!("{err:?}"),
                     excerpt: None,
                 }],
+                not_run_blocks: Vec::new(),
                 valid: false,
             },
         }

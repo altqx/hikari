@@ -49,7 +49,7 @@ pub use clip_store::{
     DEFAULT_MAX_TOTAL_BYTES, MAX_SINGLE_CLIP_BYTES, generate_clip_id, is_valid_clip_id,
 };
 pub use events::{ApiEvent, EventBus, EventCallback};
-pub use file_ops::check_write_place;
+pub use file_ops::{RegularReadError, check_write_place, read_regular_file_bounded};
 pub use folder::{
     AI_EXCLUDE_DEFAULTS, FolderEntries, FolderEntry, MAX_FOLDER_ENTRIES, excluded_path,
     folder_entries, glob_matches, path_inside, reserved_on_windows, weakly_canonical,

@@ -104,6 +104,14 @@ pub trait AiReviewHost {
     fn stage_file(&mut self, file: StagedFile<'_>);
     /// The content a file has in the review, when a write to it waits there.
     fn staged(&self, path: &str) -> Option<Vec<u8>>;
+    /// Whether `document` currently has unaccepted AI edits awaiting user review.
+    fn has_pending_document_edits(
+        &self,
+        _document: DocumentId,
+        _session: &DocumentSession,
+    ) -> bool {
+        false
+    }
     #[allow(clippy::too_many_arguments)]
     fn record_document_edit(
         &mut self,
@@ -952,6 +960,7 @@ pub enum HssTemplateEvalOutcome {
     Evaluated {
         compiled_lines: usize,
         diagnostics: Vec<hikari_hss_compile::CheckDiagnostic>,
+        not_run_blocks: Vec<String>,
         valid: bool,
     },
     Untrusted,
@@ -972,6 +981,25 @@ pub trait HssTemplateHost {
         &mut self,
         request: HssTemplateEvalRequest<'_>,
     ) -> Option<HssTemplateEvalOutcome>;
+
+    /// Evaluates a batch of `.hss` files in one background job; returns `None` while slow work runs.
+    fn evaluate_templates_batch(
+        &mut self,
+        requests: &[HssTemplateEvalRequest<'_>],
+    ) -> Option<Vec<HssTemplateEvalOutcome>> {
+        let mut outcomes = Vec::with_capacity(requests.len());
+        for req in requests {
+            let outcome = self.evaluate_templates(HssTemplateEvalRequest {
+                document: req.document,
+                source: req.source,
+                file_path: req.file_path,
+                project_root: req.project_root,
+                resolver: req.resolver,
+            })?;
+            outcomes.push(outcome);
+        }
+        Some(outcomes)
+    }
 
     /// Previews `.hss` `[template]` output for `block_id`; returns `None` while slow work runs.
     fn preview_karaoke_line(
