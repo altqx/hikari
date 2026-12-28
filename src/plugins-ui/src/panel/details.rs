@@ -154,6 +154,13 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
     let id = plugin.id.clone();
     let is_on = plugin.is_switched_on();
     let state = if is_on { "plugins-on" } else { "plugins-off" };
+    let state_text = t(cx, state, &[]);
+    let state_label = div()
+        .text_color(if is_on && !revoked { c.accent } else { c.muted })
+        .when(is_on && !revoked, |label| {
+            label.font_weight(FontWeight::SEMIBOLD)
+        })
+        .child(state_text.clone());
     row(cx)
         .gap(px(10.0))
         .when(revoked, |header| header.opacity(FADED))
@@ -168,7 +175,8 @@ fn header(plugin: &ManagedPluginSnapshot, window: &mut Window, cx: &mut App) -> 
                 }),
         )
         .child(
-            CheckBox::switch("plugins-detail-toggle", t(cx, state, &[]))
+            CheckBox::switch("plugins-detail-toggle", state_text)
+                .content(state_label)
                 .aria_label(plugin.name.clone())
                 .checked(is_on)
                 .disabled(revoked)

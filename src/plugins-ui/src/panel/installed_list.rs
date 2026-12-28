@@ -12,7 +12,7 @@ use hikari_i18n::I18n;
 use hikari_minisign::parse_public_key;
 use hikari_plugin_protocol::manifest::TrustTier;
 use hikari_plugin_runtime::process::ProcessState;
-use hikari_shell::controls::{ScrollBar, TextField, with_tooltip};
+use hikari_shell::controls::{CheckBox, ScrollBar, TextField, with_tooltip};
 use hikari_shell::{EmptyStateView, LocaleDirectionExt as _, program_direction};
 
 use super::{PluginsPanelView, set_enabled};
@@ -41,6 +41,7 @@ pub(super) struct ListRow {
     state: Option<(String, Tone)>,
     icon: Option<InstalledIcon>,
     enabled: bool,
+    revoked: bool,
     official: bool,
     is_dev: bool,
     /// The untrusted Project of this window says something about it.
@@ -146,6 +147,7 @@ fn list_rows(
             state: state_text(plugin, state.runs(plugin), process(&plugin.id), i18n),
             icon: InstalledIcon::of(plugin),
             enabled: plugin.is_switched_on(),
+            revoked: plugin.revoked_reason.is_some(),
             official: plugin.official,
             is_dev: plugin.is_dev,
             is_locked: locked.is_some_and(|project| project.names(&plugin.id)),
@@ -162,6 +164,7 @@ fn list_rows(
             state: None,
             icon: None,
             enabled: true,
+            revoked: false,
             official: true,
             is_dev: false,
             is_locked: false,
@@ -370,6 +373,26 @@ impl PluginsPanelView {
         ];
         let description = description.into_iter().flatten().collect::<Vec<_>>();
         let target = row.target.clone();
+        let toggle = match &row.target {
+            SelectedPluginTarget::Installed(id) => {
+                let id = id.clone();
+                let state_key = if row.enabled {
+                    "plugins-on"
+                } else {
+                    "plugins-off"
+                };
+                Some(
+                    CheckBox::switch(("pluginRowToggle", index), "")
+                        .no_focus()
+                        .no_padding()
+                        .aria_label(format!("{}, {}", row.title, t(cx, state_key, &[])))
+                        .checked(row.enabled)
+                        .disabled(row.revoked)
+                        .on_toggle(move |on, _, cx| set_enabled(&id, on, cx)),
+                )
+            }
+            SelectedPluginTarget::RetiredBuiltIn(_) => None,
+        };
         let picture = row.icon.as_ref().and_then(|icon| icon.picture(window, cx));
         div()
             .id(("pluginRow", index))
@@ -403,6 +426,7 @@ impl PluginsPanelView {
                 ),
             )
             .children(state)
+            .children(toggle)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(list) = &this.installed {
                     window.focus(&list.focus, cx);

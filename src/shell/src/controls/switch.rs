@@ -1,113 +1,86 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Background, Div, ElementId, SharedString,
-    Window, div, ease_in_out, linear_color_stop, linear_gradient, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, SharedString, Window, div,
+    ease_in_out, prelude::*, px,
 };
 use hikari_theme::Colour;
 
-use super::style::{ControlColours, darker, lighter, rgba, transparent, with_opacity};
+use super::style::{ControlColours, focus_outline, over, rgba, with_opacity};
 
-pub(super) const SWITCH_HEIGHT: f32 = 16.0;
-const TRACK: f32 = 40.0;
-const HANDLE: f32 = 20.0;
-const MOVE: Duration = Duration::from_millis(100);
-const FADE: Duration = Duration::from_millis(80);
+pub(super) const SWITCH_HEIGHT: f32 = 20.0;
+const TRACK_WIDTH: f32 = 36.0;
+const THUMB_SIZE: f32 = 14.0;
+const THUMB_INSET: f32 = (SWITCH_HEIGHT - THUMB_SIZE) / 2.0;
+const BORDER_WIDTH: f32 = 1.5;
+const MOVE: Duration = Duration::from_millis(120);
 
-/// A colour's HSV saturation and value, and how far each channel lies below the brightest one.
-struct Tint {
-    below: [f32; 3],
-    saturation: f32,
-    value: f32,
-}
-
-impl Tint {
-    fn of(colour: Colour) -> Self {
-        let channels = [colour.r(), colour.g(), colour.b()].map(|c| f32::from(c) / 255.0);
-        let value = channels.into_iter().fold(0.0, f32::max);
-        let spread = value - channels.into_iter().fold(1.0, f32::min);
-        Self {
-            below: channels.map(|c| {
-                if spread > 0.0 {
-                    (value - c) / spread
-                } else {
-                    0.0
-                }
-            }),
-            saturation: if value > 0.0 { spread / value } else { 0.0 },
-            value,
-        }
-    }
-
-    fn colour(&self) -> Colour {
-        self.between(self.value, self.value * (1.0 - self.saturation))
-    }
-
-    fn between(&self, brightest: f32, darkest: f32) -> Colour {
-        let [r, g, b] = self.below.map(|below| {
-            let channel = brightest - (brightest - darkest) * below;
-            (channel.clamp(0.0, 1.0) * 255.0).round() as u8
-        });
-        Colour::from_rgb(r, g, b)
-    }
-}
-
-fn luma(colour: Colour) -> i32 {
-    (i32::from(colour.r()) * 11 + i32::from(colour.g()) * 16 + i32::from(colour.b()) * 5) / 32
-}
-
-/// Fusion's `highlightedOutline`.
-fn focused_outline(accent: Colour) -> Colour {
-    const LIGHTNESS: f32 = 160.0 / 255.0;
-    let outline = darker(accent, 1.25);
-    let tint = Tint::of(outline);
-    if tint.value <= LIGHTNESS {
-        return outline;
-    }
-    let reach = (1.0 - LIGHTNESS) * tint.saturation;
-    tint.between(LIGHTNESS + reach, LIGHTNESS - reach)
-}
-
-/// Fusion's `buttonColor`.
-fn button(c: &ControlColours, focused: bool, hovered: bool, pressed: bool) -> Colour {
-    let brighter = ((180 - luma(c.raised)) / 6).max(1);
-    let mut tint = Tint::of(lighter(c.raised, 1.0 + brighter as f32 / 100.0));
-    tint.saturation *= 0.75;
-    let mut colour = tint.colour();
-    if focused {
-        colour = with_opacity(colour, 0.9).composite(lighter(focused_outline(c.accent), 1.3));
-    }
-    if !hovered {
-        colour = darker(colour, 1.04);
-    }
-    if pressed {
-        colour = darker(colour, 1.1);
-    }
-    colour
-}
-
-fn downwards(top: Colour, bottom: Colour) -> Background {
-    linear_gradient(
-        180.0,
-        linear_color_stop(rgba(top), 0.0),
-        linear_color_stop(rgba(bottom), 1.0),
+fn lerp_colour(from: Colour, to: Colour, t: f32) -> Colour {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| {
+        let v = f32::from(a) + (f32::from(b) - f32::from(a)) * t;
+        v.round().clamp(0.0, 255.0) as u8
+    };
+    Colour::from_rgba(
+        mix(from.r(), to.r()),
+        mix(from.g(), to.g()),
+        mix(from.b(), to.b()),
+        mix(from.a(), to.a()),
     )
 }
 
-fn handle_face(c: &ControlColours, focused: bool, hovered: bool, pressed: bool) -> Background {
-    let base = button(c, focused, hovered, pressed);
-    downwards(lighter(base, 1.24), lighter(base, 1.02))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SwitchPalette {
+    track: Colour,
+    track_hover: Colour,
+    track_active: Colour,
+    border: Colour,
+    border_hover: Colour,
+    thumb: Colour,
+    thumb_hover: Colour,
 }
 
-fn layer(left: f32, width: f32) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left(px(left))
-        .w(px(width))
-        .h(px(SWITCH_HEIGHT))
-        .rounded(px(2.0))
-        .border_1()
+fn switch_palette(
+    c: &ControlColours,
+    progress: f32,
+    enabled: bool,
+    window_active: bool,
+    held: bool,
+) -> SwitchPalette {
+    let accent = if window_active || c.high_contrast {
+        c.accent
+    } else {
+        with_opacity(c.accent, 0.72).composite(c.panel)
+    };
+    let (on_track, off_border, on_border, off_thumb, on_thumb) = if enabled {
+        (accent, c.control, accent, c.muted, c.on_accent)
+    } else {
+        (c.disabled, c.disabled, c.disabled, c.disabled, c.field)
+    };
+    let track_base = lerp_colour(c.field, on_track, progress);
+    let border = lerp_colour(off_border, on_border, progress);
+    let thumb = lerp_colour(off_thumb, on_thumb, progress);
+    let track_hover = over(c.hover, Some(track_base));
+    let track_active = over(c.pressed, Some(track_base));
+    SwitchPalette {
+        track: if enabled && held {
+            track_active
+        } else {
+            track_base
+        },
+        track_hover,
+        track_active,
+        border,
+        border_hover: lerp_colour(c.text, accent, progress),
+        thumb,
+        thumb_hover: lerp_colour(c.text, c.on_accent, progress),
+    }
+}
+
+fn thumb_left(progress: f32, mirrored: bool) -> f32 {
+    let progress = progress.clamp(0.0, 1.0);
+    let across = if mirrored { 1.0 - progress } else { progress };
+    THUMB_INSET + across * (TRACK_WIDTH - THUMB_SIZE - 2.0 * THUMB_INSET)
 }
 
 struct Turn {
@@ -115,7 +88,6 @@ struct Turn {
     count: usize,
 }
 
-/// Fusion's `SwitchIndicator`, which qt-final's `Switch` kept.
 #[derive(Clone)]
 pub(super) struct SwitchIndicator {
     pub on: bool,
@@ -145,7 +117,7 @@ impl SwitchIndicator {
         let track = div()
             .relative()
             .flex_none()
-            .w(px(TRACK))
+            .w(px(TRACK_WIDTH))
             .h(px(SWITCH_HEIGHT));
         if count == 0 {
             return self
@@ -162,62 +134,107 @@ impl SwitchIndicator {
     }
 
     fn paint(&self, track: Div, done: f32, c: &ControlColours, window_active: bool) -> Div {
-        let outline = darker(c.panel, 1.4);
-        let focus = focused_outline(c.accent);
-        let mut groove = Tint::of(button(c, false, false, false));
-        groove.value *= 0.9;
-        let groove = groove.colour();
+        let progress = if self.on { done } else { 1.0 - done };
+        let palette = switch_palette(c, progress, self.enabled, window_active, self.held);
+        let left = thumb_left(progress, self.mirrored);
 
-        let shown = (done * MOVE.as_secs_f32() / FADE.as_secs_f32()).min(1.0);
-        let (moved, shown) = if self.on {
-            (done, shown)
-        } else {
-            (1.0 - done, 1.0 - shown)
-        };
-        let across = if self.mirrored { 1.0 - moved } else { moved };
-        let handle_left = across * (TRACK - HANDLE);
-        let (fill_left, fill_width) = if self.mirrored {
-            (handle_left, TRACK - handle_left)
-        } else {
-            (0.0, handle_left + HANDLE)
-        };
-        let fill = |colour| with_opacity(colour, if window_active { 1.0 } else { 0.5 });
+        let mut pill = div()
+            .id("switch-track")
+            .absolute()
+            .inset_0()
+            .rounded_full()
+            .border(px(BORDER_WIDTH))
+            .bg(rgba(palette.track))
+            .border_color(rgba(palette.border));
 
-        let mut handle = layer(handle_left, HANDLE)
+        let mut thumb = div()
             .id("switch-handle")
-            .bg(handle_face(c, self.focused, false, self.held))
-            .border_color(rgba(if self.focused { focus } else { outline }))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(2.0))
-                    .border_1()
-                    .border_color(rgba(Colour::from_rgba(255, 255, 255, 30))),
-            );
+            .absolute()
+            .top(px(THUMB_INSET))
+            .left(px(left))
+            .size(px(THUMB_SIZE))
+            .rounded_full()
+            .bg(rgba(palette.thumb));
+
         if self.enabled {
-            let hovered = handle_face(c, self.focused, true, self.held);
-            let pressed = handle_face(c, self.focused, true, true);
-            handle = handle
-                .group_hover(self.group.clone(), move |s| s.bg(hovered))
-                .group_active(self.group.clone(), move |s| s.bg(pressed));
+            let track_hover = rgba(palette.track_hover);
+            let border_hover = rgba(palette.border_hover);
+            let track_active = rgba(palette.track_active);
+            let thumb_hover = rgba(palette.thumb_hover);
+            pill = pill
+                .group_hover(self.group.clone(), move |s| {
+                    s.bg(track_hover).border_color(border_hover)
+                })
+                .group_active(self.group.clone(), move |s| s.bg(track_active));
+            thumb = thumb.group_hover(self.group.clone(), move |s| s.bg(thumb_hover));
         }
+
         track
-            .child(
-                layer(0.0, TRACK)
-                    .bg(downwards(darker(groove, 1.1), lighter(groove, 1.1)))
-                    .border_color(rgba(outline)),
-            )
-            .child(
-                layer(fill_left, fill_width)
-                    .bg(downwards(fill(c.accent), fill(lighter(c.accent, 1.2))))
-                    .border_color(if self.enabled {
-                        rgba(darker(focus, 1.1))
-                    } else {
-                        transparent()
-                    })
-                    .opacity(shown),
-            )
-            .child(handle)
+            .when(!self.enabled && !c.high_contrast, |el| el.opacity(0.6))
+            .child(pill)
+            .child(thumb)
+            .when(self.focused, |el| {
+                el.child(focus_outline(SWITCH_HEIGHT / 2.0, 1.0, c))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_theme::{BuiltinTheme, ColourTheme, ThemePicks, resolve};
+
+    use super::*;
+
+    fn relative_luminance(c: Colour) -> f32 {
+        let linear = |v: u8| {
+            let s = f32::from(v) / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    }
+
+    fn contrast_ratio(a: Colour, b: Colour) -> f32 {
+        let (l1, l2) = (relative_luminance(a), relative_luminance(b));
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn pill_switch_states_have_distinct_contrast_and_rtl_geometry() {
+        for builtin in BuiltinTheme::ALL {
+            let theme = resolve(&ColourTheme::from(builtin).file, &ThemePicks::default());
+            let c = ControlColours::from_theme(&theme);
+            let off = switch_palette(&c, 0.0, true, true, false);
+            let on = switch_palette(&c, 1.0, true, true, false);
+            assert_ne!(
+                off.track, on.track,
+                "{builtin:?} track must differ ON vs OFF"
+            );
+            assert_eq!(on.track, c.accent, "{builtin:?} ON track uses solid accent");
+            assert_eq!(on.thumb, c.on_accent, "{builtin:?} ON thumb uses on_accent");
+            assert!(
+                contrast_ratio(on.track, on.thumb) >= 4.5,
+                "{builtin:?} ON thumb/track contrast too low"
+            );
+            assert!(
+                contrast_ratio(off.track, off.thumb) >= 3.0,
+                "{builtin:?} OFF thumb/track contrast too low"
+            );
+            assert!(
+                contrast_ratio(off.track, off.border) >= 3.0,
+                "{builtin:?} OFF border/track contrast too low"
+            );
+        }
+
+        let left_off = thumb_left(0.0, false);
+        let left_on = thumb_left(1.0, false);
+        assert_eq!(left_off, THUMB_INSET);
+        assert_eq!(left_on, TRACK_WIDTH - THUMB_INSET - THUMB_SIZE);
+        assert_eq!(thumb_left(0.0, true), left_on);
+        assert_eq!(thumb_left(1.0, true), left_off);
     }
 }

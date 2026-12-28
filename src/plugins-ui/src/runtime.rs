@@ -458,11 +458,11 @@ impl PluginRuntimeState {
         self.follow_switch(bridge, plugin_id);
     }
 
-    /// Collects bounded, symlink-free SVG bytes for every installed plugin's `contributes.icons`
+    /// Collects bounded, symlink-free SVG bytes for every running plugin's `contributes.icons`
     /// and SVG `manifest.icon` ready for `hikari_theme::IconBridge::set_own_icons` (#1666).
     pub fn collect_plugin_own_icons(&self) -> HashMap<String, Vec<u8>> {
         let mut out = HashMap::new();
-        for plugin in self.plugins.values() {
+        for plugin in self.plugins.values().filter(|plugin| self.runs(plugin)) {
             for icon in &plugin.manifest.icons {
                 if let Some(bytes) = read_bounded_svg(&plugin.package_root, &icon.path) {
                     let role = plugin_icon_role(&plugin.id, &format!("own:{}", icon.id));

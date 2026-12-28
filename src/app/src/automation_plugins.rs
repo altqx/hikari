@@ -183,38 +183,58 @@ struct RegisteredPluginPanels {
 impl Global for RegisteredPluginPanels {}
 
 /// Keeps the panel store at the web view and widget panels of the plugins that are on.
-fn sync_plugin_panels(cx: &mut App) {
+pub(crate) fn sync_plugin_panels(cx: &mut App) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
     };
     if !cx.has_global::<PanelRegistrationStore>() {
         return;
     }
-    let wanted = rt.with_state(|st| RegisteredPluginPanels {
-        webviews: st.webview_panels.values().cloned().collect(),
-        widgets: st
-            .widget_panels
-            .values()
-            .cloned()
-            .map(|panel| DeclarativePanelState {
-                tree: None,
-                ..panel
-            })
-            .collect(),
+    let wanted = rt.with_state(|st| {
+        let runs = |plugin_id: &str| {
+            st.plugins
+                .get(plugin_id)
+                .is_some_and(|plugin| st.runs(plugin))
+        };
+        RegisteredPluginPanels {
+            webviews: st
+                .webview_panels
+                .values()
+                .filter(|spec| runs(&spec.plugin_id))
+                .cloned()
+                .collect(),
+            widgets: st
+                .widget_panels
+                .values()
+                .filter(|panel| runs(&panel.plugin_id))
+                .cloned()
+                .map(|panel| DeclarativePanelState {
+                    tree: None,
+                    ..panel
+                })
+                .collect(),
+        }
     });
-    if wanted == *cx.default_global::<RegisteredPluginPanels>() {
-        return;
-    }
     let known: BTreeSet<String> = wanted
         .webviews
         .iter()
         .map(|spec| spec.dock_id.clone())
         .chain(wanted.widgets.iter().map(|state| state.dock_id.clone()))
         .collect();
+    let has_stale_store = cx
+        .global::<PanelRegistrationStore>()
+        .list()
+        .iter()
+        .any(|p| p.name.starts_with("plugin:") && !known.contains(p.name.as_ref()));
+    if wanted == *cx.default_global::<RegisteredPluginPanels>() && !has_stale_store {
+        return;
+    }
+    let mut removed = Vec::new();
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         for panel in store.list() {
             if panel.name.starts_with("plugin:") && !known.contains(panel.name.as_ref()) {
                 store.unregister(&panel.name);
+                removed.push(panel.name.into_owned());
             }
         }
         for state in &wanted.widgets {
@@ -225,4 +245,5 @@ fn sync_plugin_panels(cx: &mut App) {
         register_webview_panel(spec.clone(), cx);
     }
     cx.set_global(wanted);
+    crate::panels::sync_plugin_panels_in_windows(&known, removed, cx);
 }
