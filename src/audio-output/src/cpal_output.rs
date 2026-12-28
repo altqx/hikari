@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -16,6 +16,36 @@ use crate::engine::{
 use crate::simulated::{matches_scoped_device, scoped_device_key};
 
 const ALSA_NULL_DEVICE: &str = "null";
+const ALSA_DEFAULT_DEVICE: &str = "default";
+const HIDDEN_ALSA_PREFIXES: &[&str] = &[
+    "lavrate",
+    "samplerate",
+    "speexrate",
+    "speex",
+    "upmix",
+    "vdownmix",
+    "oss",
+    "a52",
+    "usbstream",
+    "dsnoop",
+    "dmix",
+    "dpl",
+    "front",
+    "rear",
+    "center_lfe",
+    "side",
+    "surround21",
+    "surround40",
+    "surround41",
+    "surround50",
+    "surround51",
+    "surround71",
+    "hw",
+    "plughw",
+    "modem",
+    "phoneline",
+    "cards",
+];
 static OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
 static CACHED_DEVICES: OnceLock<Mutex<Vec<OutputDevice>>> = OnceLock::new();
 
@@ -97,17 +127,20 @@ impl CpalOutput {
         }
     }
 
+    fn default_host_id(&self, hosts: &[HostId]) -> HostId {
+        if !self.options.host_api.is_empty()
+            && let Some(&id) = hosts
+                .iter()
+                .find(|&&id| host_api_name(id) == self.options.host_api)
+        {
+            return id;
+        }
+        cpal::default_host().id()
+    }
+
     fn enumerate_fresh(&self) -> Vec<OutputDevice> {
         let hosts = cpal::available_hosts();
-        let preferred_host = if !self.options.host_api.is_empty() {
-            hosts
-                .iter()
-                .copied()
-                .find(|&id| host_api_name(id) == self.options.host_api)
-        } else {
-            None
-        };
-        let default_host_id = preferred_host.unwrap_or_else(|| cpal::default_host().id());
+        let default_host_id = self.default_host_id(&hosts);
 
         let mut out = Vec::new();
         let mut seen_ids = HashSet::new();
@@ -126,14 +159,30 @@ impl CpalOutput {
             let Ok(devs) = playable_devices(&host) else {
                 continue;
             };
-            for (index, dev) in devs.into_iter().enumerate() {
-                let Some(key) = device_key(&dev) else {
-                    continue;
-                };
-                if key == ALSA_NULL_DEVICE && api == "ALSA" && !self.options.list_null_device {
+            let indexed: Vec<(usize, Device, String)> = devs
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, dev)| {
+                    let key = device_key(&dev)?;
+                    Some((index, dev, key))
+                })
+                .collect();
+            let sysdefault_cards = if api == "ALSA" {
+                alsa_sysdefault_cards(indexed.iter().map(|(_, _, key)| key.as_str()))
+            } else {
+                HashSet::new()
+            };
+            for (index, dev, key) in &indexed {
+                if api == "ALSA"
+                    && should_hide_alsa_device(
+                        key,
+                        self.options.list_null_device,
+                        &sysdefault_cards,
+                    )
+                {
                     continue;
                 }
-                let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
+                let (max_channels, default_sample_rate) = probe_device_caps(dev, host_id);
                 if max_channels <= 0 {
                     continue;
                 }
@@ -141,7 +190,7 @@ impl CpalOutput {
                 if !seen_ids.insert(id.clone()) {
                     continue;
                 }
-                let name = device_display_name(&dev, host_id).unwrap_or_else(|| key.clone());
+                let name = format_device_display_name(dev, &api, key);
                 let is_default = !default_assigned
                     && host_id == default_host_id
                     && default_key.as_deref() == Some(key.as_str());
@@ -159,6 +208,8 @@ impl CpalOutput {
             }
         }
 
+        disambiguate_alsa_names(&mut out);
+
         if let Ok(mut shared) = device_cache().lock() {
             *shared = out.clone();
         }
@@ -174,19 +225,63 @@ impl CpalOutput {
         } else {
             self.devices()
         };
-        let target = if device_id.is_empty() {
-            list.iter()
+        if device_id.is_empty() {
+            let hosts = cpal::available_hosts();
+            if !hosts.is_empty() {
+                let host_id = self.default_host_id(&hosts);
+                if let Ok(host) = cpal::host_from_id(host_id)
+                    && let Some(dev) = host.default_output_device()
+                    && let Some(key) = device_key(&dev)
+                {
+                    let api = host_api_name(host_id);
+                    if let Some(target) = list
+                        .iter()
+                        .find(|d| {
+                            d.host_api == api && scoped_device_key(&d.id) == Some(key.as_str())
+                        })
+                        .cloned()
+                    {
+                        // WASAPI only tells a stream about a new default device when it was opened through this one.
+                        return Ok((dev, target));
+                    }
+                    let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
+                    if max_channels > 0 {
+                        let target = OutputDevice {
+                            id: format!("{api}/0/{key}"),
+                            name: format_device_display_name(&dev, api, &key),
+                            host_api: api.to_owned(),
+                            is_default: true,
+                            max_channels,
+                            default_sample_rate,
+                        };
+                        return Ok((dev, target));
+                    }
+                }
+            }
+            let target = list
+                .iter()
                 .find(|d| d.is_default)
                 .or_else(|| list.first())
                 .cloned()
-                .ok_or(OutputError::NoDevice)?
-        } else {
-            list.iter()
-                .find(|d| matches_scoped_device(device_id, d))
-                .cloned()
-                .ok_or(OutputError::DeviceUnavailable)?
-        };
+                .ok_or(OutputError::NoDevice)?;
+            return self.open_listed_device(target);
+        }
 
+        if let Some(target) = list
+            .iter()
+            .find(|d| matches_scoped_device(device_id, d))
+            .cloned()
+        {
+            return self.open_listed_device(target);
+        }
+
+        self.open_hidden_device(device_id)
+    }
+
+    fn open_listed_device(
+        &self,
+        target: OutputDevice,
+    ) -> Result<(Device, OutputDevice), OutputError> {
         let host_id = cpal::available_hosts()
             .into_iter()
             .find(|&id| host_api_name(id) == target.host_api)
@@ -194,17 +289,48 @@ impl CpalOutput {
         let host = cpal::host_from_id(host_id).map_err(|_| OutputError::DeviceUnavailable)?;
         let devices = playable_devices(&host).map_err(|_| OutputError::DeviceUnavailable)?;
         let target_key = scoped_device_key(&target.id);
-        let is_target = |d: &Device| device_key(d).as_deref() == target_key;
-        // WASAPI only tells a stream about a new default device when it was opened through this one.
-        let default = device_id
-            .is_empty()
-            .then(|| host.default_output_device())
-            .flatten()
-            .filter(is_target);
-        let dev = default
-            .or_else(|| devices.into_iter().find(is_target))
+        let dev = devices
+            .into_iter()
+            .find(|d| device_key(d).as_deref() == target_key)
             .ok_or(OutputError::DeviceUnavailable)?;
         Ok((dev, target))
+    }
+
+    fn open_hidden_device(&self, device_id: &str) -> Result<(Device, OutputDevice), OutputError> {
+        let (req_api, _) = device_id
+            .split_once('/')
+            .ok_or(OutputError::DeviceUnavailable)?;
+        let req_key = scoped_device_key(device_id).ok_or(OutputError::DeviceUnavailable)?;
+        if req_api == "ALSA" && req_key == ALSA_NULL_DEVICE && !self.options.list_null_device {
+            return Err(OutputError::DeviceUnavailable);
+        }
+        let host_id = cpal::available_hosts()
+            .into_iter()
+            .find(|&id| host_api_name(id) == req_api)
+            .ok_or(OutputError::DeviceUnavailable)?;
+        let host = cpal::host_from_id(host_id).map_err(|_| OutputError::DeviceUnavailable)?;
+        let devices = playable_devices(&host).map_err(|_| OutputError::DeviceUnavailable)?;
+        let (index, dev) = devices
+            .into_iter()
+            .enumerate()
+            .find(|(_, d)| device_key(d).as_deref() == Some(req_key))
+            .ok_or(OutputError::DeviceUnavailable)?;
+        let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
+        if max_channels <= 0 {
+            return Err(OutputError::DeviceUnavailable);
+        }
+        let name = format_device_display_name(&dev, req_api, req_key);
+        Ok((
+            dev,
+            OutputDevice {
+                id: format!("{req_api}/{index}/{req_key}"),
+                name,
+                host_api: req_api.to_owned(),
+                is_default: false,
+                max_channels,
+                default_sample_rate,
+            },
+        ))
     }
 }
 
@@ -505,14 +631,97 @@ fn description_name(dev: &Device) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn device_display_name(dev: &Device, host_id: HostId) -> Option<String> {
-    // ALSA descriptions repeat across hw:/plughw:/sysdefault: variants of one card; the PCM id is the name.
-    #[cfg(target_os = "linux")]
-    if host_id == HostId::Alsa {
-        return None;
+fn alsa_pcm_kind(key: &str) -> &str {
+    key.split(':').next().unwrap_or(key)
+}
+
+fn alsa_card_name(key: &str) -> Option<&str> {
+    let (_, args) = key.split_once(':')?;
+    args.split(',')
+        .find_map(|part| part.strip_prefix("CARD="))
+        .filter(|card| !card.is_empty())
+}
+
+fn alsa_sysdefault_cards<'a>(keys: impl IntoIterator<Item = &'a str>) -> HashSet<&'a str> {
+    keys.into_iter()
+        .filter(|key| alsa_pcm_kind(key) == "sysdefault")
+        .filter_map(alsa_card_name)
+        .collect()
+}
+
+fn should_hide_alsa_device(
+    key: &str,
+    list_null_device: bool,
+    sysdefault_cards: &HashSet<&str>,
+) -> bool {
+    if key == ALSA_NULL_DEVICE {
+        return !list_null_device;
     }
-    let _ = host_id;
-    description_name(dev)
+    if key == ALSA_DEFAULT_DEVICE {
+        return true;
+    }
+    let kind = alsa_pcm_kind(key);
+    if kind == ALSA_DEFAULT_DEVICE
+        && let Some(card) = alsa_card_name(key)
+        && sysdefault_cards.contains(card)
+    {
+        return true;
+    }
+    HIDDEN_ALSA_PREFIXES.contains(&kind)
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    haystack
+        .to_ascii_lowercase()
+        .contains(&needle.to_ascii_lowercase())
+}
+
+fn format_alsa_display_name(key: &str, description: Option<&str>) -> String {
+    if key == ALSA_NULL_DEVICE {
+        return ALSA_NULL_DEVICE.to_owned();
+    }
+    let base = description
+        .and_then(|desc| desc.lines().next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(key);
+
+    match alsa_pcm_kind(key) {
+        "hdmi" if !contains_ascii_case_insensitive(base, "hdmi") => {
+            format!("{base} (HDMI)")
+        }
+        "iec958"
+            if !contains_ascii_case_insensitive(base, "s/pdif")
+                && !contains_ascii_case_insensitive(base, "spdif")
+                && !contains_ascii_case_insensitive(base, "iec958") =>
+        {
+            format!("{base} (S/PDIF)")
+        }
+        _ => base.to_owned(),
+    }
+}
+
+fn format_device_display_name(dev: &Device, api: &str, key: &str) -> String {
+    let desc = description_name(dev);
+    if api == "ALSA" {
+        format_alsa_display_name(key, desc.as_deref())
+    } else {
+        desc.unwrap_or_else(|| key.to_owned())
+    }
+}
+
+fn disambiguate_alsa_names(devices: &mut [OutputDevice]) {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for dev in devices.iter().filter(|d| d.host_api == "ALSA") {
+        *counts.entry(dev.name.clone()).or_insert(0) += 1;
+    }
+    for dev in devices.iter_mut().filter(|d| d.host_api == "ALSA") {
+        if counts.get(&dev.name).copied().unwrap_or(0) > 1
+            && let Some(key) = scoped_device_key(&dev.id)
+        {
+            dev.name = format!("{} ({key})", dev.name);
+        }
+    }
 }
 
 fn probe_device_caps(dev: &Device, host_id: HostId) -> (i32, f64) {
@@ -1155,6 +1364,205 @@ mod tests {
         assert_eq!(
             preferred_buffer_size(&[range(64, 4096)], 2, 48_000, "WASAPI"),
             cpal::BufferSize::Default
+        );
+    }
+
+    #[test]
+    fn alsa_filter_hides_virtual_plugins_aliases_and_bare_default() {
+        let sysdefault_cards = alsa_sysdefault_cards([
+            "pipewire",
+            "sysdefault:CARD=Generic",
+            "default:CARD=Generic",
+            "default:CARD=OnlyDefault",
+        ]);
+        for hidden in [
+            "default",
+            "default:CARD=Generic",
+            "lavrate",
+            "samplerate",
+            "speexrate",
+            "speex",
+            "upmix",
+            "vdownmix",
+            "oss",
+            "a52",
+            "a52:CARD=Generic",
+            "usbstream",
+            "usbstream:CARD=NVidia",
+            "dsnoop",
+            "dsnoop:CARD=Generic,DEV=0",
+            "dmix",
+            "dmix:CARD=Generic,DEV=0",
+            "dpl",
+            "dpl:CARD=Generic,DEV=0",
+            "front:CARD=Generic,DEV=0",
+            "rear:CARD=Generic,DEV=0",
+            "center_lfe:CARD=Generic,DEV=0",
+            "side:CARD=Generic,DEV=0",
+            "surround21:CARD=Generic,DEV=0",
+            "surround40:CARD=Generic,DEV=0",
+            "surround41:CARD=Generic,DEV=0",
+            "surround50:CARD=Generic,DEV=0",
+            "surround51:CARD=Generic,DEV=0",
+            "surround71:CARD=Generic,DEV=0",
+            "hw:CARD=0,DEV=0",
+            "plughw:CARD=0,DEV=0",
+            "modem:CARD=0",
+            "phoneline:CARD=0",
+            "cards",
+            "cards:0",
+        ] {
+            assert!(
+                should_hide_alsa_device(hidden, false, &sysdefault_cards),
+                "expected {hidden} to be hidden"
+            );
+        }
+
+        assert!(should_hide_alsa_device("null", false, &sysdefault_cards));
+        assert!(!should_hide_alsa_device("null", true, &sysdefault_cards));
+
+        for kept in [
+            "pipewire",
+            "pulse",
+            "jack",
+            "sysdefault:CARD=Generic",
+            "default:CARD=OnlyDefault",
+            "hdmi:CARD=NVidia,DEV=0",
+            "iec958:CARD=Generic,DEV=0",
+            "custom_dac",
+        ] {
+            assert!(
+                !should_hide_alsa_device(kept, false, &sysdefault_cards),
+                "expected {kept} to be kept"
+            );
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let devices = CpalOutput::default().enumerate_fresh();
+            let mut names = HashSet::new();
+            for dev in devices.iter().filter(|d| d.host_api == "ALSA") {
+                let key = scoped_device_key(&dev.id).expect("scoped ALSA key");
+                assert_ne!(key, ALSA_DEFAULT_DEVICE);
+                assert_ne!(key, ALSA_NULL_DEVICE);
+                assert!(
+                    !HIDDEN_ALSA_PREFIXES.contains(&alsa_pcm_kind(key)),
+                    "unexpected hidden ALSA device {key}"
+                );
+                assert!(!dev.name.is_empty());
+                assert!(
+                    names.insert(dev.name.clone()),
+                    "duplicate ALSA display name: {}",
+                    dev.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn alsa_display_names_format_descriptions_and_disambiguate_collisions() {
+        let cases = [
+            (
+                "pipewire",
+                Some("PipeWire Sound Server"),
+                "PipeWire Sound Server",
+            ),
+            (
+                "pulse",
+                Some("PulseAudio Sound Server"),
+                "PulseAudio Sound Server",
+            ),
+            (
+                "sysdefault:CARD=III",
+                Some("HyperX Cloud III, USB Audio\nDefault Audio Device"),
+                "HyperX Cloud III, USB Audio",
+            ),
+            (
+                "iec958:CARD=III,DEV=0",
+                Some("HyperX Cloud III, USB Audio\nIEC958 (S/PDIF) Digital Audio Output"),
+                "HyperX Cloud III, USB Audio (S/PDIF)",
+            ),
+            (
+                "hdmi:CARD=NVidia,DEV=0",
+                Some("HDA NVidia, 22E1W\nHDMI Audio Output"),
+                "HDA NVidia, 22E1W (HDMI)",
+            ),
+            (
+                "hdmi:CARD=NVidia,DEV=2",
+                Some("HDA NVidia, HDMI 2\nHDMI Audio Output"),
+                "HDA NVidia, HDMI 2",
+            ),
+            (
+                "iec958:CARD=Foo,DEV=0",
+                Some("Card, S/PDIF Output"),
+                "Card, S/PDIF Output",
+            ),
+            ("custom_pcm", None, "custom_pcm"),
+            (
+                "null",
+                Some("Discard all samples (playback) or generate zero samples (capture)"),
+                "null",
+            ),
+        ];
+        for (key, desc, expected) in cases {
+            assert_eq!(format_alsa_display_name(key, desc), expected);
+        }
+
+        let make = |host_api: &str, id: &str, name: &str| OutputDevice {
+            id: id.into(),
+            name: name.into(),
+            host_api: host_api.into(),
+            is_default: false,
+            max_channels: 2,
+            default_sample_rate: 48_000.0,
+        };
+        let mut devices = vec![
+            make("ALSA", "ALSA/1/hdmi:CARD=NVidia,DEV=0", "HDA NVidia, HDMI"),
+            make("ALSA", "ALSA/2/hdmi:CARD=NVidia,DEV=1", "HDA NVidia, HDMI"),
+            make(
+                "ALSA",
+                "ALSA/3/sysdefault:CARD=III",
+                "HyperX Cloud III, USB Audio",
+            ),
+            make("WASAPI", "WASAPI/0/a", "Speakers"),
+            make("WASAPI", "WASAPI/1/b", "Speakers"),
+        ];
+        disambiguate_alsa_names(&mut devices);
+        assert_eq!(devices[0].name, "HDA NVidia, HDMI (hdmi:CARD=NVidia,DEV=0)");
+        assert_eq!(devices[1].name, "HDA NVidia, HDMI (hdmi:CARD=NVidia,DEV=1)");
+        assert_eq!(devices[2].name, "HyperX Cloud III, USB Audio");
+        assert_eq!(devices[3].name, "Speakers");
+        assert_eq!(devices[4].name, "Speakers");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_default_resolves_alsa_default_when_bare_default_is_hidden() {
+        let mut out = CpalOutput::default();
+        let listed = out.devices();
+        assert!(
+            listed
+                .iter()
+                .all(|d| scoped_device_key(&d.id) != Some(ALSA_DEFAULT_DEVICE)),
+            "bare default should be hidden from listed choices"
+        );
+
+        let (dev, meta) = out
+            .resolve_cpal_device("")
+            .expect("empty id opens ALSA default");
+        assert_eq!(device_key(&dev).as_deref(), Some(ALSA_DEFAULT_DEVICE));
+        assert!(meta.id.ends_with("/default"), "unexpected id {}", meta.id);
+        assert!(meta.is_default);
+
+        let (saved_dev, saved_meta) = out
+            .resolve_cpal_device("ALSA/99/default")
+            .expect("previously saved ALSA default id still resolves");
+        assert_eq!(device_key(&saved_dev).as_deref(), Some(ALSA_DEFAULT_DEVICE));
+        assert!(saved_meta.id.ends_with("/default"));
+
+        assert_eq!(
+            out.resolve_cpal_device("ALSA/0/null").map(|(_, m)| m),
+            Err(OutputError::DeviceUnavailable)
         );
     }
 }
