@@ -95,3 +95,53 @@ explorer-couldn-t-paste = วาง “{ $arg1 }” ไม่ได้
 explorer-couldn-t-duplicate = ทำสำเนา “{ $arg1 }” ไม่ได้
 
 explorer-into-itself = คัดลอกหรือย้าย “{ $arg1 }” เข้าไปในตัวเองไม่ได้
+
+explorer-open-as-text = เปิดเป็นข้อความ
+
+explorer-text-save = บันทึก
+
+explorer-text-reload = โหลดใหม่
+
+explorer-text-discard = ละทิ้ง
+
+explorer-text-modified = แก้ไขแล้ว
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines = { $count } บรรทัด
+
+explorer-text-cursor = บรรทัด { $line }, คอลัมน์ { $col }
+
+explorer-text-editor-label = ตัวแก้ไขข้อความสำหรับ { $file }
+
+explorer-text-unsaved-title = การเปลี่ยนแปลงที่ยังไม่ได้บันทึก
+
+explorer-text-unsaved-message = บันทึกการเปลี่ยนแปลงใน “{ $file }” ก่อนปิดหรือไม่?
+
+explorer-text-reload-confirm-title = โหลดใหม่จากดิสก์
+
+explorer-text-reload-confirm-message = ละทิ้งการเปลี่ยนแปลงที่ยังไม่ได้บันทึกใน “{ $file }” และโหลดใหม่จากดิสก์หรือไม่?
+
+explorer-text-cannot-open-title = เปิดไฟล์ไม่ได้
+
+explorer-text-binary-file = “{ $file }” เป็นไฟล์ไบนารีและแก้ไขเป็นข้อความไม่ได้
+
+explorer-text-invalid-utf8 = “{ $file }” ไม่ใช่ข้อความ UTF-8 ที่ถูกต้อง
+
+explorer-text-too-large = “{ $file }” มีขนาดเกินขีดจำกัด { $megabytes } MiB ของตัวแก้ไขข้อความ
+
+explorer-text-not-a-file = “{ $file }” ไม่ใช่ไฟล์ปกติ
+
+explorer-text-symlink-refused = ปฏิเสธการเขียนทับลิงก์สัญลักษณ์ “{ $file }”
+
+explorer-text-save-failed-title = บันทึกไฟล์ไม่ได้
+
+explorer-text-save-failed = บันทึก “{ $file }” ไม่ได้: { $error }
+
+explorer-text-open-failed = อ่าน “{ $file }” ไม่ได้: { $error }

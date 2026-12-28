@@ -95,3 +95,53 @@ explorer-couldn-t-paste = 無法貼上「{ $arg1 }」。
 explorer-couldn-t-duplicate = 無法建立「{ $arg1 }」的副本。
 
 explorer-into-itself = 無法將「{ $arg1 }」複製或移動到自身之中。
+
+explorer-open-as-text = 以純文字開啟
+
+explorer-text-save = 儲存
+
+explorer-text-reload = 重新載入
+
+explorer-text-discard = 捨棄
+
+explorer-text-modified = 已修改
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines = { $count } 列
+
+explorer-text-cursor = 第 { $line } 列，第 { $col } 欄
+
+explorer-text-editor-label = 「{ $file }」的文字編輯器
+
+explorer-text-unsaved-title = 尚未儲存的變更
+
+explorer-text-unsaved-message = 關閉前要儲存對「{ $file }」的變更嗎？
+
+explorer-text-reload-confirm-title = 從磁碟重新載入
+
+explorer-text-reload-confirm-message = 要捨棄對「{ $file }」尚未儲存的變更並從磁碟重新載入嗎？
+
+explorer-text-cannot-open-title = 無法開啟檔案
+
+explorer-text-binary-file = 「{ $file }」是二進位檔案，無法以文字方式編輯。
+
+explorer-text-invalid-utf8 = 「{ $file }」不是有效的 UTF-8 文字。
+
+explorer-text-too-large = 「{ $file }」超出文字編輯器的 { $megabytes } MiB 上限。
+
+explorer-text-not-a-file = 「{ $file }」不是一般檔案。
+
+explorer-text-symlink-refused = 已拒絕覆寫符號連結「{ $file }」。
+
+explorer-text-save-failed-title = 無法儲存檔案
+
+explorer-text-save-failed = 無法儲存「{ $file }」：{ $error }
+
+explorer-text-open-failed = 無法讀取「{ $file }」：{ $error }

@@ -95,3 +95,53 @@ explorer-couldn-t-paste = Tidak dapat menempelkan "{ $arg1 }".
 explorer-couldn-t-duplicate = Tidak dapat menduplikasi "{ $arg1 }".
 
 explorer-into-itself = Tidak dapat menyalin atau memindahkan "{ $arg1 }" ke dalam dirinya sendiri.
+
+explorer-open-as-text = Buka sebagai teks
+
+explorer-text-save = Simpan
+
+explorer-text-reload = Muat ulang
+
+explorer-text-discard = Buang
+
+explorer-text-modified = Diubah
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines = { $count } baris
+
+explorer-text-cursor = Brs { $line }, Kol { $col }
+
+explorer-text-editor-label = Penyunting teks untuk { $file }
+
+explorer-text-unsaved-title = Perubahan belum disimpan
+
+explorer-text-unsaved-message = Simpan perubahan pada "{ $file }" sebelum menutup?
+
+explorer-text-reload-confirm-title = Muat ulang dari disk
+
+explorer-text-reload-confirm-message = Buang perubahan yang belum disimpan pada "{ $file }" dan muat ulang dari disk?
+
+explorer-text-cannot-open-title = Tidak dapat membuka berkas
+
+explorer-text-binary-file = "{ $file }" adalah berkas biner dan tidak dapat disunting sebagai teks.
+
+explorer-text-invalid-utf8 = "{ $file }" bukan teks UTF-8 yang valid.
+
+explorer-text-too-large = "{ $file }" melebihi batas penyunting teks { $megabytes } MiB.
+
+explorer-text-not-a-file = "{ $file }" bukan berkas biasa.
+
+explorer-text-symlink-refused = Menolak menimpa tautan simbolik "{ $file }".
+
+explorer-text-save-failed-title = Tidak dapat menyimpan berkas
+
+explorer-text-save-failed = Tidak dapat menyimpan "{ $file }": { $error }
+
+explorer-text-open-failed = Tidak dapat membaca "{ $file }": { $error }

@@ -95,3 +95,57 @@ explorer-couldn-t-paste = Couldn’t paste “{ $arg1 }”.
 explorer-couldn-t-duplicate = Couldn’t duplicate “{ $arg1 }”.
 
 explorer-into-itself = Can’t copy or move “{ $arg1 }” into itself.
+
+explorer-open-as-text = Open as text
+
+explorer-text-save = Save
+
+explorer-text-reload = Reload
+
+explorer-text-discard = Discard
+
+explorer-text-modified = Modified
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines =
+    { $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }
+
+explorer-text-cursor = Line { $line }, col { $col }
+
+explorer-text-editor-label = Text editor for { $file }
+
+explorer-text-unsaved-title = Unsaved changes
+
+explorer-text-unsaved-message = Save changes to “{ $file }” before closing?
+
+explorer-text-reload-confirm-title = Reload from disk
+
+explorer-text-reload-confirm-message = Discard unsaved changes to “{ $file }” and reload from disk?
+
+explorer-text-cannot-open-title = Couldn’t open file
+
+explorer-text-binary-file = “{ $file }” is a binary file and can’t be edited as text.
+
+explorer-text-invalid-utf8 = “{ $file }” isn’t valid UTF-8 text.
+
+explorer-text-too-large = “{ $file }” exceeds the { $megabytes } MiB text editor limit.
+
+explorer-text-not-a-file = “{ $file }” isn’t a regular file.
+
+explorer-text-symlink-refused = Refusing to overwrite symbolic link “{ $file }”.
+
+explorer-text-save-failed-title = Couldn’t save file
+
+explorer-text-save-failed = Couldn’t save “{ $file }”: { $error }
+
+explorer-text-open-failed = Couldn’t read “{ $file }”: { $error }

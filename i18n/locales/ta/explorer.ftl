@@ -95,3 +95,57 @@ explorer-couldn-t-paste = “{ $arg1 }” ஐ ஒட்ட முடியவி
 explorer-couldn-t-duplicate = “{ $arg1 }” ஐ நகலாக்க முடியவில்லை.
 
 explorer-into-itself = “{ $arg1 }” ஐ அதற்குள்ளேயே நகலெடுக்கவோ நகர்த்தவோ முடியாது.
+
+explorer-open-as-text = உரையாகத் திற
+
+explorer-text-save = சேமி
+
+explorer-text-reload = மீண்டும் ஏற்று
+
+explorer-text-discard = கைவிடு
+
+explorer-text-modified = மாற்றப்பட்டது
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines =
+    { $count ->
+        [one] { $count } வரி
+       *[other] { $count } வரிகள்
+    }
+
+explorer-text-cursor = வரி { $line }, நெடுவரிசை { $col }
+
+explorer-text-editor-label = “{ $file }” க்கான உரைத் திருத்தி
+
+explorer-text-unsaved-title = சேமிக்கப்படாத மாற்றங்கள்
+
+explorer-text-unsaved-message = மூடுவதற்கு முன் “{ $file }” இல் செய்த மாற்றங்களைச் சேமிக்கவா?
+
+explorer-text-reload-confirm-title = வட்டிலிருந்து மீண்டும் ஏற்று
+
+explorer-text-reload-confirm-message = “{ $file }” இல் சேமிக்கப்படாத மாற்றங்களைக் கைவிட்டு வட்டிலிருந்து மீண்டும் ஏற்றவா?
+
+explorer-text-cannot-open-title = கோப்பைத் திறக்க முடியவில்லை
+
+explorer-text-binary-file = “{ $file }” ஓர் இருமக் கோப்பு என்பதால் உரையாகத் திருத்த முடியாது.
+
+explorer-text-invalid-utf8 = “{ $file }” செல்லுபடியாகும் UTF-8 உரை அல்ல.
+
+explorer-text-too-large = “{ $file }” உரைத் திருத்தியின் { $megabytes } MiB வரம்பை மீறுகிறது.
+
+explorer-text-not-a-file = “{ $file }” சாதாரண கோப்பு அல்ல.
+
+explorer-text-symlink-refused = குறியீட்டு இணைப்பு “{ $file }” ஐ மேலெழுத மறுக்கப்பட்டது.
+
+explorer-text-save-failed-title = கோப்பைச் சேமிக்க முடியவில்லை
+
+explorer-text-save-failed = “{ $file }” ஐச் சேமிக்க முடியவில்லை: { $error }
+
+explorer-text-open-failed = “{ $file }” ஐப் படிக்க முடியவில்லை: { $error }

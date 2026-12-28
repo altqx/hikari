@@ -95,3 +95,58 @@ explorer-couldn-t-paste = Nie udało się wkleić „{ $arg1 }”.
 explorer-couldn-t-duplicate = Nie udało się powielić „{ $arg1 }”.
 
 explorer-into-itself = Nie można skopiować ani przenieść „{ $arg1 }” do samego siebie.
+
+explorer-open-as-text = Otwórz jako tekst
+
+explorer-text-save = Zapisz
+
+explorer-text-reload = Wczytaj ponownie
+
+explorer-text-discard = Odrzuć
+
+explorer-text-modified = Zmieniono
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines =
+    { $count ->
+        [one] { $count } linia
+        [few] { $count } linie
+       *[other] { $count } linii
+    }
+
+explorer-text-cursor = Wiersz { $line }, kol. { $col }
+
+explorer-text-editor-label = Edytor tekstu dla „{ $file }”
+
+explorer-text-unsaved-title = Niezapisane zmiany
+
+explorer-text-unsaved-message = Zapisać zmiany w pliku „{ $file }” przed zamknięciem?
+
+explorer-text-reload-confirm-title = Wczytaj ponownie z dysku
+
+explorer-text-reload-confirm-message = Odrzucić niezapisane zmiany w pliku „{ $file }” i wczytać go ponownie z dysku?
+
+explorer-text-cannot-open-title = Nie udało się otworzyć pliku
+
+explorer-text-binary-file = Plik „{ $file }” jest plikiem binarnym i nie można go edytować jako tekstu.
+
+explorer-text-invalid-utf8 = Plik „{ $file }” nie jest prawidłowym tekstem UTF-8.
+
+explorer-text-too-large = Plik „{ $file }” przekracza limit edytora tekstu ({ $megabytes } MiB).
+
+explorer-text-not-a-file = „{ $file }” nie jest zwykłym plikiem.
+
+explorer-text-symlink-refused = Odmówiono nadpisania dowiązania symbolicznego „{ $file }”.
+
+explorer-text-save-failed-title = Nie udało się zapisać pliku
+
+explorer-text-save-failed = Nie udało się zapisać „{ $file }”: { $error }
+
+explorer-text-open-failed = Nie udało się odczytać „{ $file }”: { $error }

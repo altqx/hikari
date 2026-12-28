@@ -95,3 +95,58 @@ explorer-couldn-t-paste = Не удалось вставить «{ $arg1 }».
 explorer-couldn-t-duplicate = Не удалось дублировать «{ $arg1 }».
 
 explorer-into-itself = Нельзя скопировать или переместить «{ $arg1 }» внутрь себя.
+
+explorer-open-as-text = Открыть как текст
+
+explorer-text-save = Сохранить
+
+explorer-text-reload = Перезагрузить
+
+explorer-text-discard = Отбросить
+
+explorer-text-modified = Изменено
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines =
+    { $count ->
+        [one] { $count } строка
+        [few] { $count } строки
+       *[other] { $count } строк
+    }
+
+explorer-text-cursor = Стр { $line }, стлб { $col }
+
+explorer-text-editor-label = Текстовый редактор для «{ $file }»
+
+explorer-text-unsaved-title = Несохранённые изменения
+
+explorer-text-unsaved-message = Сохранить изменения в «{ $file }» перед закрытием?
+
+explorer-text-reload-confirm-title = Перезагрузить с диска
+
+explorer-text-reload-confirm-message = Отбросить несохранённые изменения в «{ $file }» и перезагрузить с диска?
+
+explorer-text-cannot-open-title = Не удалось открыть файл
+
+explorer-text-binary-file = «{ $file }» — двоичный файл, его нельзя редактировать как текст.
+
+explorer-text-invalid-utf8 = «{ $file }» не является корректным текстом UTF-8.
+
+explorer-text-too-large = «{ $file }» превышает ограничение текстового редактора ({ $megabytes } МиБ).
+
+explorer-text-not-a-file = «{ $file }» не является обычным файлом.
+
+explorer-text-symlink-refused = Перезапись символической ссылки «{ $file }» отклонена.
+
+explorer-text-save-failed-title = Не удалось сохранить файл
+
+explorer-text-save-failed = Не удалось сохранить «{ $file }»: { $error }
+
+explorer-text-open-failed = Не удалось прочитать «{ $file }»: { $error }

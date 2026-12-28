@@ -95,3 +95,53 @@ explorer-couldn-t-paste = Không thể dán "{ $arg1 }".
 explorer-couldn-t-duplicate = Không thể nhân bản "{ $arg1 }".
 
 explorer-into-itself = Không thể sao chép hoặc di chuyển "{ $arg1 }" vào chính nó.
+
+explorer-open-as-text = Mở dạng văn bản
+
+explorer-text-save = Lưu
+
+explorer-text-reload = Tải lại
+
+explorer-text-discard = Huỷ bỏ
+
+explorer-text-modified = Đã sửa
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines = { $count } dòng
+
+explorer-text-cursor = Dòng { $line }, Cột { $col }
+
+explorer-text-editor-label = Trình chỉnh sửa văn bản cho { $file }
+
+explorer-text-unsaved-title = Thay đổi chưa lưu
+
+explorer-text-unsaved-message = Lưu thay đổi đối với "{ $file }" trước khi đóng?
+
+explorer-text-reload-confirm-title = Tải lại từ đĩa
+
+explorer-text-reload-confirm-message = Huỷ các thay đổi chưa lưu đối với "{ $file }" và tải lại từ đĩa?
+
+explorer-text-cannot-open-title = Không thể mở tệp
+
+explorer-text-binary-file = "{ $file }" là tệp nhị phân và không thể chỉnh sửa dưới dạng văn bản.
+
+explorer-text-invalid-utf8 = "{ $file }" không phải là văn bản UTF-8 hợp lệ.
+
+explorer-text-too-large = "{ $file }" vượt quá giới hạn { $megabytes } MiB của trình chỉnh sửa văn bản.
+
+explorer-text-not-a-file = "{ $file }" không phải là tệp thông thường.
+
+explorer-text-symlink-refused = Từ chối ghi đè liên kết tượng trưng "{ $file }".
+
+explorer-text-save-failed-title = Không thể lưu tệp
+
+explorer-text-save-failed = Không thể lưu "{ $file }": { $error }
+
+explorer-text-open-failed = Không thể đọc "{ $file }": { $error }

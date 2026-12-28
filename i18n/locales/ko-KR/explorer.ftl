@@ -95,3 +95,53 @@ explorer-couldn-t-paste = “{ $arg1 }”(을)를 붙여 넣지 못했습니다.
 explorer-couldn-t-duplicate = “{ $arg1 }”(을)를 복제하지 못했습니다.
 
 explorer-into-itself = “{ $arg1 }”(을)를 자기 자신 안으로 복사하거나 이동할 수 없습니다.
+
+explorer-open-as-text = 텍스트로 열기
+
+explorer-text-save = 저장
+
+explorer-text-reload = 다시 불러오기
+
+explorer-text-discard = 버리기
+
+explorer-text-modified = 수정됨
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines = { $count }줄
+
+explorer-text-cursor = 줄 { $line }, 열 { $col }
+
+explorer-text-editor-label = { $file } 텍스트 편집기
+
+explorer-text-unsaved-title = 저장하지 않은 변경 사항
+
+explorer-text-unsaved-message = 닫기 전에 “{ $file }”의 변경 사항을 저장할까요?
+
+explorer-text-reload-confirm-title = 디스크에서 다시 불러오기
+
+explorer-text-reload-confirm-message = “{ $file }”의 저장하지 않은 변경 사항을 버리고 디스크에서 다시 불러올까요?
+
+explorer-text-cannot-open-title = 파일을 열지 못했습니다
+
+explorer-text-binary-file = “{ $file }”은(는) 바이너리 파일이므로 텍스트로 편집할 수 없습니다.
+
+explorer-text-invalid-utf8 = “{ $file }”은(는) 올바른 UTF-8 텍스트가 아닙니다.
+
+explorer-text-too-large = “{ $file }”의 크기가 텍스트 편집기 제한({ $megabytes } MiB)을 초과합니다.
+
+explorer-text-not-a-file = “{ $file }”은(는) 일반 파일이 아닙니다.
+
+explorer-text-symlink-refused = 심볼릭 링크 “{ $file }”을(를) 덮어쓸 수 없습니다.
+
+explorer-text-save-failed-title = 파일을 저장하지 못했습니다
+
+explorer-text-save-failed = “{ $file }”을(를) 저장하지 못했습니다: { $error }
+
+explorer-text-open-failed = “{ $file }”을(를) 읽지 못했습니다: { $error }

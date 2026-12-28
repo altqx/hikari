@@ -95,3 +95,57 @@ explorer-couldn-t-paste = Não foi possível colar "{ $arg1 }".
 explorer-couldn-t-duplicate = Não foi possível duplicar "{ $arg1 }".
 
 explorer-into-itself = Não é possível copiar ou mover "{ $arg1 }" para dentro de si mesmo.
+
+explorer-open-as-text = Abrir como texto
+
+explorer-text-save = Salvar
+
+explorer-text-reload = Recarregar
+
+explorer-text-discard = Descartar
+
+explorer-text-modified = Modificado
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines =
+    { $count ->
+        [one] { $count } linha
+       *[other] { $count } linhas
+    }
+
+explorer-text-cursor = Lin { $line }, Col { $col }
+
+explorer-text-editor-label = Editor de texto para { $file }
+
+explorer-text-unsaved-title = Alterações não salvas
+
+explorer-text-unsaved-message = Salvar alterações em "{ $file }" antes de fechar?
+
+explorer-text-reload-confirm-title = Recarregar do disco
+
+explorer-text-reload-confirm-message = Descartar alterações não salvas em "{ $file }" e recarregar do disco?
+
+explorer-text-cannot-open-title = Não foi possível abrir o arquivo
+
+explorer-text-binary-file = "{ $file }" é um arquivo binário e não pode ser editado como texto.
+
+explorer-text-invalid-utf8 = "{ $file }" não é um texto UTF-8 válido.
+
+explorer-text-too-large = "{ $file }" excede o limite de { $megabytes } MiB do editor de texto.
+
+explorer-text-not-a-file = "{ $file }" não é um arquivo comum.
+
+explorer-text-symlink-refused = Recusado sobrescrever o link simbólico "{ $file }".
+
+explorer-text-save-failed-title = Não foi possível salvar o arquivo
+
+explorer-text-save-failed = Não foi possível salvar "{ $file }": { $error }
+
+explorer-text-open-failed = Não foi possível ler "{ $file }": { $error }
