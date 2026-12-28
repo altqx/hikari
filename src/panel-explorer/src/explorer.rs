@@ -2952,11 +2952,18 @@ pub fn reveal_in_explorer(window: SettingsWindowId, path: &Path, cx: &mut App) {
     }
 }
 
-pub(crate) fn refresh_explorers_for_saved_file(path: &Path, cx: &mut App) {
-    let views: Vec<Entity<ExplorerPanelView>> = cx
-        .try_global::<ExplorerPanels>()
+fn canonical_folder_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| canonical_tab_path(path))
+}
+
+fn live_explorers(cx: &App) -> Vec<Entity<ExplorerPanelView>> {
+    cx.try_global::<ExplorerPanels>()
         .map(|panels| panels.0.values().filter_map(WeakEntity::upgrade).collect())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub(crate) fn refresh_explorers_for_saved_file(path: &Path, cx: &mut App) {
+    let views = live_explorers(cx);
     if views.is_empty() {
         return;
     }
@@ -2968,11 +2975,38 @@ pub(crate) fn refresh_explorers_for_saved_file(path: &Path, cx: &mut App) {
             }
             let folder = view.controller.model().folder();
             let inside =
-                path.starts_with(folder) || canon_file.starts_with(canonical_tab_path(folder));
+                path.starts_with(folder) || canon_file.starts_with(canonical_folder_path(folder));
             if inside {
                 view.controller.sync_with_disk();
                 view.schedule_git_status_refresh(true, cx);
                 cx.notify();
+            }
+        });
+    }
+}
+
+/// Schedules an immediate Git status refresh on open Explorers overlapping `repo_root`.
+pub fn refresh_explorers_for_repository(repo_root: &Path, cx: &mut App) {
+    let views = live_explorers(cx);
+    if views.is_empty() {
+        return;
+    }
+    let raw_repo = clean_compare_path(repo_root);
+    let canon_repo = canonical_folder_path(repo_root);
+    for explorer in views {
+        explorer.update(cx, |view, cx| {
+            if !view.has_project() {
+                return;
+            }
+            let folder = view.controller.model().folder();
+            let raw_folder = clean_compare_path(folder);
+            let overlaps =
+                raw_folder.starts_with(&raw_repo) || raw_repo.starts_with(&raw_folder) || {
+                    let canon_folder = canonical_folder_path(folder);
+                    canon_folder.starts_with(&canon_repo) || canon_repo.starts_with(&canon_folder)
+                };
+            if overlaps {
+                view.schedule_git_status_refresh(true, cx);
             }
         });
     }
@@ -3471,5 +3505,193 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[gpui::test]
+    fn refresh_explorers_for_repository_clears_stale_badges_after_commit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use crate::git_status::{GitDecoration, RowGitDecoration};
+
+        use super::{ExplorerPanels, refresh_explorers_for_repository};
+
+        let base = std::env::temp_dir().join(format!(
+            "hikari-panel-explorer-repo-refresh-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let repo = base.join("repo");
+        let sub = repo.join("season1");
+        let other_repo = base.join("other_repo");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&other_repo).unwrap();
+
+        let mut git = hikari_vcs::GitEngine::new();
+        git.set_trust(hikari_vcs::TrustMode::Trusted);
+        if git.choose_git().is_err() {
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        for dir in [&repo, &other_repo] {
+            git.init(dir, "main").unwrap();
+            git.config_set_local(dir, "user.name", "Test").unwrap();
+            git.config_set_local(dir, "user.email", "test@example.com")
+                .unwrap();
+        }
+        fs::write(repo.join("ep01.ass"), b"v1\n").unwrap();
+        fs::write(sub.join("ep02.ass"), b"v1\n").unwrap();
+        git.stage_files(&repo, &["ep01.ass", "season1/ep02.ass"])
+            .unwrap();
+        git.commit(&repo, "init", false).unwrap();
+
+        fs::write(other_repo.join("other.ass"), b"v1\n").unwrap();
+        git.stage_files(&other_repo, &["other.ass"]).unwrap();
+        git.commit(&other_repo, "init", false).unwrap();
+
+        fs::write(repo.join("ep01.ass"), b"v2\n").unwrap();
+        fs::write(sub.join("ep02.ass"), b"v2\n").unwrap();
+        fs::write(other_repo.join("other.ass"), b"v2\n").unwrap();
+
+        #[cfg(unix)]
+        let linked_repo = {
+            let link = base.join("repo-link");
+            std::os::unix::fs::symlink(&repo, &link).unwrap();
+            link
+        };
+
+        let make_view = |folder: &std::path::Path, window: WindowId, cx: &mut gpui::App| {
+            let mut controller = ExplorerPanelController::new(
+                Settings::with_defaults(MemoryStorage::default(), Defaults::default()),
+                I18n::bundled(),
+            );
+            assert!(controller.open_project(folder));
+            let view = cx.new(|cx| ExplorerPanelView::new(controller, window, cx));
+            cx.default_global::<ExplorerPanels>()
+                .0
+                .insert(window, view.downgrade());
+            view
+        };
+
+        let root_notifies = Rc::new(Cell::new(0usize));
+        let (root_view, sub_view, other_view, linked_view) = cx.update(|cx| {
+            install_shell_globals(cx);
+            let root_view = make_view(&repo, WindowId(0), cx);
+            let sub_view = make_view(&sub, WindowId(1), cx);
+            let other_view = make_view(&other_repo, WindowId(2), cx);
+            #[cfg(unix)]
+            let linked_view = Some(make_view(&linked_repo, WindowId(3), cx));
+            #[cfg(not(unix))]
+            let linked_view: Option<gpui::Entity<ExplorerPanelView>> = None;
+
+            let counter = root_notifies.clone();
+            cx.observe(&root_view, move |_, _| counter.set(counter.get() + 1))
+                .detach();
+            (root_view, sub_view, other_view, linked_view)
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let root_status = root_view.read(cx).git_status();
+            assert_eq!(
+                root_status.decoration_for(&repo.join("ep01.ass"), false),
+                Some(RowGitDecoration::File(GitDecoration::Modified))
+            );
+            assert_eq!(
+                root_status.decoration_for(&sub, true),
+                Some(RowGitDecoration::FolderDot(GitDecoration::Modified))
+            );
+            assert_eq!(
+                sub_view
+                    .read(cx)
+                    .git_status()
+                    .decoration_for(&sub.join("ep02.ass"), false),
+                Some(RowGitDecoration::File(GitDecoration::Modified))
+            );
+            assert_eq!(
+                other_view
+                    .read(cx)
+                    .git_status()
+                    .decoration_for(&other_repo.join("other.ass"), false),
+                Some(RowGitDecoration::File(GitDecoration::Modified))
+            );
+            if let Some(view) = &linked_view {
+                assert_eq!(
+                    view.read(cx).git_status().decoration_for(
+                        &view.read(cx).controller().model().folder().join("ep01.ass"),
+                        false
+                    ),
+                    Some(RowGitDecoration::File(GitDecoration::Modified))
+                );
+            }
+        });
+
+        git.stage_files(&repo, &["ep01.ass", "season1/ep02.ass"])
+            .unwrap();
+        git.commit(&repo, "commit changes", false).unwrap();
+        git.stage_files(&other_repo, &["other.ass"]).unwrap();
+        git.commit(&other_repo, "commit other", false).unwrap();
+
+        let notifies_before = root_notifies.get();
+        cx.update(|cx| refresh_explorers_for_repository(&repo, cx));
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(root_notifies.get() > notifies_before);
+            assert!(root_view.read(cx).git_status().is_empty());
+            assert_eq!(
+                root_view
+                    .read(cx)
+                    .git_status()
+                    .decoration_for(&repo.join("ep01.ass"), false),
+                None
+            );
+            assert_eq!(
+                root_view.read(cx).git_status().decoration_for(&sub, true),
+                None
+            );
+            assert!(sub_view.read(cx).git_status().is_empty());
+            assert_eq!(
+                sub_view
+                    .read(cx)
+                    .git_status()
+                    .decoration_for(&sub.join("ep02.ass"), false),
+                None
+            );
+            if let Some(view) = &linked_view {
+                assert!(view.read(cx).git_status().is_empty());
+            }
+            assert_eq!(
+                other_view
+                    .read(cx)
+                    .git_status()
+                    .decoration_for(&other_repo.join("other.ass"), false),
+                Some(RowGitDecoration::File(GitDecoration::Modified))
+            );
+        });
+
+        fs::write(repo.join("ep01.ass"), b"v3\n").unwrap();
+        cx.update(|cx| refresh_explorers_for_repository(&sub, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                root_view
+                    .read(cx)
+                    .git_status()
+                    .decoration_for(&repo.join("ep01.ass"), false),
+                Some(RowGitDecoration::File(GitDecoration::Modified))
+            );
+        });
+
+        cx.update(|cx| refresh_explorers_for_repository(&other_repo, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(other_view.read(cx).git_status().is_empty());
+        });
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
