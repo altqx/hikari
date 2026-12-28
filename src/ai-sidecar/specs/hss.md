@@ -27,7 +27,7 @@ Line 1 is always `HikariSub Source 1`. Header fields follow (`key: value`), omit
 
 ## IDs, Times, Numbers & Comments
 
-- **IDs:** 8–16 lowercase base32 chars (`a`–`z`, `2`–`7`), unique across all block kinds in one file.
+- **IDs:** 8–16 lowercase base32 chars (`a`–`z`, `2`–`7`), unique across all block kinds in one file. Within one file, a duplicate ID emits a `duplicate_id` warning (`exit=1`) and reassigns the later block; across `include:` files, a duplicate ID is a compile error (`include_duplicate_id`, `exit=2`).
 - **Times:** Shortest form `[H:][MM:]S[.fraction]` (written to ms; read to µs). Only `include:` offsets and `[change]` `start:`/`end:`/`delay:` may be negative.
 - **Colours:** `&HAABBGGRR` (8 uppercase hex digits).
 - **Comments:** Whole lines starting with `#` in column 1. Comments directly above a block attach to it; blank-separated comments stand alone; indented `#` inside a multi-line body is body text.
@@ -65,7 +65,7 @@ Fields: `style:`, `layer:`, `actor:`, `effect:`, `margins:`, `group:`, `comment`
 - `[chapter id] start`: `name:`, `name.<bcp47>:`, `end:`, `parent: <edition-or-chapter-id>`, flags `hidden`, `disabled`.
 
 ### 7. Generators: `[template id]`, `[graph id] Name`, `[effect id] kind`, `[motion id]`
-- **`[template id]`**: `kind: template|code|mixin`, `class: once|pre-line|line|syl|furi|char|word|lword|lsyl|lchar|furichar`, `name:`, `templater: aegisub|karaok|0x539|hikari`, `style:` (repeatable), `all`, `actor:`, `fx:`, `fxgroup:`, `if:`, `unless:`, flags (`keeptags`, `notext`, `noblank`, `multi`, `char`, `nok0`, `keepspace`, `nomerge`, `prefix`), `loop:`, `layer:`, `seed:`, `body:`.
+- **`[template id]`**: `kind: template|code|mixin`, `class: once|pre-line|line|syl|furi|char|word|lword|lsyl|lchar|furichar`, `name:`, `templater: aegisub|karaok|hikari|0x539`, `style:` (repeatable), `all`, `actor:`, `fx:`, `fxgroup:`, `if:`, `unless:`, flags (`keeptags`, `notext`, `noblank`, `multi`, `char`, `nok0`, `keepspace`, `nomerge`, `prefix`), `loop:`, `layer:`, `seed:`, `body:`. (`aegisub` and `karaok` support Lua `!expr!`/`code`; `hikari` is Lua-free `$variables` only and runs without Lua trust; `0x539` is parsed/round-tripped but not yet supported for line generation.)
 - **`[graph id] Name`**: `style:`, `seed:`, `body:` (2-space indented node-effect JSON; `textures.image` stores `file` as `<relative-path> <sha256>`).
 - **`[effect id] gradient|layers|frames`**: `source: <line-id>` (repeatable for multi-line gradients), `seed:`, plus mode-specific fields (`mode:`, `tag:`, `from:`, `to:`, `glow:`, `border`, `shadow`, `animations:`, etc.).
 - **`[motion id]`**: `source:`, `fps:`, `size:`, `frames:`, `reference:`, `frame-times:`, `playres:`, `follow:`, flags (`absolute`, `origin`, `clips-only`, `linear`, `keep-transforms`), `scale-tags:`, `blur-scale:`, `generator:`, `track:` body (`x y sx sy rot` per frame), optional `clip-track:`.
@@ -75,7 +75,7 @@ Fields: `style:`, `layer:`, `actor:`, `effect:`, `margins:`, `group:`, `comment`
 Stores user edits to a generated Line: `source:`, `by:`, `node:`, `at:` (e.g. `syl 3 loop 2`, `along 0.5`, `frame 12`, `time 0.4`), `unit:`, plus `removed` or delta/old+new pairs (`start:`, `end:`, `was-style:`/`style:`, `was-layer:`/`layer:`, `was-text:`/`>`).
 
 ### 9. Muxing & Misc: `[mux]`, `[mux-track key]`, `[mux-attachment name]`, `[plugin id]`, `[ass]`
-- `[mux]`: `source:`, `append:`, `output:`, `title:`, `chapters: hss|video|none`, `legacy-font-types`, `subset-fonts`, `global-tags:`, `segment-info:`, `split:`, `options:`.
+- `[mux]`: `source:`, `append:`, `output:`, `title:`, `chapters: hss|video|none`, `legacy-font-types`, `subset-fonts`, `global-tags:`, `segment-info:`, `split:` (mkvmerge `--split` syntax: `size:4G`, `duration:00:05:00`, `timestamps:00:05:00,00:21:30`, `parts:00:00:00-00:01:30.000`, `parts-frames:1-28800`, `frames:14400`, `chapters:all`; empty clears an inherited series split; note `mkvmerge --split` cannot split FLAC BD MKV audio tracks directly — single-part `parts:<start>-<end>` uses the FLAC-safe cut path, other modes require dropping or transcoding FLAC), `options:`.
 - `[mux-track key]`: key is `this`, `source <video|audio|subtitles> [<lang>] [<n>]`, or `<relative-path>[#<n>]`. Fields: `drop`, `name:`, `language:`, 8 flags (`default:`, `forced:`, `enabled:`, `hearing-impaired:`, `visual-impaired:`, `text-descriptions:`, `original:`, `commentary:`), `delay:`, `stretch:`, `default-duration:`, `timestamps:`, `character-set:`, `cues:`, `compression:`, `tags:`, `options:`.
 - `[mux-attachment name]`: `file: <relative-path> <sha256>`, `mime:`, `description:`, `drop`.
 - `[plugin reverse-dns-id]`: plugin-owned fields.

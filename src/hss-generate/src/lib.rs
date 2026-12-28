@@ -28,6 +28,11 @@ use hikari_hss::{
 use hikari_motion_data::FrameTimes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+pub use hikari_automation::karaoke_templates::{
+    DEFAULT_LUA_TIMEOUT, MAX_LUA_TIMEOUT, MIN_LUA_TIMEOUT,
+};
 
 pub use cache::{CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, read_back};
 pub use chance::uses_chance;
@@ -82,6 +87,7 @@ pub struct Inputs {
     pub frame_times: Option<FrameTimes>,
     pub video_size: Option<(u32, u32)>,
     pub lua: LuaPermission,
+    pub lua_timeout: Option<Duration>,
     pub services: Services,
     pub stop: Stop,
 }

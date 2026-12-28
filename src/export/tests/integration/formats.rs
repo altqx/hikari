@@ -539,9 +539,17 @@ fn srv3_of_the_fixtures_is_what_yt_sub_converter_writes() {
             ExportFormat::Srv3,
             &ExportOptions::default(),
         );
-        let expected =
+        assert!(
+            actual.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+                && !actual.starts_with('\u{FEFF}'),
+            "expected BOM-free XML on {name}"
+        );
+        let raw_expected =
             fs::read_to_string(fixtures_dir().join(format!("srv3/golden/hikari-{name}.ytt")))
                 .expect("golden");
+        let expected = raw_expected
+            .strip_prefix('\u{FEFF}')
+            .unwrap_or(&raw_expected);
         assert_eq!(actual, expected, "mismatch on {name}");
     }
 }

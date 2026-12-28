@@ -119,11 +119,54 @@ pub enum CharSplit {
     CodePoints,
 }
 
-pub fn chars_of(text: &str, split: CharSplit) -> Vec<String> {
+fn push_plain_units(slice: &str, split: CharSplit, out: &mut Vec<String>) {
     match split {
-        CharSplit::CodePoints => text.chars().map(|c| c.to_string()).collect(),
-        CharSplit::Graphemes => text.graphemes(true).map(str::to_string).collect(),
+        CharSplit::CodePoints => out.extend(slice.chars().map(|c| c.to_string())),
+        CharSplit::Graphemes => out.extend(slice.graphemes(true).map(str::to_string)),
     }
+}
+
+pub fn chars_of(text: &str, split: CharSplit) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && matches!(bytes.get(i + 1), Some(b'N' | b'n' | b'h')) {
+            if i > start {
+                push_plain_units(&text[start..i], split, &mut out);
+            }
+            out.push(text[i..i + 2].to_owned());
+            i += 2;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < bytes.len() {
+        push_plain_units(&text[start..], split, &mut out);
+    }
+    out
+}
+
+pub fn is_blank_text(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"\xE3\x80\x80") {
+            at += 3;
+            continue;
+        }
+        if bytes[at] == b'\\' && matches!(bytes.get(at + 1), Some(b'N' | b'n' | b'h')) {
+            at += 2;
+            continue;
+        }
+        if !matches!(bytes[at], b' ' | b'\t' | b'\n' | b'\r') {
+            return false;
+        }
+        at += 1;
+    }
+    true
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -507,19 +550,7 @@ fn is_blank(text: &str, duration: f64, kara_ok: bool) -> bool {
     if duration <= 0.0 && !kara_ok {
         return true;
     }
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at..].starts_with(b"\xE3\x80\x80") {
-            at += 3;
-            continue;
-        }
-        if !matches!(bytes[at], b' ' | b'\t' | b'\n' | b'\r') {
-            return false;
-        }
-        at += 1;
-    }
-    true
+    is_blank_text(text)
 }
 
 fn furigana_layout(syls: &mut [Work], furi: &mut [Furi], mut line_width: f64) -> f64 {
@@ -1295,7 +1326,11 @@ impl Layout {
                 let mut list = Vec::new();
                 let mut at = s.left;
                 for c in chars_of(&s.stripped, options.split) {
-                    let w = Self::measure(measurer, styleref, &c, problems).width;
+                    let w = if matches!(c.as_str(), "\\N" | "\\n") {
+                        0.0
+                    } else {
+                        Self::measure(measurer, styleref, &c, problems).width
+                    };
                     let mut u = Unit {
                         text: c.clone(),
                         raw: c.clone(),
@@ -1520,7 +1555,11 @@ impl Layout {
                     ch_tags.push_str(&without_karaoke_tags(tag_text));
                 }
             }
-            let ch_width = Self::measure(measurer, styleref, &c, problems).width;
+            let ch_width = if matches!(c.as_str(), "\\N" | "\\n") {
+                0.0
+            } else {
+                Self::measure(measurer, styleref, &c, problems).width
+            };
             let mut ch_word = out.words.len() as i32;
             for (idx, w) in out.words.iter().enumerate() {
                 if w.ci > cci {
@@ -1583,8 +1622,11 @@ impl Layout {
             let mut fci = 0i32;
             for c in chars_of(&f.text, split) {
                 fci += 1;
-                let fc_width =
-                    furi_style.map_or(0.0, |fs| Self::measure(measurer, fs, &c, problems).width);
+                let fc_width = if matches!(c.as_str(), "\\N" | "\\n") {
+                    0.0
+                } else {
+                    furi_style.map_or(0.0, |fs| Self::measure(measurer, fs, &c, problems).width)
+                };
                 if fci == 1 {
                     lf = f.left;
                 }

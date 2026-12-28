@@ -29,5 +29,5 @@ The karaoke templater turns timed karaoke Lines into effect Lines. Template and 
 - Never use `io`, `os`, or `require` in template Lua; stay within the 500,000-iteration / 64 MB output limit.
 - Keep `\pos` built from syllable position variables (`$scenter`/`$smiddle` or `$x`/`$y`) so syllables stay anchored.
 - `\t` and `\move` times inside template text are relative to the generated Line's start after `retime()`.
-- Note templater flavor (`aegisub` 2.1.7 rounds to integer px and drops 0-duration syllables; `karaok` rounds to 0.1 px and keeps 0-duration syllables).
+- Note templater flavor (`aegisub` 2.1.7 rounds to integer px and drops 0-duration syllables; `karaok` rounds to 0.1 px and keeps 0-duration syllables; `hikari` uses `karaok` layout rules with `$variables` only and forbids Lua `!expr!`/`code` so it needs no Lua trust; `0x539` is parsed in `.hss` but not yet supported for line generation).
 - Name each edit clearly, such as `"Added syllable glow template"`.

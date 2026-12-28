@@ -1,5 +1,7 @@
 use hikari_ass::load_ass;
-use hikari_automation::karaoke_layout::{CharSplit, Layout, LineOptions, Unit};
+use hikari_automation::karaoke_layout::{
+    CharSplit, Layout, LineOptions, Unit, chars_of, is_blank_text,
+};
 use hikari_automation::{
     ExtentsCache, TextExtents, TextMeasurePort, macro_line_of, macro_snapshot_of,
 };
@@ -240,4 +242,40 @@ fn karaoke_layout_text_that_cannot_be_measured_is_a_problem_once() {
     );
     assert!(problems.is_empty());
     assert_eq!(again.syls[1].width, 0.0);
+}
+
+#[test]
+fn karaoke_layout_chars_of_keeps_ass_escapes_indivisible_and_blank() {
+    assert_eq!(
+        chars_of("กิ้\\Nน้ำ\\n\\h", CharSplit::Graphemes),
+        vec!["กิ้", "\\N", "น้ำ", "\\n", "\\h"]
+    );
+    assert_eq!(
+        chars_of("a\\Nb", CharSplit::CodePoints),
+        vec!["a", "\\N", "b"]
+    );
+    assert!(is_blank_text("\\N"));
+    assert!(is_blank_text("\\n"));
+    assert!(is_blank_text("\\h"));
+    assert!(is_blank_text(" \\N\t\\h "));
+    assert!(!is_blank_text("กิ้"));
+    assert!(!is_blank_text("\\X"));
+    assert_eq!(
+        hikari_automation::karaoke_templates::format_timeout_seconds(
+            std::time::Duration::from_nanos(100)
+        ),
+        "0.001 seconds"
+    );
+    assert_eq!(
+        hikari_automation::karaoke_templates::format_timeout_seconds(
+            std::time::Duration::from_secs(1)
+        ),
+        "1 second"
+    );
+    assert_eq!(
+        hikari_automation::karaoke_templates::format_timeout_seconds(
+            std::time::Duration::from_millis(250)
+        ),
+        "0.25 seconds"
+    );
 }

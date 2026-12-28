@@ -127,7 +127,8 @@ Rules the grammar can't say:
 - **Shape.** Eight characters from the lowercase base32 alphabet `a`–`z` and `2`–`7` (RFC 4648 letters, written in lowercase), picked at random. They are never counters (Q881). This is the same alphabet as the app's `_hikari_kara_source` tokens. A reader accepts 8 to 16 characters, so a later writer can make longer ids (Q979). HikariSub writes 8.
 - **Who has one.** Lines, karaoke blocks, notes, groups, templates, graphs, effects, motion blocks, changes, editions and chapters. Styles are known by their unique name, `[mux-track]` blocks by their track key and `[mux-attachment]` blocks by their name. The header, the `[mux]` block and the `[ass]` block have none.
 - **Scope.** An id is unique within its file. One namespace covers every block kind. References (`group:`, `line:`, `source:` and `parent:`) name an id in the same file. Only a change's `by:` may name a block of an included file, since a shared file often holds the templates.
-- **Duplicates.** A duplicate found on load keeps the first and gives the later block a new id, which marks the Document as changed (Q881). Copy and paste always makes new ids. Moving a Line keeps its id.
+- **Duplicates.** Within one file, a duplicate found on load keeps the first and gives the later block a new id, which marks the Document as changed (Q881) and emits a `duplicate_id` warning (`exit=1` in `hikarisub compile`). Across `include:` files, a duplicate id is a compile error (`include_duplicate_id`, `exit=2`) that names both files and writes nothing.
+- **Copy and paste** always makes new ids. Moving a Line keeps its id.
 - **A dangling reference** (a `group:` naming no group, for example) is kept as written and listed in Problems.
 - **In the app,** a Line's id is its persistent identity. `LineId` stays the in-memory handle ([document-model.md](../document-model.md)), and the `.hss` id is stored beside it.
 
@@ -183,7 +184,7 @@ The first text line is `HikariSub Source 1`. The script properties follow as fie
 - **Styles** apply by name. A style in this file overrides an included one with the same name. Between two includes, the later one wins (Q872).
 - **Header fields** of an included file are ignored, except its own `include:` lines. A `playres:` that differs from this file's is listed in Problems.
 - **Nesting** is allowed. A cycle is an error that names the files.
-- **Ids** stay scoped to their own file. If two files in one compile share an id, the compile fails and names both.
+- **Ids** stay scoped to their own file. If two files in one compile share an id, the compile fails (`include_duplicate_id`, `exit=2`) and names both (unlike a duplicate within one file, which warns with `duplicate_id` and reassigns the later block).
 - **Editing.** Included Lines show in the Grid as read-only rows with the file's name. **Open *file*** (for example **Open op.hss**) in the context menu opens that file in its own tab. Editing an included style asks: **Change shared file** or **Override here** (Q872).
 - **A styles-only file** is a `.hss` with styles and no Lines. It is the way to share styles across episodes.
 - **Chapters** in an included file are dropped, with a note in Problems (Q931).
@@ -393,7 +394,7 @@ One field for each Aegisub modifier (Q891, Q910):
 | `kind:` | `template`, `code` or `mixin` | `template` |
 | `class:` | `once`, `pre-line`, `line`, `syl`, `furi`, `char`, `word`, `lword`, `lsyl`, `lchar` or `furichar` | `syl` |
 | `name:` | A named `line` or `pre-line` template's name | none |
-| `templater:` | `aegisub` (Karaoke Templater 2.1.7), `karaok`, `0x539` or `hikari` (the native templater) | `aegisub` |
+| `templater:` | `aegisub` (Karaoke Templater 2.1.7), `karaok`, `hikari` (Lua-free native templater), or `0x539` (parsed and round-tripped; not yet supported for line generation) | `aegisub` |
 | `style:` | The style it selects. Repeated for 0x's sets | none |
 | `all` | Flag: any style | off |
 | `actor:` | An actor it selects. Repeated | none |
@@ -407,7 +408,8 @@ One field for each Aegisub modifier (Q891, Q910):
 | `body:` | The template text or code, with `$vars` and `!expr!` verbatim | — |
 
 - **File order** is run order, as in Aegisub: it matters for named templates and code. In a file with several templaters, each runs once with all of its blocks, in the order of their first blocks.
-- **A limit** stops a file whose loops would never end: all templates together may run 500,000 times, loops counted, and write 64 MB of text. The block where it stops gets the error, and nothing is made.
+- **Templater flavours.** `aegisub` and `karaok` run Lua `!expr!` expressions and `kind: code` blocks (requiring folder trust or `--trust`). `hikari` uses `karaok` layout rules (0.1 px precision, keeps 0-duration syllables, `char`/`word`/`lchar`/`lword`/`lsyl`/`furichar` classes) with `$variables` only and forbids `!expr!` and `kind: code`, so it runs without Lua trust. `0x539` blocks are preserved on load/save but currently fail line generation with an unsupported-block error.
+- **A limit** stops a file whose loops would never end: all templates together may run 500,000 times, loops counted, write 64 MB of text, and complete within the Lua execution timeout (default 10 seconds; configurable via `--timeout` in `hikarisub compile`). The block where it stops gets the error, and nothing is made.
 - **A code body** may be several text lines. "Include sources for Aegisub" writes it as one Comment line, joined with spaces, and warns when a `--` comment would swallow the code after it.
 
 ### `[graph id] Name`
@@ -619,8 +621,18 @@ The recipe for muxing this track into a video ([Muxing to MKV](../ux/mkv-mux.md)
 | `legacy-font-types` | Flag (Q935) | the preset's |
 | `subset-fonts` | Flag (Q934) | the preset's |
 | `global-tags:`, `segment-info:` | A relative path | none |
-| `split:` | mkvmerge's `--split` value. Empty turns off the split of the series | none |
+| `split:` | mkvmerge's `--split` value (`size:`, `duration:`, `timestamps:`, `parts:`, `parts-frames:`, `frames:`, `chapters:`). Empty turns off the split of the series | none |
 | `options:` | Additional mkvmerge options, as one shell-quoted line (Q947) | none |
+
+- **`split:` syntax and FLAC BD MKVs.** `split:` accepts mkvmerge's `--split` modes verbatim:
+  - `size:<size>` (e.g. `size:4G`, `size:700M`)
+  - `duration:<duration>` (e.g. `duration:00:05:00`, `duration:00:20:00`)
+  - `timestamps:<t1>,<t2>,…` (e.g. `timestamps:00:05:00,00:21:30`)
+  - `parts:<start>-<end>[,[+]<start>-<end>…]` (e.g. `parts:00:00:00-00:01:30.000`; prefixing later parts with `+` joins them into one file)
+  - `parts-frames:<start>-<end>[,[+]<start>-<end>…]` (e.g. `parts-frames:1-28800`)
+  - `frames:<n>[,<n>…]` (e.g. `frames:14400`)
+  - `chapters:all` or `chapters:<n>[,<n>…]`
+  - **FLAC audio on Blu-ray MKVs:** `mkvmerge --split` refuses to split tracks encoded with FLAC. HikariSub detects unsplittable FLAC tracks before muxing: single-part `parts:<start>-<end>` ranges can be cut via HikariSub's FLAC-safe ffmpeg cut path, while other split modes require dropping or transcoding the FLAC track first.
 
 ### `[mux-track key]`
 
@@ -788,7 +800,7 @@ To compile is to make a target file from a `.hss` and its includes, with the gen
 ### `hikarisub compile`
 
 ```
-hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts] [--trust]
+hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts] [--trust] [--timeout <seconds>] [--json] [--english]
 ```
 
 - It runs without a window or a display (Q864), and writes the bytes that Export writes with its own options as they are at first. `--include-sources` and `--embed-fonts` are for ASS only, and both are off unless they are given.
@@ -798,7 +810,7 @@ hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-
 - **Messages** are `path:line:column: message`, one per line, or `path: message` when they are about the whole file. A problem in an included file names that file.
 - **Templates, graphs, effects and motion** make their Lines as in Export. When one can't, the command fails with a message at each such block, and writes nothing. A block that needs frame times gets them from the header's `video:`, with its `timecodes:`, when those are relative paths. The video is only opened for such a block. When it can't be read, or none is named, the command fails and says so.
 - **Text is measured** with the fonts the picture uses, in its order: the file's own (`font-file:`), the ones attached to the header's `video:` when that is an MKV, the Project's font folders and the external font folder, then the installed ones. The video has to have a relative path. An included file's `font-file:` is ignored, as its other header fields are. A `font-file:` that is missing or has another hash is a warning. So is a style's font that isn't found anywhere, in a file whose blocks make Lines, and then also a video that can't be read.
-- **A Lua template is refused** unless the file is in a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)).
+- **A Lua template is refused** unless the file is in a Trusted folder or `--trust` is given ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)). Lua execution is bounded by `--timeout <seconds>` (default `10`).
 
 ## Generated Lines
 

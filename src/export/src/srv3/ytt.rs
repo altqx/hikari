@@ -201,10 +201,8 @@ struct XmlOut {
 
 impl XmlOut {
     fn new() -> Self {
-        let mut out = vec![0xFEFFu16];
-        out.extend(ascii_u16("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
         Self {
-            out,
+            out: ascii_u16("<?xml version=\"1.0\" encoding=\"utf-8\"?>"),
             open: false,
             elements: Vec::new(),
         }

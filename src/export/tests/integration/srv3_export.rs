@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::SubtitleDocument;
 use hikari_export::{
-    SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW, Srv3StyleOptions,
+    SRV3_BEVEL, SRV3_GLOW, SRV3_HARD_SHADOW, SRV3_SOFT_SHADOW, Srv3StyleOptions, ass_from_srv3,
     is_srv3_built_in_style, set_srv3_style_options, srv3_default_options, srv3_from_ass,
     srv3_style_options,
 };
@@ -106,14 +106,24 @@ fn loaded(text: &str) -> SubtitleDocument {
     SubtitleDocument::new(load_ass(text.as_bytes()).document)
 }
 
+fn golden_xml(path: &Path) -> String {
+    let raw = fs::read_to_string(path).unwrap();
+    raw.strip_prefix('\u{FEFF}').unwrap_or(&raw).to_owned()
+}
+
 #[test]
 fn yt_sub_converter_samples_and_tests_match_its_output_byte_for_byte() {
     let list = inputs();
     assert_eq!(list.len(), 21);
     for input in list {
         let stem = input.file_stem().unwrap().to_str().unwrap();
-        let golden = fs::read_to_string(srv3_dir().join(format!("golden/{stem}.ytt"))).unwrap();
-        assert_eq!(converted(&input, &[]), golden, "mismatch on {stem}");
+        let actual = converted(&input, &[]);
+        assert!(
+            actual.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"),
+            "expected BOM-free XML declaration on {stem}"
+        );
+        let golden = golden_xml(&srv3_dir().join(format!("golden/{stem}.ytt")));
+        assert_eq!(actual, golden, "mismatch on {stem}");
     }
 }
 
@@ -132,7 +142,7 @@ fn style_options_match_yt_sub_converter_with_the_same_options() {
         } else {
             plain_golden
         };
-        let golden = fs::read_to_string(&golden_path).unwrap();
+        let golden = golden_xml(&golden_path);
         assert_eq!(converted(&input, &options), golden, "mismatch on {stem}");
     }
     assert_eq!(with_options, 5);
@@ -142,9 +152,11 @@ fn style_options_match_yt_sub_converter_with_the_same_options() {
 fn hikari_export_fixtures_match_yt_sub_converter() {
     for name in ["plain", "karaoke", "typesetting"] {
         let input = export_fixtures_dir().join(format!("{name}.ass"));
-        let golden =
-            fs::read_to_string(srv3_dir().join(format!("golden/hikari-{name}.ytt"))).unwrap();
-        assert_eq!(converted(&input, &[]), golden, "mismatch on {name}");
+        let actual = converted(&input, &[]);
+        assert!(actual.starts_with("<?xml ") && !actual.starts_with('\u{FEFF}'));
+        assert!(ass_from_srv3(actual.as_bytes()).is_ok());
+        let golden = golden_xml(&srv3_dir().join(format!("golden/hikari-{name}.ytt")));
+        assert_eq!(actual, golden, "mismatch on {name}");
     }
 }
 

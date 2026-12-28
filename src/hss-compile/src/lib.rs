@@ -4,6 +4,7 @@ mod check;
 mod fonts;
 mod live;
 mod problem;
+mod semantic;
 mod source_lines;
 mod syntax_hint;
 mod tries;
@@ -15,6 +16,7 @@ pub use fonts::own_fonts;
 pub use hikari_export as export;
 pub use live::LiveLines;
 pub use problem::{CompileFailure, Problem, ProblemKind};
+pub use semantic::{SemanticWarning, SemanticWarningKind};
 pub use syntax_hint::{
     SyntaxHintContext, describe_problem_with_hint, source_excerpt, syntax_error_hint,
 };
@@ -25,8 +27,8 @@ use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportLineNote, ExportOptions, TextLayout, export_document};
 use hikari_hss::{
     CompileOptions, CompiledAss, GeneratorFailure, GeneratorProvider, HssBlock, HssDiagnostic,
-    HssDocument, HssSeverity, IncludeError, IncludeResolver, LiveBlocks, NoopGeneratorProvider,
-    StyleBlock, TextDirection, compile_to_ass, parse_hss, source_folder,
+    HssDiagnosticKind, HssDocument, HssSeverity, IncludeError, IncludeResolver, LiveBlocks,
+    NoopGeneratorProvider, StyleBlock, TextDirection, compile_to_ass, parse_hss, source_folder,
 };
 use hikari_hss_generate::{CacheSetup, FinishedLines, read_back};
 use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, HssSave, NameOnDisk};
@@ -62,6 +64,7 @@ pub struct CompileJob<'a> {
 pub struct Compiled {
     pub bytes: Vec<u8>,
     pub warnings: Vec<Problem>,
+    pub semantic_warnings: Vec<SemanticWarning>,
     pub notes: Vec<ExportLineNote>,
     /// The files that the job's file is made of besides itself: its includes, fonts and graphics.
     pub parts: Vec<PathBuf>,
@@ -80,6 +83,17 @@ pub struct ConfinedCompiled {
     pub language: Option<String>,
     pub text_layouts: std::collections::BTreeMap<Vec<u8>, TextLayout>,
     pub warnings: Vec<Problem>,
+    pub semantic_warnings: Vec<SemanticWarning>,
+}
+
+fn is_compiler_warning(diag: &HssDiagnostic) -> bool {
+    diag.severity == HssSeverity::Warning
+        || matches!(
+            diag.kind,
+            HssDiagnosticKind::UnknownField { .. }
+                | HssDiagnosticKind::UnknownFlag { .. }
+                | HssDiagnosticKind::IncludeChaptersDropped { .. }
+        )
 }
 
 /// Compiles `.hss` source bytes into ASS using an explicit include resolver and no external generators.
@@ -107,7 +121,7 @@ pub fn compile_source_with_resolver(
             reasons,
         });
     }
-    warnings.retain(|d| d.severity == HssSeverity::Warning);
+    warnings.retain(is_compiler_warning);
     let source_dir = source_folder(file, output);
     let options = CompileOptions {
         forced_only,
@@ -132,12 +146,15 @@ pub fn compile_source_with_resolver(
         .map(|d| Problem::in_file(file, source, d))
         .collect();
     problems.dedup();
+    let semantic_warnings =
+        semantic::collect_warnings(file, source, &parsed.document, &ass.styles, &[], resolver);
     let layouts = text_layouts(&ass.styles);
     Ok(ConfinedCompiled {
         ass,
         language: parsed.document.header.language,
         text_layouts: layouts,
         warnings: problems,
+        semantic_warnings,
     })
 }
 
@@ -289,6 +306,7 @@ struct Made {
     ass: CompiledAss,
     language: Option<String>,
     warnings: Vec<Problem>,
+    semantic_warnings: Vec<SemanticWarning>,
     parts: Vec<PathBuf>,
 }
 
@@ -325,6 +343,7 @@ fn compile_source(
     Ok(Compiled {
         bytes,
         warnings: made.warnings,
+        semantic_warnings: made.semantic_warnings,
         notes,
         parts: made.parts,
     })
@@ -375,7 +394,7 @@ fn parse_source(
             reasons,
         });
     }
-    warnings.retain(|d| d.severity == HssSeverity::Warning);
+    warnings.retain(is_compiler_warning);
     Ok((parsed.document, warnings))
 }
 
@@ -440,18 +459,40 @@ fn compile_what_runs(
         .chain(std::mem::take(&mut ass.diagnostics))
         .map(|d| Problem::in_file(job.file, source, d))
         .collect();
+    let loaded = files.loaded();
+    let mut seen_includes = std::collections::HashSet::new();
+    for rel in &loaded {
+        if !rel.to_ascii_lowercase().ends_with(".hss") || !seen_includes.insert(rel.as_str()) {
+            continue;
+        }
+        if let Ok(inc_bytes) = files.load(rel) {
+            let inc_file = job.file.with_file_name(rel);
+            let inc_parsed = parse_hss(&inc_bytes);
+            for diag in inc_parsed.diagnostics {
+                if is_compiler_warning(&diag) {
+                    warnings.push(Problem::in_file(&inc_file, &inc_bytes, diag));
+                }
+            }
+        }
+    }
     warnings.dedup();
+    let semantic_warnings = semantic::collect_warnings(
+        job.file,
+        source,
+        &document,
+        &ass.styles,
+        &loaded,
+        Some(files),
+    );
     let header = document.header;
     let named = header.font_files.into_iter().chain(header.graphic_files);
-    let parts = files
-        .loaded()
-        .into_iter()
-        .chain(named.map(|file| file.path));
+    let parts = loaded.into_iter().chain(named.map(|file| file.path));
     let parts = parts.map(|path| job.file.with_file_name(path)).collect();
     Ok(Made {
         ass,
         language: header.language,
         warnings,
+        semantic_warnings,
         parts,
     })
 }
