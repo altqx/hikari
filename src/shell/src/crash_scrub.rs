@@ -126,10 +126,7 @@ mod tests {
             let scrubbed = scrubber.scrub(input);
             assert_eq!(scrubbed, expected, "input={input}");
             for leak in forbidden {
-                assert!(
-                    !scrubbed.contains(leak),
-                    "leaked {leak:?} in {scrubbed:?} from {input:?}"
-                );
+                assert!(!scrubbed.contains(leak), "leaked {leak:?} from {input:?}");
             }
         }
 
