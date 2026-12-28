@@ -1954,7 +1954,9 @@ impl WorkspaceEntity {
             return Err(LoadError::StaleTarget);
         }
         entity.update(cx, |doc, cx| {
-            doc.replace_session(opened_session(staged.loaded), cx);
+            let mut next = opened_session(staged.loaded);
+            next.advance_revision_past(doc.session().revision());
+            doc.replace_session(next, cx);
         });
         meta.known_bytes = Some(staged.file_bytes);
         meta.generation += 1;

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
+use hikari_ai_ui::AiReviewHub;
 use hikari_document::{
     DocumentId, Line, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync,
     parse_subtitle_file,
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::background_open::{LoadedFile, load_for_tab, load_options};
 use crate::background_save::{
-    is_writing, once_written, target_of, was_written_since, writes_so_far,
+    Awaited, is_writing, once_written, saving, target_of, was_written_since, writes_so_far,
 };
 use crate::drive::{ask_drive, ask_drive_for};
 
@@ -43,12 +44,61 @@ const RELOAD_TITLE: &str = "documents-reload-subtitles";
 const COULD_NOT_RELOAD: &str = "documents-could-not-reload-the-subtitles";
 const ACCEPT_PATIENCE: Duration = Duration::from_secs(5);
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
+const RELOAD_FROM_DISK: &str = "documents.reload_from_disk";
 
-/// qt-final's disk-change and encoding bars over the real workspace: the file each tab was
-/// read from, whether another program changed it since, and a non-UTF-8 encoding it looks like.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: Option<u64>,
+}
+
+/// Result of reloading an open document from disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReloadOutcome {
+    Reloaded {
+        document: DocumentId,
+        revision: u64,
+        lines: usize,
+    },
+    Unchanged {
+        document: DocumentId,
+        revision: u64,
+    },
+}
+
+/// Why an explicit disk reload could not proceed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReloadFailure {
+    NoWorkspace,
+    UnknownDocument,
+    NoFileOnDisk,
+    Dirty,
+    Saving,
+    PendingReview,
+    ReadFailed,
+    ParseFailed,
+    StaleTarget,
+}
+
+impl ReloadFailure {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoWorkspace => "no_workspace",
+            Self::UnknownDocument => "unknown_document",
+            Self::NoFileOnDisk => "no_file_on_disk",
+            Self::Dirty => "dirty",
+            Self::Saving => "saving",
+            Self::PendingReview => "pending_review",
+            Self::ReadFailed => "read_failed",
+            Self::ParseFailed => "parse_failed",
+            Self::StaleTarget => "stale_target",
+        }
+    }
+}
+
 #[derive(Default)]
 struct FileBars {
-    read_at: HashMap<DocumentId, Option<SystemTime>>,
+    read_at: HashMap<DocumentId, FileStamp>,
     changed: BTreeSet<DocumentId>,
     removed: BTreeSet<DocumentId>,
     /// Tabs whose file Git removed, with the revision that was saved in it.
@@ -56,6 +106,8 @@ struct FileBars {
     encodings: HashMap<DocumentId, String>,
     /// Tabs whose file is being read again, each with the read that waits for it.
     reading: HashMap<DocumentId, Option<WaitingRead>>,
+    auto_reloading: HashMap<DocumentId, bool>,
+    failed_auto_reload: HashMap<DocumentId, FileStamp>,
 }
 
 impl Global for FileBars {}
@@ -66,8 +118,17 @@ impl FileBars {
     }
 }
 
-fn mtime(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).ok()?.modified().ok()
+fn file_stamp(path: &Path) -> FileStamp {
+    match fs::metadata(path) {
+        Ok(meta) => FileStamp {
+            modified: meta.modified().ok(),
+            len: Some(meta.len()),
+        },
+        Err(_) => FileStamp {
+            modified: None,
+            len: None,
+        },
+    }
 }
 
 fn tr(id: &str, cx: &App) -> String {
@@ -123,20 +184,28 @@ fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
 
 fn record_file_time(id: DocumentId, path: &Path, cx: &mut App) {
     target_of(path, cx);
-    let time = ask_drive(path, mtime, cx).flatten();
-    record_time(id, time, cx);
+    let stamp = ask_drive(path, file_stamp, cx).unwrap_or(FileStamp {
+        modified: None,
+        len: None,
+    });
+    record_stamp(id, stamp, cx);
 }
 
-fn record_time(id: DocumentId, mtime: Option<SystemTime>, cx: &mut App) {
+fn record_stamp(id: DocumentId, stamp: FileStamp, cx: &mut App) {
     update_bars(cx, |bars| {
-        bars.read_at.insert(id, mtime);
+        bars.read_at.insert(id, stamp);
         bars.changed.remove(&id);
         bars.removed.remove(&id);
         bars.removed_by_git.remove(&id);
+        bars.failed_auto_reload.remove(&id);
     });
 }
 
 fn remember(id: DocumentId, cx: &mut App) {
+    remember_with_stamp(id, None, cx);
+}
+
+fn remember_with_stamp(id: DocumentId, stamp: Option<FileStamp>, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -154,7 +223,20 @@ fn remember(id: DocumentId, cx: &mut App) {
         Some(name) => bars.encodings.insert(id, name),
         None => bars.encodings.remove(&id),
     });
-    record_file_time(id, &path, cx);
+    match stamp {
+        Some(stamp) => {
+            target_of(&path, cx);
+            record_stamp(id, stamp, cx);
+        }
+        None => record_file_time(id, &path, cx),
+    }
+}
+
+fn after_reload(id: DocumentId, stamp: Option<FileStamp>, cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        remember_with_stamp(id, stamp, cx);
+    }
+    crate::lifecycle::hss_bars::refresh_includes_after_save(id, cx);
 }
 
 fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
@@ -167,6 +249,8 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             bars.removed_by_git.remove(id);
             bars.encodings.remove(id);
             bars.reading.remove(id);
+            bars.auto_reloading.remove(id);
+            bars.failed_auto_reload.remove(id);
         }),
         WorkspaceChanged::Reference(Some(id)) => {
             if !cx.global::<FileBars>().read_at.contains_key(id) {
@@ -190,7 +274,53 @@ fn mark_unsaved(id: DocumentId, cx: &mut App) {
     }
 }
 
-/// Qt's `checkExternalChange`: run when the window becomes active and when a tab is shown.
+fn is_saving_document(id: DocumentId, path: &Path, cx: &mut App) -> bool {
+    is_writing(path, cx) || !saving(&Awaited::Of(vec![id]), cx).is_empty()
+}
+
+fn has_pending_ai_review(id: DocumentId, cx: &App) -> bool {
+    let Some(hub) = AiReviewHub::global(cx) else {
+        return false;
+    };
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return false;
+    };
+    let Some(session) = ws.session(id, cx) else {
+        return false;
+    };
+    let controller = hub.read(cx).controller();
+    if controller.waiting(id, session) > 0 {
+        return true;
+    }
+    ws.destination(id).is_some_and(|path| {
+        controller.with_review(|review| {
+            review
+                .pending_files()
+                .iter()
+                .any(|file| Path::new(&file.path) == path)
+        })
+    })
+}
+
+fn can_auto_reload(id: DocumentId, path: &Path, cx: &mut App) -> bool {
+    !has_unsaved_work(id, cx)
+        && !is_saving_document(id, path, cx)
+        && !has_pending_ai_review(id, cx)
+        && document_format(id, cx).is_none()
+}
+
+fn is_transient_empty(bytes: &[u8], known_bytes: Option<&[u8]>) -> bool {
+    bytes.is_empty() && known_bytes.is_some_and(|known| !known.is_empty())
+}
+
+enum DiskLook {
+    Removed,
+    Unchanged,
+    Unreadable(FileStamp),
+    Bytes { stamp: FileStamp, bytes: Vec<u8> },
+}
+
+/// Checks whether the active tab's file changed on disk, auto-reloading clean eligible tabs.
 pub fn check_external_change(cx: &mut App) {
     if !cx.has_global::<FileBars>() {
         return;
@@ -202,40 +332,166 @@ pub fn check_external_change(cx: &mut App) {
     let Some(&known) = cx.global::<FileBars>().read_at.get(&id) else {
         return;
     };
-    if is_writing(&path, cx) {
+    if is_saving_document(id, &path, cx) {
         return;
     }
     let look = move |path: &Path| {
-        let time = mtime(path);
-        let bytes = (time != known).then(|| fs::read(path).ok()).flatten();
-        (path.exists(), time, bytes)
-    };
-    let Some((exists, time, bytes)) = ask_drive(&path, look, cx) else {
-        return;
-    };
-    if !exists {
-        if update_bars(cx, |bars| bars.removed.insert(id)) {
-            mark_unsaved(id, cx);
+        if !path.exists() {
+            return DiskLook::Removed;
         }
-        return;
-    }
-    update_bars(cx, |bars| bars.removed.remove(&id));
-    if is_only_removed_by_git(id, cx) {
-        reload_changed(vec![id], cx);
-        return;
-    }
-    let Some(bytes) = bytes else {
+        let stamp = file_stamp(path);
+        if stamp == known {
+            return DiskLook::Unchanged;
+        }
+        match fs::read(path) {
+            Ok(bytes) => DiskLook::Bytes { stamp, bytes },
+            Err(_) => DiskLook::Unreadable(stamp),
+        }
+    };
+    let Some(seen) = ask_drive(&path, look, cx) else {
         return;
     };
-    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
-    if ws.known_bytes(id) == Some(bytes.as_slice()) {
-        record_time(id, time, cx);
-    } else if update_bars(cx, |bars| bars.changed.insert(id))
-        && is_read_only_hss(id, cx)
-        && !has_unsaved_work(id, cx)
-    {
-        reload_changed(vec![id], cx);
+    match seen {
+        DiskLook::Removed => {
+            if update_bars(cx, |bars| {
+                bars.failed_auto_reload.remove(&id);
+                bars.removed.insert(id)
+            }) {
+                mark_unsaved(id, cx);
+            }
+        }
+        DiskLook::Unchanged => {
+            update_bars(cx, |bars| bars.removed.remove(&id));
+            if is_only_removed_by_git(id, cx) {
+                reload_changed(vec![id], cx);
+            }
+        }
+        DiskLook::Unreadable(stamp) => {
+            update_bars(cx, |bars| {
+                bars.removed.remove(&id);
+                bars.failed_auto_reload.insert(id, stamp);
+                bars.changed.insert(id);
+            });
+        }
+        DiskLook::Bytes { stamp, bytes } => {
+            update_bars(cx, |bars| bars.removed.remove(&id));
+            if is_only_removed_by_git(id, cx) {
+                reload_changed(vec![id], cx);
+                return;
+            }
+            let known_bytes = cx
+                .global::<WorkspaceHandle>()
+                .0
+                .read(cx)
+                .known_bytes(id)
+                .map(<[u8]>::to_vec);
+            if known_bytes.as_deref() == Some(bytes.as_slice()) {
+                record_stamp(id, stamp, cx);
+                return;
+            }
+            if cx.global::<FileBars>().failed_auto_reload.get(&id) == Some(&stamp) {
+                update_bars(cx, |bars| bars.changed.insert(id));
+                return;
+            }
+            if !can_auto_reload(id, &path, cx) {
+                update_bars(cx, |bars| bars.changed.insert(id));
+                return;
+            }
+            if is_transient_empty(&bytes, known_bytes.as_deref()) {
+                update_bars(cx, |bars| {
+                    bars.failed_auto_reload.insert(id, stamp);
+                    bars.changed.insert(id);
+                });
+                return;
+            }
+            auto_reload(id, path, stamp, bytes, cx);
+        }
     }
+}
+
+fn auto_reload(id: DocumentId, path: PathBuf, stamp: FileStamp, bytes: Vec<u8>, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let Some(target) = reload_target(id, cx) else {
+        return;
+    };
+    {
+        let bars = cx.global_mut::<FileBars>();
+        if bars.reading.contains_key(&id) {
+            return;
+        }
+        if let Some(again) = bars.auto_reloading.get_mut(&id) {
+            *again = true;
+            return;
+        }
+        bars.auto_reloading.insert(id, false);
+    }
+    let writes = writes_so_far(cx);
+    let was_read_only = is_read_only_hss(id, cx);
+    let parse_path = path.clone();
+    let parse = cx.background_spawn(async move {
+        let loaded = parse_subtitle_file(&bytes, &parse_path, &load_options()).ok()?;
+        if !was_read_only
+            && loaded
+                .document
+                .native
+                .as_ref()
+                .is_some_and(|native| native.format().is_read_only())
+        {
+            return None;
+        }
+        Some(StagedOpen {
+            path: parse_path,
+            loaded,
+            file_bytes: bytes,
+            replaces: Some(target),
+        })
+    });
+    cx.spawn(async move |cx| {
+        let staged = parse.await;
+        cx.update(|cx| {
+            let still_open = ws.read(cx).session(id, cx).is_some();
+            if still_open {
+                let saved = was_saved_since(id, writes, cx);
+                if !saved {
+                    if !can_auto_reload(id, &path, cx) {
+                        update_bars(cx, |bars| bars.changed.insert(id));
+                    } else if let Some(staged) = staged {
+                        match ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
+                            Ok(id) => after_reload(id, Some(stamp), cx),
+                            Err(LoadError::StaleTarget) => {
+                                if is_dirty(id, cx) {
+                                    update_bars(cx, |bars| bars.changed.insert(id));
+                                }
+                            }
+                            Err(_) => {
+                                update_bars(cx, |bars| {
+                                    bars.failed_auto_reload.insert(id, stamp);
+                                    bars.changed.insert(id);
+                                });
+                            }
+                        }
+                    } else {
+                        update_bars(cx, |bars| {
+                            bars.failed_auto_reload.insert(id, stamp);
+                            bars.changed.insert(id);
+                        });
+                    }
+                }
+            }
+            let again = cx
+                .try_global::<FileBars>()
+                .is_some()
+                .then(|| cx.global_mut::<FileBars>().auto_reloading.remove(&id))
+                .flatten()
+                .unwrap_or(false);
+            if again {
+                check_external_change(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Whether the tab holds a `.hss` that is read-only, so that only another program can repair it.
@@ -492,7 +748,7 @@ fn show_read(staged: StagedOpen, before: &BeforeReading, title: &str, cx: &mut A
     };
     match shown {
         Ok(id) => {
-            remember(id, cx);
+            after_reload(id, None, cx);
             return true;
         }
         Err(LoadError::StaleTarget) => {
@@ -565,10 +821,15 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
     let reads: Vec<(PathBuf, Option<Vec<u8>>, ReloadTarget)> = documents
         .iter()
         .copied()
-        .filter(|&id| !has_unsaved_work(id, cx))
         .filter_map(|id| {
+            if has_unsaved_work(id, cx) || has_pending_ai_review(id, cx) {
+                return None;
+            }
+            let path = ws.read(cx).destination(id)?.to_path_buf();
+            if is_saving_document(id, &path, cx) {
+                return None;
+            }
             let read = ws.read(cx);
-            let path = read.destination(id)?.to_path_buf();
             let known = read.known_bytes(id)?.to_vec();
             let known = (!is_only_removed_by_git(id, cx)).then_some(known);
             Some((path, known, reload_target(id, cx)?))
@@ -589,13 +850,15 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
         cx.update(|cx| {
             for staged in loaded {
                 let document = staged.replaces.map(|target| target.document);
-                if document
-                    .is_none_or(|id| has_unsaved_work(id, cx) || was_saved_since(id, writes, cx))
-                {
+                if document.is_none_or(|id| {
+                    has_unsaved_work(id, cx)
+                        || has_pending_ai_review(id, cx)
+                        || was_saved_since(id, writes, cx)
+                }) {
                     continue;
                 }
                 if let Ok(id) = ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
-                    remember(id, cx);
+                    after_reload(id, None, cx);
                 }
             }
             for id in documents {
@@ -605,6 +868,99 @@ pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Reloads `id` from its file on disk when it has no unsaved edits, in-flight save, or pending AI review.
+pub fn reload_document_from_disk(
+    id: DocumentId,
+    cx: &mut App,
+) -> Result<ReloadOutcome, ReloadFailure> {
+    reload_document_from_disk_inner(id, false, cx)
+}
+
+/// Reloads `id` from its file on disk, discarding unsaved edits when `id` has no in-flight save.
+pub fn force_reload_document_from_disk(
+    id: DocumentId,
+    cx: &mut App,
+) -> Result<ReloadOutcome, ReloadFailure> {
+    reload_document_from_disk_inner(id, true, cx)
+}
+
+fn reload_document_from_disk_inner(
+    id: DocumentId,
+    force: bool,
+    cx: &mut App,
+) -> Result<ReloadOutcome, ReloadFailure> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return Err(ReloadFailure::NoWorkspace);
+    };
+    let (path, known_bytes, revision) = {
+        let read = ws.read(cx);
+        let Some(session) = read.session(id, cx) else {
+            return Err(ReloadFailure::UnknownDocument);
+        };
+        let Some(path) = read.destination(id).map(Path::to_path_buf) else {
+            return Err(ReloadFailure::NoFileOnDisk);
+        };
+        (
+            path,
+            read.known_bytes(id).map(<[u8]>::to_vec),
+            session.revision(),
+        )
+    };
+    if is_saving_document(id, &path, cx) {
+        return Err(ReloadFailure::Saving);
+    }
+    if !force {
+        if has_unsaved_work(id, cx) {
+            return Err(ReloadFailure::Dirty);
+        }
+        if has_pending_ai_review(id, cx) {
+            return Err(ReloadFailure::PendingReview);
+        }
+    }
+    let target = reload_target(id, cx).ok_or(ReloadFailure::UnknownDocument)?;
+    let Some(Ok((stamp, bytes))) = ask_drive_for(
+        ACCEPT_PATIENCE,
+        &path,
+        |path| fs::read(path).map(|bytes| (file_stamp(path), bytes)),
+        cx,
+    ) else {
+        return Err(ReloadFailure::ReadFailed);
+    };
+    if !is_dirty(id, cx) && known_bytes.as_deref() == Some(bytes.as_slice()) {
+        if cx.has_global::<FileBars>() {
+            record_stamp(id, stamp, cx);
+        }
+        return Ok(ReloadOutcome::Unchanged {
+            document: id,
+            revision,
+        });
+    }
+    let loaded = parse_subtitle_file(&bytes, &path, &load_options())
+        .map_err(|_| ReloadFailure::ParseFailed)?;
+    let staged = StagedOpen {
+        path,
+        loaded,
+        file_bytes: bytes,
+        replaces: Some(target),
+    };
+    ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx))
+        .map_err(|err| match err {
+            LoadError::StaleTarget => ReloadFailure::StaleTarget,
+            _ => ReloadFailure::ParseFailed,
+        })?;
+    after_reload(id, Some(stamp), cx);
+    let (revision, lines) = ws
+        .read(cx)
+        .session(id, cx)
+        .map(|session| (session.revision(), session.document().lines().count()))
+        .ok_or(ReloadFailure::UnknownDocument)?;
+    Ok(ReloadOutcome::Reloaded {
+        document: id,
+        revision,
+        lines,
+    })
 }
 
 /// Leaves a tab unsaved whose file is there again but couldn't be read.
@@ -653,7 +1009,19 @@ pub fn found_changed(id: DocumentId, cx: &mut App) {
 /// `written_at` is the file's time right after the save wrote it.
 pub fn saved(id: DocumentId, written_at: Option<SystemTime>, cx: &mut App) {
     if cx.has_global::<FileBars>() {
-        record_time(id, written_at, cx);
+        let len = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
+            ws.0.read(cx)
+                .known_bytes(id)
+                .map(|bytes| bytes.len() as u64)
+        });
+        record_stamp(
+            id,
+            FileStamp {
+                modified: written_at,
+                len,
+            },
+            cx,
+        );
     }
     crate::lifecycle::hss_bars::refresh_includes_after_save(id, cx);
 }
@@ -838,6 +1206,33 @@ pub fn install(cx: &mut App) {
         reg.register_handler(ACCEPT_FILE_ON_DISK, |args, _, cx| {
             Ok(json!({ "ok": accept_file_on_disk(document_arg(args)?, cx) }))
         });
+        reg.register_handler(RELOAD_FROM_DISK, |args, _, cx| {
+            let id = document_arg(args)?;
+            let force = args["force"].as_bool().unwrap_or(false);
+            let outcome = if force {
+                force_reload_document_from_disk(id, cx)
+            } else {
+                reload_document_from_disk(id, cx)
+            };
+            match outcome {
+                Ok(ReloadOutcome::Reloaded {
+                    document,
+                    revision,
+                    lines,
+                }) => Ok(json!({
+                    "reloaded": true,
+                    "document": document.0,
+                    "revision": revision,
+                    "lines": lines,
+                })),
+                Ok(ReloadOutcome::Unchanged { document, revision }) => Ok(json!({
+                    "reloaded": false,
+                    "document": document.0,
+                    "revision": revision,
+                })),
+                Err(reason) => Err(CommandError::Execution(reason.code().into())),
+            }
+        });
         reg.register_handler(REOPEN_ENCODING, |args, window, cx| {
             let encoding = args["encoding"].as_str().unwrap_or_default().to_owned();
             reopen_with_encoding(&encoding, window.as_deref(), cx)
@@ -940,14 +1335,27 @@ mod tests {
         };
         set_time(1);
         assert!(!noticed(cx));
-        write("second");
+        write("auto-reloaded");
         set_time(2);
+        assert!(!noticed(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            shown(cx),
+            (
+                SubtitleFormat::Srt,
+                vec![(before[0].0, before[0].1, b"auto-reloaded".to_vec())],
+                false,
+            )
+        );
+        cx.update(|cx| mark_unsaved(id, cx));
+        write("second");
+        set_time(3);
         assert!(noticed(cx));
         assert!(cx.update(|cx| accept_file_on_disk(id, cx)));
-        set_time(3);
+        set_time(4);
         assert!(!noticed(cx));
         write("third");
-        set_time(4);
+        set_time(5);
         assert!(noticed(cx));
         run(RELOAD, Value::Null, cx);
         let (format, lines, dirty) = shown(cx);
@@ -1104,6 +1512,337 @@ mod tests {
             assert_eq!(open("one.hss"), (false, false));
             assert!(open("one.ass").0);
         });
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn clean_open_tab_auto_reloads_and_refreshes_host_hss_includes(cx: &mut TestAppContext) {
+        use hikari_document::Selection;
+
+        let folder = std::env::temp_dir().join(format!("hk-auto-reload-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("folder");
+        let ed = folder.join("ED.hss");
+        let ep = folder.join("Ep 01.hss");
+        let ed_v1 = "HikariSub Source 1\n\n@bbbbbbbb 0:01.000 0:02.000\nstyle: Default\n> Old line 1\n\n@cccccccc 0:02.000 0:03.000\nstyle: Default\n> Old line 2\n";
+        let ep_v1 = "HikariSub Source 1\ninclude: ED.hss\n\n@aaaaaaaa 0:00.000 0:01.000\nstyle: Default\n> Host line\n";
+        fs::write(&ed, ed_v1).expect("ed");
+        fs::write(&ep, ep_v1).expect("ep");
+
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let open = |path: &Path, cx: &mut TestAppContext| {
+            let staged = load_subtitle_file_sync(path, None, &load_options()).expect("opens");
+            cx.update(|cx| activate(staged, cx).expect("tab"))
+        };
+        let ep_id = open(&ep, cx);
+        let ed_id = open(&ed, cx);
+
+        let (rev_before, selected_id) = ws.update(cx, |ws, cx| {
+            let entity = ws.session_entity(ed_id).expect("ed session");
+            let second = entity
+                .read(cx)
+                .document()
+                .lines()
+                .nth(1)
+                .expect("second line")
+                .id;
+            entity.update(cx, |s, cx| s.set_selection(Selection::single(second), cx));
+            (entity.read(cx).session().revision(), second)
+        });
+        let lines_of = |id: DocumentId, cx: &mut TestAppContext| -> Vec<String> {
+            ws.read_with(cx, |ws, cx| {
+                ws.session(id, cx)
+                    .expect("session")
+                    .document()
+                    .lines()
+                    .map(|line| String::from_utf8_lossy(&line.text).into_owned())
+                    .collect()
+            })
+        };
+
+        let ed_v2 = ed_v1
+            .replace("> Old line 1", "> Fresh line 1")
+            .replace("> Old line 2", "> Fresh line 2");
+        fs::write(&ed, &ed_v2).expect("write ed v2");
+        cx.update(|cx| {
+            check_external_change(cx);
+            check_external_change(cx);
+        });
+        cx.run_until_parked();
+
+        let (rev_after, dirty, changed, kept_selection) = cx.read(|cx| {
+            let session = ws.read(cx).session(ed_id, cx).expect("session");
+            (
+                session.revision(),
+                session.is_dirty(),
+                changed_on_disk(ed_id, cx),
+                session.selection().active,
+            )
+        });
+        assert_eq!(lines_of(ed_id, cx), ["Fresh line 1", "Fresh line 2"]);
+        assert!(rev_after > rev_before, "revision bumped on auto-reload");
+        assert!(!dirty);
+        assert!(!changed);
+        assert_eq!(kept_selection, Some(selected_id));
+        assert_eq!(
+            lines_of(ep_id, cx),
+            ["Fresh line 1", "Fresh line 2", "Host line"]
+        );
+
+        let unchanged = cx.update(|cx| reload_document_from_disk(ed_id, cx));
+        assert_eq!(
+            unchanged,
+            Ok(ReloadOutcome::Unchanged {
+                document: ed_id,
+                revision: rev_after,
+            })
+        );
+
+        let ed_v3 = ed_v2.replace("> Fresh line 1", "> Explicit reload");
+        fs::write(&ed, &ed_v3).expect("write ed v3");
+        let reloaded = cx.update(|cx| reload_document_from_disk(ed_id, cx));
+        assert_eq!(
+            reloaded,
+            Ok(ReloadOutcome::Reloaded {
+                document: ed_id,
+                revision: rev_after + 1,
+                lines: 2,
+            })
+        );
+        cx.run_until_parked();
+        assert_eq!(lines_of(ed_id, cx), ["Explicit reload", "Fresh line 2"]);
+        assert_eq!(
+            lines_of(ep_id, cx),
+            ["Explicit reload", "Fresh line 2", "Host line"]
+        );
+
+        cx.update(|cx| mark_unsaved(ed_id, cx));
+        assert_eq!(
+            cx.update(|cx| reload_document_from_disk(ed_id, cx)),
+            Err(ReloadFailure::Dirty)
+        );
+        let forced = cx.update(|cx| force_reload_document_from_disk(ed_id, cx));
+        assert_eq!(
+            forced,
+            Ok(ReloadOutcome::Reloaded {
+                document: ed_id,
+                revision: rev_after + 2,
+                lines: 2,
+            })
+        );
+        assert!(!cx.read(|cx| is_dirty(ed_id, cx)));
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn dirty_and_pending_ai_review_tabs_keep_disk_change_bar_instead_of_auto_reloading(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::{Arc, Mutex};
+
+        use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
+        use hikari_ai::review_controller::ReviewController;
+        use hikari_document::{Command, SubtitleDocument};
+        use hikari_settings::{MemoryStorage, ids};
+        use hikari_subtitle::{Line, SharedLine};
+
+        let folder =
+            std::env::temp_dir().join(format!("hk-dirty-review-reload-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("ep.srt");
+        let write_srt = |text: &str| {
+            let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+            fs::write(&path, cue).expect("srt");
+        };
+        write_srt("initial");
+
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let controller = Arc::new(ReviewController::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            let mut settings = AiSettingsStore::new(MemoryStorage::default());
+            settings.set(ids::AI_OFF, false).expect("switch AI on");
+            let features =
+                AiFeatures::new(Arc::new(Mutex::new(settings)), AiFeaturePorts::default());
+            AiReviewHub::install(Arc::clone(&controller), features, cx);
+            install(cx);
+        });
+        let staged = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
+        let id = cx.update(|cx| activate(staged, cx).expect("tab"));
+
+        let first_text = |cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let line = ws
+                    .session(id, cx)
+                    .expect("session")
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+
+        let entity = ws.read_with(cx, |ws, _| ws.session_entity(id).expect("session"));
+        entity.update(cx, |doc, cx| {
+            let rev = doc.session().revision();
+            let cmd = Command::new(
+                "Edit",
+                rev,
+                BTreeSet::new(),
+                true,
+                |d: &mut SubtitleDocument| {
+                    let mut line = Line::clone(d.lines().next().expect("line"));
+                    line.text = b"unsaved user edit".to_vec();
+                    d.replace_line(SharedLine::new(line))
+                },
+            );
+            doc.run(cmd, cx).expect("edit");
+        });
+        write_srt("external while dirty");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(cx), "unsaved user edit");
+        assert!(cx.read(|cx| is_dirty(id, cx) && changed_on_disk(id, cx)));
+
+        entity.update(cx, |doc, cx| {
+            let before = doc.document().clone();
+            let previous = doc.session().content_id();
+            let rev = doc.session().revision();
+            let cmd = Command::new(
+                "AI polish",
+                rev,
+                BTreeSet::new(),
+                true,
+                |d: &mut SubtitleDocument| {
+                    let mut line = Line::clone(d.lines().next().expect("line"));
+                    line.text = b"pending ai edit".to_vec();
+                    d.replace_line(SharedLine::new(line))
+                },
+            );
+            doc.run(cmd, cx).expect("ai edit");
+            controller.with_review_mut(|r| r.begin_turn("ai:test", "AI", 0));
+            controller.record(
+                id,
+                "ai:test",
+                "AI",
+                "AI polish",
+                &before,
+                previous,
+                doc.session(),
+            );
+            let saved_content = doc.session().content_id();
+            doc.mark_saved(saved_content, cx);
+        });
+        assert!(!cx.read(|cx| is_dirty(id, cx)));
+        assert!(cx.update(|cx| accept_file_on_disk(id, cx)));
+
+        write_srt("external while review pending");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(cx), "pending ai edit");
+        assert!(cx.read(|cx| changed_on_disk(id, cx)));
+        assert_eq!(
+            cx.update(|cx| reload_document_from_disk(id, cx)),
+            Err(ReloadFailure::PendingReview)
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn unreadable_empty_or_invalid_external_edits_fall_back_to_disk_change_bar(
+        cx: &mut TestAppContext,
+    ) {
+        let folder =
+            std::env::temp_dir().join(format!("hk-invalid-auto-reload-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("folder");
+        let srt = folder.join("clip.srt");
+        let valid_srt = |text: &str| format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+        fs::write(&srt, valid_srt("original")).expect("srt");
+
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let staged = load_subtitle_file_sync(&srt, None, &load_options()).expect("opens");
+        let srt_id = cx.update(|cx| activate(staged, cx).expect("tab"));
+
+        let first_text = |id: DocumentId, cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let line = ws
+                    .session(id, cx)
+                    .expect("session")
+                    .document()
+                    .lines()
+                    .next()
+                    .expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+
+        fs::write(&srt, b"").expect("truncate");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(srt_id, cx), "original");
+        assert!(cx.read(|cx| !is_dirty(srt_id, cx) && changed_on_disk(srt_id, cx)));
+
+        fs::write(&srt, b"\x00\xff\xfenot a valid srt").expect("invalid bytes");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(srt_id, cx), "original");
+        assert!(cx.read(|cx| !is_dirty(srt_id, cx) && changed_on_disk(srt_id, cx)));
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(srt_id, cx), "original");
+        assert!(cx.read(|cx| changed_on_disk(srt_id, cx)));
+
+        let rev_before = ws.read_with(cx, |ws, cx| ws.session(srt_id, cx).unwrap().revision());
+        fs::write(&srt, valid_srt("recovered")).expect("valid again");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(srt_id, cx), "recovered");
+        assert!(cx.read(|cx| !is_dirty(srt_id, cx) && !changed_on_disk(srt_id, cx)));
+        assert!(ws.read_with(cx, |ws, cx| ws.session(srt_id, cx).unwrap().revision()) > rev_before);
+
+        fs::remove_file(&srt).expect("delete");
+        cx.update(check_external_change);
+        assert_eq!(first_text(srt_id, cx), "recovered");
+        assert!(cx.read(|cx| is_dirty(srt_id, cx)));
+
+        let hss = folder.join("ed.hss");
+        let good_hss =
+            "HikariSub Source 1\n\n@bbbbbbbb 0:01.000 0:02.000\nstyle: Default\n> Clean hss\n";
+        fs::write(&hss, good_hss).expect("hss");
+        let staged = load_subtitle_file_sync(&hss, None, &load_options()).expect("opens hss");
+        let hss_id = cx.update(|cx| activate(staged, cx).expect("hss tab"));
+
+        fs::write(&hss, "HikariSub Source 1\n<<<<<<< broken\n").expect("broken hss");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(hss_id, cx), "Clean hss");
+        assert!(cx.read(|cx| !is_read_only_hss(hss_id, cx) && changed_on_disk(hss_id, cx)));
+
+        fs::write(&hss, good_hss.replace("Clean hss", "Updated hss")).expect("fixed hss");
+        cx.update(check_external_change);
+        cx.run_until_parked();
+        assert_eq!(first_text(hss_id, cx), "Updated hss");
+        assert!(cx.read(|cx| !is_dirty(hss_id, cx) && !changed_on_disk(hss_id, cx)));
         let _ = fs::remove_dir_all(&folder);
     }
 }
