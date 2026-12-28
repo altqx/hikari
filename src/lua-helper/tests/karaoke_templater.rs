@@ -374,9 +374,18 @@ fn hss_of(ass: &str) -> HssDocument {
 }
 
 fn compiled_hss(file: &HssDocument, lua: LuaPermission) -> Result<SubtitleDocument, CompileError> {
+    compiled_hss_with_timeout(file, lua, None)
+}
+
+fn compiled_hss_with_timeout(
+    file: &HssDocument,
+    lua: LuaPermission,
+    lua_timeout: Option<std::time::Duration>,
+) -> Result<SubtitleDocument, CompileError> {
     let generators = Generators {
         inputs: Inputs {
             lua,
+            lua_timeout,
             services: Services {
                 text: Some(Arc::new(FakeMeasure)),
                 templater: Some(LuaHelper {
@@ -641,4 +650,61 @@ fn a_change_finds_its_template_line_by_unit_and_loop_pass() {
     ] {
         assert_eq!(changed(templater, class, change), [at], "{class} {change}");
     }
+}
+
+#[test]
+fn lua_infinite_loop_in_template_aborts_on_timeout() {
+    let text = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+         [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ho\n\n\
+         [template t5k2m7qa]\nclass: syl\nstyle: Song\nbody:\n  \
+         !(function() local i=0; while true do i=i+1 end; return i end)()!\n";
+    let file = parse_hss(text.as_bytes()).document;
+    let result = compiled_hss_with_timeout(
+        &file,
+        LuaPermission::Allowed,
+        Some(std::time::Duration::from_millis(150)),
+    );
+    let Err(CompileError::Generator { block, failure, .. }) = result else {
+        panic!("infinite Lua loop should have timed out");
+    };
+    assert_eq!(block.to_string(), "t5k2m7qa");
+    assert!(
+        matches!(&failure, GeneratorFailure::Script(msg) if msg.contains("timed out")),
+        "expected timeout failure, got {failure:?}"
+    );
+}
+
+#[test]
+fn karaok_char_noblank_preserves_thai_graphemes_and_skips_ass_linebreaks() {
+    let text = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+         [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 กิ้\\Nน้ำ\\n\\h\n\n\
+         [template t5k2m7qa]\ntemplater: karaok\nclass: char\nstyle: Song\nnoblank\nbody:\n  {\\an5}\n";
+    let file = parse_hss(text.as_bytes()).document;
+    let made = effect_lines(&compiled_hss(&file, LuaPermission::Denied).unwrap());
+    let texts: Vec<&str> = made.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts, ["{\\an5}กิ้", "{\\an5}น้ำ"]);
+}
+
+#[test]
+fn hikari_templater_runs_variables_without_trust_and_rejects_lua() {
+    let plain = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1280 720\n\n[style Song]\nfont: 60 Arial\n\n\
+         [karaoke k7d4n2ce] 0:01 0:05\nstyle: Song\n~ 0 ki\n~ 50 mi\n\n\
+         [template t5k2m7qa]\ntemplater: hikari\nclass: syl\nstyle: Song\nnoblank\nbody:\n  {\\pos($scenter,$smiddle)}\n";
+    let doc = parse_hss(plain.as_bytes()).document;
+    let made = effect_lines(&compiled_hss(&doc, LuaPermission::Denied).unwrap());
+    assert_eq!(made.len(), 2);
+    assert!(made[0].text.ends_with("ki") && made[0].text.contains("\\pos("));
+    assert!(made[1].text.ends_with("mi") && made[1].text.contains("\\pos("));
+
+    let with_lua = plain.replace("{\\pos($scenter,$smiddle)}", "{\\frz!syl.i!}");
+    let doc_lua = parse_hss(with_lua.as_bytes()).document;
+    let Err(CompileError::Generator { failure, .. }) =
+        compiled_hss(&doc_lua, LuaPermission::Allowed)
+    else {
+        panic!("hikari templater must reject Lua expressions");
+    };
+    assert!(
+        matches!(&failure, GeneratorFailure::Script(msg) if msg.contains("Lua-free")),
+        "{failure:?}"
+    );
 }

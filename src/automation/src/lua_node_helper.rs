@@ -327,6 +327,14 @@ impl LuaNodeHelper {
             .unwrap_or_else(PoisonError::into_inner)
             .stop_host();
     }
+
+    pub fn set_time_limit(&self, limit: Duration) {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .options
+            .time_limit = limit;
+    }
 }
 
 impl LuaNodeExecutor for LuaNodeHelper {

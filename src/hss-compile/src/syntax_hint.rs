@@ -1,4 +1,4 @@
-use hikari_hss::{HssDiagnosticKind, Problem, ProblemKind};
+use hikari_hss::{HssDiagnosticKind, IncludeError, Problem, ProblemKind};
 
 /// Pre-indexed line and enclosing-block table for O(1) syntax error hints and source excerpts.
 pub struct SyntaxHintContext<'a> {
@@ -40,7 +40,7 @@ impl<'a> SyntaxHintContext<'a> {
     /// Returns `(code, english_message, optional_hint)` for `problem`, using this pre-indexed
     /// context when `problem.kind` is `HssDiagnosticKind::SyntaxError`.
     pub fn describe_problem(&self, problem: &Problem) -> (&'static str, String, Option<String>) {
-        let (code, message) = hikari_hss::describe_problem(problem);
+        let (code, message) = normalized_problem(problem);
         let hint = if matches!(
             problem.kind,
             ProblemKind::Source(HssDiagnosticKind::SyntaxError)
@@ -100,9 +100,26 @@ pub fn describe_problem_with_hint(
             SyntaxHintContext::new(bytes).describe_problem(problem)
         }
         _ => {
-            let (code, message) = hikari_hss::describe_problem(problem);
+            let (code, message) = normalized_problem(problem);
             (code, message, None)
         }
+    }
+}
+
+fn normalized_problem(problem: &Problem) -> (&'static str, String) {
+    match &problem.kind {
+        ProblemKind::File(IncludeError::DuplicateId {
+            id,
+            first_file,
+            second_file,
+        }) => (
+            "include_duplicate_id",
+            format!(
+                "Duplicate id `{}` across `{first_file}` and `{second_file}`.",
+                id.as_str()
+            ),
+        ),
+        _ => hikari_hss::describe_problem(problem),
     }
 }
 

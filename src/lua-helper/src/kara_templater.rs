@@ -3,25 +3,28 @@ use crate::karaskel_tables::{
     push_karaskel_line, staged_layout,
 };
 use crate::runtime::{SharedState, lift_plain, wrap_plain};
-use crate::subs::{Entry, cancel_error, is_cancel_error, lua_to_line};
-use hikari_automation::karaoke_layout::{CharSplit, KaraOkUnits, KaraUnit, Layout, chars_of};
+use crate::subs::{Entry, cancel_error, is_cancel_error, is_slow_error, lua_to_line, slow_error};
+use hikari_automation::karaoke_layout::{
+    CharSplit, KaraOkUnits, KaraUnit, Layout, chars_of, is_blank_text,
+};
 use hikari_automation::karaoke_templates::{
-    At, Evaluated, EvaluatedKind, MODE_KEY, Mode, Part, SubsEntry, Template, TemplateRef,
-    Templates, Unit, Value as KtValue, Variables, Where, headtail, lower, mode_of, number_text,
-    parse_templates, run_text_template, template_random_seed, too_many_lines_error,
+    At, DEFAULT_LUA_TIMEOUT, Evaluated, EvaluatedKind, LUA_TIMEOUT_MS_KEY, MODE_KEY, Mode, Part,
+    SubsEntry, Template, TemplateRef, Templates, Unit, Value as KtValue, Variables, Where,
+    format_timeout_seconds, headtail, lower, mode_of, number_text, parse_templates,
+    run_text_template, template_random_seed, too_many_lines_error,
 };
 use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_lua_protocol::{MacroDialogueLine, MadeAt};
 use hikari_luajit::limit_memory;
 use hikari_luajit::mlua::{
-    Error, Function, IntoLuaMulti, Lua, MultiValue, ObjectLike as _, RegistryKey, Result, Table,
-    Value,
+    Error, Function, HookTriggers, IntoLuaMulti, Lua, MultiValue, ObjectLike as _, RegistryKey,
+    Result, Table, Value, VmState,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// How often all templates of a `.hss` together may run, loops counted.
 const MAX_PASSES: usize = 500_000;
@@ -660,19 +663,7 @@ fn syl_blank(syl: &Table, mode: Mode) -> Result<bool> {
         return Ok(true);
     }
     let t = field_concatenated(syl, "text_stripped")?;
-    let bytes = t.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at..].starts_with(b"\xE3\x80\x80") {
-            at += 3;
-            continue;
-        }
-        if !matches!(bytes[at], b' ' | b'\t' | b'\n' | b'\r') {
-            return Ok(false);
-        }
-        at += 1;
-    }
-    Ok(true)
+    Ok(is_blank_text(&t))
 }
 
 fn json_string(s: &str) -> String {
@@ -800,6 +791,65 @@ struct Run<'a> {
     passes: usize,
     made_bytes: usize,
     unit: MadeAt,
+    timeout: Option<Duration>,
+}
+
+struct ExecutionGuard<'a> {
+    lua: &'a Lua,
+    jit_was_on: bool,
+    hook_installed: bool,
+}
+
+impl<'a> ExecutionGuard<'a> {
+    fn install(lua: &'a Lua, shared: &SharedState, timeout: Option<Duration>) -> Self {
+        let proxy = shared.current_service_proxy();
+        if proxy.is_none() && timeout.is_none() {
+            return Self {
+                lua,
+                jit_was_on: false,
+                hook_installed: false,
+            };
+        }
+        // LuaJIT bypasses LUA_MASKCOUNT hooks inside JIT-compiled traces.
+        let jit_was_on = if timeout.is_some() {
+            lua.load(
+                "local on = jit and jit.status and jit.status(); if jit then jit.flush(); jit.off() end; return on == true",
+            )
+            .eval()
+            .unwrap_or(false)
+        } else {
+            false
+        };
+        let deadline = timeout.map(|limit| Instant::now() + limit);
+        let _ = lua.set_hook(
+            HookTriggers::new().every_nth_instruction(4096),
+            move |_, _| {
+                if proxy.as_ref().is_some_and(|p| p.cancelled()) {
+                    return Err(cancel_error());
+                }
+                if deadline.is_some_and(|limit| Instant::now() >= limit) {
+                    return Err(slow_error());
+                }
+                Ok(VmState::Continue)
+            },
+        );
+        Self {
+            lua,
+            jit_was_on,
+            hook_installed: true,
+        }
+    }
+}
+
+impl Drop for ExecutionGuard<'_> {
+    fn drop(&mut self) {
+        if self.hook_installed {
+            self.lua.remove_hook();
+        }
+        if self.jit_was_on {
+            let _ = self.lua.load("if jit then jit.on() end").exec();
+        }
+    }
 }
 
 /// Gives each template its own `math.random` on each karaoke Line, so one Line's effect never
@@ -882,7 +932,26 @@ impl<'a> Run<'a> {
             passes: 0,
             made_bytes: 0,
             unit: MadeAt::default(),
+            timeout: None,
         }
+    }
+
+    fn take_timeout(&self) -> Option<Duration> {
+        let mut staged = self.shared.subs.staged.borrow_mut();
+        let mut explicit = None;
+        staged.lists.info.retain(|info| {
+            if info.key == LUA_TIMEOUT_MS_KEY {
+                if let Ok(ms) = info.value.trim().parse::<u64>()
+                    && ms > 0
+                {
+                    explicit = Some(Duration::from_millis(ms));
+                }
+                false
+            } else {
+                true
+            }
+        });
+        explicit.or_else(|| (!staged.lists.random_seeds.is_empty()).then_some(DEFAULT_LUA_TIMEOUT))
     }
 
     fn seed_random(&mut self, t: &TemplateRef) -> Result<()> {
@@ -1213,7 +1282,7 @@ impl<'a> Run<'a> {
         let text = t.text.clone();
         self.run_loop(loops, |this| {
             if let Err(err) = func.call::<()>(()) {
-                if is_cancel_error(&err) {
+                if is_cancel_error(&err) || is_slow_error(&err) {
                     return Err(err);
                 }
                 let msg = lua_error_text(&err);
@@ -1244,7 +1313,7 @@ impl<'a> Run<'a> {
         let val = match func.call::<Value>(()) {
             Ok(v) => v,
             Err(err) => {
-                if is_cancel_error(&err) {
+                if is_cancel_error(&err) || is_slow_error(&err) {
                     return Err(err);
                 }
                 return Ok(Evaluated {
@@ -1578,13 +1647,17 @@ impl<'a> Run<'a> {
                 }
                 charsyl.set("prespace", "")?;
                 charsyl.set("postspace", "")?;
-                let w_val: Value = text_extents.call((style.clone(), c.as_str()))?;
-                let width = value_as_number(&w_val).ok_or_else(|| {
-                    Error::runtime(format!(
-                        "attempt to perform arithmetic on local 'width' (a {} value)",
-                        w_val.type_name()
-                    ))
-                })?;
+                let width = if matches!(c.as_str(), "\\N" | "\\n") {
+                    0.0
+                } else {
+                    let w_val: Value = text_extents.call((style.clone(), c.as_str()))?;
+                    value_as_number(&w_val).ok_or_else(|| {
+                        Error::runtime(format!(
+                            "attempt to perform arithmetic on local 'width' (a {} value)",
+                            w_val.type_name()
+                        ))
+                    })?
+                };
                 charsyl.set("left", left)?;
                 charsyl.set("center", left + width / 2.0)?;
                 charsyl.set("right", left + width)?;
@@ -2129,6 +2202,25 @@ impl<'a> Run<'a> {
         sources: Option<&[i32]>,
         chosen: Option<&BTreeSet<i32>>,
     ) -> Result<()> {
+        let _guard = ExecutionGuard::install(self.lua, self.shared, self.timeout);
+        self.apply_templates_inner(sources, chosen).map_err(|err| {
+            if is_slow_error(&err) {
+                let limit = self.timeout.unwrap_or(DEFAULT_LUA_TIMEOUT);
+                Error::runtime(format!(
+                    "Lua template execution timed out after {}",
+                    format_timeout_seconds(limit)
+                ))
+            } else {
+                err
+            }
+        })
+    }
+
+    fn apply_templates_inner(
+        &mut self,
+        sources: Option<&[i32]>,
+        chosen: Option<&BTreeSet<i32>>,
+    ) -> Result<()> {
         self.make_tenv()?;
         self.random = SeededRandom::new(self.lua, self.shared)?;
         if self.random.is_some() {
@@ -2358,6 +2450,7 @@ impl<'a> Run<'a> {
     }
 
     fn whole_run(&mut self) -> Result<MultiValue> {
+        self.timeout = self.take_timeout();
         self.collect_head()?;
         self.parse(false)?;
         progress_task(self.lua, "Applying templates...")?;
@@ -2376,6 +2469,7 @@ impl<'a> Run<'a> {
 
     fn selected_run(&mut self, selection: &Table) -> Result<MultiValue> {
         let count = self.size();
+        self.timeout = self.take_timeout();
         self.collect_head()?;
         let shift = self.size() - count;
         self.deferred = Some(Vec::new());

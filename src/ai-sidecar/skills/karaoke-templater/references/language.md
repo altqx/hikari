@@ -1,6 +1,6 @@
 # The karaoke template language
 
-HikariSub's templater is Karaoke Templater 2.1.7, as Aegisub 3.2.2 ships it, with a few named changes: the `char` modifier splits by grapheme cluster, and a problem names its Template or Code Line. Generated Lines get the Effect `fx`.
+HikariSub's templater supports `aegisub` (Karaoke Templater 2.1.7, as Aegisub 3.2.2 ships it), `karaok` (0.1 px precision, keeps 0-duration syllables, `word`/`char`/`lword`/`lsyl`/`lchar`/`furichar` classes), and `hikari` (Lua-free `$variables`-only mode using `karaok` layout rules; forbids `!expr!` and `code` blocks). `0x539` blocks are parsed in `.hss` but not yet supported for line generation. The `char` modifier/class splits by grapheme cluster (keeping ASS escapes `\N`, `\n`, `\h` intact and blank under `noblank`), and a problem names its Template or Code Line. Generated Lines get the Effect `fx`.
 
 ## Classes
 

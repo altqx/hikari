@@ -4,10 +4,28 @@ use hikari_document::{DocumentSession, SubtitleDocument};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub const MODE_KEY: &str = "Karaoke Templater";
 pub const MODE_KARAOK: &str = "karaOK";
 pub const MODE_STOCK: &str = "Aegisub 3.2.2";
+pub const LUA_TIMEOUT_MS_KEY: &str = "_hikari_lua_timeout_ms";
+pub const DEFAULT_LUA_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub fn format_timeout_seconds(duration: Duration) -> String {
+    let ms = duration.as_millis() as u64;
+    if ms.is_multiple_of(1000) {
+        let secs = ms / 1000;
+        if secs == 1 {
+            "1 second".to_owned()
+        } else {
+            format!("{secs} seconds")
+        }
+    } else {
+        let secs = ms as f64 / 1000.0;
+        format!("{secs} seconds")
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {

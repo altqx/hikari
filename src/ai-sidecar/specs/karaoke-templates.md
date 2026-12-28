@@ -1,6 +1,6 @@
 # HikariSub Karaoke Templates Reference Specification
 
-HikariSub supports both native `.hss` `[karaoke]`/`[template]` blocks and classic ASS karaoke template Comment Lines across four templaters (`aegisub`, `karaok`, `0x539`, `hikari`), plus node-effect graphs (`hikari://spec/node-editor`).
+HikariSub supports both native `.hss` `[karaoke]`/`[template]` blocks and classic ASS karaoke template Comment Lines across three executable templaters (`aegisub`, `karaok`, and Lua-free `hikari`; `0x539` is parsed and preserved in `.hss` but not yet supported for line generation), plus node-effect graphs (`hikari://spec/node-editor`).
 
 ## Timed Karaoke & Inline Markup
 
@@ -45,10 +45,10 @@ translation: Tomorrow, again
 In ASS, templates are Comment Lines whose Effect starts with `template`, `code`, or `mixin` (e.g. `template syl noblank loop 2`, `code once`). In `.hss`, they are `[template id]` blocks with structured fields (`kind:`, `class:`, `templater:`, `style:`, `loop:`, flags, and indented `body:`).
 
 - **Templaters:**
-  - `aegisub` (Karaoke Templater 2.1.7): integer pixel rounding, 0-duration syllables treated as blank.
-  - `karaok`: 0.1 px rounding, 0-duration syllables kept, classes `lsyl`/`lword`/`lchar`/`char` (`syll.i`).
-  - `0x539`: multi-style sets, named loops (`loop: name count`), `if:`/`unless:` conditions.
-  - `hikari`: native Rust/LuaJIT templater.
+  - `aegisub` (Karaoke Templater 2.1.7): integer pixel rounding, 0-duration syllables treated as blank, supports Lua `!expr!` and `code` blocks.
+  - `karaok`: 0.1 px rounding, 0-duration syllables kept, classes `lsyl`/`lword`/`lchar`/`char` (`syll.i`), supports Lua `!expr!` and `code` blocks.
+  - `hikari`: Lua-free declarative templater using `karaok` layout rules (`$variables` only; rejects `!expr!` and `kind: code`, so it runs without Lua trust).
+  - `0x539`: syntax fields (multi-style sets, named loops `loop: name count`, `if:`/`unless:`) are parsed and preserved in `.hss`, but `0x539` is not yet supported for line generation.
 - **Classes:** `once`, `pre-line`, `line`, `syl`, `furi`, `char`, `word`, `lsyl`, `lword`, `lchar`, `furichar`.
 - **Key modifiers:** `all`, `noblank`, `notext`, `keeptags`, `multi`, `char`, `nok0`, `keepspace`, `nomerge`, `prefix`, `loop <N>`, `fx <name>`, `fxgroup <name>`.
 
@@ -62,12 +62,12 @@ In ASS, templates are Comment Lines whose Effect starts with `template`, `code`,
   - `retime(mode, startOff, endOff)` — modes: `syl`, `presyl`, `postsyl`, `line`, `preline`, `postline`, `start2syl`, `syl2end`, `set`/`abs`, `sylpct`.
   - `relayer(n)`, `restyle(name)`, `maxloop(n)`, `loopctl(newJ, newMaxJ)`, `remember(k, v)`, `recall(k, default)`.
 - **Relative tag timing:** `\t(t1, t2, ...)` and `\move(..., t1, t2)` are relative to the **generated** Line's start (after `retime`).
-- **Execution safety & limits:** Templates run Lua only after the user trusts the document's Lua (`lua_not_trusted` asks the user to preview/trust first). Hard ceiling: 500,000 loop iterations / 64 MB output text. Never use `io`, `os`, or `require`.
+- **Execution safety & limits:** Templates run Lua only after the user trusts the document's Lua (`lua_not_trusted` asks the user to preview/trust first; `templater: hikari` is Lua-free and needs no trust). Hard ceiling: 500,000 loop iterations / 64 MB output text / 10-second Lua execution timeout (configurable via `--timeout` in `hikarisub compile`). Never use `io`, `os`, or `require`.
 
 ## `.hss` Generators vs Node Effects
 
 - In `.hss`, `[template]` and `[graph]` blocks auto-compile in file order.
-- Prefer a `[graph]` (Node Editor, `hikari://spec/node-editor`) when you want deterministic seeded randomness, procedural textures, audio-peak reactivity, live preview without Lua trust, or visual debugging. Use `[template]` when porting existing Aegisub/karaOK/0x539 Lua templates.
+- Prefer a `[graph]` (Node Editor, `hikari://spec/node-editor`) when you want deterministic seeded randomness, procedural textures, audio-peak reactivity, live preview without Lua trust, or visual debugging. Use `[template]` with `aegisub`/`karaok` for Lua templates or `hikari` for Lua-free `$variable` templates (`0x539` is not yet supported for line generation).
 
 ## HA1 Karaoke Tool Workflow
 

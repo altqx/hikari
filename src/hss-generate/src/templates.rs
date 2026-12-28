@@ -1,8 +1,11 @@
 use crate::lua_code::lines_to_run;
 use crate::scratch::on_one_line;
-use crate::{Inputs, LuaHelper, generated_line, source_document, templates_code};
+use crate::{
+    DEFAULT_LUA_TIMEOUT, Inputs, LuaHelper, generated_line, source_document, templates_code,
+};
 use hikari_automation::karaoke_templates::{
-    MODE_KARAOK, MODE_KEY, is_lua_failure, too_many_lines_template,
+    LUA_TIMEOUT_MS_KEY, MODE_KARAOK, MODE_KEY, format_timeout_seconds, is_lua_failure,
+    too_many_lines_template,
 };
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, RunOutcome, ServiceHandler, ServiceReply,
@@ -22,9 +25,10 @@ use hikari_subtitle::{LineId, StyleRecord};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const STOP_CHECK: Duration = Duration::from_millis(50);
+const TIMEOUT_KILL_GRACE: Duration = Duration::from_millis(500);
 
 type Failed = (HssId, GeneratorFailure);
 type TemplateLines = BTreeMap<HssId, Vec<GeneratedAssLine>>;
@@ -87,10 +91,11 @@ fn run_all(
     let empty = |k: &&KaraokeBlock| (k.id.clone(), Vec::new());
     let mut out: TemplateLines = karaoke.iter().map(empty).collect();
     let mut left = templates.to_vec();
+    let timeout = inputs.lua_timeout.unwrap_or(DEFAULT_LUA_TIMEOUT);
     while let Some(templater) = left.first().map(|t| t.templater) {
         let own: Vec<&TemplateBlock> = left.extract_if(.., |t| t.templater == templater).collect();
-        let run = Run::new(&own, karaoke, templater, ctx)?;
-        let result = run.result(helper, inputs).map_err(failed)?;
+        let run = Run::new(&own, karaoke, templater, timeout, ctx)?;
+        let result = run.result(helper, inputs, timeout).map_err(failed)?;
         run.take(&result, ctx, &mut out);
     }
     Ok(Some(out))
@@ -104,8 +109,11 @@ fn may_run(
     for native in templates {
         if native.templater == TemplaterKind::Hikari && templates_code(&[native], karaoke).is_some()
         {
-            let body = GeneratorFailure::Field("body".to_owned());
-            return Err((native.id.clone(), body));
+            let message = GeneratorFailure::Script(
+                "templater: hikari is Lua-free and does not allow !expressions! or code blocks; use $variables only or switch to templater: karaok or aegisub"
+                    .to_owned(),
+            );
+            return Err((native.id.clone(), message));
         }
     }
     match templates_code(templates, karaoke) {
@@ -125,10 +133,15 @@ impl<'a> Run<'a> {
         templates: &'a [&'a TemplateBlock],
         karaoke: &'a [&'a KaraokeBlock],
         templater: TemplaterKind,
+        timeout: Duration,
         ctx: &GeneratorContext<'_>,
     ) -> Result<Self, CompileError> {
         let file = source_document([], ctx)?;
         let mut snapshot = macro_snapshot_of(&file, &Selection::default());
+        snapshot.info.push(MacroInfoLine {
+            key: LUA_TIMEOUT_MS_KEY.to_owned(),
+            value: timeout.as_millis().max(1).to_string(),
+        });
         if templater != TemplaterKind::Aegisub {
             snapshot.info.push(MacroInfoLine {
                 key: MODE_KEY.to_owned(),
@@ -171,9 +184,14 @@ impl<'a> Run<'a> {
         })
     }
 
-    fn result(&self, helper: &LuaHelper, inputs: &Inputs) -> Result<MacroResult, Failed> {
+    fn result(
+        &self,
+        helper: &LuaHelper,
+        inputs: &Inputs,
+        timeout: Duration,
+    ) -> Result<MacroResult, Failed> {
         let fail = |failure| (self.templates[0].id.clone(), failure);
-        let run = self.run(helper, inputs).map_err(fail)?;
+        let run = self.run(helper, inputs, timeout).map_err(fail)?;
         let result = match (run.outcome, run.result) {
             (RunOutcome::Ok, Some(result)) => result,
             (RunOutcome::Cancelled | RunOutcome::ForceStopped, _) => {
@@ -205,7 +223,12 @@ impl<'a> Run<'a> {
         self.templates[at]
     }
 
-    fn run(&self, helper: &LuaHelper, inputs: &Inputs) -> Result<TemplaterRun, GeneratorFailure> {
+    fn run(
+        &self,
+        helper: &LuaHelper,
+        inputs: &Inputs,
+        timeout: Duration,
+    ) -> Result<TemplaterRun, GeneratorFailure> {
         let runner = KaraokePreviewRunner::new(&helper.path, &helper.include);
         runner.set_service_handler(services(inputs));
         let (done, finished) = channel();
@@ -218,8 +241,17 @@ impl<'a> Run<'a> {
             }),
         );
         runner.set_script(BUILTIN_KARAOKE_TEMPLATER);
+        let hard_deadline = Instant::now() + timeout + TIMEOUT_KILL_GRACE;
         loop {
-            match finished.recv_timeout(STOP_CHECK) {
+            let remaining = hard_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                runner.cancel();
+                return Err(GeneratorFailure::Script(format!(
+                    "Lua template execution timed out after {}",
+                    format_timeout_seconds(timeout)
+                )));
+            }
+            match finished.recv_timeout(STOP_CHECK.min(remaining)) {
                 Ok(run) => return Ok(run),
                 Err(RecvTimeoutError::Timeout) if !inputs.stop.is_stopped() => {}
                 Err(_) => return Err(GeneratorFailure::Stopped),
@@ -389,9 +421,9 @@ mod tests {
         let two_lines = code(vec!["--".to_owned(), "a = 1".to_owned()]);
         assert_eq!(refused(&two_lines, only(&one_line)), not_allowed);
         let native = file("", "hikari", "{\\frz!syl.i!}");
-        assert_eq!(
+        assert!(matches!(
             refused(&native, LuaPermission::Allowed),
-            Some(GeneratorFailure::Field("body".to_owned()))
-        );
+            Some(GeneratorFailure::Script(msg)) if msg.contains("Lua-free")
+        ));
     }
 }

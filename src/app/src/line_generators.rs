@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, Global};
 use hikari_document::DocumentId;
@@ -18,8 +19,8 @@ use hikari_hss::{
 };
 use hikari_hss_compile::{CompileJob, Problem, Target, VideoNeeds, needs_of_video, own_fonts};
 use hikari_hss_generate::{
-    CacheSetup, CachedGenerators, FinishedLines, GeneratedCache, Generators, Inputs, LuaPermission,
-    Services, Stop,
+    CacheSetup, CachedGenerators, DEFAULT_LUA_TIMEOUT, FinishedLines, GeneratedCache, Generators,
+    Inputs, LuaPermission, Services, Stop,
 };
 use hikari_matroska::mux::resolved;
 use hikari_node_effects::FsImageSource;
@@ -233,11 +234,23 @@ impl SavedFileGenerators {
 
     /// The command line runs Lua only in a Trusted folder, or when `trusts_all`.
     pub(crate) fn for_command(trusts_all: bool, stop: Stop, cx: &App) -> Self {
+        Self::for_command_with_timeout(trusts_all, DEFAULT_LUA_TIMEOUT, stop, cx)
+    }
+
+    /// As [`Self::for_command`], enforcing `lua_timeout` on template and node Lua execution.
+    pub(crate) fn for_command_with_timeout(
+        trusts_all: bool,
+        lua_timeout: Duration,
+        stop: Stop,
+        cx: &App,
+    ) -> Self {
         let fonts = LibassFontService::new();
+        let node_helper = crate::lua_node_helper();
+        node_helper.set_time_limit(lua_timeout);
         let services = Services {
             text: Some(Arc::new(fonts.text_measure_port())),
             glyphs: Some(Arc::new(fonts.glyph_outline_port())),
-            lua_nodes: Some(Arc::new(crate::lua_node_helper())),
+            lua_nodes: Some(Arc::new(node_helper)),
             templater: Some(crate::template_helper()),
             ..Services::default()
         };
@@ -245,6 +258,7 @@ impl SavedFileGenerators {
             of_any_file: LineGenerators {
                 inputs: Inputs {
                     services,
+                    lua_timeout: Some(lua_timeout),
                     stop,
                     ..Inputs::default()
                 },

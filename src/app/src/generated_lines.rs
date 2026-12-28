@@ -303,6 +303,7 @@ pub(crate) fn inputs(document: DocumentId, cx: &App) -> Inputs {
         frame_times: media.frame_times,
         video_size: media.size,
         lua: hss_lua_permission(document, cx),
+        lua_timeout: None,
         services: Services {
             audio,
             graph_cache,

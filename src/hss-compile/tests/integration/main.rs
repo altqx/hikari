@@ -7,8 +7,9 @@ use hikari_hss::{
     GraphBlock, HssBlock, HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider,
 };
 use hikari_hss_compile::{
-    CompileFailure, CompileJob, Compiled, ProblemKind, Reroll, Target, compile_document,
-    compile_file, export_source,
+    CheckSeverity, CompileFailure, CompileJob, Compiled, ProblemKind, Reroll, SemanticWarningKind,
+    Target, check_source, compile_document, compile_file, describe_problem_with_hint,
+    export_source,
 };
 use hikari_hss_generate::{Generators, Inputs, Services};
 use hikari_hss_session::open_hss_file;
@@ -577,4 +578,156 @@ fn converted_karaoke_can_reroll_templates_without_reopening() {
         })
         .collect();
     assert_eq!(seeds, [true, true]);
+}
+
+#[test]
+fn semantic_warnings_and_duplicate_id_severity_are_consistent() {
+    const INC: &str = "HikariSub Source 1
+
+[style Shared]
+font: 48 Arial
+
+[chapter cccccccc] 0:01.000
+name: Dropped
+";
+    const MAIN: &str = "HikariSub Source 1
+include: inc.hss
+
+[style Default]
+font: 48 Arial
+fakestylekey: 123
+x-custom: kept
+
+@aaaaaaaa 0:05.000 0:02.000
+style: Default
+> Reversed
+
+@bbbbbbbb 0:03.000 0:04.000
+style: DoesNotExist
+> Missing style
+
+@dddddddd 0:04.000 0:05.000
+style: Shared
+> Uses included style
+";
+    let project = Project::new("semantics", &[("main.hss", MAIN), ("inc.hss", INC)]);
+    let compiled = project
+        .compile("main.hss", "out.ass", Target::Export(ExportFormat::Ass))
+        .unwrap();
+
+    assert!(compiled.warnings.iter().any(|w| matches!(
+        &w.kind,
+        ProblemKind::Source(HssDiagnosticKind::UnknownField { key }) if key == "fakestylekey"
+    )));
+    assert!(!compiled.warnings.iter().any(|w| matches!(
+        &w.kind,
+        ProblemKind::Source(HssDiagnosticKind::UnknownField { key }) if key == "x-custom"
+    )));
+    assert!(compiled.warnings.iter().any(|w| matches!(
+        &w.kind,
+        ProblemKind::Source(HssDiagnosticKind::IncludeChaptersDropped { .. })
+    )));
+    assert!(compiled.semantic_warnings.iter().any(|w| {
+        w.line == 9
+            && matches!(
+                &w.kind,
+                SemanticWarningKind::ReversedTimestamp { start, end }
+                    if start == "5" && end == "2"
+            )
+    }));
+    assert!(compiled.semantic_warnings.iter().any(|w| {
+        w.line == 14
+            && matches!(
+                &w.kind,
+                SemanticWarningKind::UndefinedStyle { style } if style == "DoesNotExist"
+            )
+    }));
+    assert!(!compiled.semantic_warnings.iter().any(|w| matches!(
+        &w.kind,
+        SemanticWarningKind::UndefinedStyle { style } if style == "Shared"
+    )));
+
+    let report = check_source(
+        MAIN.as_bytes(),
+        &project.0.join("main.hss"),
+        Some(&project.0),
+    );
+    assert!(report.valid);
+    for code in [
+        "unknown_field",
+        "include_chapters_dropped",
+        "reversed_timestamp",
+        "undefined_style",
+    ] {
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == code && d.severity == CheckSeverity::Warning),
+            "missing warning {code} in {:?}",
+            report.diagnostics
+        );
+    }
+
+    const DUP_SINGLE: &str = "HikariSub Source 1
+
+[style Default]
+font: 48 Arial
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Default
+> First
+
+@aaaaaaaa 0:02.000 0:03.000
+style: Default
+> Second
+";
+    let dup_single = Project::new("dup-single", &[("single.hss", DUP_SINGLE)]);
+    let single_compiled = dup_single
+        .compile("single.hss", "out.ass", Target::Export(ExportFormat::Ass))
+        .unwrap();
+    assert!(single_compiled.warnings.iter().any(|w| matches!(
+        &w.kind,
+        ProblemKind::Source(HssDiagnosticKind::DuplicateId { .. })
+    )));
+
+    const DUP_INC: &str = "HikariSub Source 1
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Default
+> Included
+";
+    const DUP_ROOT: &str = "HikariSub Source 1
+include: inc.hss
+
+[style Default]
+font: 48 Arial
+
+@aaaaaaaa 0:02.000 0:03.000
+style: Default
+> Root
+";
+    let dup_cross = Project::new("dup-cross", &[("root.hss", DUP_ROOT), ("inc.hss", DUP_INC)]);
+    let Err(CompileFailure::Refused { problems, .. }) =
+        dup_cross.compile("root.hss", "out.ass", Target::Export(ExportFormat::Ass))
+    else {
+        panic!("cross-file duplicate id must fail compilation");
+    };
+    let (code, message, _) = describe_problem_with_hint(&problems[0], Some(DUP_ROOT.as_bytes()));
+    assert_eq!(code, "include_duplicate_id");
+    assert!(message.contains("aaaaaaaa"), "{message}");
+    let cross_report = check_source(
+        DUP_ROOT.as_bytes(),
+        &dup_cross.0.join("root.hss"),
+        Some(&dup_cross.0),
+    );
+    assert!(!cross_report.valid);
+    assert!(
+        cross_report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "include_duplicate_id" && d.severity == CheckSeverity::Error),
+        "{:?}",
+        cross_report.diagnostics
+    );
 }

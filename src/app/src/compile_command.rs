@@ -7,16 +7,17 @@ use std::fs;
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{App, SharedString};
 use hikari_document::{SaveTarget, atomic_write};
 use hikari_export::{ExportFormat, ExportOptions};
 use hikari_hss::{GeneratorFailure, HssDiagnosticKind, ReadOnlyReason, describe_problem};
 use hikari_hss_compile::{
-    CompileFailure, CompileJob, Problem, ProblemKind, SyntaxHintContext, Target, compile_file,
-    own_fonts,
+    CompileFailure, CompileJob, Problem, ProblemKind, SemanticWarning, SyntaxHintContext, Target,
+    compile_file, own_fonts,
 };
-use hikari_hss_generate::Stop;
+use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, Stop};
 use hikari_hss_session::HSS_EXTENSION;
 use hikari_settings::UserFolder;
 use hikari_tools_ui::hss_export::refusal_text;
@@ -29,22 +30,16 @@ use crate::line_generators::{SavedFileGenerators, install_for_command};
 use crate::mux::open_saved_hss;
 use crate::named_video::NamedVideo;
 
-fn is_warning(kind: &ProblemKind) -> bool {
-    !matches!(
-        kind,
-        ProblemKind::Source(HssDiagnosticKind::IncludeChaptersDropped { .. })
-    )
-}
-
 const USAGE: &str = "\
 hikarisub compile <in.hss> -o <out> [--format ass|srt|vtt|ttml|srv3] [--include-sources] [--embed-fonts]
-                  [--trust] [--json] [--english]
+                  [--trust] [--timeout <seconds>] [--json] [--english]
 
   -o, --output <out>   The file to write. An existing one is replaced, but never the .hss or a file it uses.
   --format <format>    The format. Without it, the ending of <out> says which.
   --include-sources    Also write karaoke as Aegisub reads it. Only for ASS.
   --embed-fonts        Put the fonts and graphics of the .hss into the file. Only for ASS.
   --trust              Run the Lua in the .hss. Without it, that needs a folder that HikariSub trusts.
+  --timeout <seconds>  Maximum Lua execution time in seconds (default: 10).
   --json               Write a single JSON result object to stdout in English.
   --english            Write CLI diagnostics in English instead of the app locale.
 
@@ -178,24 +173,31 @@ fn compile_with_env(
     let use_english = wanted.english || env_english;
     match wanted.execute(cx) {
         Ok(ok) => {
-            let ended = if ok.warnings.is_empty() {
-                Ended::Done
-            } else {
+            let has_warnings = !ok.warnings.is_empty() || !ok.semantic_warnings.is_empty();
+            let ended = if has_warnings {
                 Ended::WithWarnings
+            } else {
+                Ended::Done
             };
             if wanted.json {
-                let extra_sources = load_extra_sources(&ok.warnings, &wanted.input);
+                let extra_sources =
+                    load_extra_sources_all(&ok.warnings, &ok.semantic_warnings, &wanted.input);
                 let root_ctx = SyntaxHintContext::new(&ok.source);
                 let extra_ctxs = build_extra_contexts(&extra_sources);
-                let warnings = ok
+                let mut warnings: Vec<DiagnosticJson> = ok
                     .warnings
                     .iter()
                     .map(|warning| {
                         let ctx =
-                            context_for_problem(warning, &wanted.input, &root_ctx, &extra_ctxs);
+                            context_for_file(&warning.file, &wanted.input, &root_ctx, &extra_ctxs);
                         diagnostic_json_of_problem(warning, "warning", ctx)
                     })
                     .collect();
+                warnings.extend(ok.semantic_warnings.iter().map(|warning| {
+                    let ctx =
+                        context_for_file(&warning.file, &wanted.input, &root_ctx, &extra_ctxs);
+                    diagnostic_json_of_semantic(warning, ctx)
+                }));
                 let payload = CompileJson {
                     ok: true,
                     output: Some(wanted.output.display().to_string()),
@@ -209,13 +211,19 @@ fn compile_with_env(
                 };
             }
             let mut stderr = String::new();
-            if !ok.warnings.is_empty() {
-                let extra_sources = load_extra_sources(&ok.warnings, &wanted.input);
+            if has_warnings {
+                let extra_sources =
+                    load_extra_sources_all(&ok.warnings, &ok.semantic_warnings, &wanted.input);
                 let root_ctx = SyntaxHintContext::new(&ok.source);
                 let extra_ctxs = build_extra_contexts(&extra_sources);
                 for warning in &ok.warnings {
-                    let ctx = context_for_problem(warning, &wanted.input, &root_ctx, &extra_ctxs);
+                    let ctx =
+                        context_for_file(&warning.file, &wanted.input, &root_ctx, &extra_ctxs);
                     let line = format_warning_line(warning, ctx, use_english, cx);
+                    let _ = writeln!(stderr, "{line}");
+                }
+                for warning in &ok.semantic_warnings {
+                    let line = format_semantic_warning_line(warning, use_english, cx);
                     let _ = writeln!(stderr, "{line}");
                 }
             }
@@ -257,7 +265,7 @@ fn scan_output_flags(args: &[String]) -> (bool, bool) {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "-o" | "--output" | "--format" => {
+            "-o" | "--output" | "--format" | "--timeout" => {
                 let _ = iter.next();
             }
             "--json" => json = true,
@@ -287,12 +295,14 @@ struct Wanted {
     include_sources: bool,
     embed_fonts: bool,
     trust: bool,
+    timeout: Duration,
     json: bool,
     english: bool,
 }
 
 struct CompiledOk {
     warnings: Vec<Problem>,
+    semantic_warnings: Vec<SemanticWarning>,
     source: Vec<u8>,
 }
 
@@ -315,6 +325,7 @@ enum BadArguments {
     MissingAfter(String),
     NoFormat(PathBuf),
     OnlyForAss(&'static str),
+    InvalidTimeout(String),
 }
 
 impl BadArguments {
@@ -338,6 +349,11 @@ impl BadArguments {
             Self::OnlyForAss(option) => {
                 ("hss-compile-only-for-ass", "option", (*option).to_owned())
             }
+            Self::InvalidTimeout(raw) => (
+                "matroska-mux-error-bad-argument",
+                "argument",
+                format!("--timeout {raw}"),
+            ),
         };
         tr_args(cx, key, &[(name, value)])
     }
@@ -353,6 +369,9 @@ impl BadArguments {
                 )
             }
             Self::OnlyForAss(option) => format!("{option} works only for ASS."),
+            Self::InvalidTimeout(raw) => {
+                format!("Invalid timeout `{raw}`. Pass a positive number of seconds.")
+            }
         }
     }
 }
@@ -369,6 +388,7 @@ impl Wanted {
         let (mut input, mut output, mut format) = (None, None, None);
         let (mut include_sources, mut embed_fonts, mut trust) = (false, false, false);
         let (mut json, mut english) = (false, false);
+        let mut timeout = DEFAULT_LUA_TIMEOUT;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -383,6 +403,16 @@ impl Wanted {
                 "--include-sources" => include_sources = true,
                 "--embed-fonts" => embed_fonts = true,
                 "--trust" => trust = true,
+                "--timeout" => {
+                    let raw = args.next().ok_or_else(|| missing(arg))?;
+                    let secs = raw
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .ok_or_else(|| BadArguments::InvalidTimeout(raw.clone()))?;
+                    timeout = Duration::try_from_secs_f64(secs)
+                        .map_err(|_| BadArguments::InvalidTimeout(raw.clone()))?;
+                }
                 "--json" => json = true,
                 "--english" => english = true,
                 other if other.starts_with('-') || input.is_some() => return Err(unknown(other)),
@@ -410,6 +440,7 @@ impl Wanted {
             include_sources,
             embed_fonts,
             trust,
+            timeout,
             json,
             english,
         }))
@@ -440,7 +471,12 @@ impl Wanted {
         let project = nearest_project_root(&full_input);
         let source = fs::read(&self.input).unwrap_or_default();
         let (own, font_problems) = own_fonts(&self.input, project.as_deref(), &source);
-        let generators = SavedFileGenerators::for_command(self.trust, Stop::default(), cx);
+        let generators = SavedFileGenerators::for_command_with_timeout(
+            self.trust,
+            self.timeout,
+            Stop::default(),
+            cx,
+        );
         let is_trusted = generators.trusts(&self.input);
         let others = crate::mux::fonts_of(project.as_deref(), is_trusted, cx);
         let generators = generators.with_fonts(others);
@@ -479,8 +515,11 @@ impl Wanted {
         let mut warnings = compiled.warnings;
         warnings.extend(font_problems);
         warnings.extend(generators.font_problems(&self.input, &source));
-        warnings.retain(|warning| is_warning(&warning.kind));
-        Ok(CompiledOk { warnings, source })
+        Ok(CompiledOk {
+            warnings,
+            semantic_warnings: compiled.semantic_warnings,
+            source,
+        })
     }
 
     #[cfg(test)]
@@ -676,13 +715,25 @@ impl Wanted {
 }
 
 fn load_extra_sources(problems: &[Problem], input: &Path) -> HashMap<PathBuf, Vec<u8>> {
+    load_extra_sources_all(problems, &[], input)
+}
+
+fn load_extra_sources_all(
+    problems: &[Problem],
+    semantic: &[SemanticWarning],
+    input: &Path,
+) -> HashMap<PathBuf, Vec<u8>> {
     let mut extra = HashMap::new();
-    for problem in problems {
-        if problem.file != input
-            && !extra.contains_key(&problem.file)
-            && let Ok(bytes) = fs::read(&problem.file)
+    let files = problems
+        .iter()
+        .map(|p| &p.file)
+        .chain(semantic.iter().map(|w| &w.file));
+    for file in files {
+        if file != input
+            && !extra.contains_key(file)
+            && let Ok(bytes) = fs::read(file)
         {
-            extra.insert(problem.file.clone(), bytes);
+            extra.insert(file.clone(), bytes);
         }
     }
     extra
@@ -703,10 +754,19 @@ fn context_for_problem<'a>(
     root_ctx: &'a SyntaxHintContext<'a>,
     extra_ctxs: &'a HashMap<&'a Path, SyntaxHintContext<'a>>,
 ) -> Option<&'a SyntaxHintContext<'a>> {
-    if problem.file == input {
+    context_for_file(&problem.file, input, root_ctx, extra_ctxs)
+}
+
+fn context_for_file<'a>(
+    file: &Path,
+    input: &Path,
+    root_ctx: &'a SyntaxHintContext<'a>,
+    extra_ctxs: &'a HashMap<&'a Path, SyntaxHintContext<'a>>,
+) -> Option<&'a SyntaxHintContext<'a>> {
+    if file == input {
         Some(root_ctx)
     } else {
-        extra_ctxs.get(problem.file.as_path())
+        extra_ctxs.get(file)
     }
 }
 
@@ -736,6 +796,38 @@ fn format_warning_line(
         let text = problem_text(&warning.kind, cx).to_string();
         let text = tr_args(cx, "hss-compile-warning", &[("text", text)]);
         format!("{}: {text}", place(warning))
+    }
+}
+
+fn format_semantic_warning_line(warning: &SemanticWarning, english: bool, cx: &App) -> String {
+    let text = warning.kind.message();
+    let place = format!(
+        "{}:{}:{}",
+        warning.file.display(),
+        warning.line,
+        warning.column
+    );
+    if english {
+        format!("{place}: Warning: {text}")
+    } else {
+        let wrapped = tr_args(cx, "hss-compile-warning", &[("text", text)]);
+        format!("{place}: {wrapped}")
+    }
+}
+
+fn diagnostic_json_of_semantic(
+    warning: &SemanticWarning,
+    ctx: Option<&SyntaxHintContext<'_>>,
+) -> DiagnosticJson {
+    DiagnosticJson {
+        file: warning.file.display().to_string(),
+        line: Some(warning.line),
+        column: Some(warning.column),
+        severity: "warning",
+        code: warning.kind.code(),
+        message: warning.kind.message(),
+        excerpt: ctx.and_then(|c| c.excerpt(warning.line)),
+        hint: None,
     }
 }
 
@@ -860,6 +952,8 @@ style: Default
             "in.hss".into(),
             "-o".into(),
             "out.ass".into(),
+            "--timeout".into(),
+            "0.25".into(),
             "--json".into(),
             "--english".into(),
         ])
@@ -868,6 +962,27 @@ style: Default
         assert!(parsed.json);
         assert!(parsed.english);
         assert_eq!(parsed.format, ExportFormat::Ass);
+        assert_eq!(parsed.timeout, Duration::from_millis(250));
+        assert_eq!(
+            Wanted::parse(&[
+                "in.hss".into(),
+                "-o".into(),
+                "out.ass".into(),
+                "--timeout".into(),
+                "0".into(),
+            ]),
+            Err(BadArguments::InvalidTimeout("0".into()))
+        );
+        assert_eq!(
+            Wanted::parse(&[
+                "in.hss".into(),
+                "-o".into(),
+                "out.ass".into(),
+                "--timeout".into(),
+                "abc".into(),
+            ]),
+            Err(BadArguments::InvalidTimeout("abc".into()))
+        );
 
         assert_eq!(
             scan_output_flags(&["in.hss".into(), "-o".into(), "--json".into()]),
@@ -1186,6 +1301,81 @@ animations: bake
             assert!(why[0].contains("video: ep01.mkv"), "{why:?}");
             let why = compile("video: gone.mkv\n").unwrap_err();
             assert!(why[0].contains("gone.mkv"), "{why:?}");
+        });
+    }
+
+    #[gpui::test]
+    fn compile_cli_emits_semantic_warnings_duplicate_id_codes_and_bom_free_srv3(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let desk = Desk::new("compile-semantics-srv3", cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+
+            let inc = desk.folder.join("inc.hss");
+            fs::write(
+                &inc,
+                "HikariSub Source 1\n\n[chapter cccccccc] 0:01.000\nname: Opening\n",
+            )
+            .unwrap();
+            let main = desk.folder.join("main.hss");
+            fs::write(
+                &main,
+                "HikariSub Source 1\ninclude: inc.hss\n\n[style Default]\nfont: 48 Arial\nfakestylekey: 123\nx-ok: 1\n\n\
+                 @aaaaaaaa 0:05.000 0:02.000\nstyle: Default\n> Reversed\n\n\
+                 @bbbbbbbb 0:03.000 0:04.000\nstyle: DoesNotExist\n> Missing\n",
+            )
+            .unwrap();
+            let out_ass = desk.folder.join("main.ass");
+            let res = compile_with_env(
+                &[
+                    main.display().to_string(),
+                    "-o".into(),
+                    out_ass.display().to_string(),
+                    "--json".into(),
+                ],
+                None,
+                None,
+                cx,
+            );
+            assert_eq!(res.ended, Ended::WithWarnings);
+            let payload: Value = serde_json::from_str(res.stdout.trim()).unwrap();
+            assert_eq!(payload["ok"], json!(true));
+            let codes: Vec<&str> = payload["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|w| w["code"].as_str())
+                .collect();
+            for expected in [
+                "unknown_field",
+                "include_chapters_dropped",
+                "reversed_timestamp",
+                "undefined_style",
+            ] {
+                assert!(codes.contains(&expected), "missing {expected} in {codes:?}");
+            }
+
+            let clean = desk.folder.join("clean.hss");
+            fs::write(&clean, OP).unwrap();
+            let out_srv3 = desk.folder.join("clean.srv3");
+            let srv3_res = compile_with_env(
+                &[
+                    clean.display().to_string(),
+                    "-o".into(),
+                    out_srv3.display().to_string(),
+                    "--format".into(),
+                    "srv3".into(),
+                ],
+                None,
+                None,
+                cx,
+            );
+            assert_eq!(srv3_res.ended, Ended::Done);
+            let srv3_bytes = fs::read(&out_srv3).unwrap();
+            assert!(!srv3_bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+            assert!(srv3_bytes.starts_with(b"<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
         });
     }
 }
