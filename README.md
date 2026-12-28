@@ -15,7 +15,7 @@
 </picture>
 <p align="center"><sub><i>Sprite Fright</i> © Blender Foundation, <a href="https://studio.blender.org/films/sprite-fright/">studio.blender.org</a>, CC BY 4.0 · Subtitles: Wikimedia Commons TimedText contributors, CC BY-SA 4.0</sub></p>
 
-The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.4`, rewritten in Rust on GPUI). The latest published release is [0.1.0-rc.3](https://github.com/altqx/hikari/releases/tag/v0.1.0-rc.3). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
+The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.5`, rewritten in Rust on GPUI). The latest published release is [0.1.0-rc.4](https://github.com/altqx/hikari/releases/tag/v0.1.0-rc.4). The wxWidgets app it replaces, [HikariSub legacy](https://github.com/altqx/hikari/tree/legacy) (0.0.x), is still maintained.
 
 ## Features
 
@@ -283,7 +283,7 @@ HikariSub checks for updates only when you choose **Help > Check for updates**, 
 
 ## Build from source
 
-HikariSub `0.1.0-rc.4` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
+HikariSub `0.1.0-rc.5` is a Cargo workspace at the repository root (`Cargo.toml`, crates under `src/`), pinned to the Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```bash
 git clone https://github.com/altqx/hikari.git
