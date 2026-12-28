@@ -2,7 +2,7 @@ use gpui::{
     Action, App, AppContext as _, Entity, Focusable, InteractiveElement, MouseButton,
     ParentElement, Pixels, Point, WeakEntity, Window, point,
 };
-use gpui_component::input::{self as kit_input, InputState, TextareaState};
+use gpui_component::input::{self as kit_input, EditorState, InputState, TextareaState};
 use serde_json::{Value, json};
 
 use crate::I18nEntity;
@@ -282,7 +282,7 @@ macro_rules! text_menu_input {
     };
 }
 
-text_menu_input!(InputState, TextareaState);
+text_menu_input!(InputState, TextareaState, EditorState);
 
 #[derive(Default)]
 struct TextMenuState {

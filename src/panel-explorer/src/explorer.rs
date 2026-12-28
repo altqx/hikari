@@ -23,11 +23,11 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
     DialogButtonRole, DialogSpec, EmptyStateView, HotkeyWindow, I18nEntity, I18nHandle,
-    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, NEW_FORMAT_HSS,
-    PanelDescriptor, PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged,
-    SettingsHandle, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
-    panel_padding_px, panel_window, register_panel_menu, show_context_menu, show_dialog,
-    window_project,
+    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity,
+    MenuItem, NEW_FORMAT_HSS, PanelDescriptor, PanelRegistration, ProjectChanged, ProjectsHandle,
+    SettingsChanged, SettingsHandle, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
+    panel_padding_px, panel_window, post_notice, register_panel_menu, show_context_menu,
+    show_dialog, window_project,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -40,6 +40,8 @@ use serde_json::json;
 
 use crate::folder_watch::{FolderChange, FolderWatch};
 use crate::git_status::{ExplorerGitMap, RowGitDecoration};
+use crate::text_file::{TextFileError, canonical_tab_path, is_known_binary_file};
+use crate::text_file_tab::{format_text_file_error, open_text_file_or_notify};
 
 pub const EXPLORER_PANEL_NAME: &str = "Explorer";
 pub const EXPLORER_TOGGLE_COMMAND: &str = "GLOBAL_SHOW_EXPLORER";
@@ -136,6 +138,7 @@ pub enum ExplorerOpenOutcome {
     LoadedKeyframes(Vec<i32>),
     OpenedAudio(PathBuf),
     OpenedProjectSettings,
+    OpenedText(PathBuf),
     OpenedOther(PathBuf),
 }
 
@@ -823,7 +826,11 @@ impl ExplorerPanelController {
                 | ExplorerRowKind::Keyframes
                 | ExplorerRowKind::Timecodes
         );
-        let mut items = Vec::with_capacity(17);
+        let text_media = matches!(
+            entry.kind,
+            ExplorerRowKind::Keyframes | ExplorerRowKind::Timecodes
+        );
+        let mut items = Vec::with_capacity(18);
         if subtitles {
             items.push(ExplorerMenuItem::action(
                 "explorerMenuOpenNewTab",
@@ -835,10 +842,28 @@ impl ExplorerPanelController {
                 self.i18n.get("explorer-open-in-this-tab").into_owned(),
                 true,
             ));
+            items.push(ExplorerMenuItem::action(
+                "explorerMenuOpenAsText",
+                self.i18n.get("explorer-open-as-text").into_owned(),
+                true,
+            ));
         } else if media {
             items.push(ExplorerMenuItem::action(
                 "explorerMenuOpenHere",
                 self.i18n.get("explorer-open-in-this-tab").into_owned(),
+                true,
+            ));
+            if text_media {
+                items.push(ExplorerMenuItem::action(
+                    "explorerMenuOpenAsText",
+                    self.i18n.get("explorer-open-as-text").into_owned(),
+                    true,
+                ));
+            }
+        } else if entry.kind != ExplorerRowKind::Fonts && !is_known_binary_file(&entry.path) {
+            items.push(ExplorerMenuItem::action(
+                "explorerMenuOpenAsText",
+                self.i18n.get("explorer-open-as-text").into_owned(),
                 true,
             ));
         } else {
@@ -1015,6 +1040,9 @@ impl ExplorerPanelController {
             "explorerMenuOpen" => self.activate_row(row),
             "explorerMenuOpenNewTab" => self.open_in_tab(&entry.path),
             "explorerMenuOpenHere" => self.open_in_this_tab(&entry.path),
+            "explorerMenuOpenAsText" => {
+                ExplorerOpenOutcome::OpenedText(clean_compare_path(&entry.path))
+            }
             "explorerMenuShowInFolder" => {
                 self.revealed_paths.push(to_native_path(&entry.path));
                 ExplorerOpenOutcome::None
@@ -1652,6 +1680,7 @@ fn row_menu_icon(id: &str) -> Option<&'static str> {
         "explorerMenuOpen" => "open-subtitles",
         "explorerMenuOpenNewTab" => "tab-new",
         "explorerMenuOpenHere" => "open-subtitles",
+        "explorerMenuOpenAsText" => "review-file",
         "explorerMenuNewFile" => "new-subtitle-file",
         "explorerMenuNewFolder" => "open-project",
         "explorerMenuNewSubtitleFile" => "file-subtitles",
@@ -2049,6 +2078,7 @@ impl ExplorerPanelView {
                 open_subtitles(&entry.path, "this", window, cx);
             }
             "explorerMenuOpenHere" => open_media(&entry.path, entry.kind, window, cx),
+            "explorerMenuOpenAsText" => open_text_file_or_notify(&entry.path, window, cx),
             "explorerMenuShowInFolder" => cx.reveal_path(&entry.path),
             "explorerMenuCopyPath" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(to_native_path(&entry.path)));
@@ -2153,14 +2183,21 @@ impl ExplorerPanelView {
         self.name_field = None;
         window.focus(&self.focus_handle, cx);
         self.schedule_git_status_refresh(false, cx);
-        if let ExplorerOpenOutcome::OpenedSubtitle(_) = outcome
-            && let Some(path) = self
-                .controller
-                .model()
-                .current_path()
-                .map(Path::to_path_buf)
-        {
-            open_subtitles(&path, "new", window, cx);
+        match outcome {
+            ExplorerOpenOutcome::OpenedSubtitle(_) => {
+                if let Some(path) = self
+                    .controller
+                    .model()
+                    .current_path()
+                    .map(Path::to_path_buf)
+                {
+                    open_subtitles(&path, "new", window, cx);
+                }
+            }
+            ExplorerOpenOutcome::OpenedOther(path) if !is_known_binary_file(&path) => {
+                open_text_file_or_notify(&path, window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -2611,11 +2648,15 @@ pub fn tab_of_file(window: SettingsWindowId, path: &Path, cx: &App) -> Option<Do
     })
 }
 
-/// Opens a file of the project as the Explorer does: subtitles in a new tab, media in the current one.
+/// Opens a file of the project as the Explorer does: subtitles in a new tab, media in the current one, text files in the built-in editor.
 pub fn open_project_file(path: &Path, kind: FileKind, window: &mut Window, cx: &mut App) {
     match ExplorerRowKind::from_file_kind(kind) {
         ExplorerRowKind::Subtitles => open_subtitles(path, "new", window, cx),
-        kind => open_media(path, kind, window, cx),
+        row_kind @ (ExplorerRowKind::Video
+        | ExplorerRowKind::Audio
+        | ExplorerRowKind::Keyframes
+        | ExplorerRowKind::Timecodes) => open_media(path, row_kind, window, cx),
+        _ => open_other(path, window, cx),
     }
 }
 
@@ -2670,7 +2711,29 @@ fn open_subtitles(path: &Path, tab: &str, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn open_other(_path: &Path, _window: &mut Window, _cx: &mut App) {}
+fn open_other(path: &Path, window: &mut Window, cx: &mut App) {
+    if is_known_binary_file(path) {
+        let title = cx
+            .try_global::<I18nHandle>()
+            .map(|h| {
+                h.0.read(cx)
+                    .get("explorer-text-cannot-open-title")
+                    .into_owned()
+            })
+            .unwrap_or_else(|| {
+                I18n::bundled()
+                    .get("explorer-text-cannot-open-title")
+                    .into_owned()
+            });
+        let text = format_text_file_error(&TextFileError::BinaryFile, path, cx);
+        post_notice(
+            cx,
+            LogNoticeRequest::new(LogSeverity::Warning, title, text.to_string()),
+        );
+        return;
+    }
+    open_text_file_or_notify(path, window, cx);
+}
 
 fn open_media(path: &Path, kind: ExplorerRowKind, window: &mut Window, cx: &mut App) {
     let file = path.to_string_lossy();
@@ -2885,6 +2948,32 @@ pub fn reveal_in_explorer(window: SettingsWindowId, path: &Path, cx: &mut App) {
         explorer.update(cx, |view, cx| {
             view.controller.model_mut().reveal(path);
             cx.notify();
+        });
+    }
+}
+
+pub(crate) fn refresh_explorers_for_saved_file(path: &Path, cx: &mut App) {
+    let views: Vec<Entity<ExplorerPanelView>> = cx
+        .try_global::<ExplorerPanels>()
+        .map(|panels| panels.0.values().filter_map(WeakEntity::upgrade).collect())
+        .unwrap_or_default();
+    if views.is_empty() {
+        return;
+    }
+    let canon_file = canonical_tab_path(path);
+    for explorer in views {
+        explorer.update(cx, |view, cx| {
+            if !view.has_project() {
+                return;
+            }
+            let folder = view.controller.model().folder();
+            let inside =
+                path.starts_with(folder) || canon_file.starts_with(canonical_tab_path(folder));
+            if inside {
+                view.controller.sync_with_disk();
+                view.schedule_git_status_refresh(true, cx);
+                cx.notify();
+            }
         });
     }
 }
@@ -3260,6 +3349,54 @@ mod tests {
 
         controller.collapse_all();
         assert!(!controller.model().rows().iter().any(|r| r.expanded));
+
+        fs::write(dir.join("ep01.hss"), b"dialog \"hi\"\n").unwrap();
+        fs::write(dir.join("ep01.mkv"), b"\x1a\x45\xdf\xa3").unwrap();
+        fs::write(dir.join("font.otf"), b"OTTO\0\0").unwrap();
+        fs::write(dir.join("poster.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::write(
+            dir.join("ep01_keyframes.txt"),
+            b"# keyframe format v1\n0\n24\n",
+        )
+        .unwrap();
+        controller.toggle_all_files();
+        controller.sync_with_disk();
+
+        let menu_ids = |ctrl: &ExplorerPanelController, name: &str| -> Vec<String> {
+            let row = ctrl.row_by_name(name).expect(name);
+            ctrl.row_menu_for(row)
+                .into_iter()
+                .filter(|item| !item.separator)
+                .map(|item| item.id)
+                .collect()
+        };
+        assert!(menu_ids(&controller, "ep01.hss").contains(&"explorerMenuOpenAsText".to_owned()));
+        assert!(menu_ids(&controller, ".gitignore").contains(&"explorerMenuOpenAsText".to_owned()));
+        assert!(
+            menu_ids(&controller, "ep01_keyframes.txt")
+                .contains(&"explorerMenuOpenAsText".to_owned())
+        );
+        assert!(!menu_ids(&controller, "ep01.mkv").contains(&"explorerMenuOpenAsText".to_owned()));
+        assert!(!menu_ids(&controller, "font.otf").contains(&"explorerMenuOpenAsText".to_owned()));
+        assert!(
+            !menu_ids(&controller, "poster.png").contains(&"explorerMenuOpenAsText".to_owned())
+        );
+
+        let hss_row = controller.row_by_name("ep01.hss").unwrap();
+        assert_eq!(
+            controller.trigger_row_menu_action(hss_row, "explorerMenuOpenAsText"),
+            ExplorerOpenOutcome::OpenedText(dir.join("ep01.hss"))
+        );
+        let gitignore_row = controller.row_by_name(".gitignore").unwrap();
+        assert_eq!(
+            controller.activate_row(gitignore_row),
+            ExplorerOpenOutcome::OpenedOther(dir.join(".gitignore"))
+        );
+        let mkv_row = controller.row_by_name("ep01.mkv").unwrap();
+        assert_eq!(
+            controller.activate_row(mkv_row),
+            ExplorerOpenOutcome::OpenedVideo(dir.join("ep01.mkv"))
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

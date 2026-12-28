@@ -95,3 +95,53 @@ explorer-couldn-t-paste = 「{ $arg1 }」を貼り付けできませんでした
 explorer-couldn-t-duplicate = 「{ $arg1 }」を複製できませんでした。
 
 explorer-into-itself = 「{ $arg1 }」を自身の中にコピーまたは移動できません。
+
+explorer-open-as-text = テキストとして開く
+
+explorer-text-save = 保存
+
+explorer-text-reload = 再読み込み
+
+explorer-text-discard = 破棄
+
+explorer-text-modified = 変更あり
+
+explorer-text-encoding-lf = UTF-8 · LF
+
+explorer-text-encoding-crlf = UTF-8 · CRLF
+
+explorer-text-encoding-bom-lf = UTF-8 BOM · LF
+
+explorer-text-encoding-bom-crlf = UTF-8 BOM · CRLF
+
+explorer-text-lines = { $count }行
+
+explorer-text-cursor = { $line }行 { $col }列
+
+explorer-text-editor-label = { $file } のテキストエディター
+
+explorer-text-unsaved-title = 未保存の変更
+
+explorer-text-unsaved-message = 閉じる前に「{ $file }」への変更を保存しますか？
+
+explorer-text-reload-confirm-title = ディスクから再読み込み
+
+explorer-text-reload-confirm-message = 「{ $file }」の未保存の変更を破棄してディスクから再読み込みしますか？
+
+explorer-text-cannot-open-title = ファイルを開けませんでした
+
+explorer-text-binary-file = 「{ $file }」はバイナリファイルのため、テキストとして編集できません。
+
+explorer-text-invalid-utf8 = 「{ $file }」は有効な UTF-8 テキストではありません。
+
+explorer-text-too-large = 「{ $file }」はテキストエディターの上限（{ $megabytes } MiB）を超えています。
+
+explorer-text-not-a-file = 「{ $file }」は通常のファイルではありません。
+
+explorer-text-symlink-refused = シンボリックリンク「{ $file }」の上書きは拒否されました。
+
+explorer-text-save-failed-title = ファイルを保存できませんでした
+
+explorer-text-save-failed = 「{ $file }」を保存できませんでした: { $error }
+
+explorer-text-open-failed = 「{ $file }」を読み込めませんでした: { $error }
