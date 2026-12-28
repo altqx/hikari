@@ -147,6 +147,8 @@ hss-convert-only-ass = .ass 파일만 변환할 수 있습니다
 
 hss-offer = HikariSub Source 파일(.hss)은 노래방, 효과, 메모, 그룹을 Git 친화적인 일반 텍스트로 깔끔하게 저장합니다.
 
+hss-offer-mkv = { $mkv }에서 ASS 자막을 가져왔습니다. 노래방, 효과, 메모, 그룹을 Git 친화적으로 관리할 수 있는 HikariSub Source(.hss) 파일로 마이그레이션하시겠습니까?
+
 hss-offer-convert = .hss로 변환…
 
 hss-offer-not-now = 나중에

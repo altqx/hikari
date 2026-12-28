@@ -172,6 +172,8 @@ hss-convert-only-ass = Somente um arquivo .ass pode ser convertido
 
 hss-offer = Um Arquivo-fonte HikariSub (.hss) armazena karaokê, efeitos, notas e grupos de forma limpa em texto simples amigável ao Git.
 
+hss-offer-mkv = Legendas ASS importadas de { $mkv }. Migrar para um Arquivo-fonte HikariSub (.hss) para manter karaokê, efeitos, notas e grupos de forma amigável ao Git?
+
 hss-offer-convert = Converter para .hss…
 
 hss-offer-not-now = Agora não
