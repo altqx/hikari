@@ -65,17 +65,28 @@ impl NotifiedSource {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FitTrigger {
+    Explicit,
+    WindowResize { from_window_event: bool },
+}
+
 /// Mutable stage state shared between [`crate::VideoPanelView`] and [`VideoStageElement`].
 #[derive(Debug, Default)]
 pub(crate) struct StageShared {
     pub viewport: VideoViewport,
     pub last_pointer: Point2D,
     pub last_stage_size: Option<FitSize>,
-    pub fit_wanted: bool,
+    pub last_window_size: Option<FitSize>,
+    pub last_window_id: Option<gpui::WindowId>,
+    pub window_resize_settling: bool,
+    pub fit_trigger: Option<FitTrigger>,
     pub wanted_notches: f64,
     pub suppress_next_snap: bool,
     pub wheel_size_with_bars: bool,
     pub fitted_stage: Option<FitSize>,
+    pub baseline_panel_share: Option<(f64, f64)>,
+    pub docked_view: Option<VideoView>,
     pub stats: StagePaintStats,
     pub view: VideoView,
     pub zoom_cursor: Option<CursorStyle>,
@@ -86,7 +97,30 @@ pub(crate) struct StageShared {
 
 impl StageShared {
     pub fn wants_resize(&self) -> bool {
-        self.fit_wanted || self.wanted_notches != 0.0
+        self.fit_trigger.is_some() || self.wanted_notches != 0.0
+    }
+
+    pub fn request_fit(&mut self, trigger: FitTrigger) {
+        self.fit_trigger = match (self.fit_trigger, trigger) {
+            (Some(FitTrigger::Explicit), FitTrigger::WindowResize { .. }) => {
+                Some(FitTrigger::Explicit)
+            }
+            (
+                Some(FitTrigger::WindowResize {
+                    from_window_event: true,
+                }),
+                FitTrigger::WindowResize {
+                    from_window_event: false,
+                },
+            ) => Some(FitTrigger::WindowResize {
+                from_window_event: true,
+            }),
+            _ => Some(trigger),
+        };
+    }
+
+    pub fn clear_fit(&mut self) {
+        self.fit_trigger = None;
     }
 
     fn follow_layout(
@@ -264,6 +298,7 @@ pub(crate) struct StagePaintInput {
     pub subtitle_frame: Option<Arc<VideoFrameData>>,
     pub source: Option<Arc<dyn VideoFrameSource>>,
     pub force_hide_cursor: bool,
+    pub fullscreen: bool,
 }
 
 /// Custom GPUI [`Element`] painting GPU video (`VideoSurfaceId(1)`), subtitle overlay
@@ -282,7 +317,10 @@ impl VideoStageElement {
         bounds: Bounds<Pixels>,
         scale_factor: f32,
         script: Option<Resolution>,
-    ) -> (VideoViewport, bool, Option<FitSize>) {
+        window_id: gpui::WindowId,
+        window_size: FitSize,
+        has_active_drag: bool,
+    ) -> (VideoViewport, bool, bool) {
         let stage_rect = Rect2D::new(
             f64::from(bounds.origin.x),
             f64::from(bounds.origin.y),
@@ -364,16 +402,42 @@ impl VideoStageElement {
         };
         shared.viewport = viewport;
 
-        let stage_resized = stage_size != shared.last_stage_size;
-        if stage_resized {
-            shared.last_stage_size = stage_size;
-            if shared.suppress_next_snap {
-                shared.suppress_next_snap = false;
-            } else {
-                shared.fit_wanted = true;
+        let mut needs_settle_redraw = false;
+        if !self.input.fullscreen {
+            let window_changed = shared.last_window_id.is_some_and(|prev| prev != window_id);
+            shared.last_window_id = Some(window_id);
+            let window_resized = !window_changed
+                && shared
+                    .last_window_size
+                    .is_some_and(|prev| prev != window_size);
+            shared.last_window_size = Some(window_size);
+            if window_changed || has_active_drag {
+                if window_changed {
+                    shared.baseline_panel_share = None;
+                }
+                shared.window_resize_settling = false;
+            } else if window_resized {
+                shared.window_resize_settling = true;
+                needs_settle_redraw = true;
+            }
+
+            let stage_resized = stage_size != shared.last_stage_size;
+            if stage_resized {
+                shared.last_stage_size = stage_size;
+                if shared.suppress_next_snap {
+                    shared.suppress_next_snap = false;
+                } else if window_resized || shared.window_resize_settling {
+                    shared.request_fit(FitTrigger::WindowResize {
+                        from_window_event: window_resized,
+                    });
+                } else {
+                    shared.request_fit(FitTrigger::Explicit);
+                }
+            } else if !window_resized {
+                shared.window_resize_settling = false;
             }
         }
-        (viewport, geometry_changed, stage_size)
+        (viewport, geometry_changed, needs_settle_redraw)
     }
 }
 
@@ -421,12 +485,20 @@ impl Element for VideoStageElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let (viewport, geometry_changed, _) = self.update_viewport(
+        let window_viewport = window.viewport_size();
+        let window_size = FitSize {
+            width: f32::from(window_viewport.width).round().max(1.0) as i32,
+            height: f32::from(window_viewport.height).round().max(1.0) as i32,
+        };
+        let (viewport, geometry_changed, needs_settle) = self.update_viewport(
             bounds,
             window.scale_factor(),
             shown_script_resolution(self.input.shell, cx),
+            window.window_handle().window_id(),
+            window_size,
+            cx.has_active_drag(),
         );
-        if self.input.shared.borrow().wants_resize() {
+        if !self.input.fullscreen && (needs_settle || self.input.shared.borrow().wants_resize()) {
             let view = self.input.view.clone();
             window.defer(cx, move |window, cx| {
                 let _ = view.update(cx, |view, cx| view.resize_from_drawn_stage(window, cx));
@@ -682,6 +754,7 @@ mod tests {
                     subtitle_frame: None,
                     source: None,
                     force_hide_cursor: false,
+                    fullscreen: false,
                 });
                 div()
                     .flex()

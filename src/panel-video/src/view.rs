@@ -72,7 +72,7 @@ use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
     VideoSourceMeta,
 };
-use crate::stage::{StagePaintInput, StagePaintStats, StageShared, VideoStageElement};
+use crate::stage::{FitTrigger, StagePaintInput, StagePaintStats, StageShared, VideoStageElement};
 use crate::transport::{
     CONTROLS_SPACING, SEEK_SLIDER_HEIGHT, SliderBounds, TRANSPORT_MIN_HEIGHT, TransportPalette,
     icon, icon_button, slider,
@@ -701,6 +701,7 @@ impl VideoPanelView {
 
     fn sync_from_settings(&mut self, settings: &hikari_shell::SettingsEntity, cx: &App) {
         let prev_snap = self.scroll_settings.snap_enabled();
+        let prev_always_fit = self.scroll_settings.always_fit;
         let prev_volume = self.volume;
         let win = WindowId(0);
         self.scroll_settings = VideoScrollSettings::from_settings(settings);
@@ -715,8 +716,12 @@ impl VideoPanelView {
         {
             source.on_volume_changed(self.volume);
         }
-        if !prev_snap && self.scroll_settings.snap_enabled() {
-            self.stage.borrow_mut().fit_wanted = true;
+        if (!prev_snap && self.scroll_settings.snap_enabled())
+            || (!prev_always_fit && self.scroll_settings.always_fit)
+        {
+            let mut stage = self.stage.borrow_mut();
+            stage.window_resize_settling = false;
+            stage.request_fit(FitTrigger::Explicit);
         }
     }
 
@@ -761,10 +766,13 @@ impl VideoPanelView {
     }
 
     pub fn set_scroll_settings(&mut self, settings: VideoScrollSettings, cx: &mut Context<Self>) {
-        let newly_snapping = !self.scroll_settings.snap_enabled() && settings.snap_enabled();
+        let prev_snap = self.scroll_settings.snap_enabled();
+        let prev_always_fit = self.scroll_settings.always_fit;
         self.scroll_settings = settings;
-        if newly_snapping {
-            self.stage.borrow_mut().fit_wanted = true;
+        if (!prev_snap && settings.snap_enabled()) || (!prev_always_fit && settings.always_fit) {
+            let mut stage = self.stage.borrow_mut();
+            stage.window_resize_settling = false;
+            stage.request_fit(FitTrigger::Explicit);
         }
         cx.notify();
     }
@@ -1244,7 +1252,9 @@ impl VideoPanelView {
         let shape = self.shown_height_over_width(cx);
         if self.fitted_shape != shape {
             self.fitted_shape = shape;
-            self.stage.borrow_mut().fit_wanted = true;
+            let mut stage = self.stage.borrow_mut();
+            stage.window_resize_settling = false;
+            stage.request_fit(FitTrigger::Explicit);
         }
     }
 
@@ -1544,6 +1554,8 @@ impl VideoPanelView {
         }
         if !self.fullscreen {
             self.show_fullscreen_hint(cx);
+            let mut stage = self.stage.borrow_mut();
+            stage.docked_view = Some(stage.view.clone());
         }
         if !self.fullscreen
             && let Some(settings) = cx.try_global::<SettingsHandle>()
@@ -1558,7 +1570,7 @@ impl VideoPanelView {
         self.fullscreen = true;
         self.fullscreen_bar_awake = true;
         self.fullscreen_last_pointer = None;
-        self.stage.borrow_mut().fit_wanted = false;
+        self.stage.borrow_mut().clear_fit();
         self.restart_fullscreen_idle_timer(cx);
         let panel = cx.entity();
         let main_window = self.main_window;
@@ -1747,8 +1759,19 @@ impl VideoPanelView {
         self.fitted_shape = shape;
         {
             let mut stage = self.stage.borrow_mut();
-            stage.fit_wanted = false;
-            stage.suppress_next_snap = same_shape;
+            stage.fit_trigger = (!same_shape).then_some(FitTrigger::Explicit);
+            if let Some(mut docked_view) = stage.docked_view.take()
+                && stage.view.has_video()
+                && docked_view.has_video()
+                && stage.view.frame_width() == docked_view.frame_width()
+                && stage.view.frame_height() == docked_view.frame_height()
+                && stage.view.own_aspect_ratio() == docked_view.own_aspect_ratio()
+            {
+                if docked_view.aspect_ratio() != stage.view.aspect_ratio() {
+                    docked_view.set_aspect_ratio(stage.view.aspect_ratio());
+                }
+                stage.view = docked_view;
+            }
         }
         let fs_win = self.fullscreen_window.take();
         let main_win = self.main_window;
@@ -2367,22 +2390,47 @@ impl VideoPanelView {
 
     pub(crate) fn resize_from_drawn_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The dock only stores the sizes of a border drag when it ends.
-        if self.fullscreen || cx.has_active_drag() {
+        if self.fullscreen || self.is_fullscreen_window(window) || cx.has_active_drag() {
             return;
         }
-        let (stage, fit_wanted, notches) = {
+        let (stage, fit_trigger, notches) = {
             let mut shared = self.stage.borrow_mut();
             (
                 shared.last_stage_size,
-                std::mem::take(&mut shared.fit_wanted),
+                shared.fit_trigger.take(),
                 std::mem::take(&mut shared.wanted_notches),
             )
         };
         let Some(stage) = stage else { return };
         let resized = notches != 0.0 && self.resize_by_notches(stage, notches, window, cx);
-        if fit_wanted && !resized {
-            self.apply_snap_if_enabled(stage, window, cx);
+        if let Some(trigger) = fit_trigger
+            && !resized
+        {
+            self.apply_snap_for_trigger(stage, trigger, window, cx);
+        } else if !resized && self.stage.borrow().window_resize_settling {
+            if self.scroll_settings.snap_enabled() && self.has_video(cx) {
+                cx.notify();
+            } else {
+                self.stage.borrow_mut().window_resize_settling = false;
+            }
         }
+    }
+
+    fn panel_share_in_window(
+        panel: FitSize,
+        floating: bool,
+        window: &Window,
+    ) -> Option<(f64, f64)> {
+        if floating {
+            return None;
+        }
+        let win = window.viewport_size();
+        let win_w = f64::from(f32::from(win.width));
+        let win_h = f64::from(f32::from(win.height));
+        (win_w > 1.0 && win_h > 1.0).then_some((
+            f64::from(panel.width) / win_w,
+            f64::from(panel.height) / win_h,
+        ))
     }
 
     fn resize_by_notches(
@@ -2417,8 +2465,12 @@ impl VideoPanelView {
             let mut stage = self.stage.borrow_mut();
             stage.suppress_next_snap = resizes && keeps_bars;
             stage.wheel_size_with_bars = keeps_bars && ctx.axis == SnapAxis::Both;
+            stage.window_resize_settling = false;
+            if let Some(share) = Self::panel_share_in_window(target_panel, ctx.floating, window) {
+                stage.baseline_panel_share = Some(share);
+            }
         }
-        resize_after_update(sink, target_panel, window, cx);
+        resize_after_update(sink, Rc::clone(&self.stage), target_panel, window, cx);
         resizes
     }
 
@@ -2429,32 +2481,119 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.apply_snap_for_trigger(stage_size, FitTrigger::Explicit, window, cx)
+    }
+
+    fn apply_snap_for_trigger(
+        &mut self,
+        stage_size: FitSize,
+        trigger: FitTrigger,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.scroll_settings.snap_enabled() {
+            self.stage.borrow_mut().window_resize_settling = false;
             return false;
         }
         let Some(aspect) = self.shown_height_over_width(cx) else {
+            self.stage.borrow_mut().window_resize_settling = false;
             return false;
         };
-        let before = self.stage.borrow_mut().fitted_stage.replace(stage_size);
-        if has_no_bars(stage_size, aspect) {
-            return false;
-        }
         let resizable = self.active_resize_sink(cx).and_then(|sink| {
             let ctx = sink.resize_context(PANEL_VIDEO, stage_size, window, cx)?;
             Some((sink, ctx))
         });
         let Some((sink, ctx)) = resizable else {
-            self.stage.borrow_mut().fit_wanted = true;
+            if !has_no_bars(stage_size, aspect) {
+                self.stage.borrow_mut().request_fit(trigger);
+            }
             return false;
         };
-        let target_panel = compute_snapped_panel_size(stage_size, before, aspect, ctx);
-        if self.stage.borrow().wheel_size_with_bars {
-            if !has_no_bars(ctx.stage_size_in_panel(target_panel), aspect) {
+        let current_panel = FitSize {
+            width: stage_size.width.saturating_add(ctx.chrome_width),
+            height: stage_size.height.saturating_add(ctx.chrome_height),
+        };
+
+        let window_resize_event = match trigger {
+            FitTrigger::WindowResize { from_window_event } => Some(from_window_event),
+            FitTrigger::Explicit => None,
+        };
+        let finish_window_resize_noop =
+            |stage: &Rc<RefCell<StageShared>>, cx: &mut Context<Self>| {
+                if window_resize_event == Some(false) {
+                    stage.borrow_mut().window_resize_settling = false;
+                } else if window_resize_event == Some(true) {
+                    cx.notify();
+                }
+            };
+
+        let target_panel = if window_resize_event.is_some() && !ctx.floating {
+            self.stage.borrow_mut().fitted_stage = Some(stage_size);
+            if !self.scroll_settings.always_fit {
+                finish_window_resize_noop(&self.stage, cx);
                 return false;
             }
-            self.stage.borrow_mut().wheel_size_with_bars = false;
+            if ctx.axis == SnapAxis::Both {
+                let share = {
+                    let mut stage = self.stage.borrow_mut();
+                    *stage.baseline_panel_share.get_or_insert_with(|| {
+                        Self::panel_share_in_window(current_panel, false, window)
+                            .unwrap_or((0.5, 0.5))
+                    })
+                };
+                let win = window.viewport_size();
+                let ideal_panel_w = (share.0 * f64::from(f32::from(win.width))).round() as i32;
+                let ideal_panel_h = (share.1 * f64::from(f32::from(win.height))).round() as i32;
+                let ideal_stage = FitSize {
+                    width: (ideal_panel_w - ctx.chrome_width).max(1),
+                    height: (ideal_panel_h - ctx.chrome_height).max(1),
+                };
+                compute_snapped_panel_size(ideal_stage, None, aspect, ctx)
+            } else {
+                if has_no_bars(stage_size, aspect) {
+                    finish_window_resize_noop(&self.stage, cx);
+                    return false;
+                }
+                compute_snapped_panel_size(stage_size, None, aspect, ctx)
+            }
+        } else {
+            let before = self.stage.borrow_mut().fitted_stage.replace(stage_size);
+            if has_no_bars(stage_size, aspect) {
+                if let Some(share) =
+                    Self::panel_share_in_window(current_panel, ctx.floating, window)
+                {
+                    self.stage.borrow_mut().baseline_panel_share = Some(share);
+                }
+                return false;
+            }
+            let target_panel = compute_snapped_panel_size(stage_size, before, aspect, ctx);
+            if self.stage.borrow().wheel_size_with_bars {
+                if !has_no_bars(ctx.stage_size_in_panel(target_panel), aspect) {
+                    return false;
+                }
+                self.stage.borrow_mut().wheel_size_with_bars = false;
+            }
+            if let Some(share) = Self::panel_share_in_window(target_panel, ctx.floating, window) {
+                self.stage.borrow_mut().baseline_panel_share = Some(share);
+            }
+            target_panel
+        };
+
+        if target_panel == current_panel {
+            finish_window_resize_noop(&self.stage, cx);
+            return false;
         }
-        resize_after_update(sink, target_panel, window, cx);
+        if !has_no_bars(ctx.stage_size_in_panel(target_panel), aspect)
+            && (target_panel.width - current_panel.width).abs() <= 1
+            && (target_panel.height - current_panel.height).abs() <= 1
+        {
+            finish_window_resize_noop(&self.stage, cx);
+            return false;
+        }
+        if window_resize_event.is_some() && !ctx.floating {
+            self.stage.borrow_mut().window_resize_settling = true;
+        }
+        resize_after_update(sink, Rc::clone(&self.stage), target_panel, window, cx);
         true
     }
 
@@ -3034,12 +3173,15 @@ impl Panel for VideoPanelView {
 
 fn resize_after_update(
     sink: Arc<dyn VideoResizeSink>,
+    stage: Rc<RefCell<StageShared>>,
     panel: FitSize,
     window: &mut Window,
     cx: &mut App,
 ) {
     window.defer(cx, move |window, cx| {
-        sink.apply_panel_size(PANEL_VIDEO, panel, window, cx);
+        if !sink.apply_panel_size(PANEL_VIDEO, panel, window, cx) {
+            stage.borrow_mut().window_resize_settling = false;
+        }
     });
 }
 
@@ -3068,7 +3210,15 @@ impl Render for VideoPanelView {
                 .h_full()
                 .bg(pal.panel)
         } else {
-            self.render_stage_wrap_with(&pal, has_video, source, meta, tool_chrome.as_ref(), cx)
+            self.render_stage_wrap_with(
+                &pal,
+                has_video,
+                false,
+                source,
+                meta,
+                tool_chrome.as_ref(),
+                cx,
+            )
         };
         let controls = self.render_controls(
             &pal,
@@ -3119,18 +3269,29 @@ impl VideoPanelView {
         &mut self,
         pal: &TransportPalette,
         has_video: bool,
+        fullscreen: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let source = self.active_source(cx);
         let meta = source.as_ref().and_then(|s| s.metadata());
         let tool_chrome = self.tool_chrome(cx);
-        self.render_stage_wrap_with(pal, has_video, source, meta, tool_chrome.as_ref(), cx)
+        self.render_stage_wrap_with(
+            pal,
+            has_video,
+            fullscreen,
+            source,
+            meta,
+            tool_chrome.as_ref(),
+            cx,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_stage_wrap_with(
         &mut self,
         pal: &TransportPalette,
         has_video: bool,
+        fullscreen: bool,
         source: Option<Arc<dyn VideoFrameSource>>,
         meta: Option<VideoSourceMeta>,
         tool_chrome: Option<&VideoToolChrome>,
@@ -3163,6 +3324,7 @@ impl VideoPanelView {
             subtitle_frame,
             source,
             force_hide_cursor: fs_hide_pointer,
+            fullscreen,
         });
 
         let mut stage_wrap = div()

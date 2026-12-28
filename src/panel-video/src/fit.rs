@@ -776,4 +776,367 @@ mod tests {
         vcx.simulate_resize(size(px(1400.0), px(1000.0)));
         assert_eq!(side_width(vcx), before);
     }
+
+    #[gpui::test]
+    fn window_resize_and_maximize_restore_do_not_ratchet_or_mutate_dock_splits(
+        cx: &mut TestAppContext,
+    ) {
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        let panel_size = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            dock.read_with(vcx, |dock, cx| {
+                dock.panel_room(PANEL_VIDEO, cx).unwrap().size
+            })
+        };
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(1280, 720, cx);
+            let settings = VideoScrollSettings {
+                model: ZoomModel::Aegisub35,
+                wheel: ScrollAction::ResizeBox,
+                always_fit: false,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let initial_panel = panel_size(vcx);
+        let initial_stage = shown_stage(&video, vcx);
+        assert!(has_no_bars(initial_stage, WIDE), "{initial_stage:?}");
+        let initial_h_ratio = f32::from(initial_panel.width) / 1400.0;
+        let initial_v_ratio = f32::from(initial_panel.height) / 900.0;
+
+        for (w, h) in [
+            (1500.0, 900.0),
+            (1600.0, 900.0),
+            (1600.0, 820.0),
+            (1920.0, 1080.0),
+            (1150.0, 720.0),
+            (1400.0, 900.0),
+        ] {
+            vcx.simulate_resize(size(px(w), px(h)));
+            let p = panel_size(vcx);
+            let h_ratio = f32::from(p.width) / w;
+            let v_ratio = f32::from(p.height) / h;
+            assert!(
+                (h_ratio - initial_h_ratio).abs() < 0.01
+                    && (v_ratio - initial_v_ratio).abs() < 0.01,
+                "wheel-resize mode mutated dock ratios at ({w},{h}): expected ({initial_h_ratio:.3},{initial_v_ratio:.3}) got ({h_ratio:.3},{v_ratio:.3})"
+            );
+        }
+        let restored = panel_size(vcx);
+        assert!(
+            (f32::from(restored.width) - f32::from(initial_panel.width)).abs() <= 1.0
+                && (f32::from(restored.height) - f32::from(initial_panel.height)).abs() <= 1.0,
+            "returning to 1400x900 drifted panel: before={initial_panel:?} after={restored:?}"
+        );
+
+        vcx.update(|window, cx| {
+            dock.update(cx, |dock, cx| {
+                dock.resize_docked_panel(
+                    PANEL_VIDEO,
+                    size(px(720.0), initial_panel.height),
+                    window,
+                    cx,
+                );
+            });
+        });
+        let after_divider_stage = shown_stage(&video, vcx);
+        assert!(
+            has_no_bars(after_divider_stage, WIDE)
+                && after_divider_stage.width > initial_stage.width,
+            "explicit dock divider resize must still snap: {initial_stage:?} -> {after_divider_stage:?}"
+        );
+
+        dock.update_in(vcx, |dock, window, cx| {
+            dock.set_panel_min_size("editor", Some(size(px(500.0), px(300.0))), window, cx);
+            dock.set_panel_min_size("grid", Some(size(px(400.0), px(300.0))), window, cx);
+        });
+        video.update(vcx, |video, cx| {
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let fit_initial = panel_size(vcx);
+        assert!(has_no_bars(shown_stage(&video, vcx), WIDE));
+
+        for _ in 0..3 {
+            for (w, h) in [
+                (1920.0, 1080.0),
+                (1400.0, 900.0),
+                (1700.0, 900.0),
+                (1700.0, 700.0),
+                (1000.0, 700.0),
+                (1400.0, 900.0),
+            ] {
+                vcx.simulate_resize(size(px(w), px(h)));
+                let stage = shown_stage(&video, vcx);
+                assert!(
+                    has_no_bars(stage, WIDE),
+                    "always_fit at ({w},{h}): {stage:?}"
+                );
+            }
+        }
+        let fit_after = panel_size(vcx);
+        assert!(
+            (f32::from(fit_after.width) - f32::from(fit_initial.width)).abs() <= 1.0
+                && (f32::from(fit_after.height) - f32::from(fit_initial.height)).abs() <= 1.0,
+            "always_fit ratcheted panel size across repeated window resizes: before={fit_initial:?} after={fit_after:?}"
+        );
+
+        video.update(vcx, |video, cx| {
+            let settings = VideoScrollSettings {
+                always_fit: false,
+                wheel: ScrollAction::Nothing,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+            video.set_zoom(2.0, cx);
+        });
+        vcx.run_until_parked();
+        let stage_base = shown_stage(&video, vcx);
+        let zoom_base = video.read_with(vcx, |v, _| v.viewport().zoom);
+        let double_height = (f32::from(panel_size(vcx).height) + stage_base.height as f32)
+            / (f32::from(panel_size(vcx).height) / 900.0);
+        vcx.simulate_resize(size(px(2800.0), px(double_height)));
+        let _ = shown_stage(&video, vcx);
+        vcx.simulate_resize(size(px(1400.0), px(900.0)));
+        let _ = shown_stage(&video, vcx);
+        let zoom_after = video.read_with(vcx, |v, _| v.viewport().zoom);
+        assert!(
+            (zoom_after - zoom_base).abs() < 0.05,
+            "Aegisub35 zoom lost across 2x window resize roundtrip: before={zoom_base} after={zoom_after}"
+        );
+    }
+
+    #[gpui::test]
+    fn entering_and_exiting_fullscreen_preserves_docked_panel_size_and_zoom(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::view::{install_video_fullscreen_opener, video_fullscreen_root};
+        use gpui::{Bounds, WindowBounds, WindowOptions, point};
+
+        let (dock, video, vcx) = docked_video(DockPlacement::Center, DockPlacement::Center, cx);
+        let fs_size_cell = std::rc::Rc::new(std::cell::Cell::new(size(px(1920.0), px(1080.0))));
+        let fs_size_for_opener = std::rc::Rc::clone(&fs_size_cell);
+        vcx.update(|_, cx| {
+            install_video_fullscreen_opener(
+                std::rc::Rc::new(move |_monitor, panel, _main, cx| {
+                    let fs_size = fs_size_for_opener.get();
+                    let options = WindowOptions {
+                        window_bounds: Some(WindowBounds::Fullscreen(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            fs_size,
+                        ))),
+                        titlebar: None,
+                        ..Default::default()
+                    };
+                    let root = panel.clone();
+                    let opening = cx
+                        .open_window(options, move |win, cx| video_fullscreen_root(root, win, cx));
+                    cx.spawn(async move |cx| {
+                        if let Ok(handle) = opening.await {
+                            cx.update(|cx| {
+                                panel.update(cx, |p, _| p.set_fullscreen_window(handle.into()));
+                            });
+                        }
+                    })
+                    .detach();
+                }),
+                cx,
+            );
+        });
+
+        let panel_size = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            dock.read_with(vcx, |dock, cx| {
+                dock.panel_room(PANEL_VIDEO, cx).unwrap().size
+            })
+        };
+
+        video.update(vcx, |video, cx| {
+            video.set_dummy_video(1280, 720, cx);
+            let settings = VideoScrollSettings {
+                model: ZoomModel::Aegisub35,
+                wheel: ScrollAction::ResizeBox,
+                always_fit: false,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let _ = shown_stage(&video, vcx);
+        vcx.simulate_resize(size(px(1600.0), px(900.0)));
+        let stage_before = shown_stage(&video, vcx);
+        let panel_before = panel_size(vcx);
+        assert!(!has_no_bars(stage_before, WIDE), "{stage_before:?}");
+
+        video.update(vcx, |video, cx| {
+            video.set_zoom(2.0, cx);
+        });
+        vcx.run_until_parked();
+        let zoom_before = video.read_with(vcx, |v, _| {
+            let vp = v.viewport();
+            (v.zoom_readout_percent(), vp.zoom, vp.pan)
+        });
+
+        let fs_exact_2x = size(
+            px((stage_before.height * 2 * 16 / 9 + 16) as f32),
+            px((stage_before.height * 2) as f32),
+        );
+        fs_size_cell.set(fs_exact_2x);
+
+        video.update(vcx, |video, cx| {
+            video.enter_fullscreen_in_window(None, cx);
+            video.set_fullscreen_bar_awake(false, cx);
+        });
+        vcx.run_until_parked();
+        let fs = video
+            .read_with(vcx, |v, _| v.fullscreen_window())
+            .expect("fullscreen window opened");
+        {
+            let mut fs_vcx = VisualTestContext::from_window(fs, vcx);
+            fs_vcx.simulate_resize(fs_exact_2x);
+            fs_vcx.run_until_parked();
+            fs_vcx.update(|win, cx| {
+                video.update(cx, |v, cx| v.exit_fullscreen_in_window(Some(win), cx));
+            });
+            fs_vcx.run_until_parked();
+        }
+        vcx.run_until_parked();
+
+        assert_eq!(
+            panel_size(vcx),
+            panel_before,
+            "panel changed after fullscreen window close"
+        );
+        assert_eq!(
+            shown_stage(&video, vcx),
+            stage_before,
+            "stage changed after fullscreen window close"
+        );
+        let zoom_after_1 = video.read_with(vcx, |v, _| {
+            let vp = v.viewport();
+            (v.zoom_readout_percent(), vp.zoom, vp.pan)
+        });
+        assert_eq!(
+            zoom_after_1.0, zoom_before.0,
+            "zoom readout changed: {zoom_before:?} -> {zoom_after_1:?}"
+        );
+        assert!(
+            (zoom_after_1.1 - zoom_before.1).abs() < 1e-3 && zoom_after_1.2 == zoom_before.2,
+            "zoom/pan changed after fullscreen close: {zoom_before:?} -> {zoom_after_1:?}"
+        );
+
+        fs_size_cell.set(size(px(1920.0), px(1080.0)));
+        video.update(vcx, |video, cx| video.enter_fullscreen_in_window(None, cx));
+        vcx.run_until_parked();
+        let fs2 = video
+            .read_with(vcx, |v, _| v.fullscreen_window())
+            .expect("second fullscreen window opened");
+        {
+            let fs_vcx = VisualTestContext::from_window(fs2, vcx);
+            fs_vcx.simulate_resize(size(px(1920.0), px(1080.0)));
+            fs_vcx.run_until_parked();
+        }
+        video.update(vcx, |video, cx| video.exit_fullscreen_in_window(None, cx));
+        let _ = fs2.update(vcx, |_, win, cx| {
+            win.draw(cx).clear(cx);
+        });
+        vcx.run_until_parked();
+
+        assert_eq!(
+            panel_size(vcx),
+            panel_before,
+            "panel changed after main-window fullscreen exit"
+        );
+        assert_eq!(
+            shown_stage(&video, vcx),
+            stage_before,
+            "stage changed after main-window fullscreen exit"
+        );
+        let zoom_after_2 = video.read_with(vcx, |v, _| {
+            let vp = v.viewport();
+            (v.zoom_readout_percent(), vp.zoom, vp.pan)
+        });
+        assert_eq!(
+            zoom_after_2.0, zoom_before.0,
+            "zoom readout changed on path 2"
+        );
+        assert!(
+            (zoom_after_2.1 - zoom_before.1).abs() < 1e-3 && zoom_after_2.2 == zoom_before.2,
+            "zoom/pan changed on path 2: {zoom_before:?} -> {zoom_after_2:?}"
+        );
+
+        video.update(vcx, |video, cx| {
+            let settings = VideoScrollSettings {
+                always_fit: true,
+                ..video.scroll_settings()
+            };
+            video.set_scroll_settings(settings, cx);
+        });
+        let fit_stage_before = shown_stage(&video, vcx);
+        assert!(
+            has_no_bars(fit_stage_before, WIDE),
+            "enabling always_fit while wheel-resize is active must snap: {fit_stage_before:?}"
+        );
+        let fit_panel_before = panel_size(vcx);
+        video.update(vcx, |video, cx| video.enter_fullscreen_in_window(None, cx));
+        vcx.run_until_parked();
+        let fs3 = video
+            .read_with(vcx, |v, _| v.fullscreen_window())
+            .expect("third fullscreen window opened");
+        {
+            let fs_vcx = VisualTestContext::from_window(fs3, vcx);
+            fs_vcx.simulate_resize(size(px(1920.0), px(1080.0)));
+            fs_vcx.run_until_parked();
+        }
+        video.update(vcx, |video, cx| video.exit_fullscreen_in_window(None, cx));
+        vcx.run_until_parked();
+        assert_eq!(
+            panel_size(vcx),
+            fit_panel_before,
+            "always_fit panel changed after fullscreen exit"
+        );
+        assert_eq!(
+            shown_stage(&video, vcx),
+            fit_stage_before,
+            "always_fit stage changed after fullscreen exit"
+        );
+
+        video.update(vcx, |video, cx| video.enter_fullscreen_in_window(None, cx));
+        vcx.run_until_parked();
+        vcx.simulate_resize(size(px(1500.0), px(900.0)));
+        vcx.run_until_parked();
+        video.update(vcx, |video, cx| video.exit_fullscreen_in_window(None, cx));
+        vcx.run_until_parked();
+        let post_fs_panel = panel_size(vcx);
+        let post_fs_stage = shown_stage(&video, vcx);
+        assert!(
+            has_no_bars(post_fs_stage, WIDE),
+            "always_fit after main-window resize in fullscreen: {post_fs_stage:?}"
+        );
+        let widened_target = size(post_fs_panel.width + px(140.0), post_fs_panel.height);
+        vcx.update(|window, cx| {
+            dock.update(cx, |dock, cx| {
+                dock.resize_docked_panel(PANEL_VIDEO, widened_target, window, cx);
+            });
+        });
+        let after_dock_panel = panel_size(vcx);
+        let after_dock_stage = shown_stage(&video, vcx);
+        assert!(
+            has_no_bars(after_dock_stage, WIDE)
+                && after_dock_stage.width > post_fs_stage.width + 80,
+            "non-drag dock resize after fullscreen window resize must snap explicitly: {post_fs_stage:?} -> {after_dock_stage:?}"
+        );
+        vcx.simulate_resize(size(px(1700.0), px(900.0)));
+        let _ = shown_stage(&video, vcx);
+        vcx.simulate_resize(size(px(1500.0), px(900.0)));
+        let roundtrip_panel = panel_size(vcx);
+        assert!(
+            (f32::from(roundtrip_panel.width) - f32::from(after_dock_panel.width)).abs() <= 1.0
+                && (f32::from(roundtrip_panel.height) - f32::from(after_dock_panel.height)).abs()
+                    <= 1.0,
+            "baseline_panel_share was not updated after post-fullscreen dock resize: expected {after_dock_panel:?} got {roundtrip_panel:?}"
+        );
+    }
 }
