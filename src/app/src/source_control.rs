@@ -12,7 +12,9 @@ use hikari_accounts_ui::AccountHandle;
 use hikari_document::{BackgroundLoadOptions, DocumentId, LineId, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{PackageKind, detect_current_package_kind};
-use hikari_panel_explorer::{EXPLORER_PANEL_NAME, reveal_in_explorer};
+use hikari_panel_explorer::{
+    EXPLORER_PANEL_NAME, refresh_explorers_for_repository, reveal_in_explorer,
+};
 use hikari_panel_grid::{RowNotes, grid_action_lines};
 use hikari_seams::CredentialStore;
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -527,6 +529,7 @@ pub(crate) fn install(
     }
     cx.subscribe(&source_control, |_, RepositoryChanged(root), cx| {
         tell_repository_changed("vcs.changed", root, cx);
+        refresh_explorers_for_repository(root, cx);
     })
     .detach();
     cx.subscribe(&pull_requests, |_, PullRequestsChanged(root), cx| {
