@@ -1,13 +1,14 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, accesskit, canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Entity, FontFeatures, FontWeight, IntoElement, ParentElement as _,
+    Pixels, SharedString, Styled as _, Window, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::controls::with_tooltip;
+use hikari_shell::controls::{over, with_opacity, with_tooltip};
 use hikari_shell::font_checks::font_family_substitute;
 use hikari_shell::{
     I18nEntity, LocaleDirectionExt as _, TypeRole, UiFont, active_theme, colour_to_rgba,
@@ -15,11 +16,18 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 
-use crate::qt_controls::{RADIUS, icon, role_px, text_width_at, ui_font_family};
+use crate::qt_controls::{icon, role_px, text_width_at, ui_font_family};
 
 const SAMPLE_WIDTH: f32 = 64.0;
 const SAMPLE_HEIGHT: f32 = 34.0;
-pub(crate) const ROW_MIN_HEIGHT: f32 = SAMPLE_HEIGHT + 12.0;
+pub(crate) const ROW_MIN_HEIGHT: f32 = SAMPLE_HEIGHT + 16.0;
+const ROW_RADIUS: f32 = 6.0;
+
+fn tabular_features() -> FontFeatures {
+    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
+    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
+        .clone()
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct RowMarks {
@@ -170,12 +178,15 @@ pub(crate) fn sample_thumbnail(
             })
     });
     let outline = rgb(row.style.outline);
+    let border = colour_to_rgba(active_theme(cx).roles.line());
     let mut thumb = div()
         .relative()
         .flex_none()
         .w(px(SAMPLE_WIDTH))
         .h(px(SAMPLE_HEIGHT))
-        .rounded(px(RADIUS))
+        .rounded(px(ROW_RADIUS))
+        .border_1()
+        .border_color(border)
         .overflow_hidden()
         .bg(gpui::rgb(0x6b6b6b))
         .children(cells);
@@ -200,7 +211,9 @@ pub(crate) fn style_row(
         focused,
     } = opts.marks;
     let row = opts.row;
-    let roles = active_theme(cx).roles;
+    let theme = active_theme(cx);
+    let roles = theme.roles;
+    let high_contrast = theme.theme_type.is_high_contrast();
     let muted = colour_to_rgba(roles.muted());
     let name = text(&row.style.name);
     let family = if row.cloud_fonts.len() > 1 {
@@ -231,10 +244,6 @@ pub(crate) fn style_row(
             marked.then(|| i18n.get("styles-the-current-line-s-style").into_owned());
         (lines_text, missing, current_line_label)
     };
-    let details = match (&lines_text, opts.trailing_count) {
-        (Some(lines_text), false) => format!("{family} · {size} · {lines_text}"),
-        _ => format!("{family} · {size}"),
-    };
     let mut a11y_name = format!("{name}, {family} {size}");
     if let Some(included_from) = &row.included_from {
         a11y_name.push_str(", ");
@@ -252,16 +261,30 @@ pub(crate) fn style_row(
         a11y_name.push_str(", ");
         a11y_name.push_str(missing);
     }
+    let small_px = role_px(TypeRole::SMALL, cx);
     let name_line = label_height(UiFont::current(cx).size, window, cx);
-    let small_line = label_height(role_px(TypeRole::SMALL, cx), window, cx);
+    let small_line = label_height(small_px, window, cx);
     let thumb = sample_thumbnail(row, opts.sample, window, cx);
     let dir = program_direction(cx);
     let warning = colour_to_rgba(roles.warning());
+    let row_surface = if chosen {
+        roles.select()
+    } else {
+        roles.field()
+    };
+    let pill_bg = (!high_contrast).then(|| {
+        colour_to_rgba(over(
+            with_opacity(roles.text(), if chosen { 0.10 } else { 0.06 }),
+            Some(row_surface),
+        ))
+    });
+    let size_ink = colour_to_rgba(if chosen { roles.text() } else { roles.muted() });
     let mut column = div()
         .flex_1()
         .min_w(px(0.0))
         .flex()
         .flex_col()
+        .gap(px(2.0))
         .text_left()
         .child(
             div()
@@ -269,11 +292,12 @@ pub(crate) fn style_row(
                 // MUST KILL: qt-final keeps the style's name and font on the left in right-to-left
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(5.0))
                 .line_height(name_line)
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colour_to_rgba(roles.text()))
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .text_ellipsis()
@@ -284,7 +308,7 @@ pub(crate) fn style_row(
                         div()
                             .flex_none()
                             .size(px(6.0))
-                            .rounded(px(3.0))
+                            .rounded_full()
                             .bg(colour_to_rgba(roles.accent())),
                     )
                 })
@@ -292,7 +316,10 @@ pub(crate) fn style_row(
                     d.child(
                         div()
                             .min_w(px(0.0))
-                            .text_size(role_px(TypeRole::SMALL, cx))
+                            .px(px(5.0))
+                            .rounded(px(4.0))
+                            .when_some(pill_bg, |pill, bg| pill.bg(bg))
+                            .text_size(small_px)
                             .text_color(muted)
                             .whitespace_nowrap()
                             .overflow_hidden()
@@ -303,14 +330,44 @@ pub(crate) fn style_row(
         )
         .child(
             div()
-                .text_size(role_px(TypeRole::SMALL, cx))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
                 .line_height(small_line)
+                .text_size(small_px)
                 .text_color(muted)
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_align_by(&details)
-                .child(details),
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_align_by(&family)
+                        .child(family),
+                )
+                .child(div().flex_none().child("·"))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_features(tabular_features())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(size_ink)
+                        .whitespace_nowrap()
+                        .child(size),
+                )
+                .when_some(
+                    lines_text.filter(|_| !opts.trailing_count),
+                    |meta, count_text| {
+                        meta.child(div().flex_none().child("·")).child(
+                            div()
+                                .flex_none()
+                                .font_features(tabular_features())
+                                .whitespace_nowrap()
+                                .child(count_text),
+                        )
+                    },
+                ),
         );
     if let Some(missing) = missing {
         let room_key: SharedString = format!("{}-missing-room", opts.id).into();
@@ -318,8 +375,7 @@ pub(crate) fn style_row(
             .use_keyed_state(room_key, cx, |_, _| Rc::new(Cell::new(None)))
             .read(cx)
             .clone();
-        let small = role_px(TypeRole::SMALL, cx);
-        let needed = text_width_at(&missing, FontWeight::NORMAL, small, window, cx);
+        let needed = text_width_at(&missing, FontWeight::NORMAL, small_px, window, cx);
         let is_cut = room.get().is_some_and(|room: Pixels| needed > room);
         column = column.child(
             div()
@@ -327,7 +383,7 @@ pub(crate) fn style_row(
                 .flex_row_for(dir)
                 .items_center()
                 .gap(px(4.0))
-                .text_size(role_px(TypeRole::SMALL, cx))
+                .text_size(small_px)
                 .line_height(small_line)
                 .text_color(warning)
                 .child(icon("notice-warning", 12.0, roles.warning()))
@@ -361,69 +417,77 @@ pub(crate) fn style_row(
             .relative()
             .flex_none()
             .size(px(6.0))
-            .rounded(px(3.0))
+            .rounded_full()
             .bg(colour_to_rgba(roles.accent()))
             .child(with_tooltip(hovered, Some(tip.into_owned().into())))
     });
     let count = row.lines.filter(|_| opts.trailing_count).map(|lines| {
         div()
             .flex_none()
-            .text_size(role_px(TypeRole::SMALL, cx))
+            .px(px(6.0))
+            .py(px(1.0))
+            .rounded_full()
+            .when(lines > 0, |pill| {
+                pill.when_some(pill_bg, |pill, bg| pill.bg(bg))
+            })
+            .text_size(small_px)
+            .font_features(tabular_features())
             .text_color(colour_to_rgba(if lines > 0 {
-                roles.muted()
+                if chosen { roles.text() } else { roles.muted() }
             } else {
                 roles.disabled()
             }))
             .child(lines.to_string())
     });
-    let hover = colour_to_rgba(roles.hover());
+    let hover = colour_to_rgba(over(roles.hover(), Some(roles.field())));
+    let chosen_border = if high_contrast {
+        roles.accent()
+    } else {
+        with_opacity(roles.accent(), 0.45)
+    };
     div()
-        .id(opts.id)
-        .role(accesskit::Role::ListItem)
-        .aria_label(a11y_name)
-        .aria_selected(chosen)
-        .relative()
         .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .py(px(6.0))
-        .ps_for(dir, px(8.0))
-        .pe_for(dir, px(12.0))
-        .flex()
-        .flex_row_for(dir)
-        .items_center()
-        .gap(px(8.0))
-        .cursor_pointer()
-        .when(chosen, |d| d.bg(colour_to_rgba(roles.select())))
-        .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
-        .when(chosen, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .end_for(dir.flipped(), px(0.0))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.0))
-                    .bg(colour_to_rgba(roles.accent())),
-            )
-        })
+        .px(px(4.0))
+        .py(px(2.0))
         .child(
             div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(1.0))
-                .bg(colour_to_rgba(roles.line())),
+                .id(opts.id)
+                .role(accesskit::Role::ListItem)
+                .aria_label(a11y_name)
+                .aria_selected(chosen)
+                .relative()
+                .w_full()
+                .min_h(px(ROW_MIN_HEIGHT - 4.0))
+                .py(px(5.0))
+                .ps_for(dir, px(8.0))
+                .pe_for(dir, px(10.0))
+                .rounded(px(ROW_RADIUS))
+                .border_1()
+                .border_color(colour_to_rgba(if chosen {
+                    chosen_border
+                } else {
+                    with_opacity(roles.line(), 0.0)
+                }))
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(10.0))
+                .cursor_pointer()
+                .when(chosen, |d| d.bg(colour_to_rgba(roles.select())))
+                .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
+                .child(thumb)
+                .child(column)
+                .children(unapplied_dot)
+                .children(count)
+                .when(focused, |d| {
+                    d.child(
+                        hikari_shell::controls::row_focus_frame(
+                            &hikari_shell::controls::ControlColours::active(cx),
+                        )
+                        .rounded(px(ROW_RADIUS)),
+                    )
+                })
+                .on_click(on_click),
         )
-        .child(thumb)
-        .child(column)
-        .children(unapplied_dot)
-        .children(count)
-        .when(focused, |d| {
-            d.child(hikari_shell::controls::row_focus_frame(
-                &hikari_shell::controls::ControlColours::active(cx),
-            ))
-        })
-        .on_click(on_click)
         .into_any_element()
 }

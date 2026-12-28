@@ -173,23 +173,30 @@ impl ProblemsPanelView {
             (NoteKind::Qc, "noteKindQc", "qc-notes-kind-qc"),
             (NoteKind::Review, "noteKindReview", "qc-notes-kind-review"),
         ];
-        let all = format!("{}  {}", self.tr("qc-notes-all", cx), self.notes_total());
-        let mut row = self.chip_row(cx).child(filter_chip(
-            "noteKindAll",
-            all.into(),
-            self.note_kind.is_none(),
+        let mut row = self.chip_row(cx).child(self.pill_filter_chip(
+            PillChipSpec {
+                id: "noteKindAll".into(),
+                label: self.tr("qc-notes-all", cx),
+                count: Some(self.notes_total().to_string().into()),
+                on: self.note_kind.is_none(),
+                dot: None,
+            },
             c,
-            None,
+            cx,
             cx.listener(|this, _, _, cx| this.show_kind(None, cx)),
         ));
         for (kind, id, name) in KINDS {
             let on = self.note_kind == Some(kind);
-            row = row.child(filter_chip(
-                id,
-                format!("{}  {}", self.tr(name, cx), self.kind_count(kind)).into(),
-                on,
+            row = row.child(self.pill_filter_chip(
+                PillChipSpec {
+                    id: id.into(),
+                    label: self.tr(name, cx),
+                    count: Some(self.kind_count(kind).to_string().into()),
+                    on,
+                    dot: None,
+                },
                 c,
-                None,
+                cx,
                 cx.listener(move |this, _, _, cx| this.show_kind((!on).then_some(kind), cx)),
             ));
         }
