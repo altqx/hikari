@@ -1,6 +1,10 @@
-use crate::segment::{CaseMapping, SpellingText, WordSegment, WordSegmenter};
+use crate::scripts::{Script, script_of};
+use crate::segment::{
+    CaseMapping, SpellingText, WordSegment, WordSegmenter, is_sea_non_letter_mark, is_sea_script,
+};
 use hikari_subtitle::SubtitleFormat;
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// A misspelled word and its half-open UTF-8 byte range in the checked text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +180,452 @@ fn collect_text(
     }
 }
 
+const MAX_DP_GRAPHEMES: usize = 64;
+const MAX_DP_WORD_GRAPHEMES: usize = 24;
+
+fn sea_segment_script(chunk: &str, seg: WordSegment) -> Option<Script> {
+    if !seg.letters || seg.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    for ch in chunk[seg.start..seg.end].chars() {
+        let script = script_of(ch)?;
+        if !is_sea_script(script) {
+            return None;
+        }
+        match found {
+            None => found = Some(script),
+            Some(prev) if prev == script => {}
+            Some(_) => return None,
+        }
+    }
+    found
+}
+
+struct SubwordCache<'a, F> {
+    span: &'a str,
+    g: Vec<usize>,
+    n: usize,
+    skip_full: bool,
+    table: Vec<u8>,
+    word_check: &'a mut F,
+}
+
+impl<'a, F: FnMut(&str) -> bool> SubwordCache<'a, F> {
+    fn new(span: &'a str, g: Vec<usize>, n: usize, skip_full: bool, word_check: &'a mut F) -> Self {
+        Self {
+            span,
+            g,
+            n,
+            skip_full,
+            table: vec![0u8; n * (n + 1)],
+            word_check,
+        }
+    }
+
+    fn is_valid(&mut self, a: usize, b: usize) -> bool {
+        if self.skip_full && a == 0 && b == self.n {
+            return false;
+        }
+        let slot = a * (self.n + 1) + b;
+        match self.table[slot] {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+        let sub = &self.span[self.g[a]..self.g[b]];
+        let ok = if b - a == 1
+            && !sub
+                .chars()
+                .any(|c| c.is_alphabetic() && !is_sea_non_letter_mark(c))
+        {
+            false
+        } else {
+            (self.word_check)(sub)
+        };
+        self.table[slot] = if ok { 2 } else { 1 };
+        ok
+    }
+}
+
+fn reconcile_unknown_sea_span<F, E>(
+    chunk: &str,
+    span_start: usize,
+    span_end: usize,
+    skip_full: bool,
+    word_check: &mut F,
+    emit: &mut E,
+) where
+    F: FnMut(&str) -> bool,
+    E: FnMut(usize, usize),
+{
+    let span = &chunk[span_start..span_end];
+    let mut g = Vec::new();
+    for (idx, _) in span.grapheme_indices(true) {
+        g.push(idx);
+        if g.len() > MAX_DP_GRAPHEMES {
+            emit(span_start, span_end);
+            return;
+        }
+    }
+    let n = g.len();
+    if n <= 1 {
+        emit(span_start, span_end);
+        return;
+    }
+    g.push(span.len());
+
+    let mut cache = SubwordCache::new(span, g, n, skip_full, word_check);
+
+    let mut min_pieces = vec![u16::MAX; n + 1];
+    min_pieces[0] = 0;
+    for a in 0..n {
+        if min_pieces[a] == u16::MAX {
+            continue;
+        }
+        let next_pieces = min_pieces[a].saturating_add(1);
+        let b_max = n.min(a + MAX_DP_WORD_GRAPHEMES);
+        for (b, slot) in min_pieces
+            .iter_mut()
+            .enumerate()
+            .take(b_max + 1)
+            .skip(a + 1)
+        {
+            if next_pieces < *slot && cache.is_valid(a, b) {
+                *slot = next_pieces;
+            }
+        }
+    }
+    if min_pieces[n] < u16::MAX {
+        return;
+    }
+
+    const INF: (u16, u16, u16) = (u16::MAX, u16::MAX, u16::MAX);
+    let mut dp_valid = vec![INF; n + 1];
+    let mut dp_unk = vec![INF; n + 1];
+    let mut prev_valid: Vec<Option<(usize, bool)>> = vec![None; n + 1];
+    let mut prev_unk: Vec<Option<bool>> = vec![None; n + 1];
+    dp_valid[0] = (0, 0, 0);
+
+    for i in 0..n {
+        if dp_valid[i] != INF {
+            let (ug, us, pc) = dp_valid[i];
+            let cand = (ug + 1, us + 1, pc + 1);
+            if cand < dp_unk[i + 1] {
+                dp_unk[i + 1] = cand;
+                prev_unk[i + 1] = Some(true);
+            }
+        }
+        if dp_unk[i] != INF {
+            let (ug, us, pc) = dp_unk[i];
+            let cand = (ug + 1, us, pc);
+            if cand < dp_unk[i + 1] {
+                dp_unk[i + 1] = cand;
+                prev_unk[i + 1] = Some(false);
+            }
+        }
+
+        let (src_cost, src_valid) = if dp_valid[i] <= dp_unk[i] {
+            (dp_valid[i], true)
+        } else {
+            (dp_unk[i], false)
+        };
+        if src_cost == INF {
+            continue;
+        }
+        let (ug, us, pc) = src_cost;
+        let cand = (ug, us, pc + 1);
+        let b_max = n.min(i + MAX_DP_WORD_GRAPHEMES);
+        for b in (i + 1)..=b_max {
+            if cand < dp_valid[b] && cache.is_valid(i, b) {
+                dp_valid[b] = cand;
+                prev_valid[b] = Some((i, src_valid));
+            }
+        }
+    }
+
+    let g = cache.g;
+
+    let mut pos = n;
+    let mut in_valid = dp_valid[n] <= dp_unk[n];
+    let mut pieces: Vec<(usize, usize, bool)> = Vec::new();
+    while pos > 0 {
+        if in_valid {
+            let Some((prev_pos, prev_was_valid)) = prev_valid[pos] else {
+                emit(span_start, span_end);
+                return;
+            };
+            pieces.push((prev_pos, pos, true));
+            pos = prev_pos;
+            in_valid = prev_was_valid;
+        } else {
+            let Some(prev_was_valid) = prev_unk[pos] else {
+                emit(span_start, span_end);
+                return;
+            };
+            if let Some(last) = pieces.last_mut()
+                && !last.2
+                && last.0 == pos
+            {
+                last.0 = pos - 1;
+            } else {
+                pieces.push((pos - 1, pos, false));
+            }
+            pos -= 1;
+            in_valid = prev_was_valid;
+        }
+    }
+    pieces.reverse();
+
+    let len = pieces.len();
+    let mut keep_valid = vec![true; len];
+    for idx in 0..len {
+        let (a, b, is_valid) = pieces[idx];
+        if !is_valid || b - a != 1 {
+            continue;
+        }
+        let left_unk = idx > 0 && !pieces[idx - 1].2;
+        let right_unk = idx + 1 < len && !pieces[idx + 1].2;
+        if !left_unk && !right_unk {
+            continue;
+        }
+        let left_valid = idx > 0 && pieces[idx - 1].2;
+        let right_valid = idx + 1 < len && pieces[idx + 1].2;
+        let isolated = !left_valid && !right_valid;
+        let adjacent_tiny_unk = (left_unk && pieces[idx - 1].1 - pieces[idx - 1].0 == 1)
+            || (right_unk && pieces[idx + 1].1 - pieces[idx + 1].0 == 1);
+        if isolated || adjacent_tiny_unk {
+            keep_valid[idx] = false;
+        }
+    }
+
+    let mut unk_range: Option<(usize, usize)> = None;
+    for (idx, &(a, b, is_valid)) in pieces.iter().enumerate() {
+        if is_valid && keep_valid[idx] {
+            if let Some((ua, ub)) = unk_range.take() {
+                emit(span_start + g[ua], span_start + g[ub]);
+            }
+        } else {
+            match &mut unk_range {
+                Some((_, ub)) => *ub = b,
+                None => unk_range = Some((a, b)),
+            }
+        }
+    }
+    if let Some((ua, ub)) = unk_range {
+        emit(span_start + g[ua], span_start + g[ub]);
+    }
+}
+
+fn flush_unresolved_sea_segments<F, E>(
+    chunk: &str,
+    run: &[WordSegment],
+    u_start: usize,
+    u_end: usize,
+    word_check: &mut F,
+    emit: &mut E,
+) where
+    F: FnMut(&str) -> bool,
+    E: FnMut(usize, usize),
+{
+    if u_end - u_start == 1 {
+        let seg = run[u_start];
+        reconcile_unknown_sea_span(chunk, seg.start, seg.end, true, word_check, emit);
+        return;
+    }
+    let span_start = run[u_start].start;
+    let span_end = run[u_end - 1].end;
+    let grapheme_count = chunk[span_start..span_end]
+        .graphemes(true)
+        .take(MAX_DP_GRAPHEMES + 1)
+        .count();
+    if grapheme_count <= MAX_DP_GRAPHEMES {
+        reconcile_unknown_sea_span(
+            chunk,
+            span_start,
+            span_end,
+            u_end - u_start <= 3,
+            word_check,
+            emit,
+        );
+    } else {
+        for seg in &run[u_start..u_end] {
+            reconcile_unknown_sea_span(chunk, seg.start, seg.end, true, word_check, emit);
+        }
+    }
+}
+
+fn reconcile_sea_run<F, E>(chunk: &str, run: &[WordSegment], word_check: &mut F, emit: &mut E)
+where
+    F: FnMut(&str) -> bool,
+    E: FnMut(usize, usize),
+{
+    if run.len() == 1 {
+        let seg = run[0];
+        if !word_check(&chunk[seg.start..seg.end]) {
+            reconcile_unknown_sea_span(chunk, seg.start, seg.end, true, word_check, emit);
+        }
+        return;
+    }
+
+    let mut first_invalid = None;
+    for (idx, seg) in run.iter().enumerate() {
+        if !word_check(&chunk[seg.start..seg.end]) {
+            first_invalid = Some(idx);
+            break;
+        }
+    }
+    let Some(first_bad) = first_invalid else {
+        return;
+    };
+
+    let mut valid = vec![true; run.len()];
+    valid[first_bad] = false;
+    for idx in (first_bad + 1)..run.len() {
+        let seg = run[idx];
+        valid[idx] = word_check(&chunk[seg.start..seg.end]);
+    }
+
+    let mut unresolved: Option<(usize, usize)> = None;
+    let mut i = 0;
+    while i < run.len() {
+        if valid[i] {
+            if let Some((u_start, u_end)) = unresolved.take() {
+                flush_unresolved_sea_segments(chunk, run, u_start, u_end, word_check, emit);
+            }
+            if i + 2 < run.len()
+                && (!valid[i + 1] || !valid[i + 2])
+                && word_check(&chunk[run[i].start..run[i + 2].end])
+            {
+                i += 3;
+                continue;
+            }
+            if i + 1 < run.len()
+                && !valid[i + 1]
+                && word_check(&chunk[run[i].start..run[i + 1].end])
+            {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if i + 2 < run.len() && word_check(&chunk[run[i].start..run[i + 2].end]) {
+            if let Some((u_start, u_end)) = unresolved.take() {
+                flush_unresolved_sea_segments(chunk, run, u_start, u_end, word_check, emit);
+            }
+            i += 3;
+            continue;
+        }
+        if i + 1 < run.len() && word_check(&chunk[run[i].start..run[i + 1].end]) {
+            if let Some((u_start, u_end)) = unresolved.take() {
+                flush_unresolved_sea_segments(chunk, run, u_start, u_end, word_check, emit);
+            }
+            i += 2;
+            continue;
+        }
+
+        match &mut unresolved {
+            Some((_, u_end)) => *u_end = i + 1,
+            None => unresolved = Some((i, i + 1)),
+        }
+        i += 1;
+    }
+
+    if let Some((u_start, u_end)) = unresolved {
+        flush_unresolved_sea_segments(chunk, run, u_start, u_end, word_check, emit);
+    }
+}
+
+fn check_segments_misspells<F, E>(
+    chunk: &str,
+    segments: &[WordSegment],
+    word_check: &mut F,
+    mut emit: E,
+) where
+    F: FnMut(&str) -> bool,
+    E: FnMut(usize, usize),
+{
+    let mut i = 0;
+    while i < segments.len() {
+        let seg = segments[i];
+        if !seg.letters || seg.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(script) = sea_segment_script(chunk, seg) {
+            let run_start = i;
+            i += 1;
+            while i < segments.len()
+                && segments[i - 1].end == segments[i].start
+                && sea_segment_script(chunk, segments[i]) == Some(script)
+            {
+                i += 1;
+            }
+            reconcile_sea_run(chunk, &segments[run_start..i], word_check, &mut emit);
+            continue;
+        }
+        if !word_check(&chunk[seg.start..seg.end]) {
+            emit(seg.start, seg.end);
+        }
+        i += 1;
+    }
+}
+
+fn emit_misspell_span(
+    chunk: &str,
+    seg_start: usize,
+    seg_end: usize,
+    offsets: Option<&[usize]>,
+    base_offset: usize,
+    out: &mut SpellMarks,
+) {
+    let word = &chunk[seg_start..seg_end];
+    if let Some(offsets) = offsets {
+        let start = offsets[seg_start];
+        let end = offsets[seg_end - 1] + 1;
+        let misspell = Misspell {
+            word: word.to_owned(),
+            range: start..end,
+        };
+        if end - start > seg_end - seg_start {
+            let mut run_start = start;
+            let mut k = seg_start;
+            while k + 1 < seg_end {
+                let first = offsets[k];
+                let second = offsets[k + 1];
+                if first + 1 != second {
+                    out.marks.push(SpellMark {
+                        range: run_start..(first + 1),
+                        kind: SpellMarkKind::Misspell(misspell.clone()),
+                    });
+                    run_start = second;
+                }
+                k += 1;
+            }
+            out.marks.push(SpellMark {
+                range: run_start..end,
+                kind: SpellMarkKind::Misspell(misspell),
+            });
+        } else {
+            out.marks.push(SpellMark {
+                range: start..end,
+                kind: SpellMarkKind::Misspell(misspell),
+            });
+        }
+    } else {
+        let range = (base_offset + seg_start)..(base_offset + seg_end);
+        out.marks.push(SpellMark {
+            range: range.clone(),
+            kind: SpellMarkKind::Misspell(Misspell {
+                word: word.to_owned(),
+                range,
+            }),
+        });
+    }
+}
+
 fn emit_chunk_marks<F>(
     chunk: &str,
     offsets: Option<&[usize]>,
@@ -194,57 +644,9 @@ fn emit_chunk_marks<F>(
         return;
     }
     segmenter.segment_into(chunk, segments);
-    for &seg in segments.iter() {
-        if !seg.letters || seg.is_empty() {
-            continue;
-        }
-        let word = &chunk[seg.start..seg.end];
-        if word_check(word) {
-            continue;
-        }
-        if let Some(offsets) = offsets {
-            let start = offsets[seg.start];
-            let end = offsets[seg.end - 1] + 1;
-            let misspell = Misspell {
-                word: word.to_owned(),
-                range: start..end,
-            };
-            if end - start > seg.len() {
-                let mut run_start = start;
-                let mut k = seg.start;
-                while k + 1 < seg.end {
-                    let first = offsets[k];
-                    let second = offsets[k + 1];
-                    if first + 1 != second {
-                        out.marks.push(SpellMark {
-                            range: run_start..(first + 1),
-                            kind: SpellMarkKind::Misspell(misspell.clone()),
-                        });
-                        run_start = second;
-                    }
-                    k += 1;
-                }
-                out.marks.push(SpellMark {
-                    range: run_start..end,
-                    kind: SpellMarkKind::Misspell(misspell),
-                });
-            } else {
-                out.marks.push(SpellMark {
-                    range: start..end,
-                    kind: SpellMarkKind::Misspell(misspell),
-                });
-            }
-        } else {
-            let range = (base_offset + seg.start)..(base_offset + seg.end);
-            out.marks.push(SpellMark {
-                range: range.clone(),
-                kind: SpellMarkKind::Misspell(Misspell {
-                    word: word.to_owned(),
-                    range,
-                }),
-            });
-        }
-    }
+    check_segments_misspells(chunk, segments, word_check, |start, end| {
+        emit_misspell_span(chunk, start, end, offsets, base_offset, out);
+    });
 }
 
 /// Checks `text` for misspelled words outside override blocks and drawings, plus bracket errors,
@@ -639,20 +1041,12 @@ where
     let mut segments = Vec::new();
     segmenter.segment_into(&check_buf, &mut segments);
     let mut out = Vec::new();
-    for seg in segments {
-        if !seg.letters || seg.is_empty() {
-            continue;
-        }
-        let word = &check_buf[seg.start..seg.end];
-        if !word_check(word) {
-            let start = offsets[seg.start];
-            let end = offsets[seg.end - 1] + 1;
-            out.push(Misspell {
-                word: word.to_owned(),
-                range: start..end,
-            });
-        }
-    }
+    check_segments_misspells(&check_buf, &segments, &mut word_check, |start, end| {
+        out.push(Misspell {
+            word: check_buf[start..end].to_owned(),
+            range: offsets[start]..(offsets[end - 1] + 1),
+        });
+    });
     out
 }
 
@@ -798,8 +1192,14 @@ pub fn legacy_is_number(text: &str) -> bool {
 
 /// Extracts every letter word outside override blocks and drawings (for suggestion context).
 pub fn line_words(text: &str, format: SubtitleFormat, spelling: &SpellingText) -> Vec<String> {
-    check_text(text, format, &spelling.segment, Some(|_: &str| false))
+    let mut check_buf = String::new();
+    let mut offsets = Vec::new();
+    collect_text(text, format, &mut check_buf, &mut offsets);
+    let mut segments = Vec::new();
+    spelling.segment.segment_into(&check_buf, &mut segments);
+    segments
         .into_iter()
-        .map(|m| m.word)
+        .filter(|seg| seg.letters && !seg.is_empty())
+        .map(|seg| check_buf[seg.start..seg.end].to_owned())
         .collect()
 }

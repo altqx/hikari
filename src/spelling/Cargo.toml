@@ -16,6 +16,7 @@ hikari-document.workspace = true
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
+icu_segmenter = { workspace = true, features = ["auto"] }
 unicode-segmentation.workspace = true
 
 [dev-dependencies]

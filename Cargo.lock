@@ -5147,6 +5147,7 @@ dependencies = [
  "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
+ "icu_segmenter",
  "unicode-segmentation",
 ]
 

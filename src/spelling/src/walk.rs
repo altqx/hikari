@@ -3,7 +3,8 @@ use crate::scan::{
     Misspell, check_text, find_misspells, is_all_upper_case, line_words, replace_misspell,
     right_case,
 };
-use crate::segment::SpellingText;
+use crate::scripts::script_of;
+use crate::segment::{CaseMapping, SpellingText, is_sea_script};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, DraftChange, InvalidCommitPolicy, Selection,
     SubtitleDocument,
@@ -124,6 +125,26 @@ fn line_text(document: &SubtitleDocument, row: usize) -> String {
         &line.text
     };
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn same_no_case(a: &str, b: &str, cases: CaseMapping) -> bool {
+    let mut ia = a.chars();
+    let mut ib = b.chars();
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(ca), Some(cb)) => {
+                if cases.to_lower(ca) != cases.to_lower(cb) {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+fn contains_sea_script(text: &str) -> bool {
+    text.chars().filter_map(script_of).any(is_sea_script)
 }
 
 /// Walks every line from the active one for the next unignored misspelling; each correction is one undo step.
@@ -351,6 +372,7 @@ impl SpellCheckWalk {
         let document = session.document();
         let format = document.parts().format;
         let translation_mode = spells_translation(document);
+        let use_reconciled_sea = checker.is_active() && contains_sea_script(&find);
 
         let mut changes: Vec<(LineId, Vec<u8>)> = Vec::new();
         let mut replaced_count = 0usize;
@@ -364,10 +386,26 @@ impl SpellCheckWalk {
                 &line.text
             };
             let mut text = String::from_utf8_lossy(raw).into_owned();
-            if !lower(&text).contains(&find) {
+            if use_reconciled_sea {
+                if !contains_sea_script(&text) {
+                    continue;
+                }
+            } else if !lower(&text).contains(&find) {
                 continue;
             }
-            let found = find_misspells(&text, &find, format, &self.spelling.segment, cases);
+            let found = if use_reconciled_sea {
+                check_text(
+                    &text,
+                    format,
+                    &self.spelling.segment,
+                    Some(|w: &str| checker.check_word(w, true)),
+                )
+                .into_iter()
+                .filter(|item| same_no_case(&item.word, &find, cases))
+                .collect()
+            } else {
+                find_misspells(&text, &find, format, &self.spelling.segment, cases)
+            };
             if found.is_empty() {
                 continue;
             }
@@ -458,21 +496,9 @@ impl SpellCheckWalk {
 
     fn is_ignored(&self, word: &str) -> bool {
         let cases = self.spelling.cases;
-        self.ignored.iter().any(|item| {
-            let mut ia = item.chars();
-            let mut ib = word.chars();
-            loop {
-                match (ia.next(), ib.next()) {
-                    (Some(a), Some(b)) => {
-                        if cases.to_lower(a) != cases.to_lower(b) {
-                            return false;
-                        }
-                    }
-                    (None, None) => return true,
-                    _ => return false,
-                }
-            }
-        })
+        self.ignored
+            .iter()
+            .any(|item| same_no_case(item, word, cases))
     }
 
     fn find_next_misspell(
