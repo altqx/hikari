@@ -240,6 +240,7 @@ jobs:
 
       - name: Build hikari-app and hikari-media-helper
         env:
+          HIKARI_GIT_COMMIT: ${{ github.sha }}
           HIKARI_VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
           HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
           CARGO_NET_OFFLINE: 'true'

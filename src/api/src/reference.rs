@@ -31,10 +31,22 @@ const LIMIT_KEYWORDS: &[&str] = &[
     "maxItems",
 ];
 
-/// Returns the frozen v1 API reference document with insertion-ordered keys.
+/// Returns the v1 API reference document with insertion-ordered keys and the live node catalogue.
 pub fn api_reference() -> OrderedJson {
-    OrderedJson::parse(FROZEN_REFERENCE_JSON)
-        .expect("embedded reference-v1.json must be valid JSON")
+    let mut reference = OrderedJson::parse(FROZEN_REFERENCE_JSON)
+        .expect("embedded reference-v1.json must be valid JSON");
+    let live_nodes = crate::nodes::node_catalogue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .to_ordered_json();
+    if let OrderedJson::Object(ref mut members) = reference {
+        if let Some((_, value)) = members.iter_mut().find(|(k, _)| k == "nodes") {
+            *value = live_nodes;
+        } else {
+            members.push(("nodes".to_owned(), live_nodes));
+        }
+    }
+    reference
 }
 
 /// Renders `docs/api-reference.md` from an API reference document.

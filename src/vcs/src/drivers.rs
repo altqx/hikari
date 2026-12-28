@@ -335,6 +335,13 @@ pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<
                 Err(failure) => failed(failure, ExitCode::from(COULD_NOT_MERGE)),
             })
         }
+        (MERGE_DRIVER, _) => {
+            before_printing();
+            eprintln!(
+                "usage: hikarisub {MERGE_DRIVER} <base> <ours> <theirs> <marker-size> [<ours-label> <theirs-label>]"
+            );
+            Some(ExitCode::from(2))
+        }
         (DIFF_DRIVER, [name, old, _, _, new, ..]) => {
             let shown = run_git_diff_driver(&text(name), Path::new(old), Path::new(new));
             Some(match shown {
@@ -350,6 +357,13 @@ pub(crate) fn run_as_driver(args: &[OsString], before_printing: fn()) -> Option<
             before_printing();
             println!("* Unmerged path {}", text(name));
             Some(ExitCode::SUCCESS)
+        }
+        (DIFF_DRIVER, _) => {
+            before_printing();
+            eprintln!(
+                "usage: hikarisub {DIFF_DRIVER} <path> <old-file> <old-hex> <old-mode> <new-file> [<new-hex> <new-mode>]"
+            );
+            Some(ExitCode::from(2))
         }
         _ => None,
     }

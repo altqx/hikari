@@ -6,6 +6,7 @@ use hikari_node_effects::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::ordered_json::OrderedJson;
 use crate::registry::ApiResult;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +49,10 @@ impl NodeCatalogue {
             .filter(|t| category.is_none_or(|c| t.category == c))
             .map(node_type_to_json)
             .collect()
+    }
+
+    pub fn to_ordered_json(&self) -> OrderedJson {
+        OrderedJson::Array(self.types.iter().map(node_type_to_ordered_json).collect())
     }
 }
 
@@ -101,6 +106,50 @@ fn node_type_to_json(node: &NodeType) -> Value {
         "params": node.params,
         "since": node.since,
     })
+}
+
+fn node_type_to_ordered_json(node: &NodeType) -> OrderedJson {
+    OrderedJson::Object(vec![
+        ("id".to_owned(), OrderedJson::String(node.id.clone())),
+        (
+            "category".to_owned(),
+            OrderedJson::String(node.category.clone()),
+        ),
+        (
+            "summary".to_owned(),
+            OrderedJson::String(node.summary.clone()),
+        ),
+        (
+            "inputs".to_owned(),
+            OrderedJson::Array(
+                node.inputs
+                    .iter()
+                    .map(|p| {
+                        OrderedJson::Object(vec![
+                            ("name".to_owned(), OrderedJson::String(p.name.clone())),
+                            ("type".to_owned(), OrderedJson::String(p.port_type.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "outputs".to_owned(),
+            OrderedJson::Array(
+                node.outputs
+                    .iter()
+                    .map(|p| {
+                        OrderedJson::Object(vec![
+                            ("name".to_owned(), OrderedJson::String(p.name.clone())),
+                            ("type".to_owned(), OrderedJson::String(p.port_type.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("params".to_owned(), OrderedJson::from_value(&node.params)),
+        ("since".to_owned(), OrderedJson::Int(node.since)),
+    ])
 }
 
 pub fn node_catalogue() -> &'static Mutex<NodeCatalogue> {

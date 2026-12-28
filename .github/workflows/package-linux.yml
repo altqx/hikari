@@ -307,6 +307,7 @@ jobs:
 
       - name: Build hikarisub and hikari-media-helper on the floor
         env:
+          HIKARI_GIT_COMMIT: ${{ github.sha }}
           HIKARI_VERSION_SUFFIX: ${{ inputs.version_suffix }}
           HIKARI_POSTHOG_KEY: ${{ inputs.release && secrets.HIKARI_POSTHOG_KEY || '' }}
         run: |

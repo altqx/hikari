@@ -7,8 +7,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_api::{
-    API_VERSION, Api, OrderedJson, api_reference, lua_annotations, reference_markdown,
-    typescript_types,
+    API_VERSION, Api, OrderedJson, api_reference, lua_annotations, node_catalogue,
+    reference_markdown, typescript_types,
 };
 use hikari_hotkeys::{
     default_hotkeys, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_name,
@@ -234,6 +234,10 @@ fn export_docs_cli_writes_deterministic_artifacts_headlessly() {
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     );
+    assert_ne!(
+        commit, "0000000000000000000000000000000000000000",
+        "meta.json commit must embed the real git SHA"
+    );
     assert_eq!(meta["files"].as_array().map(Vec::len), Some(7));
     assert_eq!(meta["api"].as_i64(), Some(API_VERSION));
 
@@ -242,6 +246,25 @@ fn export_docs_cli_writes_deterministic_artifacts_headlessly() {
     assert_eq!(
         reference["operations"].as_array().map(Vec::len),
         Some(Api::registry().operations().len())
+    );
+    let exported_nodes = reference["nodes"].as_array().expect("api.json nodes array");
+    let live_nodes = node_catalogue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .to_json(None);
+    assert_eq!(exported_nodes.len(), live_nodes.len());
+    let exported_ids: Vec<&str> = exported_nodes
+        .iter()
+        .map(|n| n["id"].as_str().expect("node id"))
+        .collect();
+    let live_ids: Vec<&str> = live_nodes
+        .iter()
+        .map(|n| n["id"].as_str().expect("live node id"))
+        .collect();
+    assert_eq!(exported_ids, live_ids);
+    assert!(
+        exported_ids.contains(&"textures.image"),
+        "exported api.json must include textures.image"
     );
     assert_eq!(
         read_bytes(&dir, "api.json"),

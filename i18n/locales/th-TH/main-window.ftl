@@ -772,7 +772,7 @@ main-window-could-not-be-read-so-c892bb1b = อ่าน { $arg1 } ไม่ไ�
 
 main-window-hotkeys-toml = hotkeys.toml: { $arg1 }
 
-main-window-fix-minor-errors-was-removed = นำแก้ไขข้อผิดพลาดเล็กน้อยออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน { $arg1 } โดยไม่ได้ใช้งาน
+main-window-fix-minor-errors-was-removed = นำฟีเจอร์ “แก้ไขข้อผิดพลาดเล็กน้อย” ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน { $arg1 } โดยไม่ได้ใช้งาน
 
 main-window-times-the-active-line-to = จัดเวลาบรรทัดปัจจุบันให้ตรงกับเฟรมต่อเนื่องที่จุดที่เลือกยังคงสีเดิม
 
