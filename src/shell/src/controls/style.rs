@@ -10,8 +10,9 @@ use crate::theme_bridge::{active_theme, colour_to_rgba};
 pub const BODY_TEXT: f32 = 13.0;
 pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
-pub const POPUP_RADIUS: f32 = 6.0;
-pub const INDICATOR: f32 = 14.0;
+pub(super) const BUTTON_RADIUS: f32 = 6.0;
+pub const POPUP_RADIUS: f32 = 8.0;
+pub const INDICATOR: f32 = 16.0;
 pub const LABEL_SPACING: f32 = 6.0;
 
 /// Qt's body text: the program font's size.
@@ -155,6 +156,74 @@ impl ControlColours {
             with_opacity(self.disabled, 0.30)
         }
     }
+
+    /// Resting border for raised buttons and secondary surfaces.
+    pub fn button_border(&self) -> Colour {
+        if self.high_contrast {
+            self.control
+        } else {
+            with_opacity(self.control, 0.48)
+        }
+    }
+
+    /// Hover border for raised buttons and secondary surfaces.
+    pub fn button_border_hover(&self) -> Colour {
+        if self.high_contrast {
+            self.text
+        } else {
+            with_opacity(self.control, 0.78)
+        }
+    }
+
+    /// Hairline border for popups, menus, and floating surfaces.
+    pub fn popup_border(&self) -> Colour {
+        if self.high_contrast {
+            self.line
+        } else if self.dark {
+            over(with_opacity(self.control, 0.42), Some(self.panel))
+        } else {
+            self.line
+        }
+    }
+
+    /// Hairline separator inside menus and popup lists.
+    pub fn separator(&self) -> Colour {
+        if self.high_contrast {
+            self.line
+        } else if self.dark {
+            with_opacity(self.control, 0.30)
+        } else {
+            self.line
+        }
+    }
+
+    /// Soft two-layer elevation shadow for menus, dropdowns, and popovers; empty in high contrast.
+    pub fn popup_shadow(&self) -> Vec<BoxShadow> {
+        if self.high_contrast {
+            return Vec::new();
+        }
+        let (contact_alpha, key_alpha, key_blur) = if self.dark {
+            (0.24, 0.38, 24.0)
+        } else {
+            (0.08, 0.14, 20.0)
+        };
+        vec![
+            BoxShadow {
+                color: Hsla::from(rgba(with_opacity(Colour::BLACK, contact_alpha))),
+                offset: point(px(0.0), px(2.0)),
+                blur_radius: px(6.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: Hsla::from(rgba(with_opacity(Colour::BLACK, key_alpha))),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(key_blur),
+                spread_radius: px(-4.0),
+                inset: false,
+            },
+        ]
+    }
 }
 
 pub fn rgba(colour: Colour) -> Rgba {
@@ -285,34 +354,33 @@ pub fn focus_outline(radius: f32, border: f32, colours: &ControlColours) -> Div 
         .border_color(rgba(colours.focus))
 }
 
-/// The 8-ring soft shadow of qt-final's `PopoverBackground`.
+/// Soft two-layer elevation shadow for popovers and floating cards.
 pub fn popover_shadow() -> Vec<BoxShadow> {
-    (0..8)
-        .map(|index| {
-            let strength = 0.12 * ((8 - index) as f32 / 8.0).powi(2);
-            BoxShadow {
-                color: Hsla::from(rgba(Colour::from_rgba(
-                    0,
-                    0,
-                    0,
-                    (strength * 255.0).round() as u8,
-                ))),
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(index as f32 + 1.0),
-                inset: false,
-            }
-        })
-        .collect()
+    vec![
+        BoxShadow {
+            color: Hsla::from(rgba(with_opacity(Colour::BLACK, 0.12))),
+            offset: point(px(0.0), px(2.0)),
+            blur_radius: px(6.0),
+            spread_radius: px(0.0),
+            inset: false,
+        },
+        BoxShadow {
+            color: Hsla::from(rgba(with_opacity(Colour::BLACK, 0.22))),
+            offset: point(px(0.0), px(8.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(-4.0),
+            inset: false,
+        },
+    ]
 }
 
-/// Fusion's 1 px offset drop shadow behind tool tips and menus.
+/// Soft drop shadow behind tooltips and floating surfaces.
 pub fn offset_shadow(colour: Colour, opacity: f32) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: Hsla::from(rgba(with_opacity(colour, opacity))),
-        offset: point(px(1.0), px(1.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(0.0),
+        offset: point(px(0.0), px(3.0)),
+        blur_radius: px(10.0),
+        spread_radius: px(-2.0),
         inset: false,
     }]
 }
@@ -360,16 +428,23 @@ pub fn paint_fold_arrow(window: &mut Window, origin: Point<Pixels>, folded: bool
     stroke(window, at(6.0, 7.5), at(9.0, 4.5), 1.25, colour);
 }
 
-/// qt-final's check box tick, drawn `zoom` times its size in the 14 px indicator at `origin`.
+/// Draws a check mark scaled by `zoom` inside the [`INDICATOR`] square at `origin`.
 pub fn paint_check_mark(window: &mut Window, origin: Point<Pixels>, zoom: f32, colour: Rgba) {
     let at = |x: f32, y: f32| point(origin.x + px(x * zoom), origin.y + px(y * zoom));
-    stroke(window, at(3.16, 6.21), at(6.34, 9.39), 1.6 * zoom, colour);
-    stroke(window, at(6.03, 9.86), at(11.17, 3.74), 1.6 * zoom, colour);
+    let mut builder = PathBuilder::stroke(px(1.75 * zoom));
+    builder.move_to(at(3.5, 8.2));
+    builder.line_to(at(6.6, 11.3));
+    builder.line_to(at(12.5, 4.7));
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, colour);
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::qt_uniform_cells;
+    use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+    use super::{ControlColours, over, qt_uniform_cells};
 
     #[test]
     fn uniform_cells_round_half_up_like_qt_layouts() {
@@ -382,5 +457,50 @@ mod tests {
             vec![(0.0, 45.0), (55.0, 45.0)]
         );
         assert!(qt_uniform_cells(100.0, 0, 10.0).is_empty());
+    }
+
+    #[test]
+    fn control_surface_tokens_preserve_contrast_and_elevation_across_builtin_themes() {
+        let picks = ThemePicks::default();
+        for builtin in BuiltinTheme::ALL {
+            let colours = ControlColours::from_theme(&builtin_resolved(builtin, &picks));
+            let shadows = colours.popup_shadow();
+            let popup_border = over(colours.popup_border(), Some(colours.panel));
+            let separator = over(colours.separator(), Some(colours.panel));
+            let button_border = over(colours.button_border(), Some(colours.raised));
+            let button_hover_border = over(colours.button_border_hover(), Some(colours.raised));
+
+            assert_ne!(popup_border, colours.panel, "{builtin:?}: popup border");
+            assert_ne!(separator, colours.panel, "{builtin:?}: separator");
+            assert_ne!(button_border, colours.raised, "{builtin:?}: button border");
+            assert_ne!(
+                button_hover_border, colours.raised,
+                "{builtin:?}: hovered button border"
+            );
+
+            if colours.high_contrast {
+                assert!(
+                    shadows.is_empty(),
+                    "{builtin:?}: high contrast omits shadows"
+                );
+                assert!(
+                    popup_border.contrast_ratio(colours.panel) >= 7.0,
+                    "{builtin:?}: high-contrast popup border needs >= 7:1 contrast"
+                );
+                assert!(
+                    separator.contrast_ratio(colours.panel) >= 7.0,
+                    "{builtin:?}: high-contrast separator needs >= 7:1 contrast"
+                );
+                assert_eq!(colours.button_border().a(), 0xFF);
+            } else {
+                assert!(
+                    !shadows.is_empty()
+                        && shadows
+                            .iter()
+                            .all(|s| f32::from(s.blur_radius) > 0.0 && f32::from(s.offset.y) > 0.0),
+                    "{builtin:?}: popup shadows must use soft vertical blur"
+                );
+            }
+        }
     }
 }

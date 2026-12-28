@@ -8,35 +8,36 @@ use gpui::{
 
 use super::button::{ClickHandler, icon_element};
 use super::range::ScrollBar;
-use super::style::{ControlColours, POPUP_RADIUS, RADIUS, over, popover_shadow, rgba, transparent};
+use super::style::{BUTTON_RADIUS, ControlColours, POPUP_RADIUS, over, rgba, transparent};
 use super::tooltip::with_tooltip;
 use crate::dialog_frame::DIALOG_MARGIN_PX;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::window_frame::FrameMode;
 
-/// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
+/// Floating popover surface: panel fill, refined border, 8 px radius, and soft elevation shadow.
 #[track_caller]
 pub fn popover_surface(colours: &ControlColours) -> Div {
     toast_surface(colours).child(crate::covers_web_views())
 }
 
-/// The same look for something that doesn't cover the panels around it.
+/// Floating toast or card surface without web-view occlusion.
 pub fn toast_surface(colours: &ControlColours) -> Div {
     div()
         .bg(rgba(colours.panel))
         .border_1()
-        .border_color(rgba(colours.line))
-        .rounded(px(RADIUS))
-        .shadow(popover_shadow())
+        .border_color(rgba(colours.popup_border()))
+        .rounded(px(POPUP_RADIUS))
+        .shadow(colours.popup_shadow())
 }
 
-/// The surface of a combo box list or menu: panel colour, line border, radius 6.
+/// Floating dropdown or menu list surface: panel fill, refined border, 8 px radius, soft shadow.
 pub fn list_surface(colours: &ControlColours) -> Div {
     div()
         .bg(rgba(colours.panel))
         .border_1()
-        .border_color(rgba(colours.line))
+        .border_color(rgba(colours.popup_border()))
         .rounded(px(POPUP_RADIUS))
+        .shadow(colours.popup_shadow())
 }
 
 /// qt-final's `StyleRow` focus frame (Style manager and Styles panel lists): a 1 px focus-colour
@@ -94,7 +95,7 @@ impl RenderOnce for GroupBox {
                 .flex_col()
                 .gap(px(6.0))
                 .p(px(9.0))
-                .rounded(px(RADIUS))
+                .rounded(px(BUTTON_RADIUS))
                 .border_1()
                 .border_color(rgba(c.line))
                 .children(self.children),
@@ -652,9 +653,11 @@ impl RenderOnce for DialogCard {
             .flex_col()
             .bg(rgba(c.panel))
             .when(boundary && !self.windowed, |card| {
-                card.border_1().border_color(rgba(c.line))
+                card.border_1()
+                    .border_color(rgba(c.popup_border()))
+                    .rounded(px(POPUP_RADIUS))
             })
-            .when(!self.windowed, |card| card.shadow(popover_shadow()))
+            .when(!self.windowed, |card| card.shadow(c.popup_shadow()))
             .when(self.windowed, |card| card.size_full())
             .when_some(tallest, |card, tallest| card.max_h(tallest))
             .text_color(rgba(c.text))
