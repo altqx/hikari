@@ -144,6 +144,8 @@ hss-convert-only-ass = Hanya berkas .ass yang dapat dikonversi
 
 hss-offer = Berkas Sumber HikariSub (.hss) menyimpan karaoke, efek, catatan, dan grup secara rapi dalam teks biasa yang ramah Git.
 
+hss-offer-mkv = Subtitel ASS diimpor dari { $mkv }. Migrasi ke Berkas Sumber HikariSub (.hss) untuk karaoke, efek, catatan, dan grup yang ramah Git?
+
 hss-offer-convert = Konversi ke .hss…
 
 hss-offer-not-now = Nanti saja

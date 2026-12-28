@@ -144,6 +144,8 @@ hss-convert-only-ass = 僅可轉換 .ass 檔案
 
 hss-offer = HikariSub 原始檔（.hss）以適合 Git 版本控制的純文字格式，簡潔儲存卡拉OK、特效、備註與群組。
 
+hss-offer-mkv = 已從 { $mkv } 匯入 ASS 字幕。是否遷移至 HikariSub 原始檔（.hss），以便以適合 Git 版本控制的方式儲存卡拉OK、特效、備註與群組？
+
 hss-offer-convert = 轉換為 .hss…
 
 hss-offer-not-now = 暫不轉換

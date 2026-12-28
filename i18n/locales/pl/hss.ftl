@@ -172,6 +172,8 @@ hss-convert-only-ass = Konwertować można tylko plik .ass
 
 hss-offer = Plik źródłowy HikariSub (.hss) przechowuje karaoke, efekty, notatki i grupy w czystym tekście przyjaznym dla Gita.
 
+hss-offer-mkv = Zaimportowano napisy ASS z { $mkv }. Przenieść do pliku źródłowego HikariSub (.hss), aby wygodnie przechowywać karaoke, efekty, notatki i grupy w formacie przyjaznym dla Gita?
+
 hss-offer-convert = Konwertuj do .hss…
 
 hss-offer-not-now = Nie teraz

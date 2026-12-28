@@ -144,6 +144,8 @@ hss-convert-only-ass = 変換できるのは .ass ファイルのみです
 
 hss-offer = HikariSub ソースファイル（.hss）は、カラオケ、エフェクト、メモ、行グループを Git で扱いやすいプレーンテキストとして保存します。
 
+hss-offer-mkv = { $mkv } から ASS 字幕を読み込みました。カラオケ、エフェクト、メモ、行グループを Git で扱いやすく管理するため、HikariSub ソースファイル（.hss）に移行しますか？
+
 hss-offer-convert = .hss に変換…
 
 hss-offer-not-now = 後で

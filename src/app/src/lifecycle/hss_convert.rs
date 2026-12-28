@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement,
-    Render, SharedString, Styled, Window, accesskit, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
+    ParentElement, Render, SharedString, Styled, Window, accesskit, div, prelude::*, px,
 };
 use hikari_automation::karaoke_templates::{Mode, decided_mode};
 use hikari_document::document_files::{
@@ -29,7 +29,7 @@ use hikari_shell::{
     FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, InlineBarAction,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, Modality, PushButtonKind,
     SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    inline_bar_order, post_notice, register_inline_bar_source,
+    command_window, inline_bar_order, post_notice, register_inline_bar_source, shell_window_handle,
 };
 use hikari_subtitle::{SavePlace, SubtitleFormat};
 use hikari_vcs_panel::{commit_replacement, repository_to_commit};
@@ -64,20 +64,55 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The `.ass` file `id` can become a `.hss` from.
-fn ass_file(id: DocumentId, cx: &App) -> Option<PathBuf> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AssSource {
+    Disk(PathBuf),
+    Mkv { suggested: PathBuf, mkv: PathBuf },
+}
+
+impl AssSource {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Disk(path) => path,
+            Self::Mkv { suggested, .. } => suggested,
+        }
+    }
+
+    fn on_disk(&self) -> bool {
+        matches!(self, Self::Disk(_))
+    }
+
+    fn mkv(&self) -> Option<&Path> {
+        match self {
+            Self::Disk(_) => None,
+            Self::Mkv { mkv, .. } => Some(mkv),
+        }
+    }
+}
+
+fn ass_source(id: DocumentId, cx: &App) -> Option<AssSource> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     let parts = workspace.session_entity(id)?.read(cx).parts();
     let is_ass = parts.format == SubtitleFormat::Ass
         && parts.native.is_none()
         && document_format(id, cx).is_none();
-    let file = workspace.destination(id)?;
-    is_ass.then(|| file.to_path_buf())
+    if !is_ass {
+        return None;
+    }
+    if let Some(file) = workspace.destination(id) {
+        return Some(AssSource::Disk(file.to_path_buf()));
+    }
+    let mkv = workspace.track_of(id)?.to_path_buf();
+    let suggested = workspace
+        .suggested_path(id)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| mkv.with_extension("ass"));
+    Some(AssSource::Mkv { suggested, mkv })
 }
 
 /// Whether Save as may name a `.hss` for `id`, which then goes through [`convert`].
 pub(super) fn can_convert(id: DocumentId, cx: &App) -> bool {
-    ass_file(id, cx).is_some()
+    ass_source(id, cx).is_some()
 }
 
 fn availability(cx: &App) -> CommandAvailability {
@@ -95,7 +130,7 @@ fn availability(cx: &App) -> CommandAvailability {
         .is_some_and(|session| session.read(cx).parts().native.is_some());
     CommandAvailability::Disabled(Some(if is_hss {
         "hss-convert-is-hss"
-    } else if workspace.destination(id).is_none() {
+    } else if workspace.destination(id).is_none() && workspace.track_of(id).is_none() {
         "main-window-open-a-saved-file-first"
     } else {
         "hss-convert-only-ass"
@@ -125,22 +160,22 @@ fn try_out(
     let session = cx
         .try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).session_entity(id));
-    let (Some(source), Some(session)) = (ass_file(id, cx), session) else {
+    let (Some(source), Some(session)) = (ass_source(id, cx), session) else {
         done(false, cx);
         return;
     };
     let target = asked_target
         .clone()
-        .unwrap_or_else(|| source.with_extension(HSS_EXTENSION));
+        .unwrap_or_else(|| source.path().with_extension(HSS_EXTENSION));
     let prepared = session.update(cx, |session, cx| session.prepare_save_with_flush(cx));
     let Ok(prepared) = prepared else {
-        tell_not_converted(id, &source, cx);
+        tell_not_converted(id, source.path(), cx);
         done(false, cx);
         return;
     };
     let version = version_of(id, cx);
     let document = SubtitleDocument::new(prepared.parts);
-    let trial = Trial::new(id, document, &source, &target, cx);
+    let trial = Trial::new(id, document, source.path(), &target, cx);
     let tried = cx.background_executor().spawn(async move { trial.run() });
     cx.spawn(async move |cx| {
         let tried = tried.await;
@@ -161,7 +196,7 @@ fn try_out(
 }
 
 struct Files {
-    source: PathBuf,
+    source: AssSource,
     target: PathBuf,
     may_replace: bool,
 }
@@ -184,7 +219,7 @@ fn tried_to_convert(
         may_replace,
     } = files;
     let Some(tried) = tried else {
-        tell_not_converted(id, &source, cx);
+        tell_not_converted(id, source.path(), cx);
         done(false, cx);
         return;
     };
@@ -193,22 +228,27 @@ fn tried_to_convert(
         Ok(save) => left_paths(save),
         Err(refusal) => {
             let why = NotSaved::Refused(refusal);
-            tell_not_saved(id, &tried.document, &source, &why, cx);
+            tell_not_saved(id, &tried.document, source.path(), &why, cx);
             done(false, cx);
             return;
         }
     };
-    let folder = source.parent().map(Path::to_path_buf).unwrap_or_default();
+    let folder = source
+        .path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
     let mut named = conversion.scripts.clone();
     named.retain(|script| !left_paths.iter().any(|(_, path)| path == script));
     let scripts = ask_drive(
-        &source,
+        source.path(),
         move |_| {
             let found = named.into_iter().filter(|path| folder.join(path).is_file());
             found.collect()
         },
         cx,
     );
+    let on_disk = source.on_disk();
     let plan = Plan {
         id,
         may_replace,
@@ -218,8 +258,8 @@ fn tried_to_convert(
         left_paths,
         conversion,
         delete: false,
-        commits: true,
-        repository: repository_to_commit(id, cx),
+        commits: on_disk,
+        repository: on_disk.then(|| repository_to_commit(id, cx)).flatten(),
     };
     ask_to_convert(plan, done, cx);
 }
@@ -327,7 +367,7 @@ fn left_paths(save: HssSave) -> Vec<(&'static str, String)> {
 
 struct Plan {
     id: DocumentId,
-    source: PathBuf,
+    source: AssSource,
     target: PathBuf,
     may_replace: bool,
     conversion: Conversion,
@@ -351,7 +391,7 @@ struct Shown {
     changes: Vec<SharedString>,
     left_behind: Vec<SharedString>,
     scripts: Vec<SharedString>,
-    delete: SharedString,
+    delete: Option<SharedString>,
     commit: Option<SharedString>,
 }
 
@@ -362,11 +402,9 @@ fn commit_message(source: &Path, target: &Path, cx: &App) -> String {
 
 impl Shown {
     fn of(plan: &Plan, cx: &App) -> Self {
-        let names = [
-            ("hss", name_of(&plan.target)),
-            ("ass", name_of(&plan.source)),
-        ];
-        let beside = plan.target.parent() == plan.source.parent();
+        let neighbour = plan.source.mkv().unwrap_or_else(|| plan.source.path());
+        let names = [("hss", name_of(&plan.target)), ("ass", name_of(neighbour))];
+        let beside = plan.target.parent() == neighbour.parent();
         let intro = if beside {
             "hss-convert-makes-beside"
         } else {
@@ -382,6 +420,7 @@ impl Shown {
         } else {
             "hss-convert-looks-same-otherwise"
         };
+        let on_disk = plan.source.on_disk();
         Self {
             intro: format!("{} {}", tr_args(cx, intro, &names), tr(cx, looks)).into(),
             changes: counts
@@ -403,9 +442,15 @@ impl Shown {
                 )
                 .collect(),
             scripts: plan.scripts.iter().map(SharedString::from).collect(),
-            delete: tr_args(cx, "hss-convert-delete", &names[1..]),
-            commit: plan.repository.is_some().then(|| {
-                let message = commit_message(&plan.source, &plan.target, cx);
+            delete: on_disk.then(|| {
+                tr_args(
+                    cx,
+                    "hss-convert-delete",
+                    &[("ass", name_of(plan.source.path()))],
+                )
+            }),
+            commit: (on_disk && plan.repository.is_some()).then(|| {
+                let message = commit_message(plan.source.path(), &plan.target, cx);
                 tr_args(cx, "hss-convert-commit", &[("message", message)])
             }),
         }
@@ -547,21 +592,23 @@ impl Render for ConvertDialog {
                 });
             }
         };
-        body = body.child(check_box(
-            "hss-convert-delete",
-            delete,
-            plan.delete.clone(),
-            toggle(|plan| plan.delete = !plan.delete),
-        ));
-        if let Some(commit) = plan.commit.clone().filter(|_| delete) {
-            let on_toggle = toggle(|plan| plan.commits = !plan.commits);
-            body = body
-                .child(check_box("hss-convert-commit", commits, commit, on_toggle))
-                .child(
-                    div()
-                        .text_color(p.muted)
-                        .child(tr(cx, "hss-convert-commit-only")),
-                );
+        if let Some(delete_label) = plan.delete.clone() {
+            body = body.child(check_box(
+                "hss-convert-delete",
+                delete,
+                delete_label,
+                toggle(|plan| plan.delete = !plan.delete),
+            ));
+            if let Some(commit) = plan.commit.clone().filter(|_| delete) {
+                let on_toggle = toggle(|plan| plan.commits = !plan.commits);
+                body = body
+                    .child(check_box("hss-convert-commit", commits, commit, on_toggle))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(tr(cx, "hss-convert-commit-only")),
+                    );
+            }
         }
         body_text(body)
     }
@@ -704,29 +751,33 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         Some((ws.0.clone(), session))
     });
     let Some((workspace, session)) =
-        found.filter(|_| ass_file(id, cx) == Some(plan.source.clone()))
+        found.filter(|_| ass_source(id, cx) == Some(plan.source.clone()))
     else {
-        tell_not_converted(id, &plan.source, cx);
+        tell_not_converted(id, plan.source.path(), cx);
         done(false, cx);
         return;
     };
+    let on_disk = plan.source.on_disk();
     let names = [
         ("hss", name_of(&plan.target)),
-        ("ass", name_of(&plan.source)),
+        ("ass", name_of(plan.source.path())),
     ];
-    if target_of_now(&plan.source, cx) == target_of_now(&plan.target, cx) {
+    if on_disk && target_of_now(plan.source.path(), cx) == target_of_now(&plan.target, cx) {
         let text = tr_args(cx, "hss-convert-same-file", &names);
-        tell(id, &plan.source, LogSeverity::Error, text, cx);
+        tell(id, plan.source.path(), LogSeverity::Error, text, cx);
         done(false, cx);
         return;
     }
-    let known = workspace.read(cx).known_bytes(id).map(<[u8]>::to_vec);
+    let known = on_disk
+        .then(|| workspace.read(cx).known_bytes(id).map(<[u8]>::to_vec))
+        .flatten();
+    let source = plan.source.path().to_path_buf();
     let with_blocks = session.update(cx, |session, cx| {
         session.set_native(Some(&plan.conversion.native), cx);
         session.update_session(cx, |session| {
             let before = session.document().clone();
             let chosen = session.selection().active;
-            let source_for_cmd = plan.source.clone();
+            let source_for_cmd = source.clone();
             let command = Command::new(
                 "Convert to .hss",
                 session.revision(),
@@ -745,12 +796,13 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
             Some((session.revision(), blocks))
         })
     });
+    let delete = on_disk && plan.delete;
     let limits = SaveLimits {
         only_new_file: !plan.may_replace,
-        no_ass_copy: plan.delete,
+        no_ass_copy: delete,
     };
-    let repository = plan.repository.filter(|_| plan.delete && plan.commits);
-    let (source, target, delete) = (plan.source, plan.target, plan.delete);
+    let repository = plan.repository.filter(|_| delete && plan.commits);
+    let target = plan.target;
     let hss = target.clone();
     let written: SaveAnswer = Box::new(move |saved, cx| {
         let status = workspace.read(cx).last_save(id);
@@ -765,7 +817,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
             };
             old.delete(cx);
         } else if saved {
-            tell_converted(&hss, Some(&source), cx);
+            tell_converted(&hss, on_disk.then_some(source.as_path()), cx);
             if delete {
                 let text = tr_args(cx, "hss-convert-not-confirmed", &names);
                 tell_not_deleted(id, &source, text, repository.is_some(), cx);
@@ -773,7 +825,7 @@ fn write_now(plan: Plan, done: SaveAnswer, cx: &mut App) {
         } else {
             let undo = move |cx: &mut App| {
                 let file = workspace.read(cx).destination(id);
-                if file.is_some_and(|file| !has_extension(file, HSS_EXTENSION)) {
+                if !file.is_some_and(|file| has_extension(file, HSS_EXTENSION)) {
                     let take_away = |cx: &mut App| {
                         session.update(cx, |session, cx| {
                             session.update_session(cx, |session| {
@@ -907,15 +959,63 @@ fn is_made_from_hss(id: DocumentId, cx: &App) -> bool {
     })
 }
 
-fn offer_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
-    let shown = cx
+#[derive(Default)]
+struct DismissedMkvOffers(HashSet<DocumentId>);
+
+impl Global for DismissedMkvOffers {}
+
+fn is_mkv_offer_dismissed(id: DocumentId, cx: &App) -> bool {
+    cx.try_global::<DismissedMkvOffers>()
+        .is_some_and(|dismissed| dismissed.0.contains(&id))
+}
+
+fn dismiss_mkv_offer(id: DocumentId, cx: &mut App) {
+    let open: HashSet<DocumentId> = cx
         .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_in(window));
-    let offers = shown
-        .is_some_and(|id| !was_offered(cx) && can_convert(id, cx) && !is_made_from_hss(id, cx));
-    if !offers {
-        return Vec::new();
+        .map(|ws| ws.0.read(cx).open_documents().iter().copied().collect())
+        .unwrap_or_default();
+    let dismissed = &mut cx.default_global::<DismissedMkvOffers>().0;
+    dismissed.retain(|existing| open.contains(existing));
+    dismissed.insert(id);
+}
+
+fn refresh_shell_window(shell: WindowId, current: Option<&mut Window>, cx: &mut App) {
+    let handle = shell_window_handle(shell, cx);
+    if let Some(window) = current
+        && handle.is_none_or(|handle| handle.window_id() == window.window_handle().window_id())
+    {
+        window.refresh();
+        return;
     }
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.refresh());
+    }
+}
+
+fn offer_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
+    let Some(id) = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).active_in(window))
+    else {
+        return Vec::new();
+    };
+    let Some(source) = ass_source(id, cx) else {
+        return Vec::new();
+    };
+    let text = match &source {
+        AssSource::Disk(_) => {
+            if was_offered(cx) || is_made_from_hss(id, cx) {
+                return Vec::new();
+            }
+            tr(cx, "hss-offer").to_string()
+        }
+        AssSource::Mkv { mkv, .. } => {
+            if is_mkv_offer_dismissed(id, cx) {
+                return Vec::new();
+            }
+            tr_args(cx, "hss-offer-mkv", &[("mkv", name_of(mkv))]).to_string()
+        }
+    };
     let button = |label, command| InlineBarAction {
         icon_role: None,
         label: tr(cx, label).to_string(),
@@ -927,7 +1027,7 @@ fn offer_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         key: "hss-offer-bar".into(),
         severity: InlineBarSeverity::Info,
         icon_role: Some("convert-to-hss".into()),
-        text: tr(cx, "hss-offer").to_string(),
+        text,
         progress: None,
         actions: vec![
             button("hss-offer-convert", ACCEPT_OFFER),
@@ -946,11 +1046,34 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.set_availability(COMMAND, availability);
         reg.register_handler(ACCEPT_OFFER, |_, window, cx| {
-            end_offer(cx);
+            let is_mkv = command_window(window.as_deref(), cx)
+                .and_then(|shell| {
+                    cx.try_global::<WorkspaceHandle>()
+                        .and_then(|ws| ws.0.read(cx).active_in(shell))
+                })
+                .and_then(|id| ass_source(id, cx))
+                .is_some_and(|source| !source.on_disk());
+            if !is_mkv {
+                end_offer(cx);
+            }
             CommandRegistry::dispatch_global(COMMAND, &Value::Null, window, cx)
         });
-        reg.register_handler(DISMISS_OFFER, |_, _, cx| {
-            end_offer(cx);
+        reg.register_handler(DISMISS_OFFER, |_, window, cx| {
+            let shell = command_window(window.as_deref(), cx);
+            let active = shell.and_then(|shell| {
+                cx.try_global::<WorkspaceHandle>()
+                    .and_then(|ws| ws.0.read(cx).active_in(shell))
+            });
+            if let Some(id) = active
+                && ass_source(id, cx).is_some_and(|source| !source.on_disk())
+            {
+                dismiss_mkv_offer(id, cx);
+                if let Some(shell) = shell {
+                    refresh_shell_window(shell, window, cx);
+                }
+            } else {
+                end_offer(cx);
+            }
             Ok(Value::Null)
         });
     });
@@ -965,17 +1088,20 @@ mod tests {
         Desk, close_tab, give_up_and_wait, hang_next_save, hold_saves,
     };
     use gpui::TestAppContext;
+    use hikari_ass::load_subtitle;
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, inline_bars};
 
     const ASS: &str = "[Script Info]\n; signs by Mika\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One\n";
 
     fn plan(id: DocumentId, target: PathBuf, cx: &App) -> Plan {
-        let source = ass_file(id, cx).unwrap();
+        let source = ass_source(id, cx).unwrap();
         let session = cx.global::<WorkspaceHandle>().0.read(cx);
         let document = session.session(id, cx).unwrap().document();
         Plan {
             id,
             may_replace: true,
-            conversion: convert_to_hss(document, &source).unwrap(),
+            conversion: convert_to_hss(document, source.path()).unwrap(),
             source,
             target,
             scripts: Vec::new(),
@@ -1129,5 +1255,195 @@ mod tests {
         }
         assert_eq!(fs::read(&ass).unwrap(), b"theirs");
         fs::remove_file(&ass).unwrap();
+    }
+
+    fn open_mkv_track(
+        desk: &Desk,
+        mkv_name: &str,
+        suggested_name: &str,
+        bytes: &[u8],
+        ext: &str,
+        cx: &mut App,
+    ) -> DocumentId {
+        let loaded = load_subtitle(bytes, ext).expect("loads subtitle");
+        let document = SubtitleDocument::new(loaded.document);
+        desk.workspace.update(cx, |ws, cx| {
+            let id = ws.create_unsaved(document, cx);
+            ws.suggest_path(id, desk.folder.join(suggested_name), cx);
+            ws.set_track_of(id, desk.folder.join(mkv_name), cx);
+            id
+        })
+    }
+
+    #[gpui::test]
+    fn mkv_imported_ass_shows_per_tab_offer_bar_without_touching_offered_hss(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let desk = Desk::new("mkv-offer", cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings.clone()));
+
+            let disk_ass = desk.folder.join("disk.ass");
+            fs::write(&disk_ass, ASS).unwrap();
+            CommandRegistry::dispatch_global(
+                "document.open_sync",
+                &json!({ "file": disk_ass }),
+                None,
+                cx,
+            )
+            .unwrap();
+            let disk_id = desk.workspace.read(cx).active_document().unwrap();
+
+            let srt = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+            let srt_id = open_mkv_track(&desk, "ep03.mkv", "ep03.srt", srt, "srt", cx);
+            let mkv1_id = open_mkv_track(&desk, "ep01.mkv", "ep01.ass", ASS.as_bytes(), "ass", cx);
+            let mkv2_id = open_mkv_track(&desk, "ep02.mkv", "ep02.ass", ASS.as_bytes(), "ass", cx);
+
+            settings.update(cx, |s, cx| {
+                s.set(ids::WORKSPACE_OFFERED_HSS, true, cx).unwrap();
+            });
+
+            let offer = |cx: &App| {
+                inline_bars(WindowId(0), cx)
+                    .into_iter()
+                    .find(|bar| bar.key == "hss-offer-bar")
+            };
+
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.set_active(disk_id, cx)));
+            assert!(offer(cx).is_none());
+
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.set_active(srt_id, cx)));
+            assert!(!can_convert(srt_id, cx));
+            assert_eq!(
+                availability(cx),
+                CommandAvailability::Disabled(Some("hss-convert-only-ass"))
+            );
+            assert!(offer(cx).is_none());
+
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.set_active(mkv1_id, cx)));
+            assert!(can_convert(mkv1_id, cx));
+            assert_eq!(availability(cx), CommandAvailability::Enabled);
+            let bar = offer(cx).expect("offer bar for MKV ASS even when offeredHss is true");
+            assert!(bar.text.contains("ep01.mkv"), "{}", bar.text);
+
+            settings.update(cx, |s, cx| {
+                s.set(ids::WORKSPACE_OFFERED_HSS, false, cx).unwrap();
+            });
+            CommandRegistry::dispatch_global(DISMISS_OFFER, &Value::Null, None, cx).unwrap();
+            assert!(offer(cx).is_none());
+            assert!(!was_offered(cx));
+
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.set_active(mkv2_id, cx)));
+            let bar2 = offer(cx).expect("other MKV tab still shows offer");
+            assert!(bar2.text.contains("ep02.mkv"), "{}", bar2.text);
+
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.set_active(disk_id, cx)));
+            let disk_bar = offer(cx).expect("disk ASS offer unaffected by MKV dismissal");
+            assert!(!disk_bar.text.contains(".mkv"), "{}", disk_bar.text);
+
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.close(mkv1_id, cx)));
+            desk.workspace
+                .update(cx, |ws, cx| assert!(ws.set_active(mkv2_id, cx)));
+            CommandRegistry::dispatch_global(DISMISS_OFFER, &Value::Null, None, cx).unwrap();
+            let dismissed = &cx.global::<DismissedMkvOffers>().0;
+            assert!(dismissed.contains(&mkv2_id));
+            assert!(!dismissed.contains(&mkv1_id));
+        });
+    }
+
+    #[gpui::test]
+    fn converting_mkv_imported_ass_writes_hss_omits_delete_and_rolls_back_on_failure(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let desk = Desk::new("mkv-convert", cx);
+            let _ = desk.start.send(());
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+
+            let template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\an5}";
+            let ass_bytes = format!("{ASS}{template}\n");
+            let id = open_mkv_track(
+                &desk,
+                "ep05.mkv",
+                "ep05.ass",
+                ass_bytes.as_bytes(),
+                "ass",
+                cx,
+            );
+            let unrelated_ass = desk.folder.join("ep05.ass");
+            fs::write(&unrelated_ass, "unrelated ass on disk").unwrap();
+
+            let default_plan = plan(id, desk.folder.join("ep05.hss"), cx);
+            let shown_beside = Shown::of(&default_plan, cx);
+            assert!(
+                shown_beside.intro.contains("ep05.hss") && shown_beside.intro.contains("ep05.mkv"),
+                "{}",
+                shown_beside.intro
+            );
+            assert!(shown_beside.delete.is_none());
+            assert!(shown_beside.commit.is_none());
+
+            let elsewhere = desk.folder.join("other").join("ep05.hss");
+            let elsewhere_plan = plan(id, elsewhere, cx);
+            let shown_elsewhere = Shown::of(&elsewhere_plan, cx);
+            assert!(
+                shown_elsewhere.intro.contains("ep05.hss")
+                    && !shown_elsewhere.intro.contains("ep05.mkv"),
+                "{}",
+                shown_elsewhere.intro
+            );
+
+            fs::create_dir(desk.folder.join("taken.hss")).unwrap();
+            let failed = Rc::new(Cell::new(None));
+            let failed_answer = Rc::clone(&failed);
+            write(
+                plan(id, desk.folder.join("taken.hss"), cx),
+                Box::new(move |ok, _| failed_answer.set(Some(ok))),
+                cx,
+            );
+            drain(cx);
+            assert_eq!(failed.get(), Some(false));
+            assert_eq!(desk.file(id, cx), None);
+            assert!(can_convert(id, cx));
+            let restored = desk.workspace.read(cx).session(id, cx).unwrap().document();
+            assert!(restored.parts().native.is_none());
+            assert!(
+                restored
+                    .lines()
+                    .any(|line| line.effect == b"template syl" && line.text == br"{\an5}")
+            );
+
+            desk.type_text(id, "Two", cx);
+            let mut convert_plan = plan(id, desk.folder.join("ep05.hss"), cx);
+            convert_plan.delete = true;
+            let saved = Rc::new(Cell::new(None));
+            let saved_answer = Rc::clone(&saved);
+            write(
+                convert_plan,
+                Box::new(move |ok, _| saved_answer.set(Some(ok))),
+                cx,
+            );
+            drain(cx);
+            assert_eq!(saved.get(), Some(true));
+            assert_eq!(desk.file(id, cx), Some(desk.folder.join("ep05.hss")));
+            assert!(!can_convert(id, cx) && !desk.is_dirty(id, cx));
+            let hss = desk.text("ep05.hss");
+            assert!(hss.starts_with("HikariSub Source 1"), "{hss}");
+            assert!(hss.contains("> Two") && hss.contains("[template"), "{hss}");
+            assert_eq!(desk.text("ep05.ass"), "unrelated ass on disk");
+            assert!(
+                inline_bars(WindowId(0), cx)
+                    .into_iter()
+                    .all(|bar| bar.key != "hss-offer-bar")
+            );
+        });
     }
 }

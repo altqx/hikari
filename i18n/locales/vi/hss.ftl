@@ -144,6 +144,8 @@ hss-convert-only-ass = Chỉ có thể chuyển đổi tệp .ass
 
 hss-offer = Tệp nguồn HikariSub (.hss) lưu karaoke, hiệu ứng, ghi chú và nhóm dòng gọn gàng bằng văn bản thuần thân thiện với Git.
 
+hss-offer-mkv = Đã nhập phụ đề ASS từ { $mkv }. Chuyển sang tệp nguồn HikariSub (.hss) để lưu karaoke, hiệu ứng, ghi chú và nhóm dòng thân thiện với Git?
+
 hss-offer-convert = Chuyển sang .hss…
 
 hss-offer-not-now = Để sau
