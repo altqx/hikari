@@ -15,6 +15,7 @@ pub mod service;
 pub mod session;
 pub mod sfnt;
 pub mod subset;
+pub mod suggest;
 mod text_outline;
 
 pub use catalogs::{
@@ -35,8 +36,8 @@ pub use filter::FontFamilyFilter;
 pub use fixture::{FixturePlacement, owns_placed_fixture, place_fixture_file, remove_fixture_file};
 pub use inspect::{
     CoverageCheck, FaceTraits, FontCategory, SCRIPT_PROBES, VariableAxis, canonical_script_name,
-    check_chars_coverage, infer_traits_from_name, inspect_face_traits, is_font_extension,
-    script_sample_chars, supported_scripts,
+    check_chars_coverage, detect_char_script, infer_traits_from_name, inspect_face_traits,
+    is_font_extension, script_sample_chars, supported_scripts,
 };
 pub use matroska::{
     MatroskaAttachmentInput, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus,
@@ -65,5 +66,9 @@ pub use session::{SessionFonts, memory_fonts, sha256_bytes, sha256_hex};
 pub use sfnt::{
     FontParseError, external_faces, face_covers_all, font_names, has_glyph, has_symbol_cmap,
     measure_face_extents, read_face_names, try_external_faces,
+};
+pub use suggest::{
+    FontMatchKind, FontSuggestion, canonical_equivalents, normalize_family_key, stem_family_tokens,
+    suggest_installed_equivalents,
 };
 pub use text_outline::{FaceBytes, outline_face_text};

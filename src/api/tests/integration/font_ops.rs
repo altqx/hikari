@@ -1103,3 +1103,132 @@ fn fonts_collect_and_attach_enforce_strict_path_confinement() {
     assert_eq!(docs.session.revision(), initial_rev);
     assert!(attachments(docs.session.parts()).is_empty());
 }
+
+#[test]
+fn fonts_audit_flags_script_mismatches_and_suggests_installed_canonical_equivalents() {
+    let workspace = TempDir::new("script-and-suggest");
+    let latin_ttf = fixture_path("assets/fonts/noto/NotoSans-Regular.ttf");
+    let thai_ttf = fixture_path("assets/fonts/noto/NotoSansThaiLooped-Regular.ttf");
+
+    let mut faces = system_faces_from_files(&[latin_ttf.clone(), thai_ttf.clone()]);
+    let aliased_face = |family: &str, backing: &Path| -> SystemFace {
+        let mut f = system_faces_from_files(&[backing.to_path_buf()])
+            .into_iter()
+            .next()
+            .unwrap();
+        f.listed_family = family.to_owned();
+        f.families = vec![family.to_owned()];
+        f.postscript_name = family.replace(' ', "");
+        f
+    };
+    faces.push(aliased_face("M PLUS 1p", &latin_ttf));
+    faces.push(aliased_face("Sarabun", &thai_ttf));
+    faces.push(aliased_face("Niramit", &thai_ttf));
+    faces.push(aliased_face("Kodchasan", &thai_ttf));
+
+    let dirs = vec![latin_ttf.parent().unwrap().to_string_lossy().into_owned()];
+    let font_host = TestFontHost {
+        service: FixtureFontService { faces, dirs },
+        project_dirs: Vec::new(),
+    };
+
+    let script = ass_script(
+        &[
+            "Style: LatinOnThai,Noto Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: CleanThai,Noto Sans Thai Looped,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: LegacyMplus,Mplus 1p,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: LegacySarabun,TH Sarabun New,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: LegacyNiramit,TH Niramit AS,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: LegacyKodchasal,TH Kodchasal,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: UninstalledThai,TH Krub,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &[
+            "Dialogue: 0,0:00:00.00,0:00:02.00,LatinOnThai,,0,0,0,,สงครามของเหล่าไคจู",
+            "Dialogue: 0,0:00:02.00,0:00:04.00,CleanThai,,0,0,0,,สงครามของเหล่าไคจู",
+            "Dialogue: 0,0:00:04.00,0:00:06.00,LegacyMplus,,0,0,0,,Hello World",
+            "Dialogue: 0,0:00:06.00,0:00:08.00,LegacySarabun,,0,0,0,,สวัสดี",
+            "Dialogue: 0,0:00:08.00,0:00:10.00,LegacyNiramit,,0,0,0,,สวัสดี",
+            "Dialogue: 0,0:00:10.00,0:00:12.00,LegacyKodchasal,,0,0,0,,สวัสดี",
+            "Dialogue: 0,0:00:12.00,0:00:14.00,UninstalledThai,,0,0,0,,สวัสดี",
+        ],
+    );
+    let mut docs = TestDocs::from_ass(&script);
+    let line_ids: Vec<u64> = docs.session.document().lines().map(|l| l.id.0).collect();
+
+    let mut api = Api::new();
+    let caller = ai_caller(&workspace.path);
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        fonts: Some(&font_host),
+        ..ApiHost::default()
+    };
+
+    let audit = api
+        .call(&mut host, &caller, "fonts.audit", &json!({}))
+        .unwrap();
+    assert_eq!(audit["ok"], json!(false));
+
+    let mismatches = audit["scriptMismatches"].as_array().unwrap();
+    assert_eq!(mismatches.len(), 1, "mismatches: {mismatches:?}");
+    let mm = &mismatches[0];
+    assert_eq!(mm["family"], json!("Noto Sans"));
+    assert_eq!(mm["script"], json!("thai"));
+    assert_eq!(mm["lineIds"], json!([line_ids[0]]));
+    assert!(mm["missingCount"].as_u64().unwrap() >= 10);
+    assert!(!mm["sampleMissingChars"].as_array().unwrap().is_empty());
+    let mm_candidates: Vec<&str> = mm["suggestedFamilies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        mm_candidates.contains(&"Noto Sans Thai Looped") && mm_candidates.contains(&"Sarabun"),
+        "expected Thai-covering installed candidates: {mm_candidates:?}"
+    );
+    assert!(
+        !mm_candidates.contains(&"Noto Sans") && !mm_candidates.contains(&"M PLUS 1p"),
+        "Latin-only fonts must not be suggested for Thai mismatch: {mm_candidates:?}"
+    );
+
+    let missing = audit["missingFamilies"].as_array().unwrap();
+    let top_suggestion = |family: &str| -> Option<String> {
+        missing
+            .iter()
+            .find(|m| m["family"] == json!(family))
+            .and_then(|m| m["suggestions"].as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|s| s["family"].as_str())
+            .map(str::to_owned)
+    };
+    assert_eq!(top_suggestion("Mplus 1p").as_deref(), Some("M PLUS 1p"));
+    assert_eq!(top_suggestion("TH Sarabun New").as_deref(), Some("Sarabun"));
+    assert_eq!(top_suggestion("TH Niramit AS").as_deref(), Some("Niramit"));
+    assert_eq!(top_suggestion("TH Kodchasal").as_deref(), Some("Kodchasan"));
+    assert_eq!(
+        top_suggestion("TH Krub"),
+        None,
+        "must never suggest uninstalled Krub"
+    );
+
+    let script_filtered = ass_script(
+        &[
+            "Style: MplusOnThai,Mplus 1p,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &["Dialogue: 0,0:00:00.00,0:00:02.00,MplusOnThai,,0,0,0,,สวัสดี"],
+    );
+    let mut docs_filtered = TestDocs::from_ass(&script_filtered);
+    let mut host_filtered = ApiHost {
+        documents: Some(&mut docs_filtered),
+        fonts: Some(&font_host),
+        ..ApiHost::default()
+    };
+    let filtered_audit = api
+        .call(&mut host_filtered, &caller, "fonts.audit", &json!({}))
+        .unwrap();
+    let mplus_thai = &filtered_audit["missingFamilies"].as_array().unwrap()[0];
+    assert!(
+        mplus_thai.get("suggestions").is_none(),
+        "Latin-only installed M PLUS 1p must be filtered out when text is Thai: {mplus_thai:?}"
+    );
+}

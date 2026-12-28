@@ -1150,3 +1150,68 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
         .expect_err("absolute path outside project refused");
     assert_eq!(abs_outside.code, errors::NOT_GRANTED);
 }
+
+#[test]
+fn qc_audit_reports_thai_unicode_defects_and_passes_schema() {
+    let ass = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Noto Sans Thai Looped,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\i1}น้ัน{\\i0}
+Dialogue: 0,0:00:03.00,0:00:06.00,Default,,0,0,0,,ยักษ์์
+Dialogue: 0,0:00:06.00,0:00:09.00,Default,,0,0,0,,เเขาวงกต
+Dialogue: 0,0:00:09.00,0:00:12.00,Default,,0,0,0,,ค\u{0E4D}\u{0E32}ตอบ
+Dialogue: 0,0:00:12.00,0:00:15.00,Default,,0,0,0,,สวัสดี\\Nี่นาย
+Dialogue: 0,0:00:15.00,0:00:18.00,Default,,0,0,0,,{TL: เเ น้ัน}น้ำที่ผู้เชี่ยวชาญกั้นยักษ์
+";
+    let mut docs = TestDocs::from_ass(42, "thai_qc.ass", ass);
+    let mut api = Api::new();
+    let caller = caller_ai(None);
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        ..ApiHost::default()
+    };
+
+    let res = api
+        .call(
+            &mut host,
+            &caller,
+            "qc.audit",
+            &json!({ "categories": ["problem"] }),
+        )
+        .expect("qc.audit succeeds");
+    assert_result_matches_schema("qc.audit", &res);
+
+    let findings = res["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 5, "findings: {findings:?}");
+
+    let expected = [
+        (0u64, "[thai_unicode.tone_before_vowel]", "นั้"),
+        (1u64, "[thai_unicode.duplicate_combining_mark]", "U+0E4C"),
+        (2u64, "[thai_unicode.double_sara_e]", "U+0E41"),
+        (3u64, "[thai_unicode.decomposed_sara_am]", "U+0E33"),
+        (
+            4u64,
+            "[thai_unicode.orphan_combining_mark]",
+            "U+0E35 U+0E48",
+        ),
+    ];
+    for (finding, (exp_idx, exp_code, exp_hint)) in findings.iter().zip(expected) {
+        assert_eq!(finding["lineIndex"], json!(exp_idx));
+        assert_eq!(finding["category"], json!("problem"));
+        assert_eq!(finding["severity"], json!("warning"));
+        let detail = finding["detail"].as_str().unwrap();
+        assert!(detail.starts_with(exp_code), "detail: {detail}");
+        assert!(detail.contains(exp_hint), "detail: {detail}");
+    }
+    assert!(
+        !findings.iter().any(|f| f["lineIndex"] == json!(5)),
+        "clean Thai line with ASS comment must produce zero findings"
+    );
+}
