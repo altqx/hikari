@@ -505,6 +505,36 @@ fn lua_gettext_follows_the_language() {
     assert_eq!(reloaded.state, ScriptState::Ready);
     assert_eq!(reloaded.info.name, "Search bar");
     assert_eq!(reloaded.info.macros[0].name, "Search bar");
+
+    *active_locale.lock().unwrap() = "th-TH".to_owned();
+    let fsp = repo_root()
+        .join("Automation/automation/Autoload/fsp-to-pos.lua")
+        .to_string_lossy()
+        .into_owned();
+    manager.load(&fsp);
+    assert!(wait_settled(&manager, &fsp));
+    let loaded_th = status_of(&manager, &fsp);
+    assert_eq!(loaded_th.state, ScriptState::Ready);
+    let has_thai = |s: &str| s.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+    assert!(has_thai(&loaded_th.info.name), "{}", loaded_th.info.name);
+    assert!(
+        has_thai(&loaded_th.info.macros[0].name),
+        "{}",
+        loaded_th.info.macros[0].name
+    );
+
+    *active_locale.lock().unwrap() = "en".to_owned();
+    assert!(manager.reload(&fsp));
+    assert!(wait_settled(&manager, &fsp));
+    let loaded_en = status_of(&manager, &fsp);
+    assert_eq!(loaded_en.state, ScriptState::Ready);
+    assert_eq!(loaded_en.info.name, "Letter spacing to positioned clusters");
+    assert_eq!(
+        loaded_en.info.macros[0].name,
+        "Letter spacing to positioned clusters…"
+    );
+    assert!(!has_thai(&loaded_en.info.name));
+    assert!(!has_thai(&loaded_en.info.macros[0].name));
 }
 
 #[test]

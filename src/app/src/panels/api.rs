@@ -17,7 +17,7 @@ use super::{
 };
 
 /// The panels the API names, in its order.
-const API_PANELS: [&str; 23] = [
+const API_PANELS: [&str; 26] = [
     "Video",
     "Audio",
     "Original",
@@ -41,6 +41,9 @@ const API_PANELS: [&str; 23] = [
     "NodeSources",
     "Explorer",
     "SourceControl",
+    "PullRequests",
+    "Chapters",
+    "MuxQueue",
 ];
 
 fn api_place(rust_name: &str) -> Option<usize> {
@@ -239,4 +242,25 @@ fn focused_panel(
             .ok()
             .flatten()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_shell::{GuideSurface, guide_links};
+
+    #[test]
+    fn api_panels_cover_every_documented_guide_panel() {
+        let missing: Vec<&str> = guide_links()
+            .iter()
+            .filter(|link| link.kind == GuideSurface::Panel && !link.id.contains('.'))
+            .map(|link| link.id)
+            .filter(|id| !API_PANELS.contains(id) || resolve(id).is_none())
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new());
+        for required in ["Chapters", "MuxQueue", "PullRequests"] {
+            assert!(API_PANELS.contains(&required));
+            assert_eq!(resolve(required).as_deref(), Some(required));
+        }
+    }
 }

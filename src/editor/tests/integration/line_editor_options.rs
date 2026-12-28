@@ -1221,3 +1221,152 @@ fn line_editor_text_size_updates_live_via_settings_ctrl_scroll_and_shortcuts(
     vcx.run_until_parked();
     assert_eq!(stored_size(vcx), 72);
 }
+
+#[gpui::test]
+fn locale_switch_updates_all_editor_aria_labels_and_details_row_gates_on_metadata(
+    cx: &mut TestAppContext,
+) {
+    struct DetailsFormat;
+
+    impl hikari_subtitle::NativeFormat for DetailsFormat {
+        fn extension(&self) -> &'static str {
+            "hss"
+        }
+
+        fn copy_of(
+            &self,
+            _parts: &hikari_subtitle::DocumentParts<hikari_subtitle::SharedLine>,
+            _place: hikari_subtitle::SavePlace<'_>,
+        ) -> Option<hikari_subtitle::NativeCopy> {
+            None
+        }
+
+        fn lock_of(&self, _line: hikari_subtitle::LineId) -> Option<hikari_subtitle::LockReason> {
+            None
+        }
+
+        fn locked_changes(
+            &self,
+            _before: &hikari_subtitle::Document<hikari_subtitle::SharedLine>,
+            _after: &hikari_subtitle::Document<hikari_subtitle::SharedLine>,
+        ) -> Vec<hikari_subtitle::LockedLine> {
+            Vec::new()
+        }
+    }
+
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+
+    let all_fields = [
+        EditorFocusField::LineText,
+        EditorFocusField::TranslationText,
+        EditorFocusField::Duration,
+        EditorFocusField::Start,
+        EditorFocusField::End,
+        EditorFocusField::Layer,
+        EditorFocusField::MarginLeft,
+        EditorFocusField::MarginRight,
+        EditorFocusField::MarginVertical,
+        EditorFocusField::Actor,
+        EditorFocusField::Effect,
+        EditorFocusField::Speaker,
+    ];
+    let has_thai = |text: &str| text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c));
+
+    vcx.update(|_, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        assert!(i18n.update(cx, |i18n, cx| i18n.set_language("th-TH", cx)));
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let p = panel.read(cx);
+        for field in [
+            EditorFocusField::Start,
+            EditorFocusField::End,
+            EditorFocusField::Duration,
+            EditorFocusField::Layer,
+            EditorFocusField::Actor,
+        ] {
+            let label = p.field_aria_label(field, cx).expect("aria label");
+            assert!(
+                has_thai(&label),
+                "expected Thai label for {field:?}, got {label}"
+            );
+        }
+    });
+
+    vcx.update(|_, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        assert!(i18n.update(cx, |i18n, cx| i18n.set_language("en", cx)));
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        let p = panel.read(cx);
+        let en = hikari_i18n::I18n::bundled();
+        for field in all_fields {
+            let label = p.field_aria_label(field, cx).expect("aria label");
+            assert!(
+                !has_thai(&label) && !label.is_empty(),
+                "stale Thai or empty aria_label for {field:?}: {label}"
+            );
+        }
+        assert_eq!(
+            p.field_aria_label(EditorFocusField::Start, cx).as_deref(),
+            Some("Start")
+        );
+        assert_eq!(
+            p.field_aria_label(EditorFocusField::End, cx).as_deref(),
+            Some("End")
+        );
+        assert_eq!(
+            p.field_aria_label(EditorFocusField::Layer, cx).as_deref(),
+            Some(en.get("editor-layer").as_ref())
+        );
+        let inherited = p.field_a11y_description(EditorFocusField::MarginLeft, cx);
+        assert!(
+            inherited.contains("Inherited from style (10)"),
+            "got inherited description: {inherited}"
+        );
+    });
+
+    let open_hss_doc = |vcx: &mut VisualTestContext, translation: bool, with_speaker_meta: bool| {
+        let script = if translation {
+            TAGGED_ASS.replace("PlayResX", "TLMode: Yes\nTLMode Style: Sign\nPlayResX")
+        } else {
+            TAGGED_ASS.to_owned()
+        };
+        vcx.update(|_, cx| {
+            let mut doc = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+            doc.set_native(Some(hikari_subtitle::NativeSource::new(DetailsFormat)));
+            let line_id = doc.lines().next().unwrap().id;
+            if let Some(line) = doc.line(line_id) {
+                let mut edited = (**line).clone();
+                edited.actor = b"Alice".to_vec();
+                if with_speaker_meta {
+                    hikari_subtitle::DetailsChange::speaker("Narrator").apply(&mut edited.details);
+                }
+                doc.replace_line(hikari_subtitle::SharedLine::new(edited));
+            }
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            let doc_id = workspace.update(cx, |ws, cx| ws.create_unsaved(doc, cx));
+            let session = workspace.read(cx).session_entity(doc_id).unwrap();
+            session.update(cx, |s, cx| s.set_selection(Selection::single(line_id), cx));
+        });
+        vcx.run_until_parked();
+    };
+
+    open_hss_doc(vcx, false, false);
+    vcx.read(|cx| {
+        assert!(!panel.read(cx).shows_details_row());
+    });
+
+    open_hss_doc(vcx, true, false);
+    vcx.read(|cx| {
+        assert!(panel.read(cx).shows_details_row());
+    });
+
+    open_hss_doc(vcx, false, true);
+    vcx.read(|cx| {
+        assert!(panel.read(cx).shows_details_row());
+    });
+}

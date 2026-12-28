@@ -300,6 +300,197 @@ fn minimap_handles_empty_model_and_zero_buckets() {
 }
 
 #[test]
+fn group_header_hides_fake_cells_and_tracks_real_member_span() {
+    use hikari_subtitle::{DocumentTime, SharedLine, TimeField};
+
+    let mut doc = load(
+        "[Events]\n\
+         Comment: 0,0:00:00.00,0:00:00.00,ED-ROMAJI,[tree_description],0,0,0,,ED\n\
+         Dialogue: 0,0:00:12.50,0:00:15.00,ED-ROMAJI,[tree_opened],0,0,0,,first\n\
+         Comment: 0,0:00:00.00,0:00:00.00,ED-ROMAJI,[tree_opened][tree_description],0,0,0,,Chorus\n\
+         Dialogue: 0,0:00:20.00,0:00:25.25,ED-ROMAJI,[tree_opened][tree_opened],0,0,0,,nested\n\
+         Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Empty\n",
+    );
+    let mut model = LineTableModel::new();
+    model.set_document(&doc, None);
+
+    assert_eq!(model.display_text(0, GridColumn::Text), "ED");
+    for col in [
+        GridColumn::Number,
+        GridColumn::Layer,
+        GridColumn::Start,
+        GridColumn::End,
+        GridColumn::Style,
+        GridColumn::Actor,
+        GridColumn::Speaker,
+        GridColumn::MarginLeft,
+        GridColumn::MarginRight,
+        GridColumn::MarginVertical,
+        GridColumn::Effect,
+        GridColumn::Status,
+        GridColumn::Cps,
+        GridColumn::Wraps,
+        GridColumn::Translation,
+    ] {
+        assert_eq!(
+            model.display_text(0, col),
+            "",
+            "group header leaked into {col:?}"
+        );
+    }
+    assert_eq!(model.group_member_count(0), 2);
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(12_500_000),
+            DocumentTime::from_microseconds(25_250_000),
+        ))
+    );
+    assert_eq!(model.group_member_count(2), 1);
+    assert_eq!(
+        model.group_time_span(2),
+        Some((
+            DocumentTime::from_microseconds(20_000_000),
+            DocumentTime::from_microseconds(25_250_000),
+        ))
+    );
+    assert_eq!(model.group_member_count(4), 0);
+    assert_eq!(model.group_time_span(4), None);
+
+    let first_id = model.line_at(1).unwrap();
+    let mut edited_first = (**doc.line(first_id).unwrap()).clone();
+    edited_first.start = TimeField::canonical(5_000);
+    assert!(doc.replace_line(SharedLine::new(edited_first)));
+    model.set_document(&doc, None);
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(5_000_000),
+            DocumentTime::from_microseconds(25_250_000),
+        ))
+    );
+
+    let nested_id = model.line_at(3).unwrap();
+    let mut edited_nested = (**doc.line(nested_id).unwrap()).clone();
+    edited_nested.start = TimeField::canonical(3_000);
+    edited_nested.end = TimeField::canonical(40_000);
+    assert!(doc.replace_line(SharedLine::new(edited_nested)));
+    model.set_document(&doc, None);
+    assert_eq!(
+        model.group_time_span(2),
+        Some((
+            DocumentTime::from_microseconds(3_000_000),
+            DocumentTime::from_microseconds(40_000_000),
+        ))
+    );
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(3_000_000),
+            DocumentTime::from_microseconds(40_000_000),
+        ))
+    );
+
+    let mut shrunk_nested = (**doc.line(nested_id).unwrap()).clone();
+    shrunk_nested.start = TimeField::canonical(10_000);
+    shrunk_nested.end = TimeField::canonical(12_000);
+    assert!(doc.replace_line(SharedLine::new(shrunk_nested)));
+    model.set_document(&doc, None);
+    assert_eq!(
+        model.group_time_span(2),
+        Some((
+            DocumentTime::from_microseconds(10_000_000),
+            DocumentTime::from_microseconds(12_000_000),
+        ))
+    );
+    assert_eq!(
+        model.group_time_span(0),
+        Some((
+            DocumentTime::from_microseconds(5_000_000),
+            DocumentTime::from_microseconds(15_000_000),
+        ))
+    );
+}
+
+#[test]
+fn karaoke_rows_report_cps_and_wraps_matching_line_measures() {
+    use hikari_grid_core::{SourceKind, SourceRow, StripSyllable};
+    use hikari_hss::{SyllableText, TimedKaraoke};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let mut model = LineTableModel::new();
+    let doc = load(
+        "[Events]\n\
+         Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\k50}Sa{\\k50}ku{\\k50}ra\\N{\\k50}bloom\n\
+         Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,桜咲く\n\
+         Comment: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\k50}Skip\n",
+    );
+    let kara_id = doc.lines().next().unwrap().id;
+    let part_id = doc.lines().nth(1).unwrap().id;
+    let comment_id = doc.lines().nth(2).unwrap().id;
+
+    let mut source_rows = HashMap::new();
+    source_rows.insert(
+        kara_id,
+        SourceRow {
+            kind: Some(SourceKind::Karaoke(vec![
+                StripSyllable {
+                    text: "Sakura".to_owned(),
+                    duration_ms: 1500,
+                    word_break_after: true,
+                },
+                StripSyllable {
+                    text: "bloom".to_owned(),
+                    duration_ms: 500,
+                    word_break_after: false,
+                },
+            ])),
+            ..SourceRow::default()
+        },
+    );
+    source_rows.insert(
+        part_id,
+        SourceRow {
+            kind: Some(SourceKind::KaraokePart {
+                block: kara_id,
+                translation: false,
+            }),
+            ..SourceRow::default()
+        },
+    );
+    source_rows.insert(
+        comment_id,
+        SourceRow {
+            kind: Some(SourceKind::Karaoke(vec![StripSyllable {
+                text: "Skip".to_owned(),
+                duration_ms: 500,
+                word_break_after: false,
+            }])),
+            ..SourceRow::default()
+        },
+    );
+    model.set_source_rows(Some(Arc::new(source_rows)));
+    model.set_document(&doc, None);
+
+    let line0 = doc.line(kara_id).unwrap();
+    let syl = SyllableText::of(TimedKaraoke {
+        text: std::str::from_utf8(&line0.text).unwrap(),
+        start: line0.start.value,
+        end: line0.end.value,
+    });
+    let expected = measure_line(syl.drawn(), SubtitleFormat::Ass, MeasureOptions::default());
+    let expected_cps = legacy_cps(expected.chars, 0, 2000).to_string();
+
+    assert_eq!(model.display_text(0, GridColumn::Wraps), expected.wraps);
+    assert_eq!(model.display_text(0, GridColumn::Cps), expected_cps);
+    assert_eq!(model.display_text(1, GridColumn::Wraps), "3");
+    assert_eq!(model.display_text(1, GridColumn::Cps), "1");
+    assert_eq!(model.display_text(2, GridColumn::Cps), "");
+    assert_eq!(model.display_text(2, GridColumn::Wraps), "");
+}
+
+#[test]
 fn in_place_edit_updates_text_filter_and_predicate_membership() {
     use hikari_document::DocumentSession;
 

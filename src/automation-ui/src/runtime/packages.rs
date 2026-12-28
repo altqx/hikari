@@ -289,6 +289,9 @@ impl AutomationRuntime {
         self.refresh(cx);
         self.continue_run_last(cx);
         self.start_next_package(cx);
+        if self.pending_locale_reload && !self.running() {
+            self.reload_for_locale(cx);
+        }
     }
 
     fn load_installed(&mut self, script: &PackageScript, cx: &mut Context<Self>) {

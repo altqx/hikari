@@ -336,6 +336,31 @@ impl DockWorkspace {
             .collect();
     }
 
+    /// Updates localized titles on both live catalog entries and unbuilt panel metadata.
+    pub fn set_panel_titles(
+        &mut self,
+        titles: impl IntoIterator<Item = (String, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        for (name, title) in titles {
+            if self.catalog.set_title(&name, title.clone()) {
+                changed = true;
+            }
+            if let Some(meta) = self.panel_metas.get_mut(&name)
+                && meta.title != title
+            {
+                meta.title = title;
+                changed = true;
+            }
+        }
+        if changed {
+            self.dock_area.update(cx, |_, cx| cx.notify());
+            self.floating_host.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        }
+    }
+
     /// Shows `count` on the panel's side bar icon; 0 takes it off.
     pub fn set_badge(&mut self, panel_name: &str, count: usize, cx: &mut Context<Self>) {
         let mut badges = self.a11y.header.badges.borrow_mut();
@@ -4236,5 +4261,87 @@ pub(crate) mod tests {
         drag_x(vcx, 1200.0 - 320.0 - 3.0, &[1200.0 - 380.0 - 3.0]);
         assert_eq!(ws.read_with(vcx, |ws, _| ws.sidebars().right.width), 380.0);
         assert_eq!(changed.get(), before_changes + 1);
+    }
+
+    #[gpui::test]
+    fn set_panel_titles_updates_both_catalog_and_unbuilt_panel_metas(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            let built_grid = cx.new(|cx| StubPanel {
+                name: "Grid",
+                focus: cx.focus_handle(),
+                heard: Rc::default(),
+            });
+            catalog.insert(DockPanelEntry::new(
+                DockPanelMeta::new("Grid", "ตารางบรรทัด"),
+                built_grid,
+            ));
+            let cat_for_init = catalog.clone();
+            let mut workspace = DockWorkspace::new(
+                "i18n-dock",
+                catalog,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        a.add_panel_view(
+                            cat_for_init.get("Grid").unwrap().panel_view(),
+                            DockPlacement::Center,
+                            None,
+                            window,
+                            cx,
+                        );
+                    });
+                    WorkspaceEnvelope::new("editing", area.read(cx).dump(cx))
+                },
+                SideBarFrameState::with_defaults(&[], &["Styles"], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            );
+            workspace.set_panel_builder(
+                Rc::new(|_, _, _| None),
+                [
+                    DockPanelMeta::new("Grid", "ตารางบรรทัด"),
+                    DockPanelMeta::new("Styles", "สไตล์"),
+                    DockPanelMeta::new("Original", "ข้อความต้นฉบับ"),
+                    DockPanelMeta::new("History", "ประวัติ"),
+                ],
+            );
+            workspace
+        });
+
+        ws.update(vcx, |ws, cx| {
+            assert_eq!(ws.panel_meta("Styles").unwrap().title.as_ref(), "สไตล์");
+            ws.set_panel_titles(
+                [
+                    ("Grid".to_owned(), SharedString::from("Subtitle Grid")),
+                    ("Styles".to_owned(), SharedString::from("Styles")),
+                    ("Original".to_owned(), SharedString::from("Original")),
+                    ("History".to_owned(), SharedString::from("History")),
+                ],
+                cx,
+            );
+        });
+        vcx.run_until_parked();
+
+        ws.read_with(vcx, |ws, _| {
+            for (name, expected) in [
+                ("Grid", "Subtitle Grid"),
+                ("Styles", "Styles"),
+                ("Original", "Original"),
+                ("History", "History"),
+            ] {
+                let meta = ws.panel_meta(name).expect("panel meta");
+                assert_eq!(meta.title.as_ref(), expected);
+                assert!(
+                    !meta
+                        .title
+                        .chars()
+                        .any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c)),
+                    "Thai leaked in {name}: {}",
+                    meta.title
+                );
+            }
+        });
     }
 }

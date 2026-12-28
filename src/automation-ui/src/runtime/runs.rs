@@ -309,6 +309,9 @@ impl AutomationRuntime {
         let valid = kind != MacroFinishKind::ValidationRefused;
         self.approved_script_ran(&finished, valid, cx);
         cx.emit(AutomationRuntimeEvent::RunFinished(finished));
+        if self.pending_locale_reload && !self.running() {
+            self.reload_for_locale(cx);
+        }
     }
 
     fn apply(

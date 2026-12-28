@@ -542,7 +542,7 @@ impl EditorPanel {
     }
 
     pub(super) fn least_text_rows(&self) -> f32 {
-        if self.state.keeps_details() { 1.0 } else { 2.0 }
+        if self.shows_details_row() { 1.0 } else { 2.0 }
     }
 
     fn height_with(&self, inspector: f32, window: &Window) -> f32 {

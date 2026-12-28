@@ -453,6 +453,7 @@ pub struct LineEditorState {
     effect: String,
     details: LineDetails,
     keeps_details: bool,
+    has_details_metadata: bool,
     alignment: i32,
     alignment_mixed: bool,
 
@@ -536,6 +537,7 @@ impl LineEditorState {
             actor: String::new(),
             details: LineDetails::default(),
             keeps_details: false,
+            has_details_metadata: false,
             speakers: Vec::new(),
             effect: String::new(),
             alignment: 2,
@@ -995,6 +997,11 @@ impl LineEditorState {
     /// Whether the file format saves the Line's [`details`](Self::details).
     pub fn keeps_details(&self) -> bool {
         self.keeps_details
+    }
+
+    /// Whether any line in the document carries explicit Honya / line-details metadata.
+    pub fn has_details_metadata(&self) -> bool {
+        self.has_details_metadata
     }
 
     /// Whether the active Line's details can be changed; a karaoke block has no place for any.
@@ -1539,6 +1546,8 @@ impl LineEditorState {
         }
         self.actors = actor_set.into_iter().collect();
         self.keeps_details = doc.keeps_line_details();
+        self.has_details_metadata =
+            self.keeps_details && doc.lines().any(|line| !line.details.is_empty());
         self.speakers = if self.keeps_details {
             speakers(doc)
         } else {

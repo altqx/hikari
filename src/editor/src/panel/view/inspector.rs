@@ -219,6 +219,7 @@ impl EditorPanel {
             }))
             .child(input)
             .children(hint.map(|h| {
+                let high_contrast = active_theme(cx).theme_type.is_high_contrast();
                 div()
                     .absolute()
                     .left(px(left - 1.0))
@@ -226,6 +227,8 @@ impl EditorPanel {
                     .bottom(px(0.0))
                     .flex()
                     .items_center()
+                    .italic()
+                    .when(!high_contrast, |el| el.opacity(0.65))
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(h)
             }))
@@ -630,7 +633,7 @@ impl EditorPanel {
             (InspectorSlot::Margins, margins),
             (InspectorSlot::Comment, comment),
         ];
-        if self.state.keeps_details() {
+        if self.shows_details_row() {
             let speaker = self
                 .slot(Some("grid-speaker"), "speakerSlot", cx)
                 .child(self.value_box(EditorFocusField::Speaker, window, cx));

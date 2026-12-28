@@ -26,8 +26,8 @@ use hikari_lua_protocol::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsChanged, SettingsHandle,
-    SharedSessionHandle, WorkspaceHandle, active_settings_window, document_project,
+    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, LocaleChanged, SettingsChanged,
+    SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_settings_window, document_project,
 };
 
 use crate::dialog_memory::{
@@ -327,8 +327,10 @@ pub struct AutomationRuntime {
     services: ServiceMemory,
     card_tick: Option<(Instant, Task<()>)>,
     checks: BTreeMap<String, MacroChecks>,
+    pending_locale_reload: bool,
     _pump: Task<()>,
     _trace_setting: Option<Subscription>,
+    _locale: Option<Subscription>,
 }
 
 impl EventEmitter<AutomationRuntimeEvent> for AutomationRuntime {}
@@ -370,6 +372,14 @@ impl AutomationRuntime {
                 },
             )
         });
+        let locale = cx
+            .try_global::<I18nHandle>()
+            .map(|h| h.0.clone())
+            .map(|i18n| {
+                cx.subscribe(&i18n, |rt: &mut Self, _, _: &LocaleChanged, cx| {
+                    rt.reload_for_locale(cx);
+                })
+            });
         for folder in config.folders().made {
             let _ = std::fs::create_dir_all(folder);
         }
@@ -416,8 +426,32 @@ impl AutomationRuntime {
             services: ServiceMemory::default(),
             card_tick: None,
             checks: BTreeMap::new(),
+            pending_locale_reload: false,
             _pump: pump,
             _trace_setting: trace_setting,
+            _locale: locale,
+        }
+    }
+
+    /// Reloads currently loaded scripts so `aegisub.gettext` names reflect the active locale.
+    pub fn reload_for_locale(&mut self, cx: &mut Context<Self>) {
+        if self.running() {
+            self.pending_locale_reload = true;
+            return;
+        }
+        self.pending_locale_reload = false;
+        let paths: Vec<String> = self
+            .manager
+            .scripts()
+            .into_iter()
+            .map(|script| script.path)
+            .collect();
+        let mut reloaded = false;
+        for path in paths {
+            reloaded |= self.manager.reload(&path);
+        }
+        if reloaded {
+            self.refresh(cx);
         }
     }
 

@@ -593,13 +593,34 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
     tab_layouts::follow_workspace(cx);
     api::install(cx);
     cx.subscribe(i18n, |i18n, _: &LocaleChanged, cx| {
-        let Some(store) = cx.try_global::<PanelRegistrationStore>() else {
-            return;
-        };
-        for panels in cx.global::<ShellPanels>().windows.values() {
-            let catalog = panels.dock.read(cx).catalog();
-            store.translate_titles(catalog, i18n.read(cx).runtime());
-            plugin_panels::name_in(catalog, &i18n, cx);
+        let titles: Vec<(String, SharedString)> = cx
+            .try_global::<PanelRegistrationStore>()
+            .map(|store| {
+                let runtime = i18n.read(cx).runtime();
+                store
+                    .list()
+                    .into_iter()
+                    .map(|desc| {
+                        (
+                            desc.name.into_owned(),
+                            SharedString::from(runtime.get(&desc.title_ftl).into_owned()),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let docks: Vec<_> = cx
+            .global::<ShellPanels>()
+            .windows
+            .values()
+            .map(|panels| panels.dock.clone())
+            .collect();
+        for dock in docks {
+            let titles = titles.clone();
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_titles(titles, cx);
+                plugin_panels::name_in(dock.catalog(), &i18n, cx);
+            });
         }
     })
     .detach();
