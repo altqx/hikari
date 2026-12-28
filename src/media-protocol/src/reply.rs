@@ -197,6 +197,10 @@ pub fn layout(command: Command, answer: Answer) -> Option<&'static [Shape]> {
             &[I32("track"), Str("name"), Str("language"), Str("codec")],
         )],
         (C::Subtitles, Progress) => &[I64("start"), I64("total")],
+        (C::Subtitles, Reply) => &[Records(
+            "packets",
+            &[I64("start"), I64("duration"), Str("line")],
+        )],
         (C::Subtitles, Terminal(Ok)) => &[
             Str("extradata"),
             Records("packets", &[I64("start"), I64("duration"), Str("line")]),
@@ -417,7 +421,12 @@ mod tests {
             .collect();
         assert_eq!(
             replies,
-            [Command::Frame, Command::Attachments, Command::FrameBatch]
+            [
+                Command::Frame,
+                Command::Subtitles,
+                Command::Attachments,
+                Command::FrameBatch,
+            ]
         );
         let progress: Vec<Command> = Command::ALL
             .into_iter()

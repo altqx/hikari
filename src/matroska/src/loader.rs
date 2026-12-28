@@ -302,6 +302,16 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
                 }
                 match result {
                     Err(err) => {
+                        if err.failure != MatroskaFailure::Cancelled && !err.text.is_empty() {
+                            let cb = hooks.borrow_mut().cannot_open.take();
+                            if let Some(mut cb) = cb {
+                                cb(&err.text);
+                                let mut h = hooks.borrow_mut();
+                                if h.cannot_open.is_none() {
+                                    h.cannot_open = Some(cb);
+                                }
+                            }
+                        }
                         if let Some(cb) = hooks.borrow_mut().ended.as_mut() {
                             cb(err.failure);
                         }

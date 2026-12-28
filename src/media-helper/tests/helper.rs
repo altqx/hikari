@@ -695,3 +695,87 @@ fn close_forgets_the_source() {
         Value::I32(0)
     );
 }
+
+#[test]
+fn subtitles_over_frame_limit_stream_in_reply_chunks() {
+    let mut file = FakeFile::video(4, 2, 2);
+    let mut subs = FakeTrack::of(track::SUBTITLE);
+    subs.language = Some(b"spa".to_vec());
+    subs.codec = b"ass".to_vec();
+    subs.extradata = b"[Script Info]\nScriptType: v4.00+\n".to_vec();
+    let packet_count = 720usize;
+    let payload_body = vec![b'x'; 100 * 1024];
+    subs.packets = (0..packet_count)
+        .map(|i| {
+            let mut line = format!("{i},0,Default,,0,0,0,,").into_bytes();
+            line.extend_from_slice(&payload_body);
+            (i as i64 * 100, 50, line)
+        })
+        .collect();
+    file.tracks.push(subs);
+
+    let mut host = Host::start(Fake::with(MOVIE, file));
+    let read = host.ask(&Request::Subtitles {
+        path: MOVIE,
+        track: 2,
+    });
+    assert_eq!(read.outcome, Outcome::Ok);
+    assert!(read.replies.len() >= 8, "replies={}", read.replies.len());
+    assert_eq!(read.progress.len(), packet_count);
+
+    let reply_layout = layout(Command::Subtitles, reply::Answer::Reply).expect("reply layout");
+    let mut reassembled = Vec::with_capacity(packet_count);
+    for chunk in &read.replies {
+        assert!(chunk.len() < 64 << 20);
+        let parsed = reply::read(reply_layout, chunk).expect("valid subtitle reply chunk");
+        let Value::Records(records) = &parsed[0].value else {
+            panic!("packets");
+        };
+        for record in records {
+            let Value::I64(start) = record[0].value else {
+                panic!("start");
+            };
+            let Value::I64(duration) = record[1].value else {
+                panic!("duration");
+            };
+            let Value::Str(line) = record[2].value else {
+                panic!("line");
+            };
+            reassembled.push((start, duration, line.to_vec()));
+        }
+    }
+
+    let term = fields(Command::Subtitles, &read);
+    assert_eq!(
+        term["extradata"],
+        Value::Str(b"[Script Info]\nScriptType: v4.00+\n")
+    );
+    let Value::Records(tail) = &term["packets"] else {
+        panic!("tail packets");
+    };
+    for record in tail {
+        let Value::I64(start) = record[0].value else {
+            panic!("start");
+        };
+        let Value::I64(duration) = record[1].value else {
+            panic!("duration");
+        };
+        let Value::Str(line) = record[2].value else {
+            panic!("line");
+        };
+        reassembled.push((start, duration, line.to_vec()));
+    }
+
+    assert_eq!(reassembled.len(), packet_count);
+    assert_eq!(reassembled[0].0, 0);
+    assert!(reassembled[0].2.starts_with(b"0,0,Default,,0,0,0,,"));
+    assert_eq!(
+        reassembled[packet_count - 1].0,
+        (packet_count as i64 - 1) * 100
+    );
+    assert!(
+        reassembled[packet_count - 1]
+            .2
+            .starts_with(format!("{},0,Default,,0,0,0,,", packet_count - 1).as_bytes())
+    );
+}

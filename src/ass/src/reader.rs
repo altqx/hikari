@@ -25,8 +25,8 @@ fn is_unconfirmed_effect(effect: &[u8]) -> bool {
 const EXCERPT_LIMIT: usize = 80;
 const CANCEL_STRIDE: usize = 1024;
 const MAX_STYLE_POOL: usize = 4096;
-/// Default ceiling for fallible subtitle input loaders (256 MiB).
-pub const MAX_SUBTITLE_INPUT_BYTES: usize = 256 * 1024 * 1024;
+/// Default ceiling for fallible subtitle input loaders (512 MiB).
+pub const MAX_SUBTITLE_INPUT_BYTES: usize = 512 * 1024 * 1024;
 
 /// Failure returned by fallible subtitle loaders when untrusted inputs exceed size or memory limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -895,13 +895,27 @@ impl<B: MediaBackend> MediaHelper<B> {
         let read = self
             .backend
             .subtitles(path, subtitle_track, &mut |packet: &SubtitlePacket<'_>| {
+                if !packets.is_empty()
+                    && packets
+                        .chunk_len()
+                        .saturating_add(Packets::encoded_packet_size(packet.line.len()))
+                        > replies::SUBTITLE_CHUNK_TARGET_BYTES
+                {
+                    r.reply(&packets.take_chunk());
+                    if r.ended() {
+                        return false;
+                    }
+                }
                 packets.push(packet.start_ms, packet.duration_ms, packet.line);
                 r.progress(&replies::subtitle_progress(
                     packet.start_ms,
                     packet.total_ms,
                 ));
-                !r.cancelled()
+                !r.cancelled() && !r.ended()
             });
+        if r.ended() {
+            return;
+        }
         if read.is_err() {
             return r.finish(Outcome::Failed, &cannot_open(path));
         }
@@ -911,6 +925,14 @@ impl<B: MediaBackend> MediaHelper<B> {
         let extradata = indexer
             .text(subtitle_track, TrackText::SubtitleExtradata)
             .unwrap_or_default();
+        if !packets.is_empty()
+            && packets.encoded_len(extradata.len()) > replies::SUBTITLE_CHUNK_TARGET_BYTES
+        {
+            r.reply(&packets.take_chunk());
+            if r.ended() {
+                return;
+            }
+        }
         r.finish(Outcome::Ok, &packets.encode(&extradata));
     }
 

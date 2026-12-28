@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const READ_CHUNK_BYTES: usize = 64 * 1024;
-/// Default maximum byte size accepted by background subtitle loads (256 MiB).
-pub const MAX_SUBTITLE_LOAD_BYTES: u64 = 256 * 1024 * 1024;
+/// Default maximum byte size accepted by background subtitle loads (512 MiB).
+pub const MAX_SUBTITLE_LOAD_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_PREALLOC_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TEMP_ATTEMPTS: u32 = 32;
 

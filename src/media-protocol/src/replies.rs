@@ -260,7 +260,10 @@ pub fn subtitle_tracks(tracks: &[SubtitleTrack<'_>]) -> Vec<u8> {
     out.into_vec()
 }
 
-/// Subtitle packets as they are read, for Subtitles' Ok terminal.
+/// Target payload size per streamed `Subtitles` `Reply` chunk, safely under the 64 MiB frame cap.
+pub const SUBTITLE_CHUNK_TARGET_BYTES: usize = 8 * 1024 * 1024;
+
+/// Subtitle packets as they are read, for Subtitles' Reply chunks and Ok terminal.
 #[derive(Debug, Default)]
 pub struct Packets {
     count: i32,
@@ -268,9 +271,37 @@ pub struct Packets {
 }
 
 impl Packets {
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn encoded_packet_size(line_len: usize) -> usize {
+        20usize.saturating_add(line_len)
+    }
+
+    pub fn chunk_len(&self) -> usize {
+        4usize.saturating_add(self.bytes.as_slice().len())
+    }
+
+    pub fn encoded_len(&self, extradata_len: usize) -> usize {
+        4usize
+            .saturating_add(extradata_len)
+            .saturating_add(self.chunk_len())
+    }
+
     pub fn push(&mut self, start_ms: i64, duration_ms: i64, line: &[u8]) {
         self.bytes.i64(start_ms).i64(duration_ms).str(line);
         self.count += 1;
+    }
+
+    pub fn take_chunk(&mut self) -> Vec<u8> {
+        let count = std::mem::take(&mut self.count);
+        let bytes = std::mem::take(&mut self.bytes).into_vec();
+        let mut out = Writer::with_capacity(4 + bytes.len());
+        out.i32(count);
+        let mut out = out.into_vec();
+        out.extend_from_slice(&bytes);
+        out
     }
 
     pub fn encode(&self, extradata: &[u8]) -> Vec<u8> {
@@ -468,6 +499,16 @@ mod tests {
                 1,
             ),
             (C::Subtitles, progress, subtitle_progress(1, 2), 2),
+            (
+                C::Subtitles,
+                Answer::Reply,
+                {
+                    let mut chunked = Packets::default();
+                    chunked.push(1, 2, b"chunk");
+                    chunked.take_chunk()
+                },
+                1,
+            ),
             (C::Subtitles, OK, packets.encode(b"[Script Info]"), 2),
             (
                 C::Attachments,
@@ -520,12 +561,23 @@ mod tests {
         let mut packets = Packets::default();
         packets.push(0, 1, b"first");
         packets.push(5, 2, b"second");
-        let payload = packets.encode(b"");
+        let chunk = packets.take_chunk();
+        assert!(packets.is_empty());
+        let chunk_fields = fields(Command::Subtitles, Answer::Reply, &chunk);
+        let Value::Records(chunk_list) = &chunk_fields[0].1 else {
+            panic!("records")
+        };
+        assert_eq!(chunk_list.len(), 2);
+        assert_eq!(chunk_list[1][2].value, Value::Str(b"second"));
+
+        packets.push(9, 3, b"third");
+        let payload = packets.encode(b"[Script Info]");
         let read = fields(Command::Subtitles, OK, &payload);
+        assert_eq!(read[0], ("extradata", Value::Str(b"[Script Info]")));
         let Value::Records(list) = &read[1].1 else {
             panic!("records")
         };
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[1][2].value, Value::Str(b"second"));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0][2].value, Value::Str(b"third"));
     }
 }
