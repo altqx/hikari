@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use hikari_audio_output::{
     AudioOutputPort, ClockEstimate, OutputDevice, OutputError, OutputFormat, OutputStatus,
+    is_same_device,
 };
 
 use crate::display_audio::DisplayAudio;
@@ -368,7 +369,8 @@ impl PlayerState {
                     .map(|d| d.host_api.as_str())
                     .unwrap_or("");
                 if let Some(d) = devices.iter().find(|d| {
-                    d.name == device_name && (host_api.is_empty() || d.host_api == host_api)
+                    (d.name == device_name || is_same_device(&d.id, &device_name))
+                        && (host_api.is_empty() || d.host_api == host_api)
                 }) {
                     id = d.id.clone();
                 }
