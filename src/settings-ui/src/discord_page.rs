@@ -19,7 +19,8 @@ use hikari_theme::Colour;
 
 use crate::column::CONTENT_X;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{ROW_PAD_X, SIDEBAR_WIDTH, TEXT_FIELD_WIDTH};
+use crate::qt_page::{ROW_PAD_X, TEXT_FIELD_WIDTH};
+use crate::sidebar::SIDEBAR_WIDTH_PX;
 
 const ENABLED: &str = "privacy.discordPresence";
 const MODE: &str = "privacy.discordMode";
@@ -374,7 +375,11 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.build_discord_views(window, cx);
-        let width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - 2.0 * CONTENT_X;
+        let width = f32::from(window.viewport_size().width)
+            - SIDEBAR_WIDTH_PX
+            - 2.0 * CONTENT_X
+            - 2.0 * ROW_PAD_X
+            - 2.0;
         let wide = width >= WIDE_FROM;
         let (rows_at, preview_at) = {
             let views = self.discord.as_ref().expect("the views were just built");

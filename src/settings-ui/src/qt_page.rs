@@ -28,20 +28,14 @@ use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::sidebar::{
-    SIDEBAR_ACTIVE_PILL_INSET_Y_PX, SIDEBAR_ACTIVE_PILL_WIDTH_PX, SIDEBAR_ROW_INSET_X_PX,
-    SIDEBAR_ROW_RADIUS_PX, SidebarEntryKind,
+    SIDEBAR_ACTIVE_PILL_INSET_Y_PX, SIDEBAR_ACTIVE_PILL_WIDTH_PX, SIDEBAR_CHEVRON_GAP_PX,
+    SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_ICON_WIDTH_PX, SIDEBAR_ROW_HEIGHT_PX, SIDEBAR_ROW_INSET_X_PX,
+    SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_RADIUS_PX, SIDEBAR_WIDTH_PX, SidebarEntryKind,
 };
 
-pub(crate) const SIDEBAR_WIDTH: f32 = 232.0;
-const TREE_ROW_HEIGHT: f32 = 30.0;
 const TREE_ROW_SPACING: f32 = 2.0;
 const TREE_GROUP_GAP: f32 = 6.0;
 const TREE_PADDING: f32 = 8.0;
-const TREE_ROW_PAD_X: f32 = 10.0;
-const TREE_MARK: f32 = 16.0;
-const TREE_GAP: f32 = 6.0;
-const TREE_PAGE_LABEL_X: f32 = TREE_ROW_PAD_X + 2.0 * (TREE_MARK + TREE_GAP);
-const TREE_CHILD_INDENT: f32 = 10.0;
 const PLUGINS_PAGE: &str = "plugins";
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
@@ -586,13 +580,13 @@ impl SettingsPanelView {
                 .flex_row_for(dir)
                 .items_center()
                 .flex_shrink_0()
-                .h(px(TREE_ROW_HEIGHT))
+                .h(px(SIDEBAR_ROW_HEIGHT_PX))
                 .mx(px(SIDEBAR_ROW_INSET_X_PX))
                 .when(!is_section && prev_was_section, |el| {
                     el.mt(px(TREE_GROUP_GAP))
                 })
-                .pe_for(dir, px(TREE_ROW_PAD_X))
-                .gap(px(TREE_GAP))
+                .pe_for(dir, px(SIDEBAR_ROW_PAD_X_PX))
+                .gap(px(SIDEBAR_CHEVRON_GAP_PX))
                 .rounded(px(SIDEBAR_ROW_RADIUS_PX))
                 .text_color(rgba(if selected || !is_section {
                     c.text
@@ -633,13 +627,13 @@ impl SettingsPanelView {
                     ..
                 } => {
                     row = row
-                        .ps_for(dir, px(TREE_ROW_PAD_X))
+                        .ps_for(dir, px(entry.left_padding_px()))
                         .when(*has_children, |el| el.aria_expanded(*expanded));
                     let fold_id = page_id.clone();
                     let chevron_ink = if selected { c.text } else { c.muted };
                     let mark = div()
                         .id(("settings-fold", idx))
-                        .size(px(TREE_MARK))
+                        .size(px(SIDEBAR_CHEVRON_WIDTH_PX))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -648,11 +642,11 @@ impl SettingsPanelView {
                             let arrow = if *expanded {
                                 "chevron-down"
                             } else {
-                                dir.chevron_forward()
+                                "chevron-right"
                             };
                             el.children(icon_element(
                                 arrow,
-                                TREE_MARK,
+                                SIDEBAR_CHEVRON_WIDTH_PX,
                                 chevron_ink,
                                 false,
                                 window,
@@ -674,18 +668,17 @@ impl SettingsPanelView {
                         c.muted
                     };
                     let page_icon = icon.as_deref().and_then(|role| {
-                        icon_element(role, TREE_MARK, icon_ink, false, window, cx)
+                        icon_element(role, SIDEBAR_ICON_WIDTH_PX, icon_ink, false, window, cx)
                     });
                     row = row.child(mark).child(
                         div()
-                            .size(px(TREE_MARK))
+                            .size(px(SIDEBAR_ICON_WIDTH_PX))
                             .flex_shrink_0()
                             .children(page_icon),
                     );
                 }
                 SidebarEntryKind::Section { .. } => {
-                    let depth = f32::from(entry.depth.max(1));
-                    row = row.ps_for(dir, px(TREE_PAGE_LABEL_X + TREE_CHILD_INDENT * depth));
+                    row = row.ps_for(dir, px(entry.left_padding_px()));
                 }
             }
             row = row.child(
@@ -741,7 +734,7 @@ impl SettingsPanelView {
         }
         div()
             .flex_shrink_0()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(SIDEBAR_WIDTH_PX))
             .h_full()
             .bg(rgba(active_theme(cx).roles.background()))
             .map(|el| match dir {
@@ -1020,11 +1013,12 @@ impl SettingsPanelView {
                 .flex()
                 .items_center()
                 .child(
-                    ToolButton::new("settings-clear-search", "tab-close", clear_label).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    ToolButton::new("settings-clear-search", "tab-close", clear_label)
+                        .side(20.0)
+                        .icon_size(12.0)
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.show_search("", cx);
-                        }),
-                    ),
+                        })),
                 )
         });
         div()
@@ -1040,7 +1034,7 @@ impl SettingsPanelView {
                     .flex_1()
                     .rounded(px(6.0))
                     .ps_for(dir, px(26.0))
-                    .when(has_query, |el| el.pe_for(dir, px(28.0)))
+                    .when(has_query, |el| el.pe_for(dir, px(24.0)))
                     .child(search_icon)
                     .child(sized_input(search, search_name, body_text_px(cx), cx))
                     .children(clear_button),

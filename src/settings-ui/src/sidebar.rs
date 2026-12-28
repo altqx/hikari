@@ -11,19 +11,19 @@ use crate::project_pages::PROJECT_PAGE_IDS;
 
 /// Fixed sidebar geometry constants enforcing `#1658` (padded rows, child indent past parent label,
 /// zero hover/selection layout shift).
-pub const SIDEBAR_WIDTH_PX: f32 = 256.0;
-pub const SIDEBAR_ROW_HEIGHT_PX: f32 = 32.0;
+pub const SIDEBAR_WIDTH_PX: f32 = 232.0;
+pub const SIDEBAR_ROW_HEIGHT_PX: f32 = 30.0;
 pub const SIDEBAR_ROW_INSET_X_PX: f32 = 6.0;
 pub const SIDEBAR_ROW_RADIUS_PX: f32 = 6.0;
 pub const SIDEBAR_ACTIVE_PILL_WIDTH_PX: f32 = 3.0;
 pub const SIDEBAR_ACTIVE_PILL_INSET_Y_PX: f32 = 6.0;
-pub const SIDEBAR_ROW_PAD_X_PX: f32 = 12.0;
+pub const SIDEBAR_ROW_PAD_X_PX: f32 = 10.0;
 pub const SIDEBAR_ROW_PAD_Y_PX: f32 = 6.0;
 pub const SIDEBAR_CHEVRON_WIDTH_PX: f32 = 16.0;
-pub const SIDEBAR_CHEVRON_GAP_PX: f32 = 4.0;
+pub const SIDEBAR_CHEVRON_GAP_PX: f32 = 6.0;
 pub const SIDEBAR_ICON_WIDTH_PX: f32 = 16.0;
-pub const SIDEBAR_ICON_GAP_PX: f32 = 8.0;
-pub const SIDEBAR_CHILD_INDENT_STEP_PX: f32 = 12.0;
+pub const SIDEBAR_ICON_GAP_PX: f32 = 6.0;
+pub const SIDEBAR_CHILD_INDENT_STEP_PX: f32 = 10.0;
 
 /// Horizontal origin where a top-level page's label begins (past padding, chevron, and page icon).
 pub const SIDEBAR_PARENT_LABEL_X_PX: f32 = SIDEBAR_ROW_PAD_X_PX
