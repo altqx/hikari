@@ -183,6 +183,7 @@ pub(crate) enum OpKind {
     HssInspect,
     HssCheck,
     HssPatch,
+    HssConvert,
     GeneratedBake,
     GeneratedRemove,
     GeneratedReroll,
@@ -225,6 +226,7 @@ pub(crate) enum OpKind {
     ProjectOpenDocument,
     DocumentResample,
     DocumentExport,
+    DocumentReload,
     CommandsList,
     CommandsRun,
     PanelsList,
@@ -328,6 +330,7 @@ impl OpKind {
             "hss.inspect" => Self::HssInspect,
             "hss.check" => Self::HssCheck,
             "hss.patch" => Self::HssPatch,
+            "hss.convert" => Self::HssConvert,
             "generated.bake" => Self::GeneratedBake,
             "generated.remove" => Self::GeneratedRemove,
             "generated.reroll" => Self::GeneratedReroll,
@@ -401,6 +404,7 @@ impl OpKind {
             "project.open_document" => Self::ProjectOpenDocument,
             "document.resample" => Self::DocumentResample,
             "document.export" => Self::DocumentExport,
+            "document.reload" => Self::DocumentReload,
             "commands.list" => Self::CommandsList,
             "commands.run" => Self::CommandsRun,
             "panels.list" => Self::PanelsList,
@@ -695,6 +699,8 @@ fn find_builtin_index(name: &str) -> Option<usize> {
         "project.open_document" => Some(167),
         "document.resample" => Some(168),
         "document.export" => Some(169),
+        "hss.convert" => Some(170),
+        "document.reload" => Some(171),
         _ => None,
     }
 }
@@ -1578,7 +1584,7 @@ mod tests {
     fn every_operation_is_well_formed() {
         let reg = Api::registry();
         assert_eq!(reg.check_all(), Vec::<String>::new());
-        assert_eq!(reg.operations().len(), 170);
+        assert_eq!(reg.operations().len(), 172);
         let mut names = std::collections::HashSet::new();
         for op in reg.operations() {
             assert!(names.insert(op.name.as_str()), "duplicate op {}", op.name);

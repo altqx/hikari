@@ -282,7 +282,16 @@ impl McpServer {
     }
 
     pub fn caller_for(&self, mcp: &Value, operation: &str) -> Result<ApiCaller, ApiError> {
-        caller_for_inner(&self.inner, mcp, operation)
+        caller_for_inner(&self.inner, mcp, operation, &Value::Null)
+    }
+
+    pub fn caller_for_call(
+        &self,
+        mcp: &Value,
+        operation: &str,
+        params: &Value,
+    ) -> Result<ApiCaller, ApiError> {
+        caller_for_inner(&self.inner, mcp, operation, params)
     }
 
     pub fn listen_local(&self) -> Result<String, String> {
@@ -516,10 +525,30 @@ impl Drop for McpServer {
     }
 }
 
+pub fn is_dry_run_allowed_in_mcp(operation: &str, params: &Value) -> bool {
+    let is_dry = params.get("dryRun").and_then(Value::as_bool) == Some(true)
+        || (operation == "hss.patch"
+            && params.get("dry_run").and_then(Value::as_bool) == Some(true));
+    is_dry
+        && matches!(
+            operation,
+            "document.export"
+                | "document.resample"
+                | "fonts.collect"
+                | "hss.patch"
+                | "timing.snap_to_keyframes"
+                | "timing.fix_overlaps"
+                | "timing.apply_lead"
+                | "motion.apply_tracking"
+                | "node.trace_image"
+        )
+}
+
 fn caller_for_inner(
     inner: &Arc<Mutex<ServerInner>>,
     mcp: &Value,
     operation: &str,
+    params: &Value,
 ) -> Result<ApiCaller, ApiError> {
     let connection = mcp
         .as_object()
@@ -531,16 +560,24 @@ fn caller_for_inner(
             "The call names no MCP connection.",
         ));
     };
-    if is_change(operation)
-        && !matches!(
+    if is_change(operation) {
+        if operation == "document.reload" {
+            if params.get("force").and_then(Value::as_bool) == Some(true) {
+                return Err(ApiError::new(
+                    api_errors::REFUSED,
+                    "Through MCP, document.reload only reloads unmodified tabs (force: true is not allowed).",
+                ));
+            }
+        } else if !matches!(
             operation,
             "document.apply" | "hss.patch" | "project.open_document"
-        )
-    {
-        return Err(ApiError::new(
-            api_errors::REFUSED,
-            "Through MCP, only document.apply and hss.patch write (landing in review), and project.open_document opens tabs.",
-        ));
+        ) && !is_dry_run_allowed_in_mcp(operation, params)
+        {
+            return Err(ApiError::new(
+                api_errors::REFUSED,
+                "Through MCP, only document.apply and hss.patch write (landing in review), project.open_document opens tabs, clean document.reload reloads unmodified tabs, and supported operations may preview with dryRun: true.",
+            ));
+        }
     }
     let client_label = mcp
         .get("client")
@@ -640,8 +677,8 @@ fn ensure_host(
         };
         if still_active {
             let inner_gate = Arc::clone(inner);
-            host.set_mcp_gate(Some(Arc::new(move |mcp, op| {
-                caller_for_inner(&inner_gate, mcp, op)
+            host.set_mcp_gate(Some(Arc::new(move |mcp, op, params| {
+                caller_for_inner(&inner_gate, mcp, op, params)
             })));
         }
     }

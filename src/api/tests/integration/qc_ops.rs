@@ -1215,3 +1215,372 @@ Dialogue: 0,0:00:15.00,0:00:18.00,Default,,0,0,0,,{TL: เเ น้ัน}น�
         "clean Thai line with ASS comment must produce zero findings"
     );
 }
+
+#[test]
+fn qc_audit_filters_karaoke_drawings_signs_styles_and_compare_skips_group_headers() {
+    let ass = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: OP,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: Sign,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.05,Default,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100 0 100{\\p0}
+Dialogue: 0,0:00:01.00,0:00:01.05,OP,,0,0,0,karaoke,{\\k5}ha{\\k5}shitte{\\k5}yuku{\\k5}yo
+Dialogue: 0,0:00:02.00,0:00:02.20,Sign,,0,0,0,,{\\pos(100,100)}OPEN 24 HOURS SHOP SIGN BOARD
+Dialogue: 0,0:00:03.00,0:00:03.20,Default,,0,0,0,,This dialogue line is intentionally way too fast to read
+";
+    let mut docs = TestDocs::from_ass(1, "filters.ass", ass);
+    let mut api = Api::new();
+    let caller = caller_ai(None);
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        ..ApiHost::default()
+    };
+
+    let default_audit = api
+        .call(
+            &mut host,
+            &caller,
+            "qc.audit",
+            &json!({ "categories": ["cps", "flash_duration"] }),
+        )
+        .unwrap();
+    assert_result_matches_schema("qc.audit", &default_audit);
+    let default_indices: BTreeSet<u64> = default_audit["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["lineIndex"].as_u64())
+        .collect();
+    assert!(
+        !default_indices.contains(&0) && !default_indices.contains(&1),
+        "drawings (0) and karaoke (1) must be excluded by default: {default_indices:?}"
+    );
+    assert!(default_indices.contains(&2));
+    assert!(default_indices.contains(&3));
+
+    let no_sign_audit = api
+        .call(
+            &mut host,
+            &caller,
+            "qc.audit",
+            &json!({
+                "categories": ["cps", "flash_duration"],
+                "excludePositionedSigns": true,
+                "excludeStyles": ["Default"]
+            }),
+        )
+        .unwrap();
+    assert!(
+        no_sign_audit["findings"].as_array().unwrap().is_empty(),
+        "positioned signs and excluded styles should filter all remaining findings"
+    );
+
+    let included_all = api
+        .call(
+            &mut host,
+            &caller,
+            "qc.audit",
+            &json!({
+                "categories": ["cps", "flash_duration"],
+                "excludeKaraoke": false,
+                "excludeDrawings": false
+            }),
+        )
+        .unwrap();
+    let all_indices: BTreeSet<u64> = included_all["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["lineIndex"].as_u64())
+        .collect();
+    assert!(all_indices.contains(&0) && all_indices.contains(&1));
+
+    let hss_with_group = "\
+HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+[group g2p4m6qa] Opening
+
+@k3m5x2qa 1 3
+style: Default
+group: g2p4m6qa
+> Same dialogue line
+";
+    let ass_plain = "\
+[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Same dialogue line
+";
+    let hss_loaded = hikari_hss_session::open_hss(hss_with_group.as_bytes(), None);
+    let mut cmp_docs = TestDocs {
+        docs: vec![WorkspaceDocument {
+            id: DocumentId(1),
+            title: "grouped.hss".to_owned(),
+            path: None,
+            plugin_format: None,
+        }],
+        sessions: HashMap::from([(
+            DocumentId(1),
+            DocumentSession::new(SubtitleDocument::new(hss_loaded.document), false),
+        )]),
+        active: Some(DocumentId(1)),
+    };
+    cmp_docs.add_ass(2, "plain.ass", ass_plain);
+    let mut cmp_host = ApiHost {
+        documents: Some(&mut cmp_docs),
+        ..ApiHost::default()
+    };
+    let mut cmp_caller = caller_ai(None);
+    cmp_caller.all_documents = true;
+    let cmp = api
+        .call(
+            &mut cmp_host,
+            &cmp_caller,
+            "document.compare",
+            &json!({ "document": 1, "otherDocumentId": 2, "ignoreComments": false }),
+        )
+        .unwrap();
+    assert_result_matches_schema("document.compare", &cmp);
+    assert_eq!(cmp["summary"]["added"], json!(0));
+    assert_eq!(cmp["summary"]["removed"], json!(0));
+    assert_eq!(cmp["summary"]["modified"], json!(0));
+}
+
+#[test]
+fn confined_path_qc_spelling_romaji_skip_and_grammar_language_awareness() {
+    struct ThaiMockSpellChecker;
+    impl SeamsSpellChecker for ThaiMockSpellChecker {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn generation(&self) -> u64 {
+            1
+        }
+        fn check_word(&self, word: &str) -> bool {
+            word != "shite" && word != "คำผิด"
+        }
+        fn check_text_into(
+            &self,
+            text: &str,
+            _format: SubtitleFormat,
+            check_spelling: bool,
+            _wait: bool,
+            out: &mut Vec<SpellMark>,
+        ) -> SpellCheckStatus {
+            if check_spelling {
+                let mut offset = 0usize;
+                for part in text.split_whitespace() {
+                    if let Some(pos) = text[offset..].find(part) {
+                        let byte_start = offset + pos;
+                        let byte_end = byte_start + part.len();
+                        if part == "shite" || part == "คำผิด" {
+                            out.push(SpellMark {
+                                range: byte_start..byte_end,
+                                kind: SpellMarkKind::Misspelled,
+                            });
+                        }
+                        offset = byte_end;
+                    }
+                }
+            }
+            SpellCheckStatus::Ready
+        }
+        fn suggestions(&self, word: &str, _neighbours: &[&str], _max: usize) -> Vec<String> {
+            if word == "คำผิด" {
+                vec!["คำถูก".to_owned()]
+            } else {
+                vec!["bogus".to_owned()]
+            }
+        }
+        fn add_word(&self, _word: &str, _tier: SpellWordTier) -> bool {
+            false
+        }
+        fn remove_word(&self, _word: &str, _tier: SpellWordTier) -> bool {
+            false
+        }
+        fn available_languages(&self) -> Vec<String> {
+            vec!["th_TH".to_owned()]
+        }
+        fn active_language(&self) -> Option<String> {
+            Some("th_TH".to_owned())
+        }
+        fn set_language(&self, _language: &str) -> Result<(), ServiceError> {
+            Ok(())
+        }
+    }
+
+    struct ThaiSpellingHost;
+    impl SpellingHost for ThaiSpellingHost {
+        fn active_language(&self) -> Option<String> {
+            Some("th_TH".to_owned())
+        }
+        fn available_languages(&self) -> Vec<String> {
+            vec!["th_TH".to_owned()]
+        }
+        fn checker_for(
+            &self,
+            _language: Option<&str>,
+        ) -> Result<Arc<dyn SeamsSpellChecker>, SpellingHostError> {
+            Ok(Arc::new(ThaiMockSpellChecker))
+        }
+    }
+
+    let dir = TempDir::new("confined-qc");
+    let outside = TempDir::new("confined-qc-out");
+    let thai_ass = "\
+[Script Info]
+ScriptType: v4.00+
+Language: th
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Noto Sans Thai,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,shite คำผิด
+Dialogue: 0,0:00:02.00,0:00:02.10,Default,,0,0,0,,สวัสดีครับนี่คือประโยคที่สั้นมากและเร็วเกินไปจริงๆ
+";
+    dir.write("ep01.ass", thai_ass.as_bytes());
+    dir.write(".env", b"SECRET=1\n");
+    outside.write("leak.ass", thai_ass.as_bytes());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path.join("leak.ass"), dir.path.join("escape.ass")).unwrap();
+
+    let mut api = Api::new();
+    api.grant_folder("ai:test", &dir.path.to_string_lossy(), false);
+    let caller = caller_ai(Some(&dir.path));
+    let project = TestProject {
+        root: dir.path.clone(),
+        kept: ProjectList::NoProject,
+    };
+    let mut settings = TestSettings {
+        entries: vec![SettingInfo {
+            key: "ai.exclude".to_owned(),
+            value: json!([".env"]),
+            ..Default::default()
+        }],
+    };
+    let spelling = ThaiSpellingHost;
+    let mut grammar = FixtureGrammarHost {
+        dialect: Some("American".to_owned()),
+        outcome: Ok(vec![vec![GrammarFinding {
+            start: 0,
+            end: 5,
+            rule: "Spelling".to_owned(),
+            word: true,
+            message: "Unknown word".to_owned(),
+            suggestions: vec!["site".to_owned()],
+        }]]),
+        seen_texts: Vec::new(),
+    };
+    let mut files = RealFiles;
+    let mut host = ApiHost {
+        project: Some(&project),
+        settings: Some(&mut settings),
+        files: Some(&mut files),
+        spelling: Some(&spelling),
+        grammar: Some(&mut grammar),
+        ..ApiHost::default()
+    };
+
+    let qc_res = api
+        .call(
+            &mut host,
+            &caller,
+            "qc.audit",
+            &json!({ "path": "ep01.ass", "categories": ["flash_duration"] }),
+        )
+        .unwrap();
+    assert_result_matches_schema("qc.audit", &qc_res);
+    assert_eq!(qc_res["path"], json!("ep01.ass"));
+    assert_eq!(qc_res["document"], Value::Null);
+    assert!(!qc_res["findings"].as_array().unwrap().is_empty());
+
+    let spell_res = api
+        .call(
+            &mut host,
+            &caller,
+            "spelling.check",
+            &json!({ "path": "ep01.ass", "language": "th_TH" }),
+        )
+        .unwrap();
+    assert_result_matches_schema("spelling.check", &spell_res);
+    let spell_words: Vec<&str> = spell_res["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(spell_words, vec!["คำผิด"]);
+
+    let gram_skipped = api
+        .call(
+            &mut host,
+            &caller,
+            "grammar.check",
+            &json!({ "path": "ep01.ass" }),
+        )
+        .unwrap();
+    assert_result_matches_schema("grammar.check", &gram_skipped);
+    assert_eq!(gram_skipped["language"], json!("th"));
+    assert_eq!(gram_skipped["skippedLines"], json!(2));
+    assert_eq!(gram_skipped["inspectedLines"], json!(0));
+    assert_eq!(gram_skipped["findings"], json!([]));
+
+    let gram_forced = api
+        .call(
+            &mut host,
+            &caller,
+            "grammar.check",
+            &json!({ "path": "ep01.ass", "force": true }),
+        )
+        .unwrap();
+    assert_result_matches_schema("grammar.check", &gram_forced);
+    assert!(!gram_forced["findings"].as_array().unwrap().is_empty());
+
+    for op in ["qc.audit", "spelling.check", "grammar.check"] {
+        assert_eq!(
+            api.call(
+                &mut host,
+                &caller,
+                op,
+                &json!({ "document": 1, "path": "ep01.ass" }),
+            )
+            .unwrap_err()
+            .code,
+            errors::INVALID_PARAMS,
+            "{op} must reject document+path"
+        );
+        for bad in ["../outside/leak.ass", ".env"] {
+            assert!(
+                api.call(&mut host, &caller, op, &json!({ "path": bad }))
+                    .is_err(),
+                "{op} must refuse {bad}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            api.call(&mut host, &caller, op, &json!({ "path": "escape.ass" }))
+                .is_err(),
+            "{op} must refuse escaping symlink"
+        );
+    }
+}

@@ -93,6 +93,7 @@ describe("ToolSet", () => {
                 { document: 2 }),
             "files.read": ha1Error("not_granted", "No file \"f9\" was granted to this caller; see files.list.", { file: "f9" }),
             "selection.set": ha1Error("invalid_params", "Parameter /selected: expected array.", { pointer: "/selected" }),
+            "settings.get": ha1Error("not_found", "No setting is named \"bad.key\".", { setting: "bad.key" }),
             "styles.list": new RpcError(ErrorCode.requestCancelled, "cancelled"),
             "info.list": new RpcError(ErrorCode.internalError, "stdin closed"),
         });
@@ -108,6 +109,8 @@ describe("ToolSet", () => {
             "see files_list.");
         expect(textOf(await tools.call("selection_set", { selected: 1 }))).toBe("Parameter /selected: expected array. " +
             "Check the tool's parameters and call it again.");
+        expect(textOf(await tools.call("settings_get", { id: "bad.key" }))).toBe("No setting is named \"bad.key\". " +
+            "Look the setting id up again, with settings_list.");
         expect(textOf(await tools.call("styles_list", {}))).toBe("styles_list was cancelled.");
         expect(textOf(await tools.call("info_list", {}))).toBe("HikariSub couldn't run info_list: stdin closed");
     });
@@ -158,7 +161,11 @@ describe("ToolSet", () => {
     });
 
     test("externalMcp omits blocked write tools from list and search_tools while keeping allowed writes and reads", async () => {
-        const external = new ToolSet(new FakeHa1(), undefined, [], { externalMcp: true });
+        const ha1 = new FakeHa1({
+            "document.export": { dryRun: true, format: "srt", lines: 1 },
+            "document.reload": { document: 1, reloaded: true, revision: 2 },
+        });
+        const external = new ToolSet(ha1, undefined, [], { externalMcp: true });
         const coreNames = external.list().map((t) => t.name);
         expect(coreNames).toContain("documents_list");
         expect(coreNames).toContain("document_apply");
@@ -170,29 +177,41 @@ describe("ToolSet", () => {
 
         const allNames = external.list(true).map((t) => t.name);
         expect(allNames).toContain("hss_patch");
+        expect(allNames).toContain("hss_convert");
         expect(allNames).toContain("project_open_document");
+        expect(allNames).toContain("document_reload");
+        expect(allNames).toContain("document_export");
         expect(allNames).toContain("document_apply");
         expect(allNames).toContain("document_script");
         expect(allNames).not.toContain("files_write");
-        expect(allNames).not.toContain("document_export");
         expect(allNames).not.toContain("vcs_push");
 
         const workspace = JSON.parse(textOf(await external.call("search_tools", { group: "workspace" })))
             .tools.map((t: { name: string }) => t.name).sort();
-        expect(workspace).toEqual(["project_list_files", "project_open_document", "project_status"]);
+        expect(workspace).toEqual([
+            "document_export", "document_reload", "document_resample",
+            "project_list_files", "project_open_document", "project_status",
+        ]);
 
         const hss = JSON.parse(textOf(await external.call("search_tools", { group: "hss" })))
             .tools.map((t: { name: string }) => t.name).sort();
-        expect(hss).toEqual(["hss_check", "hss_patch"]);
+        expect(hss).toEqual(["hss_check", "hss_convert", "hss_patch"]);
 
-        const writeSearch = await external.call("search_tools", { query: "export" });
-        if (!writeSearch.isError) {
-            const names = JSON.parse(textOf(writeSearch)).tools.map((t: { name: string }) => t.name);
-            expect(names).not.toContain("document_export");
-        }
+        const writeExport = await external.call("document_export", { format: "srt", destinationPath: "out.srt" });
+        expect(writeExport.isError).toBe(true);
+        const dryExport = await external.call("document_export", { format: "srt", destinationPath: "out.srt", dryRun: true });
+        expect(dryExport.isError).not.toBe(true);
+
+        const forcedReload = await external.call("document_reload", { document: 1, force: true });
+        expect(forcedReload.isError).toBe(true);
+        const cleanReload = await external.call("document_reload", { document: 1 });
+        expect(cleanReload.isError).not.toBe(true);
 
         expect(external.has("files_write")).toBe(false);
-        expect(external.has("document_export")).toBe(false);
+        expect(external.has("vcs_push")).toBe(false);
+        expect(external.has("document_export")).toBe(true);
+        expect(external.has("document_reload")).toBe(true);
+        expect(external.has("hss_convert")).toBe(true);
         expect(external.has("hss_patch")).toBe(true);
         expect(external.has("project_open_document")).toBe(true);
         expect(external.has("document_script")).toBe(true);

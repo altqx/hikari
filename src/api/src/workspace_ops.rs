@@ -29,7 +29,7 @@ use crate::file_ops::{
     KeptInFolder, check_write_place, granted_folder, may_read, open_in_a_tab, project_folder,
 };
 use crate::folder::{path_inside, reserved_on_windows, weakly_canonical};
-use crate::host::{ApiHost, OpenDocumentOutcome, ProjectState, StagedFile};
+use crate::host::{ApiHost, OpenDocumentOutcome, ProjectState, ReloadDocumentOutcome, StagedFile};
 use crate::hss_patch_ops::{ConfinedIncludeResolver, DenyIncludeResolver};
 use crate::operations::{can_see_document, resolve_document};
 use crate::registry::{
@@ -1192,6 +1192,7 @@ fn format_matches_extension(format: ExportFormat, path: &Path) -> bool {
         ExportFormat::Ass => lower == "ass",
         ExportFormat::Srt => lower == "srt",
         ExportFormat::WebVtt => lower == "vtt",
+        ExportFormat::Ttml => lower == "ttml",
         ExportFormat::Srv3 => matches!(lower.as_str(), "srv3" | "ytt"),
         _ => false,
     }
@@ -1231,8 +1232,14 @@ pub(crate) fn op_document_export(
         "ass" => ExportFormat::Ass,
         "srt" => ExportFormat::Srt,
         "vtt" => ExportFormat::WebVtt,
+        "ttml" => ExportFormat::Ttml,
         "srv3" => ExportFormat::Srv3,
-        _ => return Err(bad_param("/format", "expected one of ass, srt, vtt, srv3")),
+        _ => {
+            return Err(bad_param(
+                "/format",
+                "expected one of ass, srt, vtt, ttml, srv3",
+            ));
+        }
     };
     let raw_path = params["path"].as_str().unwrap_or_default();
     let clean_rel = validate_relative_path("/path", raw_path, false, false)?;
@@ -1565,4 +1572,111 @@ pub(crate) fn op_document_export(
         "staged": staged,
         "dryRun": dry_run,
     }))
+}
+
+pub(crate) fn op_document_reload(
+    api: &mut Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    let force = params
+        .get("force")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (id, doc_path) = {
+        let Some(docs) = host.documents.as_deref() else {
+            return fail(errors::UNAVAILABLE, "No documents are available.");
+        };
+        let id = resolve_document(docs, caller, params)?;
+        (id, docs.path(id))
+    };
+    let Some(workspace) = host.workspace.as_deref_mut() else {
+        return fail(
+            errors::UNAVAILABLE,
+            "Workspace document reload is not available.",
+        );
+    };
+    let Some(outcome) = workspace.reload_document(id, force) else {
+        return fail(
+            errors::UNAVAILABLE,
+            "Document reload is waiting for the workspace.",
+        );
+    };
+    match outcome {
+        ReloadDocumentOutcome::Reloaded {
+            document,
+            revision,
+            lines,
+        } => {
+            api.document_changed(host, document);
+            let mut out = json!({
+                "document": document.0,
+                "reloaded": true,
+                "unchanged": false,
+                "revision": revision,
+                "lines": lines as u64,
+            });
+            if let Some(path) = doc_path
+                && let Some(obj) = out.as_object_mut()
+            {
+                obj.insert("path".to_owned(), Value::String(path));
+            }
+            Ok(out)
+        }
+        ReloadDocumentOutcome::Unchanged { document, revision } => {
+            let mut out = json!({
+                "document": document.0,
+                "reloaded": false,
+                "unchanged": true,
+                "revision": revision,
+            });
+            if let Some(path) = doc_path
+                && let Some(obj) = out.as_object_mut()
+            {
+                obj.insert("path".to_owned(), Value::String(path));
+            }
+            Ok(out)
+        }
+        ReloadDocumentOutcome::Dirty => fail_with(
+            errors::REFUSED,
+            "The Document has unsaved edits; save it or pass force: true to discard them.",
+            json!({ "document": id.0, "reason": "dirty" }),
+        ),
+        ReloadDocumentOutcome::PendingReview => fail_with(
+            errors::REFUSED,
+            "The Document has pending AI review changes; resolve them or pass force: true.",
+            json!({ "document": id.0, "reason": "pending_review" }),
+        ),
+        ReloadDocumentOutcome::NoFileOnDisk => fail_with(
+            errors::REFUSED,
+            "The Document has no file on disk to reload from.",
+            json!({ "document": id.0, "reason": "no_file" }),
+        ),
+        ReloadDocumentOutcome::Saving => fail_with(
+            errors::BUSY,
+            "The Document is currently saving; try again shortly.",
+            json!({ "document": id.0, "reason": "saving" }),
+        ),
+        ReloadDocumentOutcome::TooLarge => fail_with(
+            errors::REFUSED,
+            "The file on disk exceeds the maximum supported subtitle size.",
+            json!({ "document": id.0, "reason": "too_large" }),
+        ),
+        ReloadDocumentOutcome::UnsupportedFormat => fail_with(
+            errors::REFUSED,
+            "Plugin-managed document formats cannot be reloaded in place.",
+            json!({ "document": id.0, "reason": "unsupported_format" }),
+        ),
+        ReloadDocumentOutcome::NotFound => fail_with(
+            errors::NOT_FOUND,
+            format!("No open Document has id {}.", id.0),
+            json!({ "document": id.0 }),
+        ),
+        ReloadDocumentOutcome::Failed(reason) => fail_with(
+            errors::REFUSED,
+            reason,
+            json!({ "document": id.0, "reason": "reload_failed" }),
+        ),
+    }
 }

@@ -742,7 +742,7 @@ export type VideoFrameResult = {
     data: string;
 };
 
-/** Where one Line's ink, or every Line's, lies on a video frame, in video pixels. */
+/** Where one Line's rendered ink, or every Line's (including active renderer, compiled FX, and override transforms), lies on a video frame, in video pixels. */
 export type VideoInkBoundsParams = {
     /** Default: the frame shown, or with line the Line's first frame when it is not on the frame shown. */
     frame?: number;
@@ -2658,17 +2658,21 @@ export type HostsChecksRerunParams = {
 
 export type HostsChecksRerunResult = Record<string, never>;
 
-/** The blocks of an open .hss as they are now, a page at a time; none for other formats. */
+/** Blocks of an open or confined .hss, paged. */
 export type BlocksListParams = {
-    /** Defaults to the active Document. */
+    /** Active Document if omitted. */
     document?: DocumentId;
-    /** Only blocks of these kinds. */
+    /** Filter by block kind. */
     kinds?: BlockKind[];
-    /** Only the blocks with these ids. */
+    /** Filter by block id. */
     ids?: BlockId[];
     offset?: number;
-    /** 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given. */
+    /** Default 1000; 4 MiB page cap. */
     limit?: number;
+    /** Confined .hss path. */
+    path?: string;
+    /** Folder for path. */
+    folder?: string;
 };
 
 export type BlocksListResult = {
@@ -2676,6 +2680,8 @@ export type BlocksListResult = {
     /** How many blocks match, on all pages. */
     total: number;
     blocks: Block[];
+    /** Relative path inspected when path was supplied. */
+    path?: string;
 };
 
 /** Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too. */
@@ -2785,10 +2791,15 @@ export type FontsAuditParams = {
     includeUnusedStyles?: boolean;
     /** Cap on missing glyph entries returned; defaults to 200. */
     maxMissingGlyphs?: number;
+    /** Relative path to a confined .ass or .hss file inside folder; mutually exclusive with document. */
+    path?: string;
+    /** Granted folder handle for path; defaults to project. */
+    folder?: string;
 };
 
 export type FontsAuditResult = {
-    document: DocumentId;
+    /** Open Document id, or null when auditing a disk path. */
+    document: DocumentId | null;
     revision: Revision;
     ok: boolean;
     summary: {
@@ -2863,6 +2874,8 @@ export type FontsAuditResult = {
         families: string[];
         size: number;
     })[];
+    /** Relative path audited when path was supplied. */
+    path?: string;
 };
 
 /** Checks whether candidate font families cover a given text string or Unicode script, returning exact covered and missing codepoints. */
@@ -3089,12 +3102,20 @@ export type MediaActiveResult = {
     };
 };
 
-/** Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics. */
+/** Validates and compile-checks an open .hss Document, an inline source string, or confined project .hss path(s) without modifying state, reporting unevaluated Lua/generator blocks. */
 export type HssCheckParams = {
     /** Defaults to the active Document. */
     document?: DocumentId;
     /** Optional candidate .hss source to validate instead of the open Document. */
     source?: string;
+    /** Relative path to a confined .hss file inside folder; mutually exclusive with source, document, and paths. */
+    path?: string;
+    /** Up to 64 relative paths to confined .hss files inside folder; mutually exclusive with source, document, and path. */
+    paths?: string[];
+    /** Granted folder handle for path or paths; defaults to project. */
+    folder?: string;
+    /** When true on a trusted document or project, evaluate [template] and generator blocks to report real compiledLines; untrusted documents skip Lua with templatesSkipped: "lua_untrusted". */
+    checkTemplates?: boolean;
 };
 
 export type HssCheckResult = {
@@ -3103,6 +3124,28 @@ export type HssCheckResult = {
     diagnostics: HssDiagnostic[];
     blockCount: number;
     compiledLines?: number;
+    /** Whether Lua [template] or generator blocks were evaluated during this check. */
+    luaEvaluated?: boolean;
+    /** Present when generator blocks exist in the document or its includes and were not evaluated. */
+    templatesSkipped?: "not_evaluated" | "lua_untrusted";
+    /** Relative path checked when path was supplied. */
+    path?: string;
+    /** Total files checked in a batch paths call. */
+    totalFiles?: number;
+    /** Number of valid files in a batch paths call. */
+    passedFiles?: number;
+    /** Number of invalid files in a batch paths call. */
+    failedFiles?: number;
+    /** Per-file check results when paths was supplied. */
+    results?: ({
+        path: string;
+        valid: boolean;
+        diagnostics: HssDiagnostic[];
+        blockCount: number;
+        compiledLines?: number;
+        luaEvaluated: boolean;
+        templatesSkipped?: "not_evaluated" | "lua_untrusted";
+    })[];
 };
 
 /** Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically. */
@@ -3119,6 +3162,8 @@ export type HssPatchParams = {
     allow_errors?: boolean;
     /** Validate and return diagnostics without mutating the Document. */
     dry_run?: boolean;
+    /** Alias for dry_run: validate edits and return diagnostics without modifying the Document. */
+    dryRun?: boolean;
 };
 
 export type HssPatchResult = {
@@ -3129,6 +3174,10 @@ export type HssPatchResult = {
     diagnostics: HssDiagnostic[];
     blockCount: number;
     compiledLines?: number;
+    /** Whether Lua [template] or generator blocks were evaluated during patch validation. */
+    luaEvaluated?: boolean;
+    /** Present when generator blocks exist in the patched document or its includes and were not evaluated. */
+    templatesSkipped?: "not_evaluated" | "lua_untrusted";
 };
 
 /** Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes. */
@@ -3776,10 +3825,23 @@ export type QcAuditParams = {
         allCharsForCps?: boolean;
         allCharsForWraps?: boolean;
     };
+    /** Relative path to a confined subtitle file inside folder; mutually exclusive with document. */
+    path?: string;
+    /** Granted folder handle for path; defaults to project. */
+    folder?: string;
+    /** Exclude karaoke, template, and generated FX lines from dialogue rules (cps, cpl, max_lines, duration, overlap, duplicate_consecutive); defaults to true. */
+    excludeKaraoke?: boolean;
+    /** Exclude ASS vector drawing (\p1+) lines from dialogue rules; defaults to true. */
+    excludeDrawings?: boolean;
+    /** Exclude positioned sign lines (\pos, \move, \org) from dialogue rules; defaults to false. */
+    excludePositionedSigns?: boolean;
+    /** Style names to exclude from QC findings (case-insensitive). */
+    excludeStyles?: string[];
 };
 
 export type QcAuditResult = {
-    document: DocumentId;
+    /** Open Document id, or null when auditing a disk path. */
+    document: DocumentId | null;
     revision: Revision;
     inspectedLines: number;
     totalFindings: number;
@@ -3813,6 +3875,8 @@ export type QcAuditResult = {
         threshold: number;
         detail: string;
     })[];
+    /** Relative path audited when path was supplied. */
+    path?: string;
 };
 
 /** Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped, returning visible-text offsets and ranked suggestions. */
@@ -3833,10 +3897,15 @@ export type SpellingCheckParams = {
     maxSuggestions?: number;
     /** Maximum findings returned (default 200). */
     maxFindings?: number;
+    /** Relative path to a confined subtitle file inside folder; mutually exclusive with document. */
+    path?: string;
+    /** Granted folder handle for path; defaults to project. */
+    folder?: string;
 };
 
 export type SpellingCheckResult = {
-    document: DocumentId;
+    /** Open Document id, or null when checking a disk path. */
+    document: DocumentId | null;
     revision: Revision;
     language: string;
     availableLanguages: string[];
@@ -3856,6 +3925,8 @@ export type SpellingCheckResult = {
         ruleId: string;
         suggestions: string[];
     })[];
+    /** Relative path checked when path was supplied. */
+    path?: string;
 };
 
 /** Runs deterministic grammar checks over subtitle Lines with ASS override tags stripped, returning visible-text spans, rule IDs, messages, and ranked suggestions. */
@@ -3874,10 +3945,19 @@ export type GrammarCheckParams = {
     rules?: string[];
     /** Maximum findings returned (default 200). */
     maxFindings?: number;
+    /** Relative path to a confined subtitle file inside folder; mutually exclusive with document. */
+    path?: string;
+    /** Granted folder handle for path; defaults to project. */
+    folder?: string;
+    /** Optional language tag override; non-English documents and karaoke romaji lines are skipped unless force is true or an English language is specified. */
+    language?: string;
+    /** Force running English Harper rules even on non-English documents, non-Latin lines, or karaoke lines (default false). */
+    force?: boolean;
 };
 
 export type GrammarCheckResult = {
-    document: DocumentId;
+    /** Open Document id, or null when checking a disk path. */
+    document: DocumentId | null;
     revision: Revision;
     dialect: string;
     inspectedLines: number;
@@ -3897,6 +3977,12 @@ export type GrammarCheckResult = {
         rawByteEnd: number;
         suggestions: string[];
     })[];
+    /** Relative path checked when path was supplied. */
+    path?: string;
+    /** Resolved document or requested language tag, when known. */
+    language?: string;
+    /** Number of non-English or karaoke lines skipped by language-aware filtering. */
+    skippedLines?: number;
 };
 
 /** Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits. */
@@ -4066,7 +4152,7 @@ export type VisualSampleFrameColorResult = {
     };
 };
 
-/** Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics. */
+/** Measures a raw subtitle line's offscreen bounding box on a transparent canvas using the active subtitle renderer (without compiled .hss FX or video frame context) and optionally checks collision against another line. */
 export type VisualMeasureTextBboxParams = {
     /** Defaults to the active Document. */
     document?: DocumentId;
@@ -4548,12 +4634,12 @@ export type DocumentResampleResult = {
     unadjustedRotations: number[];
 };
 
-/** Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory. */
+/** Exports the active .hss or .ass Document to .ass, .srt, .vtt, .ttml, or .srv3 with configurable export filters inside a confined output directory. */
 export type DocumentExportParams = {
     /** Defaults to the active Document. */
     document?: DocumentId;
     /** Target subtitle export format. */
-    format: "ass" | "srt" | "vtt" | "srv3";
+    format: "ass" | "srt" | "vtt" | "ttml" | "srv3";
     /** Relative output path inside the granted folder with an extension matching format. */
     path: string;
     /** Granted folder handle; defaults to project. */
@@ -4583,7 +4669,7 @@ export type DocumentExportParams = {
 
 export type DocumentExportResult = {
     document: DocumentId;
-    format: "ass" | "srt" | "vtt" | "srv3";
+    format: "ass" | "srt" | "vtt" | "ttml" | "srv3";
     path: string;
     bytes: number;
     linesWritten: number;
@@ -4596,6 +4682,65 @@ export type DocumentExportResult = {
     written: boolean;
     staged: boolean;
     dryRun: boolean;
+};
+
+/** Converts an open .ass Document or confined project .ass file into canonical .hss source without writing to disk. */
+export type HssConvertParams = {
+    /** Open .ass Document to convert; defaults to the active Document when path is omitted. */
+    document?: DocumentId;
+    /** Relative path to a confined .ass file inside folder; mutually exclusive with document. */
+    path?: string;
+    /** Granted folder handle for path; defaults to project. */
+    folder?: string;
+    /** Drop lines whose effect is "fx" before converting (default false). */
+    stripFx?: boolean;
+    /** Convert karaoke and template lines into canonical [karaoke] and [template] blocks (default true). */
+    karaokeBlocks?: boolean;
+    /** Optional relative .hss include path (e.g. "styles.hss") to split [style] blocks into a separate stylesHss payload. */
+    extractStylesPath?: string;
+};
+
+export type HssConvertResult = {
+    /** Converted canonical .hss UTF-8 source. */
+    hss: string;
+    /** Extracted styles .hss source when extractStylesPath was set. */
+    stylesHss?: string;
+    /** Relative include path inserted for stylesHss. */
+    stylesInclude?: string;
+    /** Metadata for embedded attachments that would be written alongside the .hss file. */
+    addedFiles?: ({
+        path: string;
+        bytes: number;
+    })[];
+    /** ASS elements that .hss conversion does not carry over. */
+    notCarried: ({
+        kind: string;
+        detail: string;
+    })[];
+    notes: number;
+    groups: number;
+    undrawnReadings: number;
+    strippedFxLines: number;
+    scripts: string[];
+    document?: DocumentId;
+    path?: string;
+};
+
+/** Reloads an open subtitle Document from its file on disk, refusing dirty or pending-review tabs unless force is true. */
+export type DocumentReloadParams = {
+    /** Defaults to the active Document. */
+    document?: DocumentId;
+    /** Discard unsaved edits and pending AI review changes when reloading (default false; disallowed over external MCP). */
+    force?: boolean;
+};
+
+export type DocumentReloadResult = {
+    document: DocumentId;
+    reloaded: boolean;
+    unchanged: boolean;
+    revision: Revision;
+    lines?: number;
+    path?: string;
 };
 
 /** The window the user works in opened or closed a Project, or the user moved to a window with another one. */
@@ -4868,6 +5013,8 @@ export interface Operations {
     "project.open_document": { access: "write"; params: ProjectOpenDocumentParams; result: ProjectOpenDocumentResult };
     "document.resample": { access: "write"; params: DocumentResampleParams; result: DocumentResampleResult };
     "document.export": { access: "write"; params: DocumentExportParams; result: DocumentExportResult };
+    "hss.convert": { access: "read"; params: HssConvertParams; result: HssConvertResult };
+    "document.reload": { access: "write"; params: DocumentReloadParams; result: DocumentReloadResult };
 }
 
 export type OperationName = keyof Operations;

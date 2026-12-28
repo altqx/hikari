@@ -73,16 +73,17 @@ pub use host::{
     AttachedMotionTrack, AudioInfo, AudioPeaks, AudioPeaksError, AutomationHost, BurnClipRequest,
     BurnModeChoice, BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, CommandHost,
     CommandState, DialogAnswer, DialogControlInfo, DocumentHost, EffectsHost, ExtractAudioRequest,
-    FileHost, FontHost, FormatInfo, GitHost, GrammarHost, GrammarHostError, KaraokeHost,
+    FileHost, FontHost, FormatInfo, GitHost, GrammarHost, GrammarHostError, HssTemplateEvalOutcome,
+    HssTemplateEvalRequest, HssTemplateHost, HssTemplatePreviewOutcome, KaraokeHost,
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, MediaInspectRequest, MediaMuxHost, MediaStreamInfo, MotionHost,
     MotionTrackKind, MuxJobSpec, OpenDocumentOutcome, OperationDelegate, OverlayFrame, PanelHost,
     PanelState, PixelRect, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
     PluginState, PresenceHost, ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState,
-    RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames, SpellingHost,
-    SpellingHostError, StagedFile, StatusItemChange, StatusItemSet, TemplatePreviewOutcome,
-    TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest, WorkspaceDocument,
-    WorkspaceHost,
+    ReloadDocumentOutcome, RenderHost, SettingInfo, SettingRefusal, SettingsHost, SmallFrames,
+    SpellingHost, SpellingHostError, StagedFile, StatusItemChange, StatusItemSet,
+    TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
+    WorkspaceDocument, WorkspaceHost,
 };
 pub use kept_files::{Kept, KeptFiles, ProjectList};
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};

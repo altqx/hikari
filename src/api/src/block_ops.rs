@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use hikari_document::{DocumentId, DocumentSession};
+use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_hss::{
     CompileError, CompileOptions, GeneratorFailure, HssDocument, HssSeverity, IncludeError,
     IncludeResolver, MAX_INCLUDED_FILES, MAX_TOTAL_INCLUDED_BYTES, NoopGeneratorProvider,
@@ -11,10 +11,10 @@ use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, NameOnDisk, O
 use hikari_subtitle::{DocumentTime, SavePlace};
 use serde_json::{Value, json};
 
-use crate::file_ops::may_read;
+use crate::file_ops::{load_confined_subtitle_document, may_read};
 use crate::host::ApiHost;
 use crate::operations::target;
-use crate::registry::{Api, ApiError, ApiResult, Caller, err_with, errors};
+use crate::registry::{Api, ApiError, ApiResult, Caller, err_with, errors, fail_with};
 
 const MAX_FIELD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HSS_SOURCE_BYTES: usize = 4 * 1024 * 1024;
@@ -46,16 +46,21 @@ fn collect_blocks(
     api: &Api,
     host: &ApiHost<'_>,
     caller: &Caller,
-    id: DocumentId,
-    session: &DocumentSession,
+    id: Option<DocumentId>,
+    document: &SubtitleDocument,
+    folder: Option<&Path>,
     params: &Value,
 ) -> Result<(usize, Vec<Value>), Box<ApiError>> {
-    let blocks = match HssBinding::of(session.document()) {
-        Some(binding) => binding.open_blocks(session.document()).map_err(|_| {
+    let blocks = match HssBinding::of(document) {
+        Some(binding) => binding.open_blocks(document).map_err(|_| {
+            let mut data = json!({ "reason": "not_saveable" });
+            if let Some(doc_id) = id {
+                data["document"] = json!(doc_id.0);
+            }
             err_with(
                 errors::REFUSED,
                 "The .hss can't hold a change in this Document. The user sees which one when they save.",
-                json!({ "document": id.0, "reason": "not_saveable" }),
+                data,
             )
         })?,
         None => Vec::new(),
@@ -79,8 +84,6 @@ fn collect_blocks(
     };
     let wanted: Vec<&OpenBlock> = blocks.iter().filter(is_wanted).collect();
 
-    let path = host.documents.as_deref().and_then(|docs| docs.path(id));
-    let folder = path.as_deref().and_then(|path| Path::new(path).parent());
     let mut readable: HashMap<&str, bool> = HashMap::new();
     let mut may_read_included = |file| {
         *readable.entry(file).or_insert_with(|| {
@@ -125,8 +128,47 @@ pub(crate) fn op_blocks_list(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
+    let has_doc = params.get("document").is_some();
+    let path_param = params.get("path").and_then(Value::as_str);
+    let folder_param = params.get("folder").and_then(Value::as_str);
+    if has_doc && path_param.is_some() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Provide either document or path, not both.",
+            json!({ "pointer": "" }),
+        );
+    }
+    if folder_param.is_some() && path_param.is_none() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /folder: folder is only used with path.",
+            json!({ "pointer": "/folder" }),
+        );
+    }
+    if let Some(raw_path) = path_param {
+        let (doc, file) =
+            load_confined_subtitle_document(api, host, caller, raw_path, folder_param, "/path")?;
+        let (total, blocks) =
+            collect_blocks(api, host, caller, None, &doc, file.real.parent(), params)?;
+        return Ok(json!({
+            "revision": 0,
+            "path": file.display_path,
+            "total": total,
+            "blocks": blocks,
+        }));
+    }
     let (id, session) = target(host, caller, params)?;
-    let (total, blocks) = collect_blocks(api, host, caller, id, session, params)?;
+    let doc_path = host.documents.as_deref().and_then(|docs| docs.path(id));
+    let folder = doc_path.as_deref().and_then(|p| Path::new(p).parent());
+    let (total, blocks) = collect_blocks(
+        api,
+        host,
+        caller,
+        Some(id),
+        session.document(),
+        folder,
+        params,
+    )?;
     Ok(json!({ "revision": session.revision(), "total": total, "blocks": blocks }))
 }
 
@@ -427,9 +469,17 @@ pub(crate) fn op_hss_inspect(
         }
     };
 
-    let blocks = collect_blocks(api, host, caller, id, session, &json!({}))
-        .map(|(_, list)| list)
-        .unwrap_or_default();
+    let blocks = collect_blocks(
+        api,
+        host,
+        caller,
+        Some(id),
+        session.document(),
+        doc_path.as_deref().and_then(|p| Path::new(p).parent()),
+        &json!({}),
+    )
+    .map(|(_, list)| list)
+    .unwrap_or_default();
 
     if let Ok(save) = &encoded {
         let parsed = parse_hss(&save.bytes);
@@ -883,5 +933,88 @@ mod tests {
                 && d["message"].as_str().unwrap_or("").contains("h3m6k2qa")),
             "expected trailing graph_problem past 1000 blocks, got {diags:?}"
         );
+    }
+
+    #[test]
+    fn blocks_list_reads_confined_path_and_enforces_boundaries() {
+        let root = TempDir::new("blocks-list-confined");
+        let show = root.0.join("show");
+        let outside = root.0.join("outside");
+        fs::create_dir_all(&show).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let sample = "\
+HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 0 2
+style: Default
+> Line from disk
+";
+        fs::write(show.join("ep01.hss"), sample).unwrap();
+        fs::write(show.join(".env"), "SECRET=1\n").unwrap();
+        fs::write(outside.join("leak.hss"), sample).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.join("leak.hss"), show.join("link.hss")).unwrap();
+
+        struct DiskFiles;
+        impl crate::host::FileHost for DiskFiles {
+            fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
+                Some(fs::read(path).ok()?.into_iter().take(at_most).collect())
+            }
+            fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
+                false
+            }
+            fn app_places(&self) -> crate::AppPlaces {
+                crate::AppPlaces::default()
+            }
+        }
+
+        let mut api = Api::new();
+        api.grant_folder("ai:test", &show.to_string_lossy(), false);
+        let mut caller = ai_caller();
+        caller.project = show.to_string_lossy().into_owned();
+        let project = StubProject {
+            root: show.to_string_lossy().into_owned(),
+        };
+        let mut files = DiskFiles;
+        let host = ApiHost {
+            project: Some(&project),
+            files: Some(&mut files),
+            ..ApiHost::default()
+        };
+
+        let listed = op_blocks_list(
+            &api,
+            &host,
+            &caller,
+            &json!({ "path": "ep01.hss", "kinds": ["line"] }),
+        )
+        .expect("blocks.list on confined path");
+        assert_eq!(listed["path"], json!("ep01.hss"));
+        assert_eq!(listed["total"], json!(1));
+        assert_eq!(listed["blocks"][0]["id"], json!("k3m5x2qa"));
+
+        assert_eq!(
+            op_blocks_list(
+                &api,
+                &host,
+                &caller,
+                &json!({ "document": 1, "path": "ep01.hss" }),
+            )
+            .unwrap_err()
+            .code,
+            errors::INVALID_PARAMS
+        );
+        for blocked in ["../outside/leak.hss", ".env"] {
+            assert!(
+                op_blocks_list(&api, &host, &caller, &json!({ "path": blocked })).is_err(),
+                "must refuse {blocked}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(op_blocks_list(&api, &host, &caller, &json!({ "path": "link.hss" })).is_err());
     }
 }

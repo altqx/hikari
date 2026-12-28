@@ -6,18 +6,23 @@ use hikari_hss::{
     HssBlock, IncludeError, IncludeResolver, MAX_INCLUDED_FILES, MAX_TOTAL_INCLUDED_BYTES,
     ReadOnlyReason, is_absolute_path, parse_hss,
 };
-use hikari_hss_compile::{CheckDiagnostic, CheckReport, check_source_with_resolver};
-use hikari_hss_session::{FsIncludeResolver, HssBinding, IncludeSource, open_hss};
+use hikari_hss_compile::{CheckDiagnostic, CheckReport, CheckSeverity, check_source_with_resolver};
+use hikari_hss_session::{
+    ConvertError, FsIncludeResolver, HeadlessConversion, HeadlessConvertError,
+    HeadlessConvertOptions, HssBinding, IncludeSource, NotCarried, convert_ass_bytes_headless,
+    convert_ass_document_headless, open_hss,
+};
 use hikari_subtitle::SourceSpan;
 use serde_json::{Map, Value, json};
 
 use crate::effects_ops::refusal_error;
-use crate::file_ops::may_read;
-use crate::host::ApiHost;
+use crate::file_ops::{may_read, read_confined_file};
+use crate::host::{ApiHost, HssTemplateEvalOutcome, HssTemplateEvalRequest};
 use crate::operations::{resolve_document, target};
-use crate::registry::{Api, ApiError, ApiResult, Caller, err_with, errors, fail, fail_with};
+use crate::registry::{Api, ApiError, ApiResult, Caller, err, err_with, errors, fail, fail_with};
 
 const MAX_HSS_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BATCH_HSS_PATHS: usize = 64;
 
 fn diagnostic_to_json(diag: &CheckDiagnostic) -> Value {
     let mut obj = Map::new();
@@ -553,7 +558,13 @@ fn apply_edit(source: &str, edit_idx: usize, edit: &Value) -> Result<String, Box
     Ok(next)
 }
 
-fn check_response(report: &CheckReport, revision: Option<u64>) -> Value {
+fn check_response(
+    report: &CheckReport,
+    revision: Option<u64>,
+    lua_evaluated: bool,
+    templates_skipped: Option<&'static str>,
+    path: Option<&str>,
+) -> Value {
     let mut obj = Map::new();
     if let Some(rev) = revision {
         obj.insert("revision".to_owned(), Value::from(rev));
@@ -567,16 +578,340 @@ fn check_response(report: &CheckReport, revision: Option<u64>) -> Value {
     if let Some(lines) = report.compiled_lines {
         obj.insert("compiledLines".to_owned(), Value::from(lines as u64));
     }
+    obj.insert("luaEvaluated".to_owned(), Value::Bool(lua_evaluated));
+    if let Some(skipped) = templates_skipped {
+        obj.insert(
+            "templatesSkipped".to_owned(),
+            Value::String(skipped.to_owned()),
+        );
+    }
+    if let Some(path) = path {
+        obj.insert("path".to_owned(), Value::String(path.to_owned()));
+    }
     Value::Object(obj)
+}
+
+struct GeneratorSummary {
+    count: usize,
+    first_line: usize,
+    first_col: usize,
+    kinds: Vec<&'static str>,
+}
+
+fn byte_offset_to_line_col(source: &[u8], offset: usize) -> (usize, usize) {
+    let clamped = offset.min(source.len());
+    let mut line = 1usize;
+    let mut last_nl = 0usize;
+    for (idx, &b) in source[..clamped].iter().enumerate() {
+        if b == b'\n' {
+            line += 1;
+            last_nl = idx + 1;
+        }
+    }
+    let col = clamped.saturating_sub(last_nl) + 1;
+    (line, col)
+}
+
+fn generator_block_kind(block: &HssBlock) -> Option<&'static str> {
+    match block {
+        HssBlock::Template(_) => Some("template"),
+        HssBlock::Graph(_) => Some("graph"),
+        HssBlock::Effect(_) => Some("effect"),
+        HssBlock::Motion(_) => Some("motion"),
+        _ => None,
+    }
+}
+
+fn find_generator_blocks(
+    source: &[u8],
+    resolver: Option<&ConfinedIncludeResolver>,
+) -> GeneratorSummary {
+    let mut summary = GeneratorSummary {
+        count: 0,
+        first_line: 1,
+        first_col: 1,
+        kinds: Vec::new(),
+    };
+    let mut recorded_root_pos = false;
+
+    let mut scan = |bytes: &[u8], is_root: bool| {
+        let parsed = parse_hss(bytes);
+        for block in &parsed.document.blocks {
+            if let Some(kind) = generator_block_kind(block) {
+                summary.count += 1;
+                if !summary.kinds.contains(&kind) {
+                    summary.kinds.push(kind);
+                }
+                if is_root
+                    && !recorded_root_pos
+                    && let Some(meta) = block.meta()
+                {
+                    let (line, col) = byte_offset_to_line_col(bytes, meta.span.offset);
+                    summary.first_line = line;
+                    summary.first_col = col;
+                    recorded_root_pos = true;
+                }
+            }
+        }
+    };
+
+    scan(source, true);
+    if let Some(res) = resolver {
+        let mut keys: Vec<&String> = res.files.keys().collect();
+        keys.sort();
+        for key in keys {
+            if let Some(Ok(bytes)) = res.files.get(key) {
+                scan(bytes, false);
+            }
+        }
+    }
+    summary
+}
+
+fn generators_not_evaluated_diagnostic(
+    summary: &GeneratorSummary,
+    reason: &'static str,
+) -> CheckDiagnostic {
+    let kinds = summary
+        .kinds
+        .iter()
+        .map(|k| format!("[{k}]"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = if reason == "lua_untrusted" {
+        format!(
+            "{} generator block(s) ({kinds}) were skipped because Lua execution is not trusted for this document or project.",
+            summary.count
+        )
+    } else {
+        format!(
+            "{} generator block(s) ({kinds}) were not evaluated; pass checkTemplates: true on a trusted document or project to evaluate.",
+            summary.count
+        )
+    };
+    CheckDiagnostic {
+        line: summary.first_line,
+        column: summary.first_col,
+        severity: CheckSeverity::Info,
+        code: "generators_not_evaluated".to_owned(),
+        message,
+        excerpt: None,
+    }
+}
+
+struct EvaluatedCheck {
+    report: CheckReport,
+    lua_evaluated: bool,
+    templates_skipped: Option<&'static str>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_hss_check(
+    api: &Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    doc_id: Option<DocumentId>,
+    source: &[u8],
+    doc_path: Option<&Path>,
+    project: Option<&Path>,
+    check_templates: bool,
+) -> Result<EvaluatedCheck, Box<ApiError>> {
+    let (mut report, resolver) = check_hss_confined(api, host, caller, source, doc_path, project);
+    let summary = find_generator_blocks(source, resolver.as_ref());
+    if summary.count == 0 {
+        return Ok(EvaluatedCheck {
+            report,
+            lua_evaluated: false,
+            templates_skipped: None,
+        });
+    }
+
+    if !check_templates || !report.valid {
+        report.diagnostics.push(generators_not_evaluated_diagnostic(
+            &summary,
+            "not_evaluated",
+        ));
+        return Ok(EvaluatedCheck {
+            report,
+            lua_evaluated: false,
+            templates_skipped: Some("not_evaluated"),
+        });
+    }
+
+    let resolver_ref: &dyn IncludeResolver = match resolver.as_ref() {
+        Some(r) => r,
+        None => &DenyIncludeResolver,
+    };
+    let outcome = match host.hss_templates.as_deref_mut() {
+        Some(templates) => match templates.evaluate_templates(HssTemplateEvalRequest {
+            document: doc_id,
+            source,
+            file_path: doc_path,
+            project_root: project,
+            resolver: resolver_ref,
+        }) {
+            Some(outcome) => outcome,
+            None => {
+                return Err(err(
+                    errors::UNAVAILABLE,
+                    "Template evaluation is waiting for the host.",
+                ));
+            }
+        },
+        None => HssTemplateEvalOutcome::Untrusted,
+    };
+
+    match outcome {
+        HssTemplateEvalOutcome::Evaluated {
+            compiled_lines,
+            diagnostics,
+            valid,
+        } => {
+            report.compiled_lines = Some(compiled_lines);
+            report.diagnostics.extend(diagnostics);
+            report.valid = report.valid && valid;
+            Ok(EvaluatedCheck {
+                report,
+                lua_evaluated: true,
+                templates_skipped: None,
+            })
+        }
+        HssTemplateEvalOutcome::Untrusted => {
+            report.diagnostics.push(generators_not_evaluated_diagnostic(
+                &summary,
+                "lua_untrusted",
+            ));
+            Ok(EvaluatedCheck {
+                report,
+                lua_evaluated: false,
+                templates_skipped: Some("lua_untrusted"),
+            })
+        }
+    }
 }
 
 pub(crate) fn op_hss_check(
     api: &Api,
-    host: &ApiHost<'_>,
+    host: &mut ApiHost<'_>,
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    if let Some(source) = params.get("source").and_then(Value::as_str) {
+    let check_templates = params
+        .get("checkTemplates")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let source_param = params.get("source").and_then(Value::as_str);
+    let has_doc = params.get("document").is_some();
+    let path_param = params.get("path").and_then(Value::as_str);
+    let paths_param = params.get("paths").and_then(Value::as_array);
+    let folder_param = params.get("folder").and_then(Value::as_str);
+
+    if folder_param.is_some() && path_param.is_none() && paths_param.is_none() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /folder: folder is only used with path or paths.",
+            json!({ "pointer": "/folder" }),
+        );
+    }
+    if (path_param.is_some() || paths_param.is_some()) && (source_param.is_some() || has_doc) {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Provide either path/paths or source/document, not both.",
+            json!({ "pointer": "" }),
+        );
+    }
+    if path_param.is_some() && paths_param.is_some() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Provide either path or paths, not both.",
+            json!({ "pointer": "" }),
+        );
+    }
+
+    if let Some(raw_path) = path_param {
+        let file = read_confined_file(api, host, caller, raw_path, folder_param, "/path")?;
+        let evaluated = evaluate_hss_check(
+            api,
+            host,
+            caller,
+            None,
+            &file.bytes,
+            Some(&file.real),
+            file.project_root.as_deref(),
+            check_templates,
+        )?;
+        return Ok(check_response(
+            &evaluated.report,
+            None,
+            evaluated.lua_evaluated,
+            evaluated.templates_skipped,
+            Some(&file.display_path),
+        ));
+    }
+
+    if let Some(raw_paths) = paths_param {
+        if raw_paths.is_empty() || raw_paths.len() > MAX_BATCH_HSS_PATHS {
+            return fail_with(
+                errors::INVALID_PARAMS,
+                format!("Parameter /paths: provide between 1 and {MAX_BATCH_HSS_PATHS} paths."),
+                json!({ "pointer": "/paths" }),
+            );
+        }
+        let mut results = Vec::with_capacity(raw_paths.len());
+        let mut all_valid = true;
+        let mut total_blocks = 0u64;
+        let mut any_lua_evaluated = false;
+        let mut passed_files = 0u64;
+        let mut failed_files = 0u64;
+        for (idx, item) in raw_paths.iter().enumerate() {
+            let ptr = format!("/paths/{idx}");
+            let Some(raw_path) = item.as_str() else {
+                return fail_with(
+                    errors::INVALID_PARAMS,
+                    format!("Parameter {ptr}: expected a path string."),
+                    json!({ "pointer": ptr }),
+                );
+            };
+            let file = read_confined_file(api, host, caller, raw_path, folder_param, &ptr)?;
+            let evaluated = evaluate_hss_check(
+                api,
+                host,
+                caller,
+                None,
+                &file.bytes,
+                Some(&file.real),
+                file.project_root.as_deref(),
+                check_templates,
+            )?;
+            if evaluated.report.valid {
+                passed_files += 1;
+            } else {
+                all_valid = false;
+                failed_files += 1;
+            }
+            total_blocks = total_blocks.saturating_add(evaluated.report.block_count as u64);
+            any_lua_evaluated |= evaluated.lua_evaluated;
+            results.push(check_response(
+                &evaluated.report,
+                None,
+                evaluated.lua_evaluated,
+                evaluated.templates_skipped,
+                Some(&file.display_path),
+            ));
+        }
+        return Ok(json!({
+            "valid": all_valid,
+            "diagnostics": [],
+            "blockCount": total_blocks,
+            "luaEvaluated": any_lua_evaluated,
+            "totalFiles": results.len() as u64,
+            "passedFiles": passed_files,
+            "failedFiles": failed_files,
+            "results": results,
+        }));
+    }
+
+    if let Some(source) = source_param {
         if source.len() > MAX_HSS_SOURCE_BYTES {
             return fail_with(
                 errors::INVALID_PARAMS,
@@ -584,7 +919,7 @@ pub(crate) fn op_hss_check(
                 json!({ "pointer": "/source" }),
             );
         }
-        let doc_ctx = if params.get("document").is_some() {
+        let doc_ctx = if has_doc {
             let (id, session) = target(host, caller, params)?;
             Some((id, session.revision()))
         } else {
@@ -594,29 +929,48 @@ pub(crate) fn op_hss_check(
                 .and_then(|(id, session)| Some((id, session?.revision())))
         };
         let (doc_path, project) = document_paths(host, doc_ctx.map(|(id, _)| id));
-        let (report, _) = check_hss_confined(
+        let evaluated = evaluate_hss_check(
             api,
             host,
             caller,
+            doc_ctx.map(|(id, _)| id),
             source.as_bytes(),
             doc_path.as_deref(),
             project.as_deref(),
-        );
-        return Ok(check_response(&report, doc_ctx.map(|(_, rev)| rev)));
+            check_templates,
+        )?;
+        return Ok(check_response(
+            &evaluated.report,
+            doc_ctx.map(|(_, rev)| rev),
+            evaluated.lua_evaluated,
+            evaluated.templates_skipped,
+            None,
+        ));
     }
 
-    let (id, session) = target(host, caller, params)?;
-    let source = live_hss_source(session, id, true)?;
-    let (doc_path, project) = document_paths(host, Some(id));
-    let (report, _) = check_hss_confined(
+    let (id, revision, source, doc_path, project) = {
+        let (id, session) = target(host, caller, params)?;
+        let source = live_hss_source(session, id, true)?;
+        let (doc_path, project) = document_paths(host, Some(id));
+        (id, session.revision(), source, doc_path, project)
+    };
+    let evaluated = evaluate_hss_check(
         api,
         host,
         caller,
+        Some(id),
         source.as_bytes(),
         doc_path.as_deref(),
         project.as_deref(),
-    );
-    Ok(check_response(&report, Some(session.revision())))
+        check_templates,
+    )?;
+    Ok(check_response(
+        &evaluated.report,
+        Some(revision),
+        evaluated.lua_evaluated,
+        evaluated.templates_skipped,
+        None,
+    ))
 }
 
 pub(crate) fn op_hss_patch(
@@ -632,7 +986,11 @@ pub(crate) fn op_hss_patch(
     let dry_run = params
         .get("dry_run")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || params
+            .get("dryRun")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     let raw_name = params
         .get("name")
         .and_then(Value::as_str)
@@ -699,7 +1057,7 @@ pub(crate) fn op_hss_patch(
         candidate = apply_edit(&candidate, idx, edit)?;
     }
 
-    let (report, resolver) = check_hss_confined(
+    let (mut report, resolver) = check_hss_confined(
         api,
         host,
         caller,
@@ -707,6 +1065,16 @@ pub(crate) fn op_hss_patch(
         doc_path.as_deref(),
         project.as_deref(),
     );
+    let gen_summary = find_generator_blocks(candidate.as_bytes(), resolver.as_ref());
+    let templates_skipped = if gen_summary.count > 0 {
+        report.diagnostics.push(generators_not_evaluated_diagnostic(
+            &gen_summary,
+            "not_evaluated",
+        ));
+        Some("not_evaluated")
+    } else {
+        None
+    };
     let modified = candidate != original;
 
     let build_result = |revision: u64, applied: bool, changed: bool| {
@@ -722,6 +1090,13 @@ pub(crate) fn op_hss_patch(
         );
         if let Some(lines) = report.compiled_lines {
             obj.insert("compiledLines".to_owned(), Value::from(lines as u64));
+        }
+        obj.insert("luaEvaluated".to_owned(), Value::Bool(false));
+        if let Some(skipped) = templates_skipped {
+            obj.insert(
+                "templatesSkipped".to_owned(),
+                Value::String(skipped.to_owned()),
+            );
         }
         Value::Object(obj)
     };
@@ -807,6 +1182,193 @@ pub(crate) fn op_hss_patch(
     Ok(build_result(new_revision, true, true))
 }
 
+fn not_carried_json(item: &NotCarried) -> Value {
+    match item {
+        NotCarried::HiddenStyle { name } => json!({ "kind": "hidden_style", "detail": name }),
+        NotCarried::File { name } => json!({ "kind": "file", "detail": name }),
+        NotCarried::ProjectKey { key } => json!({ "kind": "project_key", "detail": key }),
+        NotCarried::HikariSection => json!({ "kind": "hikari_section", "detail": "[HikariSub]" }),
+        NotCarried::UnusedExtradata => {
+            json!({ "kind": "unused_extradata", "detail": "[Aegisub Extradata]" })
+        }
+        NotCarried::Section { header } => json!({ "kind": "section", "detail": header }),
+        NotCarried::Record { text } => json!({ "kind": "record", "detail": text }),
+    }
+}
+
+fn map_convert_error(error: HeadlessConvertError) -> Box<ApiError> {
+    match error {
+        HeadlessConvertError::Convert(ConvertError::NotAss) => err_with(
+            errors::REFUSED,
+            "The source is not an .ass document.",
+            json!({ "reason": "not_ass" }),
+        ),
+        HeadlessConvertError::UnsupportedEncoding | HeadlessConvertError::InvalidUtf8 => err_with(
+            errors::REFUSED,
+            "The .ass source has an unsupported or invalid text encoding.",
+            json!({ "reason": "invalid_encoding" }),
+        ),
+        HeadlessConvertError::Load(err) => err_with(
+            errors::REFUSED,
+            format!("Could not load .ass source: {err:?}"),
+            json!({ "reason": "load_failed" }),
+        ),
+        HeadlessConvertError::InvalidIncludePath(path) => err_with(
+            errors::INVALID_PARAMS,
+            format!("Parameter /extractStylesPath: invalid relative include path \"{path}\"."),
+            json!({ "pointer": "/extractStylesPath" }),
+        ),
+        HeadlessConvertError::Save(err) => err_with(
+            errors::REFUSED,
+            format!("Could not encode converted .hss: {err:?}"),
+            json!({ "reason": "not_saveable" }),
+        ),
+        HeadlessConvertError::InvalidOutput(_) | HeadlessConvertError::Convert(_) => err_with(
+            errors::REFUSED,
+            "Could not convert .ass document to canonical .hss.",
+            json!({ "reason": "convert_failed" }),
+        ),
+    }
+}
+
+fn convert_response(
+    conversion: HeadlessConversion,
+    styles_include: Option<&str>,
+    document: Option<DocumentId>,
+    path: Option<&str>,
+) -> ApiResult {
+    let hss = String::from_utf8(conversion.hss_bytes).map_err(|_| {
+        err_with(
+            errors::REFUSED,
+            "Converted .hss output was not valid UTF-8.",
+            json!({ "reason": "invalid_utf8" }),
+        )
+    })?;
+    let mut obj = Map::new();
+    obj.insert("hss".to_owned(), Value::String(hss));
+    if let Some(styles_bytes) = conversion.styles_hss_bytes {
+        let styles_hss = String::from_utf8(styles_bytes).map_err(|_| {
+            err_with(
+                errors::REFUSED,
+                "Extracted styles .hss output was not valid UTF-8.",
+                json!({ "reason": "invalid_utf8" }),
+            )
+        })?;
+        obj.insert("stylesHss".to_owned(), Value::String(styles_hss));
+        if let Some(inc) = styles_include {
+            obj.insert("stylesInclude".to_owned(), Value::String(inc.to_owned()));
+        }
+    }
+    if !conversion.added_files.is_empty() {
+        let files: Vec<Value> = conversion
+            .added_files
+            .iter()
+            .map(|f| json!({ "path": f.path, "bytes": f.bytes.len() as u64 }))
+            .collect();
+        obj.insert("addedFiles".to_owned(), Value::Array(files));
+    }
+    obj.insert(
+        "notCarried".to_owned(),
+        Value::Array(
+            conversion
+                .not_carried
+                .iter()
+                .map(not_carried_json)
+                .collect(),
+        ),
+    );
+    obj.insert("notes".to_owned(), Value::from(conversion.notes as u64));
+    obj.insert("groups".to_owned(), Value::from(conversion.groups as u64));
+    obj.insert(
+        "undrawnReadings".to_owned(),
+        Value::from(conversion.undrawn_readings as u64),
+    );
+    obj.insert(
+        "strippedFxLines".to_owned(),
+        Value::from(conversion.stripped_fx_lines as u64),
+    );
+    obj.insert(
+        "scripts".to_owned(),
+        Value::Array(conversion.scripts.into_iter().map(Value::String).collect()),
+    );
+    if let Some(id) = document {
+        obj.insert("document".to_owned(), Value::from(id.0));
+    }
+    if let Some(path) = path {
+        obj.insert("path".to_owned(), Value::String(path.to_owned()));
+    }
+    Ok(Value::Object(obj))
+}
+
+pub(crate) fn op_hss_convert(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    let has_doc = params.get("document").is_some();
+    let path_param = params.get("path").and_then(Value::as_str);
+    let folder_param = params.get("folder").and_then(Value::as_str);
+    if has_doc && path_param.is_some() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Provide either document or path, not both.",
+            json!({ "pointer": "" }),
+        );
+    }
+    if folder_param.is_some() && path_param.is_none() {
+        return fail_with(
+            errors::INVALID_PARAMS,
+            "Parameter /folder: folder is only used with path.",
+            json!({ "pointer": "/folder" }),
+        );
+    }
+    let strip_fx = params
+        .get("stripFx")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let karaoke_blocks = params
+        .get("karaokeBlocks")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let extract_styles_path = params
+        .get("extractStylesPath")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let options = HeadlessConvertOptions {
+        strip_fx,
+        karaoke_blocks,
+        extract_styles_include: extract_styles_path.clone(),
+    };
+
+    if let Some(raw_path) = path_param {
+        let file = read_confined_file(api, host, caller, raw_path, folder_param, "/path")?;
+        let target_path = file.real.with_extension("hss");
+        let conversion =
+            convert_ass_bytes_headless(&file.bytes, &file.real, &target_path, &options)
+                .map_err(map_convert_error)?;
+        return convert_response(
+            conversion,
+            extract_styles_path.as_deref(),
+            None,
+            Some(&file.display_path),
+        );
+    }
+
+    let (id, session) = target(host, caller, params)?;
+    let source_path = host
+        .documents
+        .as_deref()
+        .and_then(|docs| docs.path(id))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("untitled.ass"));
+    let target_path = source_path.with_extension("hss");
+    let conversion =
+        convert_ass_document_headless(session.document(), &source_path, &target_path, &options)
+            .map_err(map_convert_error)?;
+    convert_response(conversion, extract_styles_path.as_deref(), Some(id), None)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -819,8 +1381,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::host::{
-        AiReviewHost, ApiHost, DocumentHost, ProjectHost, ProjectState, SettingInfo,
-        SettingRefusal, SettingsHost, StagedFile, WorkspaceDocument,
+        AiReviewHost, ApiHost, DocumentHost, HssTemplateEvalOutcome, HssTemplateEvalRequest,
+        HssTemplateHost, ProjectHost, ProjectState, SettingInfo, SettingRefusal, SettingsHost,
+        StagedFile, WorkspaceDocument,
     };
     use crate::kept_files::ProjectList;
     use crate::registry::{Api, Caller, errors};
@@ -868,8 +1431,11 @@ style: Default
         }
 
         fn ass() -> Self {
-            let loaded =
-                load_ass(b"[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hi\n");
+            Self::ass_from("[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hi\n")
+        }
+
+        fn ass_from(source: &str) -> Self {
+            let loaded = load_ass(source.as_bytes());
             Self {
                 id: DocumentId(1),
                 path: None,
@@ -1505,5 +2071,330 @@ style: Default
         );
         assert!(docs.session.undo());
         assert!(docs.session.is_read_only());
+    }
+
+    struct StubHssTemplates {
+        outcome: HssTemplateEvalOutcome,
+    }
+
+    impl HssTemplateHost for StubHssTemplates {
+        fn evaluate_templates(
+            &mut self,
+            _request: HssTemplateEvalRequest<'_>,
+        ) -> Option<HssTemplateEvalOutcome> {
+            Some(match &self.outcome {
+                HssTemplateEvalOutcome::Evaluated {
+                    compiled_lines,
+                    diagnostics,
+                    valid,
+                } => HssTemplateEvalOutcome::Evaluated {
+                    compiled_lines: *compiled_lines,
+                    diagnostics: diagnostics.clone(),
+                    valid: *valid,
+                },
+                HssTemplateEvalOutcome::Untrusted => HssTemplateEvalOutcome::Untrusted,
+            })
+        }
+    }
+
+    #[test]
+    fn hss_check_and_patch_report_generator_transparency_and_trust_gated_templates() {
+        let hss_with_template = "\
+HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+[template k2m3n4p5]
+match: syl
+lua:
+    return {}
+
+@k3m5x2qa 0 2
+style: Default
+> First line
+";
+        let mut api = Api::new();
+        let mut docs = SingleDocHost::hss(hss_with_template);
+        let caller = reviewed_caller();
+
+        let unchecked = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                ..ApiHost::default()
+            };
+            api.call(&mut host, &caller, "hss.check", &json!({}))
+                .unwrap()
+        };
+        assert_eq!(unchecked["valid"], json!(true));
+        assert_eq!(unchecked["luaEvaluated"], json!(false));
+        assert_eq!(unchecked["templatesSkipped"], json!("not_evaluated"));
+        let diags = unchecked["diagnostics"].as_array().unwrap();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d["severity"] == "info" && d["code"] == "generators_not_evaluated"),
+            "expected generators_not_evaluated info diag: {diags:?}"
+        );
+
+        let dry_patch = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                ..ApiHost::default()
+            };
+            api.call(
+                &mut host,
+                &caller,
+                "hss.patch",
+                &json!({
+                    "dryRun": true,
+                    "edits": [{ "op": "replace_text", "search": "> First line", "replace": "> Updated" }]
+                }),
+            )
+            .unwrap()
+        };
+        assert_eq!(dry_patch["applied"], json!(false));
+        assert_eq!(dry_patch["luaEvaluated"], json!(false));
+        assert_eq!(dry_patch["templatesSkipped"], json!("not_evaluated"));
+
+        let mut untrusted = StubHssTemplates {
+            outcome: HssTemplateEvalOutcome::Untrusted,
+        };
+        let untrusted_res = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                hss_templates: Some(&mut untrusted),
+                ..ApiHost::default()
+            };
+            api.call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "checkTemplates": true }),
+            )
+            .unwrap()
+        };
+        assert_eq!(untrusted_res["luaEvaluated"], json!(false));
+        assert_eq!(untrusted_res["templatesSkipped"], json!("lua_untrusted"));
+
+        let mut trusted = StubHssTemplates {
+            outcome: HssTemplateEvalOutcome::Evaluated {
+                compiled_lines: 12,
+                diagnostics: Vec::new(),
+                valid: true,
+            },
+        };
+        let trusted_res = {
+            let mut host = ApiHost {
+                documents: Some(&mut docs),
+                hss_templates: Some(&mut trusted),
+                ..ApiHost::default()
+            };
+            api.call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "checkTemplates": true }),
+            )
+            .unwrap()
+        };
+        assert_eq!(trusted_res["luaEvaluated"], json!(true));
+        assert!(trusted_res.get("templatesSkipped").is_none());
+        assert_eq!(trusted_res["compiledLines"], json!(12));
+    }
+
+    #[test]
+    fn hss_check_confined_path_batch_paths_and_convert_boundaries() {
+        let dir = TempDir::new("rc5-p4-hss");
+        let project = dir.0.join("project");
+        let outside = dir.0.join("outside");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+
+        fs::write(
+            project.join("styles.hss"),
+            "HikariSub Source 1\nseed: b2c3d4e5\n\n[style Shared]\nfont: 48 Arial\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("ep01.hss"),
+            "HikariSub Source 1\nseed: q4m7d2xa\ninclude: styles.hss\n\n@k3m5x2qa 0 2\nstyle: Shared\n> Hello\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("broken.hss"),
+            "HikariSub Source 1\nseed: q4m7d2xa\n\n@k3m5x2qa badtime 2\nstyle: Default\n> Bad\n",
+        )
+        .unwrap();
+        fs::write(project.join(".env"), "SECRET=1\n").unwrap();
+        fs::write(outside.join("leak.hss"), SAMPLE_HSS).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.join("leak.hss"), project.join("escape.hss")).unwrap();
+
+        let sample_ass = "\
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Hello convert
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,fx,Generated fx line
+";
+        fs::write(project.join("ep01.ass"), sample_ass).unwrap();
+
+        struct DiskFiles;
+        impl crate::host::FileHost for DiskFiles {
+            fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
+                Some(fs::read(path).ok()?.into_iter().take(at_most).collect())
+            }
+            fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
+                false
+            }
+            fn app_places(&self) -> crate::AppPlaces {
+                crate::AppPlaces::default()
+            }
+        }
+
+        let mut api = Api::new();
+        api.grant_folder("ai:test", &project.to_string_lossy(), false);
+        let mut caller = reviewed_caller();
+        caller.project = project.to_string_lossy().into_owned();
+        let mut docs = SingleDocHost::ass_from(sample_ass);
+        let project_host = StaticProjectHost {
+            root: project.clone(),
+        };
+        let mut exclude_settings = StaticExcludeSettings {
+            patterns: vec![".env".to_owned()],
+        };
+        let mut files = DiskFiles;
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            project: Some(&project_host),
+            settings: Some(&mut exclude_settings),
+            files: Some(&mut files),
+            ..ApiHost::default()
+        };
+
+        let single = api
+            .call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "path": "ep01.hss" }),
+            )
+            .unwrap();
+        assert_eq!(single["valid"], json!(true));
+        assert_eq!(single["compiledLines"], json!(1));
+        assert_eq!(single["path"], json!("ep01.hss"));
+
+        let batch = api
+            .call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "paths": ["ep01.hss", "broken.hss"] }),
+            )
+            .unwrap();
+        assert_eq!(batch["valid"], json!(false));
+        let results = batch["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["valid"], json!(true));
+        assert_eq!(results[1]["valid"], json!(false));
+
+        let too_many: Vec<String> = (0..65).map(|i| format!("f{i}.hss")).collect();
+        assert_eq!(
+            api.call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "paths": too_many })
+            )
+            .unwrap_err()
+            .code,
+            errors::INVALID_PARAMS
+        );
+        assert_eq!(
+            api.call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "document": 1, "path": "ep01.hss" })
+            )
+            .unwrap_err()
+            .code,
+            errors::INVALID_PARAMS
+        );
+        for blocked in ["../outside/leak.hss", ".env"] {
+            assert!(
+                api.call(&mut host, &caller, "hss.check", &json!({ "path": blocked }))
+                    .is_err(),
+                "must refuse {blocked}"
+            );
+        }
+        #[cfg(unix)]
+        assert!(
+            api.call(
+                &mut host,
+                &caller,
+                "hss.check",
+                &json!({ "path": "escape.hss" })
+            )
+            .is_err()
+        );
+
+        let converted_doc = api
+            .call(
+                &mut host,
+                &caller,
+                "hss.convert",
+                &json!({ "stripFx": true, "extractStylesPath": "shared/styles.hss" }),
+            )
+            .unwrap();
+        let hss_text = converted_doc["hss"].as_str().unwrap();
+        assert!(hss_text.contains("Hello convert"));
+        assert!(!hss_text.contains("Generated fx line"));
+        assert!(
+            converted_doc["stylesHss"]
+                .as_str()
+                .unwrap()
+                .contains("[style Default]")
+        );
+        assert_eq!(converted_doc["stylesInclude"], json!("shared/styles.hss"));
+        assert!(!project.join("shared/styles.hss").exists());
+
+        let converted_path = api
+            .call(
+                &mut host,
+                &caller,
+                "hss.convert",
+                &json!({ "path": "ep01.ass", "stripFx": false }),
+            )
+            .unwrap();
+        assert_eq!(converted_path["path"], json!("ep01.ass"));
+        assert!(
+            converted_path["hss"]
+                .as_str()
+                .unwrap()
+                .contains("Generated fx line")
+        );
+
+        assert_eq!(
+            api.call(
+                &mut host,
+                &caller,
+                "hss.convert",
+                &json!({ "path": "ep01.hss" })
+            )
+            .unwrap_err()
+            .code,
+            errors::REFUSED
+        );
     }
 }

@@ -104,6 +104,30 @@ fn validate_extension(ext: &str) -> Result<String, ClipStoreError> {
     }
 }
 
+fn canonical_mime_for_extension(ext: &str) -> &'static str {
+    match ext {
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "opus" => "audio/opus",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+
+fn normalize_clip_mime_type(raw: &str, ext: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("video/")
+        || trimmed.starts_with("audio/")
+        || trimmed.starts_with("image/")
+    {
+        trimmed.to_owned()
+    } else {
+        canonical_mime_for_extension(ext).to_owned()
+    }
+}
+
 fn now_ms() -> u64 {
     static LAST_TS: AtomicU64 = AtomicU64::new(0);
     let wall = SystemTime::now()
@@ -213,10 +237,11 @@ impl ClipStore {
             return Err(ClipStoreError::TooLarge { bytes, limit: cap });
         }
         let ts = now_ms();
+        let mime_type = normalize_clip_mime_type(&input.mime_type, &ext);
         let meta = ClipMetadata {
             clip_id: clip_id.to_owned(),
             uri: format!("{CLIP_URI_PREFIX}{clip_id}"),
-            mime_type: input.mime_type,
+            mime_type,
             extension: ext,
             duration_ms: input.duration_ms,
             bytes,
@@ -266,12 +291,13 @@ impl ClipStore {
         let canon_meta = Self::check_confined(&canon_root, &meta_path)?;
         let raw = fs::read(&canon_meta)
             .map_err(|e| ClipStoreError::Io(format!("{}: {e}", canon_meta.display())))?;
-        let meta: ClipMetadata = serde_json::from_slice(&raw)
+        let mut meta: ClipMetadata = serde_json::from_slice(&raw)
             .map_err(|e| ClipStoreError::Io(format!("corrupt clip metadata: {e}")))?;
         if meta.clip_id != clip_id {
             return Err(ClipStoreError::InvalidClipId(meta.clip_id));
         }
         let ext = validate_extension(&meta.extension)?;
+        meta.mime_type = normalize_clip_mime_type(&meta.mime_type, &ext);
         let data_path = canon_root.join(format!("{clip_id}.{ext}"));
         if fs::symlink_metadata(&data_path).is_err() {
             return Err(ClipStoreError::NotFound(clip_id.to_owned()));
@@ -349,13 +375,17 @@ impl ClipStore {
             let Ok(raw) = fs::read(&path) else {
                 continue;
             };
-            let Ok(meta) = serde_json::from_slice::<ClipMetadata>(&raw) else {
+            let Ok(mut meta) = serde_json::from_slice::<ClipMetadata>(&raw) else {
                 continue;
             };
-            if meta.clip_id != clip_id || validate_extension(&meta.extension).is_err() {
+            if meta.clip_id != clip_id {
                 continue;
             }
-            let data_path = canon_root.join(format!("{clip_id}.{}", meta.extension));
+            let Ok(ext) = validate_extension(&meta.extension) else {
+                continue;
+            };
+            meta.mime_type = normalize_clip_mime_type(&meta.mime_type, &ext);
+            let data_path = canon_root.join(format!("{clip_id}.{ext}"));
             if Self::check_confined(&canon_root, &data_path).is_ok() {
                 out.push(meta);
             }
@@ -593,6 +623,55 @@ mod tests {
             store.peek("../../etc/passwd"),
             Err(ClipStoreError::InvalidClipId(_))
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clip_store_normalizes_text_plain_mime_types_from_extension() {
+        let dir = temp_store_dir("mime-norm");
+        let store = ClipStore::with_limit(dir.clone(), 4096);
+        let mp4 = store
+            .put_bytes(
+                b"\x00\x00\x00\x18ftypmp42",
+                ClipCommit {
+                    extension: "mp4".to_owned(),
+                    mime_type: "text/plain".to_owned(),
+                    duration_ms: 1000,
+                    renderer: None,
+                    width: None,
+                    height: None,
+                },
+            )
+            .expect("put mp4");
+        assert_eq!(mp4.mime_type, "video/mp4");
+
+        let wav = store
+            .put_bytes(
+                b"RIFF\x24\x00\x00\x00WAVE",
+                ClipCommit {
+                    extension: "wav".to_owned(),
+                    mime_type: String::new(),
+                    duration_ms: 500,
+                    renderer: None,
+                    width: None,
+                    height: None,
+                },
+            )
+            .expect("put wav");
+        assert_eq!(wav.mime_type, "audio/wav");
+
+        let mut bad_meta = mp4.clone();
+        bad_meta.mime_type = "text/plain".to_owned();
+        fs::write(
+            dir.join(format!("{}.meta.json", mp4.clip_id)),
+            serde_json::to_vec(&bad_meta).unwrap(),
+        )
+        .unwrap();
+        let (peeked, _) = store.peek(&mp4.clip_id).expect("peek normalized");
+        assert_eq!(peeked.mime_type, "video/mp4");
+        let listed = store.list().expect("list normalized");
+        assert!(listed.iter().all(|c| c.mime_type != "text/plain"));
 
         let _ = fs::remove_dir_all(&dir);
     }

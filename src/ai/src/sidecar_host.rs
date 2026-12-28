@@ -118,7 +118,8 @@ pub type SidecarResult = Result<Value, SidecarFailure>;
 pub type SidecarReply = Box<dyn FnOnce(SidecarResult) + Send + 'static>;
 pub type NotificationHandler = Arc<dyn Fn(&str, &Value) + Send + Sync + 'static>;
 pub type SidecarRequestHandler = Arc<dyn Fn(Value, Arc<SidecarRequest>) + Send + Sync + 'static>;
-pub type McpGate = Arc<dyn Fn(&Value, &str) -> Result<ApiCaller, ApiError> + Send + Sync + 'static>;
+pub type McpGate =
+    Arc<dyn Fn(&Value, &str, &Value) -> Result<ApiCaller, ApiError> + Send + Sync + 'static>;
 pub type McpNotify = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 
 pub type SessionRanHook = Box<dyn FnOnce(&Result<Value, ApiError>) + Send + 'static>;
@@ -1591,7 +1592,7 @@ impl HostCore {
                 );
                 return;
             };
-            match gate(mcp, &operation) {
+            match gate(mcp, &operation, &call_params) {
                 Ok(c) => c,
                 Err(err) => {
                     fail_api(&request, err);

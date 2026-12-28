@@ -31,9 +31,11 @@ use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     AiReviewHost, Api, ApiError as HikariApiError, ApiHost, ApiResult, AskedGit, AutomationHost,
     Caller, CommandHost, DocumentHost, EventBus, FROZEN_REFERENCE_JSON, GitHost, PanelHost,
-    PresenceHost, Problems, ProgramHost, Registry, RowMarks, SettingsHost, VcsFailure,
-    VideoFrameData, WorkspaceDocument, asked_git, check_write_place, git_failure,
+    PresenceHost, Problems, ProgramHost, Registry, ReloadDocumentOutcome, RowMarks, SettingsHost,
+    TemplatePreviewOutcome, VcsFailure, VideoFrameData, WorkspaceDocument, asked_git,
+    check_write_place, git_failure,
 };
+use hikari_automation::KaraokePreviewRunner;
 use hikari_automation_ui::AutomationRuntimeHandle;
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -59,7 +61,7 @@ use automation::{AutomationPort, watch_macros};
 use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
-use karaoke::{AlignPort, KaraokePort};
+use karaoke::{AlignPort, HssTemplatePort, KaraokePort, loaded_templater_script};
 use media::{
     GeneratedInPicture, KeyframesPort, MediaMuxPort, MediaPort, OpenVideo, RenderPort, Shown,
 };
@@ -321,6 +323,7 @@ fn with_plugin_reach<R>(
         slow,
     };
     let audio_display = audio.as_ref().and_then(|audio| audio.audio());
+    let templater_script = loaded_templater_script(cx);
     let mut karaoke_port = KaraokePort::new(
         services
             .as_ref()
@@ -328,6 +331,7 @@ fn with_plugin_reach<R>(
             .filter(|analyzer| analyzer.is_available()),
         audio_display.clone(),
         lua_trust(cx),
+        templater_script,
         slow,
     );
     let mut align_port = AlignPort::new(audio_display, slow);
@@ -360,7 +364,9 @@ fn with_plugin_reach<R>(
         let mut workspace_port = WorkspacePort {
             cx: app,
             after: Rc::clone(&after),
+            slow,
         };
+        let mut hss_templates_port = HssTemplatePort { cx: app, slow };
         let translation_port = TranslationPort { cx: app, paths };
         let mut keyframes_port = KeyframesPort(app);
         let mut git_port = GitPort(slow);
@@ -421,6 +427,7 @@ fn with_plugin_reach<R>(
             keyframes: Some(&mut keyframes_port),
             align: Some(&mut align_port),
             karaoke: Some(&mut karaoke_port),
+            hss_templates: Some(&mut hss_templates_port),
             effects: Some(&effects_port),
             typeset: Some(&effects_port),
             motion: Some(&motion_port),
@@ -835,6 +842,86 @@ async fn do_wanted(wanted: Wanted, waiting: &StillWaiting, cx: &mut AsyncApp) ->
                 }
             }
             Some(Done::Grammar(Ok(results)))
+        }
+        Wanted::ReloadDocument { document, force } => {
+            let outcome = cx.update(|cx| {
+                let res = if force {
+                    crate::file_bars::force_reload_document_from_disk(document, cx)
+                } else {
+                    crate::file_bars::reload_document_from_disk(document, cx)
+                };
+                match res {
+                    Ok(crate::file_bars::ReloadOutcome::Reloaded {
+                        document,
+                        revision,
+                        lines,
+                    }) => ReloadDocumentOutcome::Reloaded {
+                        document,
+                        revision,
+                        lines,
+                    },
+                    Ok(crate::file_bars::ReloadOutcome::Unchanged { document, revision }) => {
+                        ReloadDocumentOutcome::Unchanged { document, revision }
+                    }
+                    Err(crate::file_bars::ReloadFailure::Dirty) => ReloadDocumentOutcome::Dirty,
+                    Err(crate::file_bars::ReloadFailure::PendingReview) => {
+                        ReloadDocumentOutcome::PendingReview
+                    }
+                    Err(crate::file_bars::ReloadFailure::NoFileOnDisk) => {
+                        ReloadDocumentOutcome::NoFileOnDisk
+                    }
+                    Err(crate::file_bars::ReloadFailure::Saving) => ReloadDocumentOutcome::Saving,
+                    Err(crate::file_bars::ReloadFailure::TooLarge) => {
+                        ReloadDocumentOutcome::TooLarge
+                    }
+                    Err(crate::file_bars::ReloadFailure::UnsupportedFormat) => {
+                        ReloadDocumentOutcome::UnsupportedFormat
+                    }
+                    Err(crate::file_bars::ReloadFailure::UnknownDocument) => {
+                        ReloadDocumentOutcome::NotFound
+                    }
+                    Err(other) => ReloadDocumentOutcome::Failed(format!(
+                        "Could not reload document from disk ({}).",
+                        other.code()
+                    )),
+                }
+            });
+            Some(Done::ReloadDocument(outcome))
+        }
+        Wanted::KaraokeTemplatePreview { script, snapshot } => {
+            let helper = crate::template_helper();
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let runner = cx.update(|cx| {
+                let runner = KaraokePreviewRunner::new(helper.path, helper.include);
+                let services = cx.try_global::<ServiceRegistryGlobal>();
+                let measure = hikari_automation::measure_service_handler(
+                    services.map(|s| Arc::clone(s.text_measure())),
+                    services.map(|s| Arc::clone(s.glyph_outlines())),
+                );
+                let window = hikari_shell::active_settings_window(cx);
+                let runtime = cx.try_global::<AutomationRuntimeHandle>();
+                runner.set_service_handler(match runtime {
+                    Some(runtime) => runtime.0.read(cx).templater_services(measure, window, cx),
+                    None => measure,
+                });
+                runner.set_script(script);
+                runner
+            });
+            runner.run(
+                *snapshot,
+                Box::new(move |preview| {
+                    let _ = tx.send(TemplatePreviewOutcome {
+                        result: preview.result,
+                        error: preview.error,
+                    });
+                }),
+            );
+            let outcome = rx.await.unwrap_or_else(|_| TemplatePreviewOutcome {
+                result: None,
+                error: "The karaoke templater stopped before returning a preview.".to_owned(),
+            });
+            drop(runner);
+            Some(Done::KaraokeTemplatePreview(outcome))
         }
         wanted => {
             let done = cx.update(studio)?.run(wanted, waiting).await.ok()?;

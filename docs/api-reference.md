@@ -33,7 +33,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `video.frame_at_time` | read | 1 | 0.1.0 | The video frame shown at a time. |
 | `video.time_of_frame` | read | 1 | 0.1.0 | The time a video frame starts, in milliseconds. |
 | `video.frame` | read | 1 | 0.1.0 | One video frame as BGRA pixels in base64, with every Line, one Line or none drawn on it, optionally cropped, scaled to fit maxEdge and maxPixels. |
-| `video.ink_bounds` | read | 1 | 0.1.0 | Where one Line's ink, or every Line's, lies on a video frame, in video pixels. |
+| `video.ink_bounds` | read | 1 | 0.1.0 | Where one Line's rendered ink, or every Line's (including active renderer, compiled FX, and override transforms), lies on a video frame, in video pixels. |
 | `video.colours` | read | 1 | 0.1.0 | The colours of a video frame at points, as ASS &HBBGGRR&, each the mean of the square radius pixels around it. |
 | `video.keyframes` | read | 1 | 0.1.0 | The keyframes from one time to another, each with its start time. |
 | `video.frames` | read | 1 | 0.1.0 | Video frames from one to another, every stride-th, scaled to fit maxEdge, as luma or BGRA in base64. At most 256 frames and 16 MiB of pixels come in one call. |
@@ -132,7 +132,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `hosts.merge` | write | 1 | 0.1.0 | Merges a pull request at its site. The user is asked. Plugins only. |
 | `hosts.checks` | read | 1 | 0.1.0 | The Checks of a commit. Plugins only. |
 | `hosts.checks_rerun` | write | 1 | 0.1.0 | Runs the failed Checks of a commit again. The user is asked. Plugins only. |
-| `blocks.list` | read | 1 | 0.1.0 | The blocks of an open .hss as they are now, a page at a time; none for other formats. |
+| `blocks.list` | read | 1 | 0.1.0 | Blocks of an open or confined .hss, paged. |
 | `generated.bake` | write | 1 | 0.1.0 | Turns generated Lines of a .hss into ordinary Lines, in the place they show, as one undo step. A karaoke block they came from becomes a comment; an effect or motion block goes, with its other sources baked too. |
 | `generated.remove` | write | 1 | 0.1.0 | Removes the effect and motion blocks of these Lines of a .hss as one undo step. The Lines stay as ordinary ones. |
 | `generated.reroll` | write | 1 | 0.1.0 | Gives the blocks that make Lines in a .hss a new seed as one undo step, so what they draw at random changes. |
@@ -145,7 +145,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `fonts.attach` | write | 1 | 0.1.0 | Attaches discovered or workspace-confined font files to the active Document and/or prunes unused or named font attachments in a single atomic undo step recorded in AI review. |
 | `hss.inspect` | read | 1 | 0.1.0 | The live serialized .hss source, parsed blocks, and compile diagnostics of an open Document. |
 | `media.active` | read | 1 | 0.1.0 | Active video and audio state: path, resolution, fps, duration, streams, keyframes, and subtitle renderer. |
-| `hss.check` | read | 1 | 0.1.0 | Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics. |
+| `hss.check` | read | 1 | 0.1.0 | Validates and compile-checks an open .hss Document, an inline source string, or confined project .hss path(s) without modifying state, reporting unevaluated Lua/generator blocks. |
 | `hss.patch` | write | 1 | 0.1.0 | Applies targeted .hss edits, compile-verifies them, rolls back on errors unless allow_errors is true, and commits atomically. |
 | `media.inspect` | read | 1 | 0.1.0 | Inspects the active video or a granted media file: container metadata, tracks, codecs, resolution, fps, duration, chapters, attachments, embedded subtitles and optional keyframes. |
 | `media.extract_audio` | read | 1 | 0.1.0 | Extracts a bounded time range (up to 20 minutes) of audio into the confined ai/clips/ scratch store as WAV, MP3 or Opus. |
@@ -166,7 +166,7 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `japanese.tokenize` | read | 1 | 0.1.0 | Runs MeCab Japanese morphological analysis over text or Document Lines, returning tokens (surface, katakana reading, hiragana, lemma, POS) plus furigana and karaoke syllable splits. |
 | `document.compare` | read | 1 | 0.1.0 | Semantically compares a Document against another open Document or confined workspace subtitle file, returning aligned line-level changes and field deltas. |
 | `visual.sample_frame_color` | read | 1 | 0.1.0 | Samples exact sRGB (#RRGGBB), ASS (&HBBGGRR&), and WCAG luminance/contrast ratios at a pixel (x, y) or across a bounded rectangle directly from the decoded video frame. |
-| `visual.measure_text_bbox` | read | 1 | 0.1.0 | Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics. |
+| `visual.measure_text_bbox` | read | 1 | 0.1.0 | Measures a raw subtitle line's offscreen bounding box on a transparent canvas using the active subtitle renderer (without compiled .hss FX or video frame context) and optionally checks collision against another line. |
 | `visual.solve_perspective` | read | 1 | 0.1.0 | Computes exact ASS perspective transform tags (pos, org, fax, fay, frx, fry, frz, fscx, fscy) and a ready-to-apply override block from a 4-point convex target quad. |
 | `motion.inspect` | read | 1 | 0.1.0 | Inspects attached motion tracks on the active Document and Project, returning track ids, frame ranges, transform channels, and summary statistics. |
 | `motion.apply_tracking` | write | 1 | 0.1.0 | Applies a 2D (translation/scale/rotation/clip) or 4-point perspective motion track to target Lines frame-by-frame with dryRun preview and single-step atomic undo. |
@@ -175,7 +175,9 @@ Version 1 of the Hikari API, generated from HikariSub's own registry: the same r
 | `project.list_files` | read | 1 | 0.1.0 | Lists files and folders under the granted project root with bounded depth and count, enforcing ai.exclude and symlink confinement. |
 | `project.open_document` | write | 1 | 0.1.0 | Switches to an already-open tab by document id or opens a confined subtitle file inside the granted project root. |
 | `document.resample` | write | 1 | 0.1.0 | Resamples script resolution, borders, margins, override tags, drawings, and YCbCr color matrix with optional dryRun preview and single-step atomic undo. |
-| `document.export` | write | 1 | 0.1.0 | Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory. |
+| `document.export` | write | 1 | 0.1.0 | Exports the active .hss or .ass Document to .ass, .srt, .vtt, .ttml, or .srv3 with configurable export filters inside a confined output directory. |
+| `hss.convert` | read | 1 | 0.1.0 | Converts an open .ass Document or confined project .ass file into canonical .hss source without writing to disk. |
+| `document.reload` | write | 1 | 0.1.0 | Reloads an open subtitle Document from its file on disk, refusing dirty or pending-review tabs unless force is true. |
 
 ### `documents.list`
 
@@ -771,7 +773,7 @@ One video frame as BGRA pixels in base64, with every Line, one Line or none draw
 
 Read. Since version 1.
 
-Where one Line's ink, or every Line's, lies on a video frame, in video pixels.
+Where one Line's rendered ink, or every Line's (including active renderer, compiled FX, and override transforms), lies on a video frame, in video pixels.
 
 **Parameters**
 
@@ -3069,17 +3071,19 @@ Runs the failed Checks of a commit again. The user is asked. Plugins only.
 
 Read. Since version 1.
 
-The blocks of an open .hss as they are now, a page at a time; none for other formats.
+Blocks of an open or confined .hss, paged.
 
 **Parameters**
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
-| `kinds` | array of [BlockKind](#blockkind) |  | Only blocks of these kinds. |
-| `ids` | array of [BlockId](#blockid) |  | Only the blocks with these ids. 1 to 5000 items. |
+| `document` | [DocumentId](#documentid) |  | Active Document if omitted. |
+| `kinds` | array of [BlockKind](#blockkind) |  | Filter by block kind. |
+| `ids` | array of [BlockId](#blockid) |  | Filter by block id. 1 to 5000 items. |
 | `offset` | integer |  | At least 0. |
-| `limit` | integer |  | 1000 when omitted. A page also ends at 4 MiB of fields: go on at offset plus the number of blocks given. From 1 to 5000. |
+| `limit` | integer |  | Default 1000; 4 MiB page cap. From 1 to 5000. |
+| `path` | string |  | Confined .hss path. Not empty. |
+| `folder` | string |  | Folder for path. Not empty. |
 
 **Result**
 
@@ -3088,6 +3092,7 @@ The blocks of an open .hss as they are now, a page at a time; none for other for
 | `revision` | [Revision](#revision) | yes |  |
 | `total` | integer | yes | How many blocks match, on all pages. At least 0. |
 | `blocks` | array of [Block](#block) | yes |  |
+| `path` | string |  | Relative path inspected when path was supplied. |
 
 ### `generated.bake`
 
@@ -3227,12 +3232,14 @@ Audits the active Document's styles and dialogue lines for missing font families
 | `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
 | `includeUnusedStyles` | boolean |  | Also audit styles with no dialogue lines; defaults to true. |
 | `maxMissingGlyphs` | integer |  | Cap on missing glyph entries returned; defaults to 200. From 1 to 1000. |
+| `path` | string |  | Relative path to a confined .ass or .hss file inside folder; mutually exclusive with document. Not empty. |
+| `folder` | string |  | Granted folder handle for path; defaults to project. Not empty. |
 
 **Result**
 
 | Field | Type | Always | Meaning |
 | --- | --- | --- | --- |
-| `document` | [DocumentId](#documentid) | yes |  |
+| `document` | [DocumentId](#documentid) or null | yes | Open Document id, or null when auditing a disk path. |
 | `revision` | [Revision](#revision) | yes |  |
 | `ok` | boolean | yes |  |
 | `summary` | object | yes |  |
@@ -3297,6 +3304,7 @@ Audits the active Document's styles and dialogue lines for missing font families
 | `unusedAttachments[].name` | string | yes |  |
 | `unusedAttachments[].families` | array of string | yes |  |
 | `unusedAttachments[].size` | integer | yes | At least 0. |
+| `path` | string |  | Relative path audited when path was supplied. |
 
 ### `fonts.check_coverage`
 
@@ -3537,7 +3545,7 @@ Active video and audio state: path, resolution, fps, duration, streams, keyframe
 
 Read. Since version 1.
 
-Compiles and validates the active .hss document (or candidate source), returning line/column diagnostics.
+Validates and compile-checks an open .hss Document, an inline source string, or confined project .hss path(s) without modifying state, reporting unevaluated Lua/generator blocks.
 
 **Parameters**
 
@@ -3545,6 +3553,10 @@ Compiles and validates the active .hss document (or candidate source), returning
 | --- | --- | --- | --- |
 | `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
 | `source` | string |  | Optional candidate .hss source to validate instead of the open Document. |
+| `path` | string |  | Relative path to a confined .hss file inside folder; mutually exclusive with source, document, and paths. Not empty. |
+| `paths` | array of string |  | Up to 64 relative paths to confined .hss files inside folder; mutually exclusive with source, document, and path. 1 to 64 items. |
+| `folder` | string |  | Granted folder handle for path or paths; defaults to project. Not empty. |
+| `checkTemplates` | boolean |  | When true on a trusted document or project, evaluate [template] and generator blocks to report real compiledLines; untrusted documents skip Lua with templatesSkipped: "lua_untrusted". |
 
 **Result**
 
@@ -3555,6 +3567,20 @@ Compiles and validates the active .hss document (or candidate source), returning
 | `diagnostics` | array of [HssDiagnostic](#hssdiagnostic) | yes |  |
 | `blockCount` | integer | yes | At least 0. |
 | `compiledLines` | integer |  | At least 0. |
+| `luaEvaluated` | boolean |  | Whether Lua [template] or generator blocks were evaluated during this check. |
+| `templatesSkipped` | one of `not_evaluated` or `lua_untrusted` |  | Present when generator blocks exist in the document or its includes and were not evaluated. |
+| `path` | string |  | Relative path checked when path was supplied. |
+| `totalFiles` | integer |  | Total files checked in a batch paths call. At least 0. |
+| `passedFiles` | integer |  | Number of valid files in a batch paths call. At least 0. |
+| `failedFiles` | integer |  | Number of invalid files in a batch paths call. At least 0. |
+| `results` | array of objects |  | Per-file check results when paths was supplied. |
+| `results[].path` | string | yes |  |
+| `results[].valid` | boolean | yes |  |
+| `results[].diagnostics` | array of [HssDiagnostic](#hssdiagnostic) | yes |  |
+| `results[].blockCount` | integer | yes | At least 0. |
+| `results[].compiledLines` | integer |  | At least 0. |
+| `results[].luaEvaluated` | boolean | yes |  |
+| `results[].templatesSkipped` | one of `not_evaluated` or `lua_untrusted` |  |  |
 
 ### `hss.patch`
 
@@ -3572,6 +3598,7 @@ Applies targeted .hss edits, compile-verifies them, rolls back on errors unless 
 | `edits` | array of [HssPatchEdit](#hsspatchedit) | yes | Ordered block, line-range, or text edits. 1 to 1000 items. |
 | `allow_errors` | boolean |  | Apply even when compile diagnostics contain errors. |
 | `dry_run` | boolean |  | Validate and return diagnostics without mutating the Document. |
+| `dryRun` | boolean |  | Alias for dry_run: validate edits and return diagnostics without modifying the Document. |
 
 **Result**
 
@@ -3584,6 +3611,8 @@ Applies targeted .hss edits, compile-verifies them, rolls back on errors unless 
 | `diagnostics` | array of [HssDiagnostic](#hssdiagnostic) | yes |  |
 | `blockCount` | integer | yes | At least 0. |
 | `compiledLines` | integer |  | At least 0. |
+| `luaEvaluated` | boolean |  | Whether Lua [template] or generator blocks were evaluated during patch validation. |
+| `templatesSkipped` | one of `not_evaluated` or `lua_untrusted` |  | Present when generator blocks exist in the patched document or its includes and were not evaluated. |
 
 ### `media.inspect`
 
@@ -4172,12 +4201,18 @@ Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration
 | `thresholds.maxDurationMs` | integer |  | At least 1. |
 | `thresholds.allCharsForCps` | boolean |  |  |
 | `thresholds.allCharsForWraps` | boolean |  |  |
+| `path` | string |  | Relative path to a confined subtitle file inside folder; mutually exclusive with document. Not empty. |
+| `folder` | string |  | Granted folder handle for path; defaults to project. Not empty. |
+| `excludeKaraoke` | boolean |  | Exclude karaoke, template, and generated FX lines from dialogue rules (cps, cpl, max_lines, duration, overlap, duplicate_consecutive); defaults to true. |
+| `excludeDrawings` | boolean |  | Exclude ASS vector drawing (\p1+) lines from dialogue rules; defaults to true. |
+| `excludePositionedSigns` | boolean |  | Exclude positioned sign lines (\pos, \move, \org) from dialogue rules; defaults to false. |
+| `excludeStyles` | array of string |  | Style names to exclude from QC findings (case-insensitive). |
 
 **Result**
 
 | Field | Type | Always | Meaning |
 | --- | --- | --- | --- |
-| `document` | [DocumentId](#documentid) | yes |  |
+| `document` | [DocumentId](#documentid) or null | yes | Open Document id, or null when auditing a disk path. |
 | `revision` | [Revision](#revision) | yes |  |
 | `inspectedLines` | integer | yes | At least 0. |
 | `totalFindings` | integer | yes | At least 0. |
@@ -4207,6 +4242,7 @@ Runs deterministic quality checks over a Document (CPS, CPL, max lines, duration
 | `findings[].metric` | number | yes |  |
 | `findings[].threshold` | number | yes |  |
 | `findings[].detail` | string | yes |  |
+| `path` | string |  | Relative path audited when path was supplied. |
 
 ### `spelling.check`
 
@@ -4228,12 +4264,14 @@ Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped
 | `ignoreUppercase` | boolean |  |  |
 | `maxSuggestions` | integer |  | Maximum suggestions per word (default 5). From 0 to 20. |
 | `maxFindings` | integer |  | Maximum findings returned (default 200). From 1 to 500. |
+| `path` | string |  | Relative path to a confined subtitle file inside folder; mutually exclusive with document. Not empty. |
+| `folder` | string |  | Granted folder handle for path; defaults to project. Not empty. |
 
 **Result**
 
 | Field | Type | Always | Meaning |
 | --- | --- | --- | --- |
-| `document` | [DocumentId](#documentid) | yes |  |
+| `document` | [DocumentId](#documentid) or null | yes | Open Document id, or null when checking a disk path. |
 | `revision` | [Revision](#revision) | yes |  |
 | `language` | string | yes |  |
 | `availableLanguages` | array of string | yes |  |
@@ -4252,6 +4290,7 @@ Runs Hunspell spell checking over subtitle Lines with ASS override tags stripped
 | `findings[].rawByteEnd` | integer | yes | At least 0. |
 | `findings[].ruleId` | string | yes |  |
 | `findings[].suggestions` | array of string | yes |  |
+| `path` | string |  | Relative path checked when path was supplied. |
 
 ### `grammar.check`
 
@@ -4272,12 +4311,16 @@ Runs deterministic grammar checks over subtitle Lines with ASS override tags str
 | `includeComments` | boolean |  |  |
 | `rules` | array of string |  | Filter findings to these rule IDs. At least 1 items. |
 | `maxFindings` | integer |  | Maximum findings returned (default 200). From 1 to 500. |
+| `path` | string |  | Relative path to a confined subtitle file inside folder; mutually exclusive with document. Not empty. |
+| `folder` | string |  | Granted folder handle for path; defaults to project. Not empty. |
+| `language` | string |  | Optional language tag override; non-English documents and karaoke romaji lines are skipped unless force is true or an English language is specified. Not empty. |
+| `force` | boolean |  | Force running English Harper rules even on non-English documents, non-Latin lines, or karaoke lines (default false). |
 
 **Result**
 
 | Field | Type | Always | Meaning |
 | --- | --- | --- | --- |
-| `document` | [DocumentId](#documentid) | yes |  |
+| `document` | [DocumentId](#documentid) or null | yes | Open Document id, or null when checking a disk path. |
 | `revision` | [Revision](#revision) | yes |  |
 | `dialect` | string | yes |  |
 | `inspectedLines` | integer | yes | At least 0. |
@@ -4296,6 +4339,9 @@ Runs deterministic grammar checks over subtitle Lines with ASS override tags str
 | `findings[].rawByteStart` | integer | yes | At least 0. |
 | `findings[].rawByteEnd` | integer | yes | At least 0. |
 | `findings[].suggestions` | array of string | yes |  |
+| `path` | string |  | Relative path checked when path was supplied. |
+| `language` | string |  | Resolved document or requested language tag, when known. |
+| `skippedLines` | integer |  | Number of non-English or karaoke lines skipped by language-aware filtering. At least 0. |
 
 ### `japanese.tokenize`
 
@@ -4464,7 +4510,7 @@ Samples exact sRGB (#RRGGBB), ASS (&HBBGGRR&), and WCAG luminance/contrast ratio
 
 Read. Since version 1.
 
-Renders a candidate or existing Line offscreen at script resolution through the active subtitle renderer without mutating the Document, returning exact pixel bounds, overflow flags, and optional collision metrics.
+Measures a raw subtitle line's offscreen bounding box on a transparent canvas using the active subtitle renderer (without compiled .hss FX or video frame context) and optionally checks collision against another line.
 
 **Parameters**
 
@@ -4910,14 +4956,14 @@ Resamples script resolution, borders, margins, override tags, drawings, and YCbC
 
 Write. Since version 1.
 
-Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with configurable export filters inside a confined output directory.
+Exports the active .hss or .ass Document to .ass, .srt, .vtt, .ttml, or .srv3 with configurable export filters inside a confined output directory.
 
 **Parameters**
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
-| `format` | one of `ass`, `srt`, `vtt` or `srv3` | yes | Target subtitle export format. |
+| `format` | one of `ass`, `srt`, `vtt`, `ttml` or `srv3` | yes | Target subtitle export format. |
 | `path` | string | yes | Relative output path inside the granted folder with an extension matching format. Not empty. |
 | `folder` | string |  | Granted folder handle; defaults to project. Not empty. |
 | `overwrite` | boolean |  | Allow replacing an existing output file (default false). |
@@ -4943,7 +4989,7 @@ Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with conf
 | Field | Type | Always | Meaning |
 | --- | --- | --- | --- |
 | `document` | [DocumentId](#documentid) | yes |  |
-| `format` | one of `ass`, `srt`, `vtt` or `srv3` | yes |  |
+| `format` | one of `ass`, `srt`, `vtt`, `ttml` or `srv3` | yes |  |
 | `path` | string | yes |  |
 | `bytes` | integer | yes | At least 0. |
 | `linesWritten` | integer | yes | At least 0. |
@@ -4956,6 +5002,68 @@ Exports the active .hss or .ass Document to .ass, .srt, .vtt, or .srv3 with conf
 | `written` | boolean | yes |  |
 | `staged` | boolean | yes |  |
 | `dryRun` | boolean | yes |  |
+
+### `hss.convert`
+
+Read. Since version 1.
+
+Converts an open .ass Document or confined project .ass file into canonical .hss source without writing to disk.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Open .ass Document to convert; defaults to the active Document when path is omitted. |
+| `path` | string |  | Relative path to a confined .ass file inside folder; mutually exclusive with document. Not empty. |
+| `folder` | string |  | Granted folder handle for path; defaults to project. Not empty. |
+| `stripFx` | boolean |  | Drop lines whose effect is "fx" before converting (default false). |
+| `karaokeBlocks` | boolean |  | Convert karaoke and template lines into canonical [karaoke] and [template] blocks (default true). |
+| `extractStylesPath` | string |  | Optional relative .hss include path (e.g. "styles.hss") to split [style] blocks into a separate stylesHss payload. Not empty. |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `hss` | string | yes | Converted canonical .hss UTF-8 source. |
+| `stylesHss` | string |  | Extracted styles .hss source when extractStylesPath was set. |
+| `stylesInclude` | string |  | Relative include path inserted for stylesHss. |
+| `addedFiles` | array of objects |  | Metadata for embedded attachments that would be written alongside the .hss file. |
+| `addedFiles[].path` | string | yes |  |
+| `addedFiles[].bytes` | integer | yes | At least 0. |
+| `notCarried` | array of objects | yes | ASS elements that .hss conversion does not carry over. |
+| `notCarried[].kind` | string | yes |  |
+| `notCarried[].detail` | string | yes |  |
+| `notes` | integer | yes | At least 0. |
+| `groups` | integer | yes | At least 0. |
+| `undrawnReadings` | integer | yes | At least 0. |
+| `strippedFxLines` | integer | yes | At least 0. |
+| `scripts` | array of string | yes |  |
+| `document` | [DocumentId](#documentid) |  |  |
+| `path` | string |  |  |
+
+### `document.reload`
+
+Write. Since version 1.
+
+Reloads an open subtitle Document from its file on disk, refusing dirty or pending-review tabs unless force is true.
+
+**Parameters**
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) |  | Defaults to the active Document. |
+| `force` | boolean |  | Discard unsaved edits and pending AI review changes when reloading (default false; disallowed over external MCP). |
+
+**Result**
+
+| Field | Type | Always | Meaning |
+| --- | --- | --- | --- |
+| `document` | [DocumentId](#documentid) | yes |  |
+| `reloaded` | boolean | yes |  |
+| `unchanged` | boolean | yes |  |
+| `revision` | [Revision](#revision) | yes |  |
+| `lines` | integer |  | At least 0. |
+| `path` | string |  |  |
 
 ## Events
 

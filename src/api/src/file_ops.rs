@@ -1,12 +1,17 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
+use hikari_ass::load_subtitle;
 use hikari_base64::{decode as b64_decode, encode as b64_encode};
+use hikari_document::SubtitleDocument;
+use hikari_hss_session::{IncludeSource, open_hss};
 use hikari_workspace::is_video_extension;
 use serde_json::{Value, json};
 
 use crate::folder::{AI_EXCLUDE_DEFAULTS, folder_entries, path_inside, weakly_canonical};
 use crate::guarded_places::{GuardedPath, guarded_path};
 use crate::host::{ApiHost, FileHost, ProjectHost, StagedFile};
+use crate::hss_patch_ops::ConfinedIncludeResolver;
 use crate::kept_files::{Kept, KeptFiles, ProjectList};
 use crate::registry::{
     Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err,
@@ -682,4 +687,349 @@ pub(crate) fn op_files_write(
         written["staged"] = json!(true);
     }
     Ok(written)
+}
+
+pub(crate) struct ConfinedFile {
+    pub(crate) real: PathBuf,
+    pub(crate) display_path: String,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) project_root: Option<PathBuf>,
+}
+
+fn reject_symlink_chain_confined(root: &Path, relative: &str) -> Result<(), Box<ApiError>> {
+    let mut cur = fs::canonicalize(root).map_err(|_| {
+        err_with(
+            errors::NOT_FOUND,
+            "The granted folder is not accessible.",
+            json!({ "path": relative }),
+        )
+    })?;
+    for part in relative.split('/').filter(|p| !p.is_empty()) {
+        cur.push(part);
+        let meta = fs::symlink_metadata(&cur).map_err(|_| {
+            err_with(
+                errors::NOT_FOUND,
+                format!("\"{relative}\" was not found."),
+                json!({ "path": relative }),
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(err_with(
+                errors::REFUSED,
+                format!("\"{relative}\" traverses a symbolic link, which is refused."),
+                json!({ "path": relative, "reason": "symlink" }),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_confined_read_path(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    raw_path: &str,
+    folder_handle: Option<&str>,
+    path_pointer: &str,
+) -> Result<(PathBuf, String, Option<PathBuf>), Box<ApiError>> {
+    if raw_path.is_empty() || raw_path.bytes().any(|b| b == 0 || b < 0x20 || b == 0x7F) {
+        return Err(err_with(
+            errors::INVALID_PARAMS,
+            format!("Parameter {path_pointer}: path contains invalid characters."),
+            json!({ "pointer": path_pointer }),
+        ));
+    }
+
+    let resolve_in_folder = |folder: &GrantedFolder,
+                             rel: &str|
+     -> Result<(PathBuf, String, Option<PathBuf>), Box<ApiError>> {
+        let normalized = rel.replace('\\', "/");
+        if normalized.starts_with('/') {
+            return Err(err_with(
+                errors::NOT_GRANTED,
+                format!("\"{rel}\" must be a relative path inside the folder."),
+                json!({ "path": rel }),
+            ));
+        }
+        let real = path_inside(Path::new(&folder.path), &normalized).map_err(|why| {
+            err_with(
+                errors::NOT_GRANTED,
+                format!("\"{rel}\": {why}."),
+                json!({ "path": rel }),
+            )
+        })?;
+        reject_symlink_chain_confined(Path::new(&folder.path), &normalized)?;
+        if let Some(kept) = KeptInFolder::new(host, caller, folder) {
+            kept.check(&normalized, &real, false)?;
+        }
+        let root = fs::canonicalize(&folder.path)
+            .ok()
+            .or_else(|| Some(PathBuf::from(&folder.path)));
+        Ok((real, normalized, root))
+    };
+
+    if let Some(handle) = folder_handle {
+        let folder = granted_folder(api, host, caller, handle)?;
+        return resolve_in_folder(&folder, raw_path);
+    }
+
+    let mut folders: Vec<GrantedFolder> = Vec::new();
+    if let Some(proj) = project_folder(host, caller) {
+        folders.push(proj);
+    }
+    if let Some(grants) = api.caller_grants(&caller.id) {
+        folders.extend(grants.folders.iter().cloned());
+    }
+    if !caller.reviewed
+        && folders.is_empty()
+        && let Some(proj) = host.project.and_then(|p| p.project())
+        && !proj.root.is_empty()
+    {
+        folders.push(GrantedFolder {
+            handle: PROJECT_FOLDER_HANDLE.to_owned(),
+            name: proj.name,
+            path: proj.root,
+            writable: false,
+        });
+    }
+
+    let candidate = Path::new(raw_path);
+    if !candidate.is_absolute() {
+        if folders.is_empty() {
+            return Err(err_with(
+                errors::NOT_GRANTED,
+                format!(
+                    "No project or granted folder is available to resolve {}.",
+                    path_pointer.trim_start_matches('/')
+                ),
+                json!({ "path": raw_path }),
+            ));
+        }
+        let mut last_err = None;
+        for folder in &folders {
+            match resolve_in_folder(folder, raw_path) {
+                Ok(found) => return Ok(found),
+                Err(e) => {
+                    if e.code == errors::REFUSED {
+                        return Err(e);
+                    }
+                    last_err = Some(e);
+                }
+            }
+        }
+        return Err(last_err.unwrap_or_else(|| {
+            err_with(
+                errors::NOT_GRANTED,
+                format!("\"{raw_path}\" is not accessible."),
+                json!({ "path": raw_path }),
+            )
+        }));
+    }
+
+    if candidate
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            format!("\"{raw_path}\" must not contain parent-directory traversal."),
+            json!({ "path": raw_path }),
+        ));
+    }
+
+    for folder in &folders {
+        let raw_root = Path::new(&folder.path);
+        let canon_root = fs::canonicalize(raw_root).ok();
+        let rel = candidate.strip_prefix(raw_root).ok().or_else(|| {
+            canon_root
+                .as_deref()
+                .and_then(|root| candidate.strip_prefix(root).ok())
+        });
+        if let Some(rel_path) = rel {
+            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+            if rel_str.is_empty() {
+                return Err(err_with(
+                    errors::REFUSED,
+                    format!("\"{raw_path}\" is not a regular file."),
+                    json!({ "path": raw_path, "reason": "not_regular_file" }),
+                ));
+            }
+            let (real, _, root) = resolve_in_folder(folder, &rel_str)?;
+            return Ok((real, raw_path.to_owned(), root));
+        }
+    }
+
+    let granted_match = api
+        .caller_grants(&caller.id)
+        .and_then(|grants| {
+            grants
+                .files
+                .iter()
+                .find(|granted| Path::new(&granted.path) == candidate)
+        })
+        .map(|granted| granted.path.clone());
+    let Some(granted_path) = granted_match else {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            format!("\"{raw_path}\" is outside granted folders or excluded by ai.exclude."),
+            json!({ "path": raw_path }),
+        ));
+    };
+
+    let sym = fs::symlink_metadata(candidate).map_err(|_| {
+        err_with(
+            errors::NOT_FOUND,
+            format!("\"{raw_path}\" was not found."),
+            json!({ "path": raw_path }),
+        )
+    })?;
+    if sym.file_type().is_symlink() {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{raw_path}\" is a symbolic link, which is refused."),
+            json!({ "path": raw_path, "reason": "symlink" }),
+        ));
+    }
+    let real = fs::canonicalize(candidate).map_err(|_| {
+        err_with(
+            errors::NOT_FOUND,
+            format!("\"{raw_path}\" was not found."),
+            json!({ "path": raw_path }),
+        )
+    })?;
+    if !fs::canonicalize(&granted_path).is_ok_and(|p| p == real)
+        || !may_read(api, host, caller, candidate)
+    {
+        return Err(err_with(
+            errors::NOT_GRANTED,
+            format!("\"{raw_path}\" is outside granted folders or excluded by ai.exclude."),
+            json!({ "path": raw_path }),
+        ));
+    }
+    Ok((real, raw_path.to_owned(), None))
+}
+
+pub(crate) fn read_confined_file(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    raw_path: &str,
+    folder_handle: Option<&str>,
+    path_pointer: &str,
+) -> Result<ConfinedFile, Box<ApiError>> {
+    let Some(files) = host.files.as_deref() else {
+        return Err(err(errors::UNAVAILABLE, "Files are not available."));
+    };
+    let (real, display_path, project_root) =
+        resolve_confined_read_path(api, host, caller, raw_path, folder_handle, path_pointer)?;
+    let meta = fs::symlink_metadata(&real).map_err(|_| {
+        err_with(
+            errors::NOT_FOUND,
+            format!("\"{display_path}\" cannot be read."),
+            json!({ "path": display_path }),
+        )
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{display_path}\" is a symbolic link, which is refused."),
+            json!({ "path": display_path, "reason": "symlink" }),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{display_path}\" is not a regular file."),
+            json!({ "path": display_path, "reason": "not_regular_file" }),
+        ));
+    }
+    if meta.len() > MAX_FILE_BYTES as u64 {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{display_path}\" is larger than 16 MiB."),
+            json!({ "path": display_path, "reason": "too_large" }),
+        ));
+    }
+    let real_str = real.to_string_lossy().into_owned();
+    let staged = host
+        .review
+        .as_deref()
+        .filter(|_| caller.reviewed)
+        .and_then(|review| review.staged(&real_str));
+    let Some(bytes) = staged.or_else(|| files.read(&real_str, MAX_FILE_BYTES + 1)) else {
+        return Err(err_with(
+            errors::NOT_FOUND,
+            format!("\"{display_path}\" cannot be read."),
+            json!({ "path": display_path }),
+        ));
+    };
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(err_with(
+            errors::REFUSED,
+            format!("\"{display_path}\" is larger than 16 MiB."),
+            json!({ "path": display_path, "reason": "too_large" }),
+        ));
+    }
+    Ok(ConfinedFile {
+        real,
+        display_path,
+        bytes,
+        project_root,
+    })
+}
+
+pub(crate) fn load_confined_subtitle_document(
+    api: &Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    raw_path: &str,
+    folder_handle: Option<&str>,
+    path_pointer: &str,
+) -> Result<(SubtitleDocument, ConfinedFile), Box<ApiError>> {
+    let file = read_confined_file(api, host, caller, raw_path, folder_handle, path_pointer)?;
+    let ext = file
+        .real
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("ass");
+    let doc = if ext.eq_ignore_ascii_case("hss") {
+        let resolver = ConfinedIncludeResolver::build(
+            api,
+            host,
+            caller,
+            &file.bytes,
+            &file.real,
+            file.project_root.as_deref(),
+        );
+        let root_name = file
+            .real
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        SubtitleDocument::new(
+            open_hss(
+                &file.bytes,
+                Some(IncludeSource {
+                    root_path: &root_name,
+                    resolver: &resolver,
+                    unsaved: false,
+                    folder: file.real.parent(),
+                }),
+            )
+            .document,
+        )
+    } else {
+        let Some(loaded) = load_subtitle(&file.bytes, ext) else {
+            return Err(err_with(
+                errors::REFUSED,
+                format!(
+                    "\"{}\" could not be parsed as a subtitle script.",
+                    file.display_path
+                ),
+                json!({ "path": file.display_path, "reason": "parse_failed" }),
+            ));
+        };
+        SubtitleDocument::new(loaded.document)
+    };
+    Ok((doc, file))
 }

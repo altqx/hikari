@@ -24,7 +24,7 @@ use crate::generated_ops::{
     op_generated_bake, op_generated_remove, op_generated_reroll, op_generated_update_rules,
 };
 use crate::host::{ApiHost, DocumentHost};
-use crate::hss_patch_ops::{op_hss_check, op_hss_patch};
+use crate::hss_patch_ops::{op_hss_check, op_hss_convert, op_hss_patch};
 use crate::karaoke_ops::{
     op_karaoke_align, op_karaoke_apply_template, op_karaoke_check, op_karaoke_furigana,
     op_karaoke_kanji, op_karaoke_onsets, op_karaoke_snap, op_karaoke_split, op_karaoke_syllables,
@@ -67,8 +67,8 @@ use crate::visual_ops::{
     op_visual_sample_frame_color, op_visual_solve_perspective,
 };
 use crate::workspace_ops::{
-    op_document_export, op_document_resample, op_project_list_files, op_project_open_document,
-    op_project_status,
+    op_document_export, op_document_reload, op_document_resample, op_project_list_files,
+    op_project_open_document, op_project_status,
 };
 use crate::write_ops::{op_document_apply, op_group_begin, op_group_end, op_selection_set};
 
@@ -96,6 +96,7 @@ pub(crate) fn dispatch_operation(
         OpKind::HssInspect => op_hss_inspect(api, host, caller, params),
         OpKind::HssCheck => op_hss_check(api, host, caller, params),
         OpKind::HssPatch => op_hss_patch(api, host, caller, params),
+        OpKind::HssConvert => op_hss_convert(api, host, caller, params),
         OpKind::GeneratedBake => op_generated_bake(api, host, caller, params),
         OpKind::GeneratedRemove => op_generated_remove(api, host, caller, params),
         OpKind::GeneratedReroll => op_generated_reroll(api, host, caller, params),
@@ -137,6 +138,7 @@ pub(crate) fn dispatch_operation(
         OpKind::ProjectOpenDocument => op_project_open_document(api, host, caller, params),
         OpKind::DocumentResample => op_document_resample(api, host, caller, params),
         OpKind::DocumentExport => op_document_export(api, host, caller, params),
+        OpKind::DocumentReload => op_document_reload(api, host, caller, params),
         OpKind::CommandsList => op_commands_list(host, params),
         OpKind::CommandsRun => op_commands_run(host, caller, params),
         OpKind::PanelsList => op_panels_list(host),
@@ -200,11 +202,11 @@ pub(crate) fn dispatch_operation(
         OpKind::KaraokeKanji => op_karaoke_kanji(host, caller, params),
         OpKind::KaraokeFurigana => op_karaoke_furigana(host, caller, params),
         OpKind::KaraokeCheck => op_karaoke_check(host, caller, params),
-        OpKind::KaraokeTemplatePreview => op_karaoke_template_preview(host, caller, params),
+        OpKind::KaraokeTemplatePreview => op_karaoke_template_preview(api, host, caller, params),
         OpKind::KaraokeApplyTemplate => op_karaoke_apply_template(api, host, caller, params),
         OpKind::KaraokeAlign => op_karaoke_align(host, caller, params),
         OpKind::FontsList => op_fonts_list(host, caller, params),
-        OpKind::FontsAudit => op_fonts_audit(host, caller, params),
+        OpKind::FontsAudit => op_fonts_audit(api, host, caller, params),
         OpKind::FontsCheckCoverage => op_fonts_check_coverage(host, caller, params),
         OpKind::FontsSearch => op_fonts_search(host, caller, params),
         OpKind::FontsCollect => op_fonts_collect(api, host, caller, params),
@@ -213,9 +215,9 @@ pub(crate) fn dispatch_operation(
         OpKind::TimingFixOverlaps => op_timing_fix_overlaps(api, host, caller, params),
         OpKind::TimingApplyLead => op_timing_apply_lead(api, host, caller, params),
         OpKind::AlignRun => op_align_run(api, host, caller, params),
-        OpKind::QcAudit => op_qc_audit(host, caller, params),
-        OpKind::SpellingCheck => op_spelling_check(host, caller, params),
-        OpKind::GrammarCheck => op_grammar_check(host, caller, params),
+        OpKind::QcAudit => op_qc_audit(api, host, caller, params),
+        OpKind::SpellingCheck => op_spelling_check(api, host, caller, params),
+        OpKind::GrammarCheck => op_grammar_check(api, host, caller, params),
         OpKind::JapaneseTokenize => op_japanese_tokenize(host, caller, params),
         OpKind::DocumentCompare => op_document_compare(api, host, caller, params),
         OpKind::VisualSampleFrameColor => op_visual_sample_frame_color(host, params),

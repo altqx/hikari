@@ -192,6 +192,12 @@ pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
         || lower.contains("consolas")
         || lower.contains("fixed")
         || lower.contains("terminal")
+        || lower.contains("menlo")
+        || lower.contains("monaco")
+        || lower.contains("inconsolata")
+        || lower.contains("jetbrains")
+        || lower.contains("cascadia")
+        || lower.contains("iosevka")
     {
         return (true, FontCategory::Monospace);
     }
@@ -204,6 +210,33 @@ pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
         || lower.contains("verdana")
         || lower.contains("inter")
         || lower.contains("roboto")
+        || lower.contains("sarabun")
+        || lower.contains("kanit")
+        || lower.contains("prompt")
+        || lower.contains("mitr")
+        || lower.contains("athiti")
+        || lower.contains("chakra")
+        || lower.contains("bai jamjuree")
+        || lower.contains("krub")
+        || lower.contains("niramit")
+        || lower.contains("thasadith")
+        || lower.contains("garuda")
+        || lower.contains("loma")
+        || lower.contains("waree")
+        || lower.contains("umpush")
+        || lower.contains("sawasdee")
+        || lower.contains("tahoma")
+        || lower.contains("segoe")
+        || lower.contains("calibri")
+        || lower.contains("ubuntu")
+        || lower.contains("cantarell")
+        || lower.contains("lato")
+        || lower.contains("montserrat")
+        || lower.contains("poppins")
+        || lower.contains("nunito")
+        || lower.contains("meiryo")
+        || lower.contains("malgun")
+        || lower.contains("pretendard")
     {
         return (false, FontCategory::Sans);
     }
@@ -216,6 +249,18 @@ pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
         || lower.contains("garamond")
         || lower.contains("palatino")
         || lower.contains("baskerville")
+        || lower.contains("cambria")
+        || lower.contains("didot")
+        || lower.contains("bodoni")
+        || lower.contains("merriweather")
+        || lower.contains("playfair")
+        || lower.contains("lora")
+        || lower.contains("norasi")
+        || lower.contains("kinnari")
+        || lower.contains("taviraj")
+        || lower.contains("pridi")
+        || lower.contains("trirong")
+        || lower.contains("maitree")
     {
         return (false, FontCategory::Serif);
     }
@@ -224,6 +269,8 @@ pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
         || lower.contains("brush")
         || lower.contains("cursive")
         || lower.contains("callig")
+        || lower.contains("sriracha")
+        || lower.contains("charmonman")
     {
         return (false, FontCategory::Script);
     }
@@ -327,6 +374,15 @@ pub fn inspect_face_traits(bytes: &[u8], index: u32, family_hint: &str) -> FaceT
             3 => category = FontCategory::Script,
             4 => category = FontCategory::Display,
             _ => {}
+        }
+        if category == FontCategory::Unknown {
+            match (os2.s_family_class() >> 8) as u8 {
+                1..=5 | 7 => category = FontCategory::Serif,
+                8 => category = FontCategory::Sans,
+                9 => category = FontCategory::Display,
+                10 => category = FontCategory::Script,
+                _ => {}
+            }
         }
     }
 

@@ -1309,3 +1309,140 @@ fn vcs_security_boundary_and_semantic_ass_diff_stage_commit() {
         .expect("confined vcs.commit succeeds");
     assert!(committed["commit"].as_str().is_some_and(|c| c.len() >= 7));
 }
+
+#[test]
+fn document_reload_export_ttml_and_formats_list_include_hss() {
+    struct ReloadWorkspace {
+        outcome: hikari_api::ReloadDocumentOutcome,
+        last_force: Option<bool>,
+    }
+
+    impl WorkspaceHost for ReloadWorkspace {
+        fn activate_document(&mut self, _document: DocumentId) -> bool {
+            true
+        }
+        fn open_file(&mut self, path: &Path) -> OpenDocumentOutcome {
+            OpenDocumentOutcome::Queued {
+                path: path.to_string_lossy().into_owned(),
+            }
+        }
+        fn reload_document(
+            &mut self,
+            _document: DocumentId,
+            force: bool,
+        ) -> Option<hikari_api::ReloadDocumentOutcome> {
+            self.last_force = Some(force);
+            Some(self.outcome.clone())
+        }
+    }
+
+    let ws = TempWorkspace::new("reload-ttml");
+    let ass_path = ws.project.join("ep01.ass");
+    fs::write(&ass_path, SAMPLE_ASS).unwrap();
+    let mut docs = MultiDocHost::new();
+    let id = docs.add_ass("ep01.ass", Some(&ass_path), SAMPLE_ASS);
+    let project_host = StaticProjectHost {
+        root: ws.project.clone(),
+        globs: Vec::new(),
+    };
+    let mut api = Api::new();
+    let folder_handle = api.grant_folder("test:direct", &ws.project.to_string_lossy(), true);
+    let caller = Caller {
+        id: "test:direct".to_owned(),
+        label: "Direct".to_owned(),
+        all_documents: true,
+        project: ws.project.to_string_lossy().into_owned(),
+        ..Caller::default()
+    };
+
+    let mut reload_ws = ReloadWorkspace {
+        outcome: hikari_api::ReloadDocumentOutcome::Reloaded {
+            document: id,
+            revision: 7,
+            lines: 5,
+        },
+        last_force: None,
+    };
+    {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            workspace: Some(&mut reload_ws),
+            project: Some(&project_host),
+            ..ApiHost::default()
+        };
+        let formats = api
+            .call(&mut host, &caller, "formats.list", &json!({}))
+            .unwrap();
+        let format_ids: Vec<&str> = formats["formats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["id"].as_str().unwrap())
+            .collect();
+        assert!(
+            format_ids.contains(&"hss"),
+            "formats.list missing hss: {format_ids:?}"
+        );
+        assert!(format_ids.contains(&"ttml"));
+
+        let dry_ttml = api
+            .call(
+                &mut host,
+                &caller,
+                "document.export",
+                &json!({
+                    "document": id.0,
+                    "format": "ttml",
+                    "folder": folder_handle,
+                    "path": "out/ep01.ttml",
+                    "dryRun": true
+                }),
+            )
+            .unwrap();
+        assert_eq!(dry_ttml["format"], json!("ttml"));
+        assert_eq!(dry_ttml["written"], json!(false));
+        assert!(dry_ttml["bytes"].as_u64().unwrap() > 0);
+        assert!(!ws.project.join("out/ep01.ttml").exists());
+
+        let reloaded = api
+            .call(
+                &mut host,
+                &caller,
+                "document.reload",
+                &json!({ "document": id.0 }),
+            )
+            .unwrap();
+        assert_eq!(reloaded["reloaded"], json!(true));
+        assert_eq!(reloaded["unchanged"], json!(false));
+        assert_eq!(reloaded["revision"], json!(7));
+        assert_eq!(reloaded["lines"], json!(5));
+    }
+    assert_eq!(reload_ws.last_force, Some(false));
+
+    for (outcome, expected_reason) in [
+        (hikari_api::ReloadDocumentOutcome::Dirty, "dirty"),
+        (
+            hikari_api::ReloadDocumentOutcome::PendingReview,
+            "pending_review",
+        ),
+        (hikari_api::ReloadDocumentOutcome::NoFileOnDisk, "no_file"),
+    ] {
+        reload_ws.outcome = outcome;
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            workspace: Some(&mut reload_ws),
+            project: Some(&project_host),
+            ..ApiHost::default()
+        };
+        let err = api
+            .call(
+                &mut host,
+                &caller,
+                "document.reload",
+                &json!({ "document": id.0 }),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, errors::REFUSED);
+        assert_eq!(err.data["reason"], json!(expected_reason));
+    }
+}

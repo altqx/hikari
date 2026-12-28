@@ -204,6 +204,7 @@ pub const READ_OPERATIONS: &[&str] = &[
     "hosts.pull_request",
     "hosts.pull_requests",
     "hss.check",
+    "hss.convert",
     "hss.inspect",
     "info.list",
     "japanese.tokenize",
