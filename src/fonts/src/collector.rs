@@ -129,6 +129,8 @@ pub struct UsedFace {
     pub attachment: String,
     pub lines: i32,
     pub first_use: (i32, i32),
+    /// Up to 5 sorted 1-based dialogue line numbers where this face is used.
+    pub sample_lines: Vec<usize>,
     pub simulated_bold: bool,
     pub simulated_italic: bool,
 }
@@ -144,6 +146,7 @@ impl Default for UsedFace {
             attachment: String::new(),
             lines: 0,
             first_use: (-1, -1),
+            sample_lines: Vec::new(),
             simulated_bold: false,
             simulated_italic: false,
         }
@@ -208,6 +211,49 @@ pub struct ReimportStatus {
     pub differing_frames: Vec<usize>,
 }
 
+/// Specific reason why collected fonts may render subtitles differently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontDiffKind {
+    MissingFamily,
+    SubstitutedFamily {
+        replacement: Option<String>,
+    },
+    MissingCharacters {
+        characters: String,
+    },
+    FallbackCharacters {
+        characters: String,
+        fallback_font: String,
+    },
+    SimulatedStyle {
+        faux_bold: bool,
+        faux_italic: bool,
+    },
+    RendererOnlyFile {
+        file: String,
+        roles: Vec<String>,
+    },
+    NameClash {
+        file_name: String,
+    },
+    UnrenderedTrack {
+        track_index: usize,
+    },
+    ReimportDiff {
+        differing_frames: usize,
+        total_frames: usize,
+    },
+}
+
+/// One actionable font-diff finding tied to a family, styles, and 1-based sample lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontDiffItem {
+    pub family: Option<String>,
+    pub styles: Vec<String>,
+    pub sample_lines: Vec<usize>,
+    pub kind: FontDiffKind,
+}
+
 /// Complete review produced by [`FontCollector::prepare`].
 #[derive(Clone, Debug, Default)]
 pub struct CollectorReview {
@@ -253,6 +299,251 @@ impl CollectorReview {
             && self.renderer_complete()
             && self.renderer_files.is_empty()
             && self.name_clashes.is_empty()
+    }
+
+    pub fn looks_the_same(&self) -> bool {
+        self.unrendered.is_empty() && self.reimports.iter().all(|drawn| drawn.identical)
+    }
+
+    /// Actionable reasons why rendering with only collected fonts differs or is incomplete.
+    pub fn font_diff_items(&self) -> Vec<FontDiffItem> {
+        let context_for = |family: &str| -> (Vec<String>, Vec<usize>) {
+            let mut styles = BTreeSet::new();
+            let mut lines = BTreeSet::new();
+            for block in self.found.values().chain(self.not_found.values()) {
+                if block.family.eq_ignore_ascii_case(family) {
+                    styles.extend(block.styles.keys().cloned());
+                    lines.extend(
+                        block
+                            .lines
+                            .keys()
+                            .filter_map(|&line| usize::try_from(line).ok().map(|i| i + 1)),
+                    );
+                }
+            }
+            for face in &self.faces {
+                if face.family.eq_ignore_ascii_case(family) {
+                    if face.sample_lines.is_empty() {
+                        if let Ok(line) = usize::try_from(face.first_use.1) {
+                            lines.insert(line + 1);
+                        }
+                    } else {
+                        lines.extend(face.sample_lines.iter().copied());
+                    }
+                }
+            }
+            (
+                styles.into_iter().collect(),
+                lines.into_iter().take(5).collect(),
+            )
+        };
+
+        let mut items = Vec::new();
+        let mut missing_seen: BTreeSet<String> = BTreeSet::new();
+        for family in self
+            .faces
+            .iter()
+            .filter(|face| face.status == UsedFaceStatus::Missing)
+            .map(|face| face.family.as_str())
+            .chain(self.missing_families.iter().map(String::as_str))
+        {
+            if !missing_seen.insert(family.to_ascii_lowercase()) {
+                continue;
+            }
+            let (styles, sample_lines) = context_for(family);
+            items.push(FontDiffItem {
+                family: Some(family.to_owned()),
+                styles,
+                sample_lines,
+                kind: FontDiffKind::MissingFamily,
+            });
+        }
+
+        let mut explained_renderer_shas: BTreeSet<String> = BTreeSet::new();
+        let mut substituted_seen: BTreeSet<String> = BTreeSet::new();
+        for family in &self.substituted_families {
+            let lower = family.to_ascii_lowercase();
+            if missing_seen.contains(&lower) || !substituted_seen.insert(lower) {
+                continue;
+            }
+            let role_needle = format!("substitute for {family}");
+            let replacement = self.renderer_files.iter().find_map(|rfile| {
+                let matches = rfile
+                    .roles
+                    .iter()
+                    .any(|role| role.eq_ignore_ascii_case(&role_needle));
+                matches.then(|| {
+                    explained_renderer_shas.insert(rfile.sha256.clone());
+                    file_basename(&rfile.shown)
+                })
+            });
+            let (styles, sample_lines) = context_for(family);
+            items.push(FontDiffItem {
+                family: Some(family.clone()),
+                styles,
+                sample_lines,
+                kind: FontDiffKind::SubstitutedFamily { replacement },
+            });
+        }
+
+        let mut saw_missing_chars = false;
+        let mut saw_fallback_chars = false;
+        let mut fallback_files: BTreeSet<String> = BTreeSet::new();
+        for block in self.found.values() {
+            for note in &block.warnings {
+                match note.kind {
+                    NoteKind::MissingCharacters => {
+                        saw_missing_chars = true;
+                        let (styles, sample_lines) = context_for(&note.family);
+                        items.push(FontDiffItem {
+                            family: Some(note.family.clone()),
+                            styles,
+                            sample_lines,
+                            kind: FontDiffKind::MissingCharacters {
+                                characters: note.a.clone(),
+                            },
+                        });
+                    }
+                    NoteKind::FallbackCharacters => {
+                        saw_fallback_chars = true;
+                        let fallback_font = file_basename(&note.b);
+                        if !fallback_font.is_empty() {
+                            fallback_files.insert(fallback_font.to_ascii_lowercase());
+                        }
+                        let (styles, sample_lines) = context_for(&note.family);
+                        items.push(FontDiffItem {
+                            family: Some(note.family.clone()),
+                            styles,
+                            sample_lines,
+                            kind: FontDiffKind::FallbackCharacters {
+                                characters: note.a.clone(),
+                                fallback_font,
+                            },
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !saw_missing_chars && !self.missing_glyphs.is_empty() {
+            let characters = self
+                .missing_glyphs
+                .iter()
+                .take(12)
+                .map(|&cp| code_name(cp))
+                .collect::<Vec<_>>()
+                .join(", ");
+            items.push(FontDiffItem {
+                family: None,
+                styles: Vec::new(),
+                sample_lines: Vec::new(),
+                kind: FontDiffKind::MissingCharacters { characters },
+            });
+        }
+        if !saw_fallback_chars && !self.fallback_glyphs.is_empty() {
+            let characters = self
+                .fallback_glyphs
+                .iter()
+                .take(12)
+                .map(|&cp| code_name(cp))
+                .collect::<Vec<_>>()
+                .join(", ");
+            items.push(FontDiffItem {
+                family: None,
+                styles: Vec::new(),
+                sample_lines: Vec::new(),
+                kind: FontDiffKind::FallbackCharacters {
+                    characters,
+                    fallback_font: String::new(),
+                },
+            });
+        }
+
+        if !self.looks_the_same() {
+            let mut simulated_seen: BTreeSet<(String, bool, bool)> = BTreeSet::new();
+            for face in &self.faces {
+                if face.status == UsedFaceStatus::Simulated
+                    && (face.simulated_bold || face.simulated_italic)
+                    && simulated_seen.insert((
+                        face.family.to_ascii_lowercase(),
+                        face.simulated_bold,
+                        face.simulated_italic,
+                    ))
+                {
+                    let (styles, mut sample_lines) = context_for(&face.family);
+                    if !face.sample_lines.is_empty() {
+                        sample_lines = face.sample_lines.clone();
+                    }
+                    items.push(FontDiffItem {
+                        family: Some(face.family.clone()),
+                        styles,
+                        sample_lines,
+                        kind: FontDiffKind::SimulatedStyle {
+                            faux_bold: face.simulated_bold,
+                            faux_italic: face.simulated_italic,
+                        },
+                    });
+                }
+            }
+        }
+
+        for rfile in &self.renderer_files {
+            let base = file_basename(&rfile.shown);
+            if explained_renderer_shas.contains(&rfile.sha256)
+                || fallback_files.contains(&base.to_ascii_lowercase())
+            {
+                continue;
+            }
+            let family = (!rfile.family.is_empty()).then(|| rfile.family.clone());
+            let (styles, sample_lines) = family.as_deref().map(context_for).unwrap_or_default();
+            items.push(FontDiffItem {
+                family,
+                styles,
+                sample_lines,
+                kind: FontDiffKind::RendererOnlyFile {
+                    file: base,
+                    roles: rfile.roles.clone(),
+                },
+            });
+        }
+
+        for name in &self.name_clashes {
+            items.push(FontDiffItem {
+                family: None,
+                styles: Vec::new(),
+                sample_lines: Vec::new(),
+                kind: FontDiffKind::NameClash {
+                    file_name: name.clone(),
+                },
+            });
+        }
+
+        for &tab in &self.unrendered {
+            items.push(FontDiffItem {
+                family: None,
+                styles: Vec::new(),
+                sample_lines: Vec::new(),
+                kind: FontDiffKind::UnrenderedTrack {
+                    track_index: usize::try_from(tab).unwrap_or(0),
+                },
+            });
+        }
+
+        for reimport in &self.reimports {
+            if !reimport.identical {
+                items.push(FontDiffItem {
+                    family: None,
+                    styles: Vec::new(),
+                    sample_lines: Vec::new(),
+                    kind: FontDiffKind::ReimportDiff {
+                        differing_frames: reimport.differing_frames.len(),
+                        total_frames: reimport.frames,
+                    },
+                });
+            }
+        }
+
+        items
     }
 }
 
@@ -1033,6 +1324,13 @@ impl<'a> FontCollector<'a> {
 
             let base = probe.as_ref().ok().and_then(base_face);
             if let Some(uses) = s.uses.get(key).filter(|u| !u.is_empty()) {
+                let sample_lines = uses
+                    .iter()
+                    .filter_map(|&(_, line)| usize::try_from(line).ok().map(|i| i + 1))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .take(5)
+                    .collect();
                 let mut face = UsedFace {
                     family: fn_name.clone(),
                     bold: v.bold,
@@ -1042,6 +1340,7 @@ impl<'a> FontCollector<'a> {
                     attachment: String::new(),
                     lines: uses.len() as i32,
                     first_use: *uses.iter().next().unwrap_or(&(0, 0)),
+                    sample_lines,
                     simulated_bold: false,
                     simulated_italic: false,
                 };
@@ -1318,6 +1617,13 @@ impl<'a> FontCollector<'a> {
             if let Some(uses) = s.family_uses.get(family).filter(|u| !u.is_empty()) {
                 face.lines = uses.len() as i32;
                 face.first_use = *uses.iter().next().unwrap_or(&(0, 0));
+                face.sample_lines = uses
+                    .iter()
+                    .filter_map(|&(_, line)| usize::try_from(line).ok().map(|i| i + 1))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .take(5)
+                    .collect();
             }
             review.faces.push(face);
         }

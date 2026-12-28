@@ -8,7 +8,7 @@ use hikari_hss::{encode_hss, parse_hss};
 use hikari_hss_mux::set_picks;
 use hikari_matroska::mux::export::export_mux;
 use hikari_matroska::mux::mtxcfg::{ImportedMtxcfg, MtxcfgPlace, import_mtxcfg};
-use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, changed_picks};
+use hikari_matroska::mux::picks::{MuxPicks, PicksBefore, PicksPlace, export_picks};
 use hikari_matroska::mux::presets::NamePatterns;
 use hikari_matroska::mux::{MkvToolNixTools, MuxError, MuxPlan};
 
@@ -73,7 +73,7 @@ impl Chosen<'_> {
             attached: &self.video.attached,
             confined_to: None,
         };
-        changed_picks(self.plan, before, place, |file| name_from(folder, file))
+        export_picks(self.plan, before, place, |file| name_from(folder, file))
     }
 }
 

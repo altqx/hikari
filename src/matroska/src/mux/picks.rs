@@ -366,6 +366,7 @@ pub fn apply_picks(
         let find = |picks: &TrackPicks| track_of_key(&picks.key, &tracks, place);
         picks.track.iter().map(find).collect()
     };
+    let mut picked = Vec::with_capacity(picks.track.len());
     for (picks, at) in picks.track.iter().zip(keys) {
         let Some(mut track) = at.and_then(|at| rest[at].take()) else {
             let is_outside = |folder| match TrackKey::parse(&picks.key) {
@@ -386,9 +387,21 @@ pub fn apply_picks(
         track.timestamps_file = timestamps.or(track.timestamps_file.take());
         let tags = allowed_file(&picks.tags, &mut left_out);
         track.tags_file = tags.or(track.tags_file.take());
-        plan.tracks.push(track);
+        picked.push(track);
     }
-    plan.tracks.extend(rest.into_iter().flatten());
+    let is_source_av = |track: &MuxTrackPlan| {
+        track.from_source && matches!(track.track_type, TrackType::Video | TrackType::Audio)
+    };
+    if picked.iter().any(is_source_av) {
+        plan.tracks.extend(picked);
+        plan.tracks.extend(rest.into_iter().flatten());
+    } else {
+        let (source_av, other): (Vec<_>, Vec<_>) =
+            rest.into_iter().flatten().partition(is_source_av);
+        plan.tracks.extend(source_av);
+        plan.tracks.extend(picked);
+        plan.tracks.extend(other);
+    }
 
     for picks in &picks.attachment {
         plan.attachments.retain(|before| before.name != picks.name);
@@ -866,6 +879,124 @@ pub fn changed_picks(
         picks.track = with_the_ones_left(tracks, &own.track);
     }
     Ok(picks)
+}
+
+/// Complete reusable recipe choices for `plan`, omitting `source` so each episode keeps its own video.
+pub fn export_picks(
+    plan: &MuxPlan,
+    before: PicksBefore<'_>,
+    place: PicksPlace<'_>,
+    relative: impl Fn(&Path) -> Option<String>,
+) -> Result<MuxPicks, MuxError> {
+    let PicksBefore { without, names, .. } = before;
+    let output =
+        relative(&plan.output_path).and_then(|output| names.of_output(&output, place.tokens));
+    let title = plan
+        .title
+        .as_deref()
+        .filter(|title| !title.is_empty())
+        .and_then(|title| names.of_title(title, place.tokens));
+    let named = |file: &Option<PathBuf>| match file {
+        Some(file) => relative(file)
+            .map(Some)
+            .ok_or_else(|| MuxError::NotNameable { file: file.clone() }),
+        None => Ok(None),
+    };
+    let append = plan
+        .appended
+        .iter()
+        .map(|file| relative(file).ok_or_else(|| MuxError::NotNameable { file: file.clone() }))
+        .collect::<Result<Vec<_>, _>>()?;
+    let options =
+        (!plan.additional_options.is_empty()).then(|| join_shell_options(&plan.additional_options));
+    let attachment = changed_attachments(plan, before, place, &relative)?;
+
+    let mut tracks = Vec::with_capacity(plan.tracks.len());
+    for track in &plan.tracks {
+        if track.from_source && track.track_type == TrackType::Buttons {
+            continue;
+        }
+        let is_added = !track.from_source && track.source_file != place.this;
+        if is_added && !track.keep {
+            continue;
+        }
+        let same = |other: &&MuxTrackPlan| place_of(other) == place_of(track);
+        let first = without
+            .tracks
+            .iter()
+            .find(same)
+            .cloned()
+            .or_else(|| {
+                place
+                    .added
+                    .iter()
+                    .filter(|_| !track.from_source)
+                    .flat_map(AddedFile::tracks)
+                    .find(|added| same(&added))
+            })
+            .unwrap_or_else(|| track.clone());
+        let key = key_of(track, place, &relative).ok_or_else(|| MuxError::NotNameable {
+            file: track.source_file.clone(),
+        })?;
+        let flag = |of: fn(&TrackFlags) -> Option<bool>, emit_value: bool| {
+            let now = of(&track.flags);
+            let was = of(&first.flags);
+            if now == Some(emit_value) || now != was {
+                now
+            } else {
+                None
+            }
+        };
+        let properties: BTreeMap<String, String> = track
+            .properties
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        tracks.push(TrackPicks {
+            key,
+            drop: !track.keep,
+            name: track.name.clone().filter(|name| !name.is_empty()),
+            language: track.language.clone().filter(|language| {
+                !language.is_empty()
+                    && (language != "und" || first.language.as_deref() != Some("und"))
+            }),
+            default: flag(|flags| flags.default, true),
+            forced: flag(|flags| flags.forced, true),
+            enabled: flag(|flags| flags.enabled, false),
+            hearing_impaired: flag(|flags| flags.hearing_impaired, true),
+            visual_impaired: flag(|flags| flags.visual_impaired, true),
+            text_descriptions: flag(|flags| flags.text_descriptions, true),
+            original: flag(|flags| flags.original, true),
+            commentary: flag(|flags| flags.commentary, true),
+            delay_ms: track.delay_ms,
+            stretch: track.stretch_by.clone(),
+            default_duration: track.default_duration.clone(),
+            timestamps: named(&track.timestamps_file)?,
+            character_set: track.charset.clone(),
+            cues: track.cues.clone(),
+            compression: track.compression.clone(),
+            tags: named(&track.tags_file)?,
+            options: (!track.additional_options.is_empty())
+                .then(|| join_shell_options(&track.additional_options)),
+            properties,
+        });
+    }
+
+    Ok(MuxPicks {
+        source: None,
+        append,
+        output,
+        title,
+        chapters: Some(plan.chapters_choice),
+        legacy_font_types: plan.legacy_font_types,
+        subset_fonts: plan.subset_fonts,
+        global_tags: named(&plan.global_tags_file)?,
+        segment_info: named(&plan.segment_info_file)?,
+        split: plan.split.clone().filter(|split| !split.trim().is_empty()),
+        options,
+        track: tracks,
+        attachment,
+    })
 }
 
 fn changed_properties(
@@ -1523,5 +1654,116 @@ mod tests {
             ..PicksLeftOut::default()
         };
         assert_eq!(left_out, all);
+    }
+
+    #[test]
+    fn mux_track_this_keeps_video_and_audio_ahead_and_preserves_default_flags() {
+        use crate::mux::MkvToolNixVersion;
+        use crate::mux::recipes::build_mkvmerge_options;
+
+        let newest = MkvToolNixVersion::new(104, 0);
+        let has_pair = |opts: &[String], flag: &str, value: &str| {
+            opts.windows(2).any(|pair| pair == [flag, value])
+        };
+
+        for source_default in [Some(false), Some(true), None] {
+            let mut src = source();
+            src.tracks.truncate(2);
+            src.tracks[0].flags.default = source_default;
+            src.tracks[1].flags.default = source_default;
+
+            let tokens = OutputTokens::default();
+            let mut plan = preset_plan(&src, &tokens);
+            let picks = MuxPicks {
+                track: vec![TrackPicks {
+                    key: "this".into(),
+                    name: Some("Thai".into()),
+                    language: Some("th".into()),
+                    default: Some(true),
+                    ..TrackPicks::default()
+                }],
+                ..MuxPicks::default()
+            };
+            let left_out = apply_picks(&picks, place(&src, &tokens), &mut plan).unwrap();
+            assert_eq!(left_out, PicksLeftOut::default());
+
+            let types: Vec<TrackType> = plan.tracks.iter().map(|t| t.track_type).collect();
+            assert_eq!(
+                types,
+                [TrackType::Video, TrackType::Audio, TrackType::Subtitles]
+            );
+            let opts = build_mkvmerge_options(&plan, newest).unwrap();
+            assert!(has_pair(&opts, "--track-order", "0:0,0:1,1:0"), "{opts:?}");
+            assert!(!has_pair(&opts, "--default-track", "0:0"), "{opts:?}");
+            assert!(!has_pair(&opts, "--default-track", "1:0"), "{opts:?}");
+            if source_default == Some(true) {
+                assert!(has_pair(&opts, "--default-track", "1:1"), "{opts:?}");
+            }
+        }
+
+        let mut src = source();
+        src.tracks.truncate(2);
+        src.tracks[0].flags.default = Some(true);
+        let tokens = OutputTokens::default();
+        let mut explicit_clear = preset_plan(&src, &tokens);
+        let clear_picks = MuxPicks {
+            track: vec![
+                TrackPicks {
+                    key: "source video".into(),
+                    default: Some(false),
+                    ..TrackPicks::default()
+                },
+                TrackPicks {
+                    key: "this".into(),
+                    name: Some("Thai".into()),
+                    language: Some("th".into()),
+                    default: Some(true),
+                    ..TrackPicks::default()
+                },
+            ],
+            ..MuxPicks::default()
+        };
+        apply_picks(&clear_picks, place(&src, &tokens), &mut explicit_clear).unwrap();
+        let opts = build_mkvmerge_options(&explicit_clear, newest).unwrap();
+        assert!(has_pair(&opts, "--default-track", "0:0"), "{opts:?}");
+    }
+
+    #[test]
+    fn export_picks_writes_complete_reusable_recipe_even_for_default_plan() {
+        let mut src = source();
+        src.tracks.truncate(2);
+        src.tracks[0].flags.default = Some(true);
+        src.tracks[1].flags.default = Some(true);
+        let tokens = OutputTokens {
+            video: "ep04".into(),
+            ..OutputTokens::default()
+        };
+        let place = place(&src, &tokens);
+        let without = preset_plan(&src, &tokens);
+        let before = PicksBefore {
+            without: &without,
+            with: &without,
+            own: &MuxPicks::default(),
+            names: &NamePatterns::default(),
+            fonts: &[],
+        };
+        assert_eq!(
+            changed_picks(&without, before, place, in_show).unwrap(),
+            MuxPicks::default()
+        );
+
+        let exported = export_picks(&without, before, place, in_show).unwrap();
+        assert_eq!(exported.source, None);
+        assert_eq!(exported.output.as_deref(), Some("mux/{video}.mkv"));
+        assert_eq!(exported.chapters, Some(without.chapters_choice));
+        let keys: Vec<&str> = exported.track.iter().map(|t| t.key.as_str()).collect();
+        assert_eq!(keys, ["source video", "source audio ja", "this"]);
+        assert_eq!(exported.track[2].language.as_deref(), Some("pl"));
+        assert_eq!(exported.track[2].default, Some(true));
+
+        let mut reapplied = without.clone();
+        let left_out = apply_picks(&exported, place, &mut reapplied).unwrap();
+        assert_eq!(left_out, PicksLeftOut::default());
+        assert_eq!(reapplied, without);
     }
 }

@@ -12,6 +12,7 @@ use async_signal::{Signal, Signals};
 use futures::StreamExt as _;
 use futures::executor::block_on;
 use gpui::{App, AppContext as _};
+use hikari_api::media_mux_ops::format_font_diff_details;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{FontAttachment, FontListPlatform, load_external_fonts};
@@ -20,6 +21,7 @@ use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::recipes::{build_mkvmerge_options, format_command_line};
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome};
+use hikari_matroska::mux::split::{FlacSplitMode, plan_flac_split_mode};
 use hikari_matroska::mux::{MayReplace, MkvToolNixTools, MuxError};
 use hikari_panel_explorer::ProjectFileSearch;
 use hikari_settings::{Defaults, FileProblem, FileStore, UserFolder, WindowId, ids};
@@ -407,16 +409,24 @@ fn tell_fonts(file: &Path, ready: &Ready, cx: &App) -> bool {
         .iter()
         .any(|font| font.used && !font.restricted && !is_ticked(font, &ticks));
     let (warning, is_warning) = text::fonts(fonts, &ticks, cx);
+    let details = format_font_diff_details(&fonts.diff_items);
     let has_other_warning = restricted.is_empty()
         || other_left_out
         || !fonts.missing.is_empty()
         || !fonts.substituted.is_empty()
         || !fonts.without_characters.is_empty()
-        || !fonts.looks_the_same;
-    if is_warning && has_other_warning {
-        eprintln!("{}: {warning}", file.display());
+        || !fonts.looks_the_same
+        || !details.is_empty();
+    if (is_warning || !details.is_empty()) && has_other_warning {
+        if details.is_empty() {
+            eprintln!("{}: {warning}", file.display());
+        } else if is_warning {
+            eprintln!("{}: {warning}: {}", file.display(), details.join("; "));
+        } else {
+            eprintln!("{}: {}", file.display(), details.join("; "));
+        }
     }
-    is_warning || !restricted.is_empty()
+    is_warning || !restricted.is_empty() || !details.is_empty()
 }
 
 fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> Ended {
@@ -425,6 +435,24 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
         Err(why) => return fail(file, text::error(&why, cx)),
     };
     let fonts_differ = tell_fonts(file, ready, cx);
+    let flac_mode = plan_flac_split_mode(&ready.plan);
+    match &flac_mode {
+        Some(FlacSplitMode::FfmpegSinglePart { .. }) => {
+            eprintln!(
+                "{}: FLAC audio track detected: mkvmerge --split does not support FLAC; execution will cut with ffmpeg stream copy (snapping to the preceding IDR keyframe) before muxing subtitles, fonts, and chapters with mkvmerge.",
+                file.display()
+            );
+        }
+        Some(FlacSplitMode::Unsupported { split }) => {
+            return fail(
+                file,
+                format!(
+                    "FLAC audio track detected: mkvmerge --split \"{split}\" does not support FLAC; use a single-part \"parts:<start>-<end>\" split to cut via ffmpeg stream copy."
+                ),
+            );
+        }
+        None => {}
+    }
     let shown = file.display();
     println!("{shown}: {}", ready.plan.first_output().display());
     for track in ready.plan.tracks.iter().filter(|track| track.keep) {
@@ -450,7 +478,7 @@ fn show_plan(file: &Path, ready: &Ready, tools: &MkvToolNixTools, cx: &App) -> E
     if let Err(why) = ready.replaces.refuse_others(tools, there, Some(&STOPPED)) {
         return not_written(file, &why, cx);
     }
-    match fonts_differ {
+    match fonts_differ || flac_mode.is_some() {
         true => Ended::WithWarnings,
         false => Ended::Done,
     }
@@ -628,6 +656,18 @@ mod tests {
         assert_eq!(export(), Ended::Failed);
         let recipe = fs::read_to_string(folder.join("ep01.mux.hss")).unwrap();
         assert!(!recipe.contains("source: "), "{recipe}");
+        assert!(recipe.contains("[mux]"), "{recipe}");
+        assert!(recipe.contains("[mux-track source video]"), "{recipe}");
+        assert!(recipe.contains("[mux-track this]"), "{recipe}");
+        let parsed = hikari_hss::parse_hss(recipe.as_bytes());
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .all(|d| d.severity != hikari_hss::HssSeverity::Error),
+            "{:?}\n{recipe}",
+            parsed.diagnostics
+        );
         fs::remove_file(&output).unwrap();
         let options = format!("@{}", folder.join("ep01.options.json").display());
         let ran = Command::new(&tools.mkvmerge).arg(options).output().unwrap();
@@ -715,6 +755,288 @@ mod tests {
         ];
         let missing = MuxCli::parse(&missing).unwrap();
         assert_eq!(cx.update(|cx| run_task(missing, cx)), Ended::Failed);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[gpui::test]
+    fn cli_mux_preserves_track_order_exports_recipe_and_cuts_flac_via_ffmpeg(
+        cx: &mut TestAppContext,
+    ) {
+        let (Ok(tools), Ok(ff)) = (
+            find_tools(None),
+            hikari_matroska::ffmpeg::find_ffmpeg(None, None),
+        ) else {
+            return;
+        };
+        if !hikari_font_sys::is_vcpkg_enabled() {
+            return;
+        }
+        let folder =
+            std::env::temp_dir().join(format!("hikari-mux-flac-cli-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        for inner in [".hikari", "fonts"] {
+            fs::create_dir_all(folder.join(inner)).unwrap();
+        }
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        fs::copy(
+            fixtures.join("attachments/HikariAttachedTest.ttf"),
+            folder.join("fonts/Test.ttf"),
+        )
+        .unwrap();
+        fs::write(
+            folder.join(".hikari/project.toml"),
+            "version = 1\nfonts = [\"fonts\"]\n",
+        )
+        .unwrap();
+
+        let flac_mkv = folder.join("clip_flac.mkv");
+        let generated = Command::new(&ff.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=4:size=320x180:rate=24",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4:sample_rate=48000",
+                "-c:v",
+                "libx264",
+                "-g",
+                "24",
+                "-keyint_min",
+                "24",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "flac",
+                flac_mkv.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(generated.success());
+
+        let write_hss = |name: &str, split_line: &str| {
+            let source = format!(
+                "HikariSub Source 1\n\n[style Default]\nfont: 40 HikariAttachedTest\n\n\
+                 @aaaaaaaa 0:00:01.00 0:00:02.00\nstyle: Default\n> Abc\n\n\
+                 [mux]\nsource: clip_flac.mkv\n{split_line}\n\
+                 [mux-track this]\nname: Thai\nlanguage: th\ndefault: yes\n"
+            );
+            let path = folder.join(name);
+            fs::write(&path, source).unwrap();
+            path
+        };
+
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.update(|cx| cx.set_global(SettingsHandle(settings)));
+
+        let plain_hss = write_hss("ed.hss", "");
+        let recipe_out = folder.join("ed_recipe.hss");
+        let export_args = [
+            "--export-recipe".to_owned(),
+            plain_hss.display().to_string(),
+            "-o".to_owned(),
+            recipe_out.display().to_string(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&export_args).unwrap(), cx)),
+            Ended::Done
+        );
+        let recipe_text = fs::read_to_string(folder.join("ed_recipe.mux.hss")).unwrap();
+        assert!(!recipe_text.contains("source: "), "{recipe_text}");
+        assert!(recipe_text.contains("[mux]"), "{recipe_text}");
+        assert!(
+            recipe_text.contains("[mux-track source video]"),
+            "{recipe_text}"
+        );
+        assert!(
+            recipe_text.contains("[mux-track source audio]"),
+            "{recipe_text}"
+        );
+        assert!(recipe_text.contains("[mux-track this]"), "{recipe_text}");
+        assert!(recipe_text.contains("name: Thai"), "{recipe_text}");
+        assert!(recipe_text.contains("language: th"), "{recipe_text}");
+        let parsed = hikari_hss::parse_hss(recipe_text.as_bytes());
+        assert!(
+            parsed
+                .diagnostics
+                .iter()
+                .all(|d| d.severity != hikari_hss::HssSeverity::Error),
+            "{:?}\n{recipe_text}",
+            parsed.diagnostics
+        );
+        let options_json = fs::read_to_string(folder.join("ed_recipe.options.json")).unwrap();
+        let options: Vec<String> = serde_json::from_str(&options_json).unwrap();
+        let has_pair =
+            |flag: &str, value: &str| options.windows(2).any(|pair| pair == [flag, value]);
+        assert!(has_pair("--track-order", "0:0,0:1,1:0"), "{options:?}");
+        assert!(!has_pair("--default-track", "0:0"), "{options:?}");
+        assert!(!has_pair("--default-track", "1:0"), "{options:?}");
+
+        let bad_split_hss = write_hss("bad_split.hss", "split: size:1G\n");
+        let bad_dry = [bad_split_hss.display().to_string(), "--dry-run".to_owned()];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&bad_dry).unwrap(), cx)),
+            Ended::Failed
+        );
+
+        let cut_hss = write_hss("cut.hss", "split: parts:00:00:01.000-00:00:03.000\n");
+        let cut_out = folder.join("cut_out.mkv");
+        let dry_args = [
+            cut_hss.display().to_string(),
+            "-o".to_owned(),
+            cut_out.display().to_string(),
+            "--dry-run".to_owned(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&dry_args).unwrap(), cx)),
+            Ended::WithWarnings
+        );
+        assert!(!cut_out.exists());
+
+        let run_args = [
+            cut_hss.display().to_string(),
+            "-o".to_owned(),
+            cut_out.display().to_string(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&run_args).unwrap(), cx)),
+            Ended::WithWarnings
+        );
+        let muxed = read_source(&tools, &cut_out, None).unwrap();
+        let types: Vec<_> = muxed.tracks.iter().map(|t| t.track_type).collect();
+        assert_eq!(
+            types,
+            [
+                hikari_matroska::mux::TrackType::Video,
+                hikari_matroska::mux::TrackType::Audio,
+                hikari_matroska::mux::TrackType::Subtitles,
+            ]
+        );
+        assert_eq!(muxed.tracks[1].codec, "FLAC");
+        assert_eq!(muxed.tracks[2].name.as_deref(), Some("Thai"));
+        assert_eq!(muxed.tracks[2].effective_language(), "th");
+        assert_eq!(muxed.tracks[2].flags.default, Some(true));
+
+        let dual_flac_mkv = folder.join("dual_flac.mkv");
+        let dual_gen = Command::new(&ff.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=4:size=320x180:rate=24",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=4:sample_rate=48000",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:duration=4:sample_rate=44100",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-map",
+                "2:a:0",
+                "-c:v",
+                "libx264",
+                "-g",
+                "24",
+                "-keyint_min",
+                "24",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "flac",
+                dual_flac_mkv.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(dual_gen.success());
+
+        let reordered_hss = folder.join("reordered_dual_flac.hss");
+        fs::write(
+            &reordered_hss,
+            "HikariSub Source 1\n\n[style Default]\nfont: 40 HikariAttachedTest\n\n\
+             @aaaaaaaa 0:00:03.50 0:00:04.00\nstyle: Default\n> ShiftedIn\n\n\
+             [mux]\nsource: dual_flac.mkv\nsplit: parts:00:00:01.000-00:00:03.000\n\n\
+             [mux-track source video]\n\n\
+             [mux-track source audio 2]\nname: Commentary\nlanguage: en\n\n\
+             [mux-track source audio 1]\nname: Japanese\nlanguage: ja\n\n\
+             [mux-track this]\nname: Thai\nlanguage: th\ndefault: yes\ndelay: -0:00:02.000\n",
+        )
+        .unwrap();
+
+        let self_overwrite = [
+            reordered_hss.display().to_string(),
+            "-o".to_owned(),
+            dual_flac_mkv.display().to_string(),
+            "--force".to_owned(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&self_overwrite).unwrap(), cx)),
+            Ended::Failed
+        );
+
+        let reordered_out = folder.join("reordered_dual_out.mkv");
+        let reordered_args = [
+            reordered_hss.display().to_string(),
+            "-o".to_owned(),
+            reordered_out.display().to_string(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&reordered_args).unwrap(), cx)),
+            Ended::WithWarnings
+        );
+        let reordered = read_source(&tools, &reordered_out, None).unwrap();
+        let reordered_types: Vec<_> = reordered.tracks.iter().map(|t| t.track_type).collect();
+        assert_eq!(
+            reordered_types,
+            [
+                hikari_matroska::mux::TrackType::Video,
+                hikari_matroska::mux::TrackType::Audio,
+                hikari_matroska::mux::TrackType::Audio,
+                hikari_matroska::mux::TrackType::Subtitles,
+            ]
+        );
+        assert_eq!(reordered.tracks[1].codec, "FLAC");
+        assert_eq!(reordered.tracks[1].name.as_deref(), Some("Commentary"));
+        assert_eq!(reordered.tracks[1].effective_language(), "en");
+        assert_eq!(reordered.tracks[2].codec, "FLAC");
+        assert_eq!(reordered.tracks[2].name.as_deref(), Some("Japanese"));
+        assert_eq!(reordered.tracks[2].effective_language(), "ja");
+        let probed = hikari_matroska::ffmpeg::probe_media(&ff, &reordered_out, None).unwrap();
+        let audio_rates: Vec<_> = probed
+            .streams
+            .iter()
+            .filter(|s| s.codec_type == "audio")
+            .map(|s| s.sample_rate)
+            .collect();
+        assert_eq!(audio_rates, [Some(44_100), Some(48_000)]);
+        assert_eq!(reordered.tracks[3].name.as_deref(), Some("Thai"));
+        assert_eq!(reordered.tracks[3].effective_language(), "th");
+        assert_eq!(reordered.tracks[3].flags.default, Some(true));
+
+        let extracted_sub = folder.join("reordered_sub.ass");
+        hikari_matroska::mux::extract_to_files(
+            &tools,
+            &reordered_out,
+            hikari_matroska::mux::MatroskaPart::Tracks,
+            &[(reordered.tracks[3].id, extracted_sub.clone())],
+            None,
+        )
+        .unwrap();
+        let sub_text = fs::read_to_string(&extracted_sub).unwrap();
+        assert!(sub_text.contains("ShiftedIn"), "{sub_text}");
+
         fs::remove_dir_all(&folder).unwrap();
     }
 }

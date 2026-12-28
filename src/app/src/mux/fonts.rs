@@ -8,8 +8,8 @@ use hikari_ass::load_ass;
 use hikari_fonts::subset::{face_count, may_be_subset};
 use hikari_fonts::{
     CollectedFont, CollectorAction, CollectorDocument, FontAttachment, FontCollection,
-    FontCollector, FontError, FontServiceEnvironment, FontServicePort, NoteKind, UsedFaceStatus,
-    sha256_hex,
+    FontCollector, FontDiffItem, FontError, FontServiceEnvironment, FontServicePort, NoteKind,
+    UsedFaceStatus, sha256_hex,
 };
 use hikari_matroska::mux::picks::free_name;
 use hikari_matroska::mux::{
@@ -312,6 +312,7 @@ pub(super) struct FontCheck {
     pub(super) without_characters: Vec<(String, String)>,
     /// The kept tracks look the same with only the used fonts.
     pub(super) looks_the_same: bool,
+    pub(super) diff_items: Vec<FontDiffItem>,
 }
 
 impl FontCheck {
@@ -460,8 +461,8 @@ pub(super) fn check_fonts(
         .filter(|note| note.kind == NoteKind::MissingCharacters)
         .map(|note| (note.family.clone(), note.a.clone()))
         .collect();
-    let looks_the_same =
-        review.unrendered.is_empty() && review.reimports.iter().all(|drawn| drawn.identical);
+    let looks_the_same = review.looks_the_same();
+    let diff_items = review.font_diff_items();
     let used: Vec<Font> = review
         .files
         .iter()
@@ -485,6 +486,7 @@ pub(super) fn check_fonts(
             substituted,
             without_characters,
             looks_the_same,
+            diff_items,
         },
     )
 }

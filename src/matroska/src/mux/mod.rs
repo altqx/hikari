@@ -395,11 +395,31 @@ pub struct MuxPlan {
 }
 
 impl MuxPlan {
-    fn split_or_option(&self) -> Option<&str> {
+    /// Returns the split expression configured on `self`, whether via `split` or `--split` in `additional_options`.
+    pub fn split_expression(&self) -> Option<&str> {
         let options = &self.additional_options;
         let at = options.iter().position(|option| option == "--split");
         let option = at.and_then(|at| options.get(at + 1));
         self.split.as_ref().or(option).map(String::as_str)
+    }
+
+    /// Clears any configured split expression from `self.split` and `self.additional_options`.
+    pub fn clear_split(&mut self) {
+        self.split = None;
+        let mut cleaned = Vec::with_capacity(self.additional_options.len());
+        let mut iter = std::mem::take(&mut self.additional_options).into_iter();
+        while let Some(arg) = iter.next() {
+            if arg == "--split" {
+                let _ = iter.next();
+            } else {
+                cleaned.push(arg);
+            }
+        }
+        self.additional_options = cleaned;
+    }
+
+    fn split_or_option(&self) -> Option<&str> {
+        self.split_expression()
     }
 
     /// Whether the output leaves out or divides what the video has.

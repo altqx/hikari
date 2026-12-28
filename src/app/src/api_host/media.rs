@@ -9,7 +9,7 @@ use hikari_api::{
     BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, ExtractAudioRequest, KeyframesHost,
     MediaHost, MediaInspectRequest, MediaMuxHost, MuxJobSpec, OverlayFrame, RenderHost,
     SmallFrames, VideoFrameData, VideoFrameRequest, errors as api_errors,
-    media_mux_ops::resolve_burn_backend,
+    media_mux_ops::{format_mux_font_warnings, resolve_burn_backend},
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_audio_core::SharedAudioPeaks;
@@ -611,12 +611,17 @@ impl MediaMuxHost for MediaMuxPort<'_> {
         ) else {
             return CollectedMuxFonts::default();
         };
-        let missing = review
+        let mut missing_seen = BTreeSet::new();
+        let missing: Vec<String> = review
             .faces
             .iter()
             .filter(|f| f.status == UsedFaceStatus::Missing)
-            .map(|f| f.family.clone())
+            .map(|f| f.family.as_str())
+            .chain(review.missing_families.iter().map(String::as_str))
+            .filter(|family| missing_seen.insert(family.to_ascii_lowercase()))
+            .map(str::to_owned)
             .collect();
+        let warnings = format_mux_font_warnings(&review);
         let fonts = review
             .files
             .into_iter()
@@ -632,7 +637,7 @@ impl MediaMuxHost for MediaMuxPort<'_> {
         CollectedMuxFonts {
             fonts,
             missing,
-            warnings: Vec::new(),
+            warnings,
         }
     }
 
