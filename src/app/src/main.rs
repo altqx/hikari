@@ -288,6 +288,7 @@ fn default_karaoke_templater() -> Option<PathBuf> {
 enum AppMode {
     Help,
     Version,
+    UnknownOption(String),
     CheckLibraries,
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
@@ -407,8 +408,9 @@ impl Config {
                         .filter(|path| !path.is_empty())
                         .map(PathBuf::from);
                 }
+                other if other.starts_with("--hikari-updated-from=") => {}
                 other if !other.starts_with('-') => positional.push(collected[idx].clone()),
-                _ => {}
+                other => return AppMode::UnknownOption(other.to_owned()),
             }
             idx += 1;
         }
@@ -417,7 +419,10 @@ impl Config {
             return AppMode::Mcp(mcp);
         }
 
-        let files = launch_files(&positional, cwd);
+        let files = launch_files(
+            std::iter::once("--").chain(positional.iter().map(String::as_str)),
+            cwd,
+        );
         let trace_path = trace_env.filter(|v| !v.is_empty()).map(PathBuf::from);
         let commands_path = commands_env.filter(|v| !v.is_empty()).map(PathBuf::from);
         let command_out_path = command_out_env.filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -1750,6 +1755,12 @@ fn run() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
+        AppMode::UnknownOption(flag) => {
+            print_to_callers_terminal();
+            eprintln!("Unknown option: {flag}");
+            eprintln!("Try 'hikarisub --help' for more information.");
+            return ExitCode::from(2);
+        }
         AppMode::CheckLibraries => {
             print_to_callers_terminal();
             let program = env::current_exe().unwrap_or_default();
@@ -2494,6 +2505,28 @@ mod tests {
                     .map(String::from)
                     .to_vec()
             )
+        );
+
+        assert_eq!(
+            mode(&["--definitely-not-a-flag"]),
+            AppMode::UnknownOption("--definitely-not-a-flag".to_owned())
+        );
+        assert_eq!(mode(&["-z"]), AppMode::UnknownOption("-z".to_owned()));
+        assert_eq!(
+            mode(&["ep.ass", "--bogus"]),
+            AppMode::UnknownOption("--bogus".to_owned())
+        );
+        let AppMode::Desktop(weird) = mode(&["--", "-weird.ass"]) else {
+            panic!("expected desktop mode for -- -weird.ass");
+        };
+        assert_eq!(weird.files, vec!["/tmp/-weird.ass"]);
+        assert_eq!(
+            mode(&["--export-docs", "/tmp/out"]),
+            AppMode::ExportDocs(Some(PathBuf::from("/tmp/out")))
+        );
+        assert_eq!(
+            mode(&["mux", "in.hss", "-o", "out.mkv"]),
+            AppMode::Mux(["in.hss", "-o", "out.mkv"].map(String::from).to_vec())
         );
     }
 

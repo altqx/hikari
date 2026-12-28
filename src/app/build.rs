@@ -128,10 +128,12 @@ fn compile_windows_resources() {
 fn resolve_commit_hash() -> String {
     let is_valid =
         |s: &str| s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if let Ok(env_val) = env::var("HIKARI_COMMIT") {
-        let trimmed = env_val.trim().to_ascii_lowercase();
-        if is_valid(&trimmed) {
-            return trimmed;
+    for var in ["HIKARI_GIT_COMMIT", "HIKARI_COMMIT", "GITHUB_SHA"] {
+        if let Ok(env_val) = env::var(var) {
+            let trimmed = env_val.trim().to_ascii_lowercase();
+            if is_valid(&trimmed) {
+                return trimmed;
+            }
         }
     }
     let manifest_dir =
@@ -153,9 +155,42 @@ fn resolve_commit_hash() -> String {
     "0000000000000000000000000000000000000000".to_owned()
 }
 
+fn emit_git_head_rerun() {
+    println!("cargo:rerun-if-changed=build.rs");
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let Some(repo_root) = manifest_dir.parent().and_then(Path::parent) else {
+        return;
+    };
+    let dot_git = repo_root.join(".git");
+    if dot_git.is_dir() {
+        let head = dot_git.join("HEAD");
+        if head.is_file() {
+            println!("cargo:rerun-if-changed={}", head.display());
+        }
+    } else if dot_git.is_file()
+        && let Ok(text) = fs::read_to_string(&dot_git)
+        && let Some(gitdir) = text.trim().strip_prefix("gitdir:")
+    {
+        let dir = PathBuf::from(gitdir.trim());
+        let resolved = if dir.is_absolute() {
+            dir
+        } else {
+            repo_root.join(dir)
+        };
+        let head = resolved.join("HEAD");
+        if head.is_file() {
+            println!("cargo:rerun-if-changed={}", head.display());
+        }
+    }
+}
+
 fn main() {
+    emit_git_head_rerun();
     println!("cargo:rerun-if-env-changed=HIKARI_VERSION_SUFFIX");
+    println!("cargo:rerun-if-env-changed=HIKARI_GIT_COMMIT");
     println!("cargo:rerun-if-env-changed=HIKARI_COMMIT");
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rustc-env=HIKARI_COMMIT={}", resolve_commit_hash());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         compile_windows_resources();
