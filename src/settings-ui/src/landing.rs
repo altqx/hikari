@@ -17,6 +17,7 @@ use hikari_shell::{SettingsTab, context_menu_for};
 use crate::catalogue_text;
 use crate::column::Anchor;
 use crate::panel::SettingsPanelView;
+use crate::qt_page::{ROW_PAD_X, ROW_PAD_Y};
 use crate::typed_fields::save_on_empty_click;
 
 const FADE: Duration = Duration::from_secs(2);
@@ -60,13 +61,7 @@ pub(crate) struct Flash {
 }
 
 fn around_row() -> Div {
-    div()
-        .absolute()
-        .top(px(-4.0))
-        .bottom(px(-4.0))
-        .left(px(-8.0))
-        .right(px(-8.0))
-        .rounded(px(2.0))
+    div().absolute().inset_0()
 }
 
 fn fading_light(count: usize, c: &ControlColours) -> AnyElement {
@@ -266,9 +261,11 @@ impl SettingsPanelView {
             })
             .id(SharedString::from(format!("setting-row-{key}")))
             .relative()
+            .px(px(ROW_PAD_X))
+            .py(px(ROW_PAD_Y))
             .track_focus(&focus.row)
             .on_any_mouse_down(save_on_empty_click(cx.weak_entity()))
-            .child(around_row().when(lit, |el| el.bg(rgba(c.raised))))
+            .child(around_row().when(lit, |el| el.bg(rgba(c.hover))))
             .children(light)
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
                 this.set_hovered_row(hovering.then(|| key.clone()), cx);

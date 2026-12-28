@@ -25,13 +25,13 @@ use crate::control_specs::number_spec;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::SCRIPT_FIELDS;
 use crate::qt_page::{
-    FIELD_TEXT_INSET, InputKind, NOTE_TEXT, RowControl, RowFrame, body_text_px, input_frame,
-    line_of, sized_input,
+    FIELD_TEXT_INSET, InputKind, NOTE_TEXT, ROW_PAD_X, ROW_PAD_Y, RowControl, RowFrame,
+    body_text_px, card_note_block, divided_card_rows, input_frame, line_of, modified_badge,
+    sized_input,
 };
 use crate::questions::Question;
 use crate::renderers::subtitle_renderers;
 
-pub(crate) const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
 const FPS_WIDTH: f32 = 120.0;
 const CAN_SEND_REPORTS: bool = match option_env!("HIKARI_POSTHOG_KEY") {
@@ -79,15 +79,6 @@ fn row_of(controls: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub(crate) fn column(items: Vec<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .children(items)
-        .into_any_element()
-}
-
 impl SettingsPanelView {
     fn list_setting(&self, id: &str, cx: &App) -> Vec<String> {
         self.settings.read(cx).list(id, WindowId::YOURS)
@@ -113,7 +104,7 @@ impl SettingsPanelView {
         for row in &rows[at..] {
             items.push(self.render_row(row.clone(), window, cx));
         }
-        column(items)
+        divided_card_rows(items, &ControlColours::active(cx))
     }
 
     pub(crate) fn notices_section(
@@ -259,18 +250,17 @@ impl SettingsPanelView {
 
     pub(crate) fn trusted_folders_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let folders = self.list_setting(ids::TRUST_FOLDERS, cx);
-        let mut items = vec![
-            muted_note(
-                self.tr("options-hikarisub-trusts-these-folders-and", cx),
-                cx,
-            )
-            .into_any_element(),
-        ];
+        let mut items = vec![card_note_block(muted_note(
+            self.tr("options-hikarisub-trusts-these-folders-and", cx),
+            cx,
+        ))];
         if folders.is_empty() {
             items.push(
                 div()
-                    .ms_for(program_direction(cx), px(INDENT))
+                    .px(px(ROW_PAD_X))
+                    .py(px(ROW_PAD_Y))
                     .text_color(rgba(c.muted))
                     .child(self.tr("options-no-trusted-folders", cx))
                     .into_any_element(),
@@ -281,14 +271,17 @@ impl SettingsPanelView {
             args.set("arg1", folder.clone());
             let description = self.i18n.read(cx).format("options-stop-trusting", &args);
             let removed = folder.clone();
+            let hover_bg = rgba(c.hover);
             items.push(
                 div()
                     .id(("settings-trusted-folder", index))
-                    .ms_for(program_direction(cx), px(INDENT))
+                    .px(px(ROW_PAD_X))
+                    .py(px(10.0))
                     .flex()
-                    .flex_row_for(program_direction(cx))
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
+                    .hover(move |s| s.bg(hover_bg))
                     .child(div().flex_1().min_w_0().truncate().child(folder))
                     .child(
                         Button::new(
@@ -303,7 +296,7 @@ impl SettingsPanelView {
                     .into_any_element(),
             );
         }
-        column(items)
+        divided_card_rows(items, &c)
     }
 
     fn untrust_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
@@ -380,7 +373,9 @@ impl SettingsPanelView {
                 let _ = this.set_setting(ids::UPDATER_SKIPPED_VERSION, none, cx);
                 cx.notify();
             }));
-            let frame = RowFrame::plain("skipped-version", self.tr("options-skipped-version", cx));
+            let mut frame =
+                RowFrame::plain("skipped-version", self.tr("options-skipped-version", cx));
+            frame.note = self.tr("options-skip-this-version-hides-one", cx);
             let version = div().child(skipped).into_any_element();
             extra.push(self.render_frame(
                 frame,
@@ -388,10 +383,6 @@ impl SettingsPanelView {
                 window,
                 cx,
             ));
-            extra.push(
-                muted_note(self.tr("options-skip-this-version-hides-one", cx), cx)
-                    .into_any_element(),
-            );
         }
         self.rows_with(rows, None, extra, window, cx)
     }
@@ -410,11 +401,7 @@ impl SettingsPanelView {
         } else {
             "options-this-copy-does-not-install"
         };
-        let note = muted_note(self.tr(text, cx), cx)
-            .when(installs, |el| {
-                el.ms_for(program_direction(cx), px(INDENT)).mt(px(-5.0))
-            })
-            .into_any_element();
+        let note = card_note_block(muted_note(self.tr(text, cx), cx));
         self.rows_with(rows, None, vec![note], window, cx)
     }
 
@@ -424,16 +411,17 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let link = div()
-            .ms_for(program_direction(cx), px(LINK_INDENT))
-            .flex()
-            .flex_row_for(program_direction(cx))
-            .child(
-                LinkButton::new("settings-what-is-sent", self.tr("options-what-is-sent", cx))
-                    .icon("help")
-                    .on_click(|_, _, cx| cx.open_url(WHAT_IS_SENT_URL)),
-            )
-            .into_any_element();
+        let link = card_note_block(
+            div()
+                .ms_for(program_direction(cx), px(LINK_INDENT))
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .child(
+                    LinkButton::new("settings-what-is-sent", self.tr("options-what-is-sent", cx))
+                        .icon("help")
+                        .on_click(|_, _, cx| cx.open_url(WHAT_IS_SENT_URL)),
+                ),
+        );
         let after_usage = rows
             .iter()
             .position(|row| row.id == ids::PRIVACY_USAGE_DATA)
@@ -447,12 +435,12 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let c = ControlColours::active(cx);
         let font_px = body_text_px(cx);
-        let muted = ControlColours::active(cx).muted;
-        let about = div()
-            .text_color(rgba(muted))
-            .child(self.tr("options-each-cycle-command-steps-the", cx))
-            .into_any_element();
+        let about = card_note_block(muted_note(
+            self.tr("options-each-cycle-command-steps-the", cx),
+            cx,
+        ));
         let mut rows = vec![about];
         for (tag, id) in CYCLED_TAGS {
             let values = self.settings.read(cx).text(id, WindowId::YOURS);
@@ -468,7 +456,7 @@ impl SettingsPanelView {
             let frame = RowFrame::plain(id, tag.into());
             rows.push(self.render_frame(frame, vec![field], window, cx));
         }
-        column(rows)
+        divided_card_rows(rows, &c)
     }
 
     fn zooms_like_aegisub(&self, cx: &App) -> bool {
@@ -521,10 +509,12 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let extra = self
-            .zooms_like_aegisub(cx)
-            .then(|| muted_note(self.tr("options-a-visual-tool-that-uses", cx), cx))
-            .map(IntoElement::into_any_element);
+        let extra = self.zooms_like_aegisub(cx).then(|| {
+            card_note_block(muted_note(
+                self.tr("options-a-visual-tool-that-uses", cx),
+                cx,
+            ))
+        });
         self.rows_with(
             rows,
             Some(ids::VIDEO_ZOOM_PERCENT),
@@ -540,11 +530,14 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let note = muted_note(self.tr("options-checked-when-a-video-opens", cx), cx);
+        let note = card_note_block(muted_note(
+            self.tr("options-checked-when-a-video-opens", cx),
+            cx,
+        ));
         self.rows_with(
             rows,
             Some(ids::VIDEO_UNTAGGED_MATRIX_WARNING),
-            vec![note.into_any_element()],
+            vec![note],
             window,
             cx,
         )
@@ -694,12 +687,10 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
-        let mut items = vec![
-            div()
-                .text_color(rgba(c.muted))
-                .child(self.tr("project-saving-a-file-writes-the", cx))
-                .into_any_element(),
-        ];
+        let mut items = vec![card_note_block(muted_note(
+            self.tr("project-saving-a-file-writes-the", cx),
+            cx,
+        ))];
         for (field, name) in SCRIPT_FIELDS {
             let text_id = format!("scriptProperties.{field}");
             let switch_id = format!("{text_id}On");
@@ -718,7 +709,7 @@ impl SettingsPanelView {
         {
             items.push(self.render_row(row.clone(), window, cx));
         }
-        column(items)
+        divided_card_rows(items, &c)
     }
 
     fn credit_row(
@@ -825,6 +816,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let changed = frame
             .settings
             .iter()
@@ -833,14 +825,10 @@ impl SettingsPanelView {
             let settings = frame.settings.clone();
             div()
                 .flex()
-                .flex_row_for(program_direction(cx))
+                .flex_row_for(dir)
                 .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_color(rgba(c.muted))
-                        .child(self.tr("options-changed", cx)),
-                )
+                .gap(px(4.0))
+                .child(modified_badge(self.tr("options-changed", cx), cx))
                 .child(
                     hikari_shell::controls::ToolButton::new(
                         format!("settings-reset-{}", frame.key),
@@ -852,7 +840,8 @@ impl SettingsPanelView {
                     })),
                 )
         });
-        let more = (!frame.settings.is_empty()).then(|| {
+        let has_menu = !frame.settings.is_empty();
+        let more = has_menu.then(|| {
             let label = frame.label.clone();
             self.row_menu_button(&frame.key, &frame.settings, label, changed, window, cx)
         });
@@ -867,24 +856,26 @@ impl SettingsPanelView {
             None => (
                 div()
                     .line_height(UiFont::label_height(cx))
-                    .font_weight(FontWeight::NORMAL)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rgba(c.text))
                     .child(frame.label)
                     .into_any_element(),
-                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls, cx)), cx)),
+                Some(focus.around_controls(div().mt(px(6.0)).child(row_of(controls, cx)), cx)),
             ),
         };
         let header = div()
             .flex()
-            .flex_row_for(program_direction(cx))
+            .flex_row_for(dir)
             .items_center()
-            .gap(px(6.0))
+            .flex_wrap()
+            .gap(px(8.0))
+            .when(has_menu, |el| el.pe_for(dir, px(28.0)))
             .child(head)
             .children(reset);
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(3.0))
             .child(header)
             .when(!frame.note.is_empty(), |el| {
                 el.child(muted_note(frame.note, cx))

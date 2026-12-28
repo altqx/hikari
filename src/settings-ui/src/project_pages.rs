@@ -9,12 +9,12 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{
-    CATALOGUE_PAGES, CatalogueSearchResult, SettingValue, WindowId, catalogue_description,
+    CATALOGUE_PAGES, CatalogueSearchResult, SettingValue, Tier, WindowId, catalogue_description,
     catalogue_label, catalogue_section_title, find_setting, ids,
 };
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
-    label_height, rgba,
+    Button, CheckBox, ComboBox, ControlColours, FieldLook, TierChip, ToolButton, field_frame,
+    icon_element, label_height, rgba,
 };
 use hikari_shell::{
     LocaleDirectionExt as _, ProjectValueSource, ProjectValues, SettingsPageId,
@@ -24,11 +24,11 @@ use hikari_shell::{
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
 use crate::catalogue_text;
-use crate::column::{Content, Item as ColumnItem};
+use crate::column::{Content, Item as ColumnItem, SECTION_TOP};
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{
-    FIELD_TEXT_INSET, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame, line_of,
-    sized_input,
+    FIELD_TEXT_INSET, NOTE_TEXT, ROW_PAD_X, RowInput, SaveTyped, body_text_px, card_divider,
+    card_note_block, input_frame, line_of, modified_badge, section_card, sized_input,
 };
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
@@ -222,20 +222,34 @@ impl SettingsPanelView {
             return None;
         }
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let land = setting.to_owned();
         Some(
             div()
-                .id(SharedString::from(format!("yours-elsewhere-{setting}")))
-                .text_size(px(NOTE_TEXT))
-                .line_height(line_of(NOTE_TEXT, cx))
-                .text_color(rgba(c.muted))
-                .underline()
-                .cursor_pointer()
-                .child(self.tr("project-set-in-this-project", cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_tab(SettingsTab::Project, cx);
-                    this.go_to_setting(&land, cx);
-                }))
+                .mt(px(2.0))
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(6.0))
+                .child(TierChip::new(
+                    format!("yours-tier-{setting}"),
+                    &self.i18n,
+                    Tier::Project,
+                ))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("yours-elsewhere-{setting}")))
+                        .text_size(px(NOTE_TEXT))
+                        .line_height(line_of(NOTE_TEXT, cx))
+                        .text_color(rgba(c.accent))
+                        .hover(|s| s.underline())
+                        .cursor_pointer()
+                        .child(self.tr("project-set-in-this-project", cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_tab(SettingsTab::Project, cx);
+                            this.go_to_setting(&land, cx);
+                        })),
+                )
                 .into_any_element(),
         )
     }
@@ -464,7 +478,7 @@ impl SettingsPanelView {
                 .find(|p| p.id == page)
                 .map(|p| self.tr(p.name_ftl, cx))
                 .unwrap_or_else(|| SharedString::from(page));
-            column.push(ColumnItem::heading(page, title, true, column.is_empty()));
+            column.push(ColumnItem::heading(page, title, column.is_empty()));
             column.extend(sections.into_iter().enumerate().map(|(index, section)| {
                 let (key, rows) = (section.key, section.items.len());
                 ColumnItem::section(key, index, rows, Content::Project(index, section))
@@ -486,7 +500,7 @@ impl SettingsPanelView {
                 .map(|meta| self.tr(meta.title_ftl.as_ref(), cx))
                 .unwrap_or_else(|| SharedString::from(id.as_str().to_owned()));
             let first = column.is_empty();
-            column.push(ColumnItem::heading(id.as_str(), title, true, first));
+            column.push(ColumnItem::heading(id.as_str(), title, first));
             column.push(ColumnItem::page(id));
         }
         Some(column)
@@ -507,35 +521,43 @@ impl SettingsPanelView {
             let i18n = self.i18n.read(cx);
             catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
         };
-        let mut rows = div().flex().flex_col().gap(px(8.0));
-        for item in section.items {
-            rows = rows.child(match item {
-                Item::Note(text) => div()
-                    .text_color(rgba(c.muted))
-                    .child(text)
-                    .into_any_element(),
+        let mut card = section_card(&c);
+        for (idx, item) in section.items.into_iter().enumerate() {
+            if idx > 0 {
+                card = card.child(card_divider(&c));
+            }
+            card = card.child(match item {
+                Item::Note(text) => card_note_block(
+                    div()
+                        .text_size(px(NOTE_TEXT))
+                        .line_height(line_of(NOTE_TEXT, cx))
+                        .text_color(rgba(c.muted))
+                        .child(text),
+                ),
                 Item::Row(row) => self.render_project_row(row, &values, window, cx),
-                Item::AiKeys => self
-                    .render_project_ai_keys(window, cx)
-                    .unwrap_or_else(|| div().into_any_element()),
+                Item::AiKeys => div()
+                    .p(px(ROW_PAD_X))
+                    .child(
+                        self.render_project_ai_keys(window, cx)
+                            .unwrap_or_else(|| div().into_any_element()),
+                    )
+                    .into_any_element(),
             });
         }
         div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .when(index > 0, |el| {
-                el.mt(px(12.0))
-                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
-            })
+            .gap(px(6.0))
+            .when(index > 0, |el| el.mt(px(SECTION_TOP)))
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
+                    .px(px(2.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .line_height(px(label_height(window, cx)))
                     .text_color(rgba(c.text))
                     .child(title),
             )
-            .child(rows)
+            .child(card)
             .into_any_element()
     }
 
@@ -547,6 +569,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let id = row.setting.clone();
         let (label, note) = {
             let i18n = self.i18n.read(cx);
@@ -563,10 +586,16 @@ impl SettingsPanelView {
             )
         };
         let place = elsewhere(values, &id);
-        let changed = values.sources.get(id.as_str()) == Some(&ProjectValueSource::Project)
+        let source = values.sources.get(id.as_str()).copied();
+        let changed = source == Some(ProjectValueSource::Project)
             || matches!(row.control, Control::Script)
                 && values.sources.get(format!("{id}On").as_str())
                     == Some(&ProjectValueSource::Project);
+        let tier = if source.is_some() || changed {
+            Tier::Project
+        } else {
+            Tier::Mine
+        };
         let enabled = !place.read_only;
         let value = Some(self.settings.read(cx).value(&id, self.shell_window));
 
@@ -579,14 +608,10 @@ impl SettingsPanelView {
             let ids = reset_ids.clone();
             div()
                 .flex()
-                .flex_row_for(program_direction(cx))
+                .flex_row_for(dir)
                 .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_color(rgba(c.muted))
-                        .child(self.tr("options-changed", cx)),
-                )
+                .gap(px(4.0))
+                .child(modified_badge(self.tr("options-changed", cx), cx))
                 .child(
                     ToolButton::new(format!("project-reset-{id}"), "restore-default", tip)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -604,38 +629,65 @@ impl SettingsPanelView {
         let place_text = self.tr(place.ftl, cx);
         let warn_icon = place
             .warning
-            .then(|| icon_element("notice-warning", 12.0, c.muted, false, window, cx))
+            .then(|| icon_element("notice-warning", 12.0, c.warning, false, window, cx))
             .flatten();
+        let place_color = if place.warning {
+            c.warning
+        } else if place.link.is_some() {
+            c.accent
+        } else {
+            c.muted
+        };
         let place_el = div()
-            .id(SharedString::from(format!("project-elsewhere-{id}")))
-            .text_size(px(NOTE_TEXT))
-            .line_height(line_of(NOTE_TEXT, cx))
-            .text_color(rgba(c.muted))
-            .when(place.link.is_some(), |el| el.underline().cursor_pointer())
-            .children(warn_icon)
-            .child(place_text)
-            .when_some(place.link, |el, tab| {
-                let land = id.clone();
-                let trust = place.warning;
-                el.on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_tab(tab, cx);
-                    if trust {
-                        this.select_section("general.trustedFolders", cx);
-                    } else {
-                        this.go_to_setting(&land, cx);
-                    }
-                }))
-            });
+            .mt(px(2.0))
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(6.0))
+            .child(TierChip::new(
+                format!("project-tier-{id}"),
+                &self.i18n,
+                tier,
+            ))
+            .child(
+                div()
+                    .id(SharedString::from(format!("project-elsewhere-{id}")))
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(4.0))
+                    .text_size(px(NOTE_TEXT))
+                    .line_height(line_of(NOTE_TEXT, cx))
+                    .text_color(rgba(place_color))
+                    .when(place.link.is_some(), |el| {
+                        el.hover(|s| s.underline()).cursor_pointer()
+                    })
+                    .children(warn_icon)
+                    .child(place_text)
+                    .when_some(place.link, |el, tab| {
+                        let land = id.clone();
+                        let trust = place.warning;
+                        el.on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_tab(tab, cx);
+                            if trust {
+                                this.select_section("general.trustedFolders", cx);
+                            } else {
+                                this.go_to_setting(&land, cx);
+                            }
+                        }))
+                    }),
+            );
 
         let name = label.clone();
         let focus = self.row_focus(&id, cx);
-        let dir = program_direction(cx);
         let header = |inline: AnyElement| {
             div()
                 .flex()
                 .flex_row_for(dir)
                 .items_center()
-                .gap(px(6.0))
+                .flex_wrap()
+                .gap(px(8.0))
+                .pe_for(dir, px(28.0))
                 .child(inline)
                 .children(changed_el)
         };
@@ -661,7 +713,7 @@ impl SettingsPanelView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(header(
                         focus
                             .around_controls(div().min_w_0().child(check), cx)
@@ -673,6 +725,7 @@ impl SettingsPanelView {
             control => {
                 let label_el = div()
                     .line_height(px(label_height(window, cx)))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rgba(c.text))
                     .child(label.clone())
                     .into_any_element();
@@ -689,16 +742,16 @@ impl SettingsPanelView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(3.0))
                     .child(header(label_el))
                     .children(note_el)
                     .child(place_el)
                     .child(
                         focus.around_controls(
                             div()
-                                .mt(px(4.0))
+                                .mt(px(6.0))
                                 .flex()
-                                .flex_row_for(program_direction(cx))
+                                .flex_row_for(dir)
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(control_el),

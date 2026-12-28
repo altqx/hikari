@@ -14,37 +14,108 @@ use hikari_settings::{
     find_options_binding, find_setting, ids,
 };
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
-    paint_chevron, rgba, spin_box_height, tab_focused, with_tooltip,
+    Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
+    label_height, paint_chevron, rgba, spin_box_height, tab_focused, with_tooltip,
 };
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, SettingsTab, active_theme, program_direction,
     spelling_choices, with_text_menu,
 };
-use hikari_theme::{IconBridge, UiFont};
+use hikari_theme::{Colour, IconBridge, UiFont};
 
+use crate::column::SECTION_TOP;
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::renderers::{renderer_label, subtitle_renderers};
-use crate::section_views::opens_page;
-use crate::sidebar::SidebarEntryKind;
+use crate::sidebar::{
+    SIDEBAR_ACTIVE_PILL_INSET_Y_PX, SIDEBAR_ACTIVE_PILL_WIDTH_PX, SIDEBAR_CHEVRON_GAP_PX,
+    SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_ICON_WIDTH_PX, SIDEBAR_ROW_HEIGHT_PX, SIDEBAR_ROW_INSET_X_PX,
+    SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_RADIUS_PX, SIDEBAR_WIDTH_PX, SidebarEntryKind,
+};
 
-pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
-const TREE_ROW_HEIGHT: f32 = 28.0;
 const TREE_ROW_SPACING: f32 = 2.0;
+const TREE_GROUP_GAP: f32 = 6.0;
 const TREE_PADDING: f32 = 8.0;
-const TREE_MARK: f32 = 16.0;
-const TREE_GAP: f32 = 6.0;
-const TREE_PAGE_LABEL_X: f32 = TREE_PADDING + 2.0 * (TREE_MARK + TREE_GAP);
-const TREE_CHILD_INDENT: f32 = 12.0;
 const PLUGINS_PAGE: &str = "plugins";
 const BODY_TEXT_FALLBACK_PX: f32 = 13.33;
 const TAB_TEXT_SHOWN_WHEN_UNSET: i64 = 40;
 pub(crate) const NOTE_TEXT: f32 = 12.0;
-pub(crate) const HEADING_TEXT: f32 = 20.0;
+pub(crate) const HEADING_TEXT: f32 = 18.0;
+pub(crate) const SECTION_CARD_RADIUS: f32 = 8.0;
+pub(crate) const ROW_PAD_X: f32 = 16.0;
+pub(crate) const ROW_PAD_Y: f32 = 12.0;
 pub(crate) const FIELD_TEXT_INSET: f32 = 7.0;
 pub(crate) const TEXT_FIELD_WIDTH: f32 = 260.0;
 const NUMBER_WIDTH: f32 = 120.0;
+
+pub(crate) fn section_card_bg(c: &ControlColours) -> Colour {
+    if c.high_contrast {
+        c.panel
+    } else if c.dark {
+        c.raised.with_alpha(0x70).composite(c.panel)
+    } else {
+        c.raised.with_alpha(0x5A).composite(c.panel)
+    }
+}
+
+pub(crate) fn section_card(c: &ControlColours) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(px(SECTION_CARD_RADIUS))
+        .bg(rgba(section_card_bg(c)))
+        .border_1()
+        .border_color(rgba(c.line))
+        .overflow_hidden()
+}
+
+pub(crate) fn card_divider(c: &ControlColours) -> Div {
+    div().h(px(1.0)).w_full().bg(rgba(c.line))
+}
+
+pub(crate) fn divided_card_rows(items: Vec<AnyElement>, c: &ControlColours) -> AnyElement {
+    let mut column = div().flex().flex_col().w_full();
+    for (idx, item) in items.into_iter().enumerate() {
+        if idx > 0 {
+            column = column.child(card_divider(c));
+        }
+        column = column.child(item);
+    }
+    column.into_any_element()
+}
+
+pub(crate) fn card_note_block(content: Div) -> AnyElement {
+    div()
+        .px(px(ROW_PAD_X))
+        .py(px(10.0))
+        .child(content)
+        .into_any_element()
+}
+
+pub(crate) fn modified_badge(label: SharedString, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    let fill = active_theme(cx).tint_fill(c.accent, 0.14);
+    let border = if c.high_contrast {
+        c.accent
+    } else {
+        c.accent.with_alpha(0x55)
+    };
+    div()
+        .h(px(20.0))
+        .px(px(7.0))
+        .rounded(px(10.0))
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .bg(rgba(fill))
+        .border_1()
+        .border_color(rgba(border))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgba(c.accent))
+        .child(label)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputKind {
@@ -454,6 +525,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let entries = self.sidebar_entries(cx);
         let mut list = div()
             .id("settings-pages")
@@ -461,7 +533,7 @@ impl SettingsPanelView {
             .flex_col()
             .size_full()
             .gap(px(TREE_ROW_SPACING))
-            .p(px(TREE_PADDING))
+            .py(px(TREE_PADDING))
             .role(accesskit::Role::Tree)
             .aria_label(self.tr("options-settings-contents", cx))
             .track_focus(&self.focus_handle)
@@ -475,22 +547,68 @@ impl SettingsPanelView {
             .track_scroll(&self.tree_scroll);
         self.keep_current_node_in_view(&entries);
         let focused = self.focus_handle.is_focused(window);
+        let mut prev_was_section = false;
         for (idx, entry) in entries.into_iter().enumerate() {
             let selected = self.is_current_node(&entry.kind);
+            let is_section = matches!(entry.kind, SidebarEntryKind::Section { .. });
+            let is_active_parent = matches!(
+                &entry.kind,
+                SidebarEntryKind::Page { page_id, .. }
+                    if self.active_section.is_some() && self.active_page == *page_id
+            );
             let kind = entry.kind.clone();
+            let text_hover = rgba(c.text);
+            let bg_hover = rgba(c.hover);
+            let pill = selected.then(|| {
+                let bar = div()
+                    .absolute()
+                    .top(px(SIDEBAR_ACTIVE_PILL_INSET_Y_PX))
+                    .bottom(px(SIDEBAR_ACTIVE_PILL_INSET_Y_PX))
+                    .w(px(SIDEBAR_ACTIVE_PILL_WIDTH_PX))
+                    .rounded(px(SIDEBAR_ACTIVE_PILL_WIDTH_PX / 2.0))
+                    .bg(rgba(c.accent));
+                if dir.is_rtl() {
+                    bar.right(px(0.0))
+                } else {
+                    bar.left(px(0.0))
+                }
+            });
             let mut row = div()
                 .id(("settings-node", idx))
+                .relative()
                 .flex()
-                .flex_row_for(program_direction(cx))
+                .flex_row_for(dir)
                 .items_center()
                 .flex_shrink_0()
-                .h(px(TREE_ROW_HEIGHT))
-                .pe_for(program_direction(cx), px(TREE_PADDING))
-                .gap(px(TREE_GAP))
-                .rounded(px(4.0))
-                .text_color(rgba(c.text))
-                .when(selected, |el| el.bg(rgba(c.select)))
-                .when(!selected, |el| el.hover(move |s| s.bg(rgba(c.hover))))
+                .h(px(SIDEBAR_ROW_HEIGHT_PX))
+                .mx(px(SIDEBAR_ROW_INSET_X_PX))
+                .when(!is_section && prev_was_section, |el| {
+                    el.mt(px(TREE_GROUP_GAP))
+                })
+                .pe_for(dir, px(SIDEBAR_ROW_PAD_X_PX))
+                .gap(px(SIDEBAR_CHEVRON_GAP_PX))
+                .rounded(px(SIDEBAR_ROW_RADIUS_PX))
+                .text_color(rgba(if selected || !is_section {
+                    c.text
+                } else {
+                    c.muted
+                }))
+                .when(selected, |el| {
+                    el.bg(rgba(c.select)).font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!selected && is_active_parent, |el| {
+                    el.font_weight(FontWeight::MEDIUM)
+                })
+                .when(!selected, |el| {
+                    el.hover(move |s| {
+                        let s = s.bg(bg_hover);
+                        if is_section {
+                            s.text_color(text_hover)
+                        } else {
+                            s
+                        }
+                    })
+                })
                 .cursor_pointer()
                 .role(accesskit::Role::TreeItem)
                 .aria_label(entry.label.clone())
@@ -498,7 +616,8 @@ impl SettingsPanelView {
                 .aria_selected(selected)
                 .when(selected && focused, |el| el.aria_active_descendant())
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(cx.listener(move |this, _, _, cx| this.open_node(&kind, cx)));
+                .on_click(cx.listener(move |this, _, _, cx| this.open_node(&kind, cx)))
+                .children(pill);
             match &entry.kind {
                 SidebarEntryKind::Page {
                     page_id,
@@ -508,12 +627,13 @@ impl SettingsPanelView {
                     ..
                 } => {
                     row = row
-                        .ps_for(program_direction(cx), px(TREE_PADDING))
+                        .ps_for(dir, px(entry.left_padding_px()))
                         .when(*has_children, |el| el.aria_expanded(*expanded));
                     let fold_id = page_id.clone();
+                    let chevron_ink = if selected { c.text } else { c.muted };
                     let mark = div()
                         .id(("settings-fold", idx))
-                        .size(px(TREE_MARK))
+                        .size(px(SIDEBAR_CHEVRON_WIDTH_PX))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -524,31 +644,41 @@ impl SettingsPanelView {
                             } else {
                                 "chevron-right"
                             };
-                            el.children(icon_element(arrow, TREE_MARK, c.text, false, window, cx))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_page_expanded(&fold_id, cx);
-                                    }),
-                                )
+                            el.children(icon_element(
+                                arrow,
+                                SIDEBAR_CHEVRON_WIDTH_PX,
+                                chevron_ink,
+                                false,
+                                window,
+                                cx,
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_page_expanded(&fold_id, cx);
+                                }),
+                            )
                         });
-                    let page_icon = icon
-                        .as_deref()
-                        .and_then(|role| icon_element(role, TREE_MARK, c.text, false, window, cx));
+                    let icon_ink = if selected {
+                        c.accent
+                    } else if is_active_parent {
+                        c.text
+                    } else {
+                        c.muted
+                    };
+                    let page_icon = icon.as_deref().and_then(|role| {
+                        icon_element(role, SIDEBAR_ICON_WIDTH_PX, icon_ink, false, window, cx)
+                    });
                     row = row.child(mark).child(
                         div()
-                            .size(px(TREE_MARK))
+                            .size(px(SIDEBAR_ICON_WIDTH_PX))
                             .flex_shrink_0()
                             .children(page_icon),
                     );
                 }
                 SidebarEntryKind::Section { .. } => {
-                    let depth = f32::from(entry.depth.max(1));
-                    row = row.ps_for(
-                        program_direction(cx),
-                        px(TREE_PAGE_LABEL_X + TREE_CHILD_INDENT * depth),
-                    );
+                    row = row.ps_for(dir, px(entry.left_padding_px()));
                 }
             }
             row = row.child(
@@ -577,16 +707,37 @@ impl SettingsPanelView {
                 );
             }
             if let Some(count) = entry.match_count {
-                row = row.child(div().text_color(rgba(c.muted)).child(count.to_string()));
+                let badge_bg = if selected { c.panel } else { c.raised };
+                let badge_ink = if selected { c.text } else { c.muted };
+                row = row.child(
+                    div()
+                        .flex_shrink_0()
+                        .h(px(18.0))
+                        .min_w(px(20.0))
+                        .px(px(6.0))
+                        .rounded(px(9.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(rgba(badge_bg))
+                        .when(c.high_contrast, |el| {
+                            el.border_1().border_color(rgba(c.line))
+                        })
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(badge_ink))
+                        .child(count.to_string()),
+                );
             }
             list = list.child(row);
+            prev_was_section = is_section;
         }
         div()
             .flex_shrink_0()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(SIDEBAR_WIDTH_PX))
             .h_full()
             .bg(rgba(active_theme(cx).roles.background()))
-            .map(|el| match program_direction(cx) {
+            .map(|el| match dir {
                 LayoutDirection::Ltr => el.border_r_1(),
                 LayoutDirection::Rtl => el.border_l_1(),
             })
@@ -611,28 +762,26 @@ impl SettingsPanelView {
         let body = self
             .section_view(section, &rows, window, cx)
             .unwrap_or_else(|| {
-                let mut column = div().flex().flex_col().gap(px(8.0));
-                for row in rows {
-                    column = column.child(self.render_row(row, window, cx));
-                }
-                column.into_any_element()
+                let items: Vec<_> = rows
+                    .into_iter()
+                    .map(|row| self.render_row(row, window, cx))
+                    .collect();
+                divided_card_rows(items, &c)
             });
         div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .when(index > 0, |el| el.mt(px(12.0)))
-            .when(!opens_page(section), |el| {
-                el.child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
-            })
+            .gap(px(6.0))
+            .when(index > 0, |el| el.mt(px(SECTION_TOP)))
             .child(
                 div()
-                    .font_weight(FontWeight::BOLD)
+                    .px(px(2.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .line_height(px(label_height(window, cx)))
                     .text_color(rgba(c.text))
                     .child(title),
             )
-            .child(body)
+            .child(section_card(&c).child(body))
             .into_any_element()
     }
 
@@ -836,28 +985,59 @@ impl SettingsPanelView {
     ) -> AnyElement {
         self.fill_search_field(window, cx);
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let open_file = self.tr("options-open-settings-file", cx);
         let search_name = self.tr("options-search-settings", cx);
+        let has_query = !self.search_query().is_empty();
+        let search_icon = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .map(|el| {
+                if dir.is_rtl() {
+                    el.right(px(8.0))
+                } else {
+                    el.left(px(8.0))
+                }
+            })
+            .children(icon_element("search", 15.0, c.muted, false, window, cx));
+        let clear_button = has_query.then(|| {
+            let clear_label = self.tr("options-clear", cx);
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .end_for(dir, px(2.0))
+                .flex()
+                .items_center()
+                .child(
+                    ToolButton::new("settings-clear-search", "tab-close", clear_label)
+                        .side(20.0)
+                        .icon_size(12.0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_search("", cx);
+                        })),
+                )
+        });
         div()
             .flex()
-            .flex_row_for(program_direction(cx))
+            .flex_row_for(dir)
             .items_center()
             .gap(px(8.0))
-            .h(px(40.0))
-            .px(px(12.0))
+            .h(px(46.0))
+            .px(px(14.0))
             .bg(rgba(c.panel))
             .child(
                 input_frame(search, false, window, cx)
                     .flex_1()
-                    .pl(px(22.0))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(7.0))
-                            .top(px(3.0))
-                            .children(icon_element("search", 16.0, c.muted, false, window, cx)),
-                    )
-                    .child(sized_input(search, search_name, body_text_px(cx), cx)),
+                    .rounded(px(6.0))
+                    .ps_for(dir, px(26.0))
+                    .when(has_query, |el| el.pe_for(dir, px(24.0)))
+                    .child(search_icon)
+                    .child(sized_input(search, search_name, body_text_px(cx), cx))
+                    .children(clear_button),
             )
             .child(self.filter_button(cx))
             .child(
@@ -874,6 +1054,7 @@ impl SettingsPanelView {
         }
         let line = self.settings.read(cx).file_problem_line()?;
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let i18n = self.i18n.read(cx);
         let mut args = FluentArgs::new();
         args.set("arg1", line as i64);
@@ -886,16 +1067,15 @@ impl SettingsPanelView {
             div()
                 .id("settings-file-problem")
                 .flex()
-                .flex_row_for(program_direction(cx))
+                .flex_row_for(dir)
                 .items_center()
-                .gap(px(8.0))
-                .py(px(6.0))
-                .ps_for(program_direction(cx), px(10.0))
-                .pe_for(program_direction(cx), px(6.0))
-                .bg(rgba(c.raised))
-                .border_t_1()
-                .border_b_1()
-                .border_color(rgba(c.line))
+                .gap(px(10.0))
+                .py(px(10.0))
+                .px(px(14.0))
+                .rounded(px(SECTION_CARD_RADIUS))
+                .bg(rgba(active_theme(cx).danger_fill()))
+                .border_1()
+                .border_color(rgba(c.danger))
                 .when_some(
                     icon_element("notice-error", 16.0, c.danger, false, window, cx),
                     |el, icon| el.child(icon),
@@ -910,6 +1090,7 @@ impl SettingsPanelView {
         state.project_root.as_ref()?;
         let tab = state.tab;
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let yours = self.i18n.read(cx).get("project-yours").into_owned();
         let project = self.project_scope_label(cx)?;
         let tab_el = |id: &'static str,
@@ -918,13 +1099,15 @@ impl SettingsPanelView {
                       target: SettingsTab,
                       cx: &mut Context<Self>| {
             let text_col = rgba(c.text);
+            let hover_bg = rgba(c.hover);
             div()
                 .id(id)
                 .role(accesskit::Role::Tab)
                 .aria_label(label.clone())
                 .aria_selected(on)
-                .h(px(30.0))
+                .h(px(32.0))
                 .px(px(12.0))
+                .rounded_t(px(6.0))
                 .flex()
                 .items_center()
                 .border_b_2()
@@ -935,7 +1118,9 @@ impl SettingsPanelView {
                 })
                 .text_color(rgba(if on { c.text } else { c.muted }))
                 .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |el| el.hover(move |s| s.text_color(text_col)))
+                .when(!on, |el| {
+                    el.hover(move |s| s.text_color(text_col).bg(hover_bg))
+                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(target, cx)))
                 .child(label)
@@ -945,8 +1130,11 @@ impl SettingsPanelView {
                 .id("settings-scope-tabs")
                 .role(accesskit::Role::TabList)
                 .flex()
-                .flex_row_for(program_direction(cx))
-                .ps_for(program_direction(cx), px(12.0))
+                .flex_row_for(dir)
+                .gap(px(4.0))
+                .px(px(14.0))
+                .pt(px(2.0))
+                .bg(rgba(c.panel))
                 .child(tab_el(
                     "settings-scope-yours",
                     yours,

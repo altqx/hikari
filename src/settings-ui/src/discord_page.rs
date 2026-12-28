@@ -19,7 +19,8 @@ use hikari_theme::Colour;
 
 use crate::column::CONTENT_X;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{SIDEBAR_WIDTH, TEXT_FIELD_WIDTH};
+use crate::qt_page::{ROW_PAD_X, TEXT_FIELD_WIDTH};
+use crate::sidebar::SIDEBAR_WIDTH_PX;
 
 const ENABLED: &str = "privacy.discordPresence";
 const MODE: &str = "privacy.discordMode";
@@ -315,7 +316,7 @@ impl SettingsPanelView {
             .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
             .child(
                 self.caption(title, window, cx)
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_align_for(program_direction(cx)),
             )
             .child(rows)
@@ -374,7 +375,11 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.build_discord_views(window, cx);
-        let width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - 2.0 * CONTENT_X;
+        let width = f32::from(window.viewport_size().width)
+            - SIDEBAR_WIDTH_PX
+            - 2.0 * CONTENT_X
+            - 2.0 * ROW_PAD_X
+            - 2.0;
         let wide = width >= WIDE_FROM;
         let (rows_at, preview_at) = {
             let views = self.discord.as_ref().expect("the views were just built");
@@ -391,7 +396,7 @@ impl SettingsPanelView {
             .w(px(PREVIEW_WIDTH))
             .flex_shrink_0();
         let rows = measured(self.discord_rows(window, cx), &rows_at, scrolled);
-        if wide {
+        let body = if wide {
             div()
                 .flex()
                 .flex_row_for(program_direction(cx))
@@ -399,10 +404,10 @@ impl SettingsPanelView {
                 .gap(px(COLUMN_GAP))
                 .child(rows.flex_1().min_w_0())
                 .child(preview.top(shift))
-                .into_any_element()
         } else {
-            column(12.0).child(preview).child(rows).into_any_element()
-        }
+            column(12.0).child(preview).child(rows)
+        };
+        body.p(px(ROW_PAD_X)).into_any_element()
     }
 
     fn discord_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

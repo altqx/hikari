@@ -26,12 +26,13 @@ use hikari_theme::{
 };
 
 use crate::panel::SettingsPanelView;
+use crate::qt_page::{ROW_PAD_X, ROW_PAD_Y, divided_card_rows};
 use crate::sync::{SystemColorScheme, shown_theme};
 
-const LABEL_GAP: f32 = 6.0;
+const LABEL_GAP: f32 = 8.0;
 const NOTE_TEXT: f32 = 12.0;
 const NOTE_LINE: f32 = 17.0;
-const CARD_HEIGHT: f32 = 64.0;
+const CARD_HEIGHT: f32 = 68.0;
 const CARD_MARGIN: f32 = 6.0;
 const SWATCH: f32 = 24.0;
 const HEX_WIDTH: f32 = 80.0;
@@ -118,10 +119,6 @@ pub(crate) fn has_icon_themes(cx: &App) -> bool {
     IconBridge::try_global(cx).is_some_and(|bridge| !bridge.plugin_themes().is_empty())
 }
 
-fn rows() -> Div {
-    div().flex().flex_col().gap(px(8.0))
-}
-
 fn controls(cx: &App) -> Div {
     div()
         .flex()
@@ -163,15 +160,13 @@ impl SettingsPanelView {
         div()
             .group(key)
             .relative()
+            .px(px(ROW_PAD_X))
+            .py(px(ROW_PAD_Y))
             .child(
                 div()
                     .absolute()
-                    .top(px(-4.0))
-                    .bottom(px(-4.0))
-                    .left(px(-8.0))
-                    .right(px(-8.0))
-                    .rounded(px(2.0))
-                    .group_hover(key, move |s| s.bg(rgba(c.raised))),
+                    .inset_0()
+                    .group_hover(key, move |s| s.bg(rgba(c.hover))),
             )
             .child(
                 div()
@@ -181,6 +176,7 @@ impl SettingsPanelView {
                     .when(!label.is_empty(), |el| {
                         el.child(
                             div()
+                                .font_weight(FontWeight::MEDIUM)
                                 .line_height(px(label_height(window, cx)))
                                 .text_color(rgba(c.text))
                                 .child(label),
@@ -188,7 +184,7 @@ impl SettingsPanelView {
                     })
                     .children(note.map(|note| {
                         div()
-                            .mt(px(2.0))
+                            .mt(px(3.0))
                             .text_size(px(NOTE_TEXT))
                             .line_height(px(NOTE_LINE))
                             .text_color(rgba(c.muted))
@@ -198,17 +194,37 @@ impl SettingsPanelView {
             )
     }
 
-    fn check_hint(&self, id: &str, window: &Window, cx: &App) -> Div {
+    fn check_row(&self, key: &'static str, check: CheckBox, hint_id: &str, cx: &App) -> AnyElement {
+        let c = ControlColours::active(cx);
         div()
-            .mt(px(-5.0))
-            .map(|el| match program_direction(cx) {
-                LayoutDirection::Ltr => el.pl(px(24.0)),
-                LayoutDirection::Rtl => el.pr(px(24.0)),
-            })
-            .text_align_for(program_direction(cx))
-            .line_height(px(label_height(window, cx)))
-            .text_color(rgba(ControlColours::active(cx).muted))
-            .child(self.tr(id, cx))
+            .group(key)
+            .relative()
+            .px(px(ROW_PAD_X))
+            .py(px(ROW_PAD_Y))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .group_hover(key, move |s| s.bg(rgba(c.hover))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(check)
+                    .child(
+                        div()
+                            .ps_for(program_direction(cx), px(24.0))
+                            .text_align_for(program_direction(cx))
+                            .text_size(px(NOTE_TEXT))
+                            .line_height(px(NOTE_LINE))
+                            .text_color(rgba(c.muted))
+                            .child(self.tr(hint_id, cx)),
+                    ),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn theme_section(
@@ -216,13 +232,14 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let c = ControlColours::active(cx);
         let shown = self.shown_theme(cx).id;
-        let mut grid = div().flex().flex_col().gap(px(8.0));
+        let mut grid = div().flex().flex_col().gap(px(10.0));
         for pair in colour_themes(cx).chunks(2) {
             let mut line = div()
                 .flex()
                 .flex_row_for(program_direction(cx))
-                .gap(px(8.0));
+                .gap(px(10.0));
             for theme in pair {
                 line = line.child(self.theme_card(theme, theme.id == shown, window, cx));
             }
@@ -247,18 +264,26 @@ impl SettingsPanelView {
                 this.put(ids::APPEARANCE_FOLLOW_SYSTEM, SettingValue::Bool(on), cx);
             });
         });
-        rows()
-            .child(self.settings_row(
-                "appearance-themes",
-                self.tr("options-interface-theme", cx),
-                None,
-                grid,
-                window,
-                cx,
-            ))
-            .child(follow)
-            .child(self.check_hint("options-light-or-dark-as-the", window, cx))
-            .into_any_element()
+        divided_card_rows(
+            vec![
+                self.settings_row(
+                    "appearance-themes",
+                    self.tr("options-interface-theme", cx),
+                    None,
+                    grid,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+                self.check_row(
+                    "appearance-follow-row",
+                    follow,
+                    "options-light-or-dark-as-the",
+                    cx,
+                ),
+            ],
+            &c,
+        )
     }
 
     fn theme_card(
@@ -308,34 +333,34 @@ impl SettingsPanelView {
             .flex_1()
             .min_w_0()
             .h(px(CARD_HEIGHT))
-            .rounded(px(1.0))
+            .rounded(px(6.0))
             .bg(rgba(roles.background()))
             .border(px(border))
             .border_color(rgba(if checked { c.accent } else { c.line }))
-            .when(ring, |el| el.child(focus_outline(1.0, border, &c)))
+            .when(ring, |el| el.child(focus_outline(6.0, border, &c)))
             .child(
                 div()
                     .absolute()
                     .inset(px(CARD_MARGIN - border))
                     .overflow_hidden()
-                    .rounded(px(1.0))
+                    .rounded(px(4.0))
                     .bg(rgba(roles.panel()))
                     .border_1()
                     .border_color(rgba(roles.line()))
                     .child(
                         div()
                             .absolute()
-                            .left(px(5.0))
-                            .right(px(5.0))
-                            .top(px(3.0))
+                            .left(px(6.0))
+                            .right(px(6.0))
+                            .top(px(4.0))
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(px(3.0))
                             .child(
                                 div()
                                     .line_height(line)
                                     .truncate()
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgba(roles.text()))
                                     .child(title),
                             )
@@ -345,11 +370,11 @@ impl SettingsPanelView {
                     .child(
                         div()
                             .absolute()
-                            .right(px(5.0))
-                            .bottom(px(5.0))
+                            .right(px(6.0))
+                            .bottom(px(6.0))
                             .w(px(28.0))
                             .h(px(14.0))
-                            .rounded(px(1.0))
+                            .rounded(px(3.0))
                             .bg(rgba(roles.accent())),
                     ),
             );
@@ -387,7 +412,7 @@ impl SettingsPanelView {
             &theme.id,
             &theme.file,
         );
-        let mut swatches = controls(cx);
+        let mut swatches = controls(cx).flex_wrap().gap(px(10.0));
         for accent in theme.file.accents {
             let checked = accent.id == chosen;
             let title = match accent_title(&accent).filter(|_| is_built_in) {
@@ -453,7 +478,7 @@ impl SettingsPanelView {
             &self.stored_list(ids::APPEARANCE_COLOURS, cx),
             &theme.id,
         );
-        let mut column = rows();
+        let mut items = Vec::new();
         for role in theme.file.user_colours {
             let title = role_title(role).map_or_else(SharedString::default, |id| self.tr(id, cx));
             let colour = picked
@@ -485,6 +510,7 @@ impl SettingsPanelView {
                 .child(
                     div()
                         .size(px(SWATCH))
+                        .rounded(px(4.0))
                         .bg(rgba(colour))
                         .border_1()
                         .border_color(rgba(c.line)),
@@ -492,6 +518,7 @@ impl SettingsPanelView {
                 .child(
                     div()
                         .w(px(HEX_WIDTH))
+                        .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
                         .text_color(rgba(c.text))
                         .child(colour.to_rgb_hex()),
                 )
@@ -502,7 +529,10 @@ impl SettingsPanelView {
                             .size_full(),
                     ),
                 );
-            column = column.child(self.settings_row(role.name(), title, None, row, window, cx));
+            items.push(
+                self.settings_row(role.name(), title, None, row, window, cx)
+                    .into_any_element(),
+            );
         }
         let reset = Button::new(
             "appearance-reset-colours",
@@ -514,15 +544,18 @@ impl SettingsPanelView {
             let list = without_user_colours(&list, &theme.id);
             this.put(ids::APPEARANCE_COLOURS, SettingValue::List(list), cx);
         }));
-        column
-            .child(self.settings_row(
-                "appearance-reset",
-                SharedString::default(),
-                None,
-                controls(cx).child(reset),
-                window,
-                cx,
-            ))
+        items.push(
+            div()
+                .px(px(ROW_PAD_X))
+                .py(px(ROW_PAD_Y))
+                .child(controls(cx).child(reset))
+                .into_any_element(),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(divided_card_rows(items, &c))
             .children(self.appearance.as_ref().map(|v| v.colour_popover.clone()))
             .into_any_element()
     }
@@ -589,8 +622,9 @@ impl SettingsPanelView {
         );
         size.update(cx, |size, cx| size.set_aria_label(size_label, cx));
         let font = UiFont::current(cx);
-        rows()
-            .child(
+        let c = ControlColours::active(cx);
+        divided_card_rows(
+            vec![
                 self.settings_row(
                     "appearance-font",
                     self.tr("options-program-font", cx),
@@ -600,9 +634,8 @@ impl SettingsPanelView {
                         .child(div().w(px(SIZE_WIDTH)).flex().flex_col().child(size)),
                     window,
                     cx,
-                ),
-            )
-            .child(
+                )
+                .into_any_element(),
                 self.settings_row(
                     "appearance-preview",
                     preview_label.clone(),
@@ -614,9 +647,11 @@ impl SettingsPanelView {
                     ),
                     window,
                     cx,
-                ),
-            )
-            .into_any_element()
+                )
+                .into_any_element(),
+            ],
+            &c,
+        )
     }
 
     pub(crate) fn window_section(
@@ -660,18 +695,27 @@ impl SettingsPanelView {
                 this.put(ids::APPEARANCE_AI_SIDE_BAR, SettingValue::Text(value), cx);
             });
         });
-        rows()
-            .child(system_title_bar)
-            .child(self.check_hint("options-off-by-default-on-windows", window, cx))
-            .child(self.settings_row(
-                "appearance-side-bar",
-                label,
-                Some(self.tr("options-the-other-side-bar-holds", cx)),
-                controls(cx).child(side),
-                window,
-                cx,
-            ))
-            .into_any_element()
+        let c = ControlColours::active(cx);
+        divided_card_rows(
+            vec![
+                self.check_row(
+                    "appearance-title-bar-row",
+                    system_title_bar,
+                    "options-off-by-default-on-windows",
+                    cx,
+                ),
+                self.settings_row(
+                    "appearance-side-bar",
+                    label,
+                    Some(self.tr("options-the-other-side-bar-holds", cx)),
+                    controls(cx).child(side),
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            ],
+            &c,
+        )
     }
 
     fn appearance_views(
