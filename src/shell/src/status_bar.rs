@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui::{
@@ -14,11 +14,15 @@ use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
-use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{
+    Colour, ResolvedTheme, Roles, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _,
+};
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::commands::CommandRegistry;
-use crate::controls::{Button, Popover, control_focus, icon_element, with_tooltip};
+use crate::controls::{
+    Button, Popover, control_focus, icon_element, tab_focused, with_opacity, with_tooltip,
+};
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
@@ -110,8 +114,10 @@ impl ProgressSlot {
     }
 }
 
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
+pub(crate) fn tabular_figures() -> FontFeatures {
+    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
+    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
+        .clone()
 }
 
 fn progress_fraction(progress: LoadProgress) -> Option<f32> {
@@ -765,8 +771,17 @@ impl StatusBarHost {
         cx.notify();
     }
 
-    fn working_field(&self, dir: LayoutDirection, window: &Window, cx: &Context<Self>) -> Div {
+    fn working_field(
+        &self,
+        dir: LayoutDirection,
+        palette: StatusBarPalette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let roles = active_theme(cx).roles;
+        let radius = px(ThemeMetrics::RADIUS);
+        let hover_bg = colour_to_rgba(palette.hover);
+        let pressed_bg = colour_to_rgba(palette.pressed);
         let mut count = FluentArgs::new();
         count.set("count", self.working.len());
         let i18n = self.i18n.read(cx).runtime();
@@ -776,12 +791,19 @@ impl StatusBarHost {
         let button = div()
             .id("hikari-status-plugins-working")
             .a11y_button(name.clone())
-            .h_full()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .gap(px(4.0))
+            .px(px(STATUS_PILL_PADDING_X))
+            .py(px(STATUS_PILL_PADDING_Y))
+            .rounded(radius)
             .cursor_pointer()
+            .when(self.working_open, |d| d.bg(pressed_bg))
+            .when(!self.working_open, |d| {
+                d.hover(move |s| s.bg(hover_bg))
+                    .active(move |s| s.bg(pressed_bg))
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.working_open = true;
                 cx.notify();
@@ -794,6 +816,8 @@ impl StatusBarHost {
             );
         div()
             .relative()
+            .flex()
+            .items_center()
             .h_full()
             .child(with_tooltip(button, Some(name)))
             .child(
@@ -1347,9 +1371,109 @@ pub fn status_bar_height(cx: &App) -> f32 {
     let line = UiFont::current(cx).role_line_height(TypeRole::CAPTION);
     ThemeMetrics::STATUS_BAR_HEIGHT.max(f32::from(line))
 }
-const STATUS_MARGIN: f32 = 12.0;
-const STATUS_FIELD_SPACING: f32 = 16.0;
+const STATUS_MARGIN: f32 = 8.0;
+const STATUS_ITEM_GAP: f32 = 2.0;
+const STATUS_GROUP_GAP: f32 = 6.0;
+pub(crate) const STATUS_PILL_PADDING_X: f32 = 6.0;
+pub(crate) const STATUS_PILL_PADDING_Y: f32 = 2.0;
+const STATUS_DIVIDER_HEIGHT: f32 = 12.0;
 const LABEL_SENTINEL: &str = "\u{E000}";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StatusBarPalette {
+    pub(crate) divider: Colour,
+    pub(crate) hover: Colour,
+    pub(crate) pressed: Colour,
+    pub(crate) warning_bg: Colour,
+    pub(crate) warning_hover: Colour,
+    pub(crate) warning_pressed: Colour,
+    pub(crate) warning_border: Option<Colour>,
+    pub(crate) danger_bg: Colour,
+    pub(crate) danger_hover: Colour,
+    pub(crate) danger_pressed: Colour,
+    pub(crate) danger_border: Option<Colour>,
+    pub(crate) high_contrast: bool,
+}
+
+impl StatusBarPalette {
+    fn from_theme(theme: ResolvedTheme) -> Self {
+        let roles = theme.roles;
+        let high_contrast = theme.theme_type.is_high_contrast();
+        let dark = theme.theme_type.is_dark();
+        let panel_hover = roles.hover().composite(roles.panel());
+        let panel_pressed = roles.pressed().composite(roles.panel());
+        let tint_pill = |ink: Colour, rest: f32, hover: f32, pressed: f32| {
+            if high_contrast {
+                (roles.panel(), panel_hover, panel_pressed)
+            } else if dark {
+                (
+                    theme.tint_fill(ink, rest),
+                    theme.tint_fill(ink, hover),
+                    theme.tint_fill(ink, pressed),
+                )
+            } else {
+                (
+                    theme.tint_fill(ink, rest).composite(roles.panel()),
+                    theme.tint_fill(ink, hover).composite(roles.panel()),
+                    theme.tint_fill(ink, pressed).composite(roles.panel()),
+                )
+            }
+        };
+        let (warning_bg, warning_hover, warning_pressed) = if dark {
+            tint_pill(roles.warning(), 0.14, 0.20, 0.26)
+        } else {
+            tint_pill(roles.warning(), 0.11, 0.15, 0.19)
+        };
+        let (danger_bg, danger_hover, danger_pressed) = if dark {
+            tint_pill(roles.danger(), 0.14, 0.20, 0.26)
+        } else {
+            tint_pill(roles.danger(), 0.10, 0.15, 0.20)
+        };
+        Self {
+            divider: if high_contrast {
+                roles.line()
+            } else {
+                with_opacity(roles.line(), 0.78)
+            },
+            hover: roles.hover(),
+            pressed: roles.pressed(),
+            warning_bg,
+            warning_hover,
+            warning_pressed,
+            warning_border: high_contrast.then(|| roles.warning()),
+            danger_bg,
+            danger_hover,
+            danger_pressed,
+            danger_border: high_contrast.then(|| roles.danger()),
+            high_contrast,
+        }
+    }
+}
+
+fn status_divider(colour: Colour) -> Div {
+    div()
+        .flex_none()
+        .w(px(1.0))
+        .h(px(STATUS_DIVIDER_HEIGHT))
+        .bg(colour_to_rgba(colour))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RightStatusGroup {
+    Geometry,
+    Timing,
+    MediaFile,
+    Other,
+}
+
+fn right_group(id: &str) -> RightStatusGroup {
+    match id {
+        "video_zoom" | "video_resolution" | "subtitles_resolution" => RightStatusGroup::Geometry,
+        "frames_per_second" | "video_duration" => RightStatusGroup::Timing,
+        "video_name" => RightStatusGroup::MediaFile,
+        _ => RightStatusGroup::Other,
+    }
+}
 
 fn right_rank(id: &str) -> usize {
     match id {
@@ -1376,15 +1500,25 @@ fn left_rank(id: &str) -> usize {
 
 fn review_field(
     text: Option<SharedString>,
-    colour: gpui::Rgba,
+    muted: gpui::Rgba,
+    ink: gpui::Rgba,
+    palette: StatusBarPalette,
 ) -> Option<gpui::Stateful<gpui::Div>> {
     let text = text?;
+    let hover_bg = colour_to_rgba(palette.hover);
+    let pressed_bg = colour_to_rgba(palette.pressed);
     Some(
         div()
             .id("hikari-status-review")
             .a11y_button(text.clone())
-            .text_color(colour)
+            .px(px(STATUS_PILL_PADDING_X))
+            .py(px(STATUS_PILL_PADDING_Y))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .font_features(tabular_figures())
+            .text_color(muted)
             .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).text_color(ink))
+            .active(move |s| s.bg(pressed_bg).text_color(ink))
             .on_click(|_, _, cx| {
                 crate::panel::show_panel("Review", cx);
             })
@@ -1396,15 +1530,35 @@ fn plugin_field(
     ix: usize,
     item: &PluginStatusItem,
     roles: Roles,
+    palette: StatusBarPalette,
     dir: LayoutDirection,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
-    let ink = match item.tone {
-        PluginStatusTone::Normal => roles.text(),
-        PluginStatusTone::Warning => roles.warning(),
-        PluginStatusTone::Danger => roles.danger(),
+    let (ink, base_bg, hover_bg, pressed_bg, tone_border) = match item.tone {
+        PluginStatusTone::Normal => (
+            roles.text(),
+            None,
+            colour_to_rgba(palette.hover),
+            colour_to_rgba(palette.pressed),
+            None,
+        ),
+        PluginStatusTone::Warning => (
+            roles.warning(),
+            Some(colour_to_rgba(palette.warning_bg)),
+            colour_to_rgba(palette.warning_hover),
+            colour_to_rgba(palette.warning_pressed),
+            palette.warning_border.map(colour_to_rgba),
+        ),
+        PluginStatusTone::Danger => (
+            roles.danger(),
+            Some(colour_to_rgba(palette.danger_bg)),
+            colour_to_rgba(palette.danger_hover),
+            colour_to_rgba(palette.danger_pressed),
+            palette.danger_border.map(colour_to_rgba),
+        ),
     };
+    let radius = px(ThemeMetrics::RADIUS);
     let name = if item.text.is_empty() {
         item.title.clone()
     } else {
@@ -1419,24 +1573,50 @@ fn plugin_field(
     let id = ElementId::from(("hikari-status-plugin", ix));
     let field = div()
         .id(id.clone())
+        .relative()
         .aria_description(item.tooltip.clone())
         .flex()
         .flex_row_for(dir)
         .items_center()
         .gap(px(4.0))
+        .px(px(STATUS_PILL_PADDING_X))
+        .py(px(STATUS_PILL_PADDING_Y))
+        .rounded(radius)
+        .font_features(tabular_figures())
         .text_color(colour_to_rgba(ink))
+        .when_some(base_bg, |d, bg| d.bg(bg))
+        .when_some(tone_border, |d, b| d.border_1().border_color(b))
         .children(icon)
         .when(!item.text.is_empty(), |d| d.child(item.text.clone()));
     let field = match item.command.clone() {
-        None => field.a11y_static_text(name),
-        Some(command) => field
-            .a11y_button(name)
-            .track_focus(&control_focus(&id, None, true, window, cx))
-            .cursor_pointer()
-            .on_click(move |_, window, cx| {
-                let started_by = serde_json::json!({"via": "status"});
-                let _ = CommandRegistry::dispatch_global(&command, &started_by, Some(window), cx);
-            }),
+        None => field
+            .a11y_static_text(name)
+            .when(tooltip.is_some(), |d| d.hover(move |s| s.bg(hover_bg))),
+        Some(command) => {
+            let focus = control_focus(&id, None, true, window, cx);
+            let focused = tab_focused(&focus, window, cx);
+            field
+                .a11y_button(name)
+                .track_focus(&focus)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(pressed_bg))
+                .when(focused, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(colour_to_rgba(roles.focus())),
+                    )
+                })
+                .on_click(move |_, window, cx| {
+                    let started_by = serde_json::json!({"via": "status"});
+                    let _ =
+                        CommandRegistry::dispatch_global(&command, &started_by, Some(window), cx);
+                })
+        }
     };
     with_tooltip(field, tooltip)
 }
@@ -1476,6 +1656,7 @@ impl Render for StatusBarHost {
         let dir = self.i18n.read(cx).direction();
         let theme = active_theme(cx);
         let roles = theme.roles;
+        let palette = StatusBarPalette::from_theme(theme);
         let bg = colour_to_rgba(roles.background());
         let border = colour_to_rgba(roles.line());
         let text = colour_to_rgba(roles.text());
@@ -1483,7 +1664,8 @@ impl Render for StatusBarHost {
         let warning = colour_to_rgba(roles.warning());
         let accent = colour_to_rgba(roles.accent());
         let control = colour_to_rgba(roles.control());
-        let hover_bg = colour_to_rgba(roles.hover());
+        let hover_bg = colour_to_rgba(palette.hover);
+        let pressed_bg = colour_to_rgba(palette.pressed);
         let radius = px(ThemeMetrics::RADIUS);
 
         let mut left = div()
@@ -1493,18 +1675,30 @@ impl Render for StatusBarHost {
             .min_w_0()
             .items_center()
             .h_full()
-            .gap(px(STATUS_FIELD_SPACING));
+            .gap(px(STATUS_GROUP_GAP));
         let mut right = div()
             .flex()
             .flex_row_for(dir)
             .items_center()
             .h_full()
-            .gap(px(STATUS_FIELD_SPACING));
+            .gap(px(STATUS_GROUP_GAP));
 
-        let actions = self.actions.iter().enumerate();
-        left = left.children(actions.map(|(index, it)| status_action(index, it, dir, cx)));
-        if !self.working.is_empty() {
-            left = left.child(self.working_field(dir, window, cx));
+        let mut has_left_group = false;
+        if !self.actions.is_empty() || !self.working.is_empty() {
+            let mut action_group = div()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .h_full()
+                .gap(px(STATUS_ITEM_GAP));
+            for (index, it) in self.actions.iter().enumerate() {
+                action_group = action_group.child(status_action(index, it, dir, palette, cx));
+            }
+            if !self.working.is_empty() {
+                action_group = action_group.child(self.working_field(dir, palette, window, cx));
+            }
+            left = left.child(action_group);
+            has_left_group = true;
         }
         let working_popover = self.working_open.then(|| self.working_popover(dir, cx));
 
@@ -1526,20 +1720,48 @@ impl Render for StatusBarHost {
             args.set("count", FluentValue::from(self.review_waiting as i64));
             SharedString::from(runtime.format("status-bar-ai-changes-to-review", &args))
         });
-        let mut review_placed = false;
-        for (idx, seg) in left_segments {
-            if !review_placed && left_rank(&seg.id) > REVIEW_RANK {
-                left = left.children(review_field(review_text.clone(), muted));
-                review_placed = true;
+        if !left_segments.is_empty() || review_text.is_some() {
+            if has_left_group {
+                left = left.child(status_divider(palette.divider));
             }
-            let selection = seg.id == "selection";
-            left = left.child(
-                div()
+            let mut doc_group = div()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(STATUS_ITEM_GAP));
+            let mut review_placed = false;
+            for (idx, seg) in left_segments {
+                if !review_placed && left_rank(&seg.id) > REVIEW_RANK {
+                    doc_group =
+                        doc_group.children(review_field(review_text.clone(), muted, text, palette));
+                    review_placed = true;
+                }
+                let selection = seg.id == "selection";
+                let seg_hover = colour_to_rgba(if seg.warning {
+                    palette.warning_hover
+                } else {
+                    palette.hover
+                });
+                let mut pill = div()
                     .id(("hikari-status-seg", idx))
                     .a11y_static_text(seg.text.clone())
-                    .when(selection, |d| {
-                        d.font_weight(FontWeight::MEDIUM)
-                            .font_features(tabular_figures())
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(STATUS_PILL_PADDING_X))
+                    .py(px(STATUS_PILL_PADDING_Y))
+                    .rounded(radius)
+                    .font_features(tabular_figures())
+                    .when(selection, |d| d.font_weight(FontWeight::MEDIUM))
+                    .when(seg.warning, |d| {
+                        d.bg(colour_to_rgba(palette.warning_bg))
+                            .when_some(palette.warning_border, |d, b| {
+                                d.border_1().border_color(colour_to_rgba(b))
+                            })
+                    })
+                    .when(seg.tooltip.is_some() || seg.warning, |d| {
+                        d.hover(move |s| s.bg(seg_hover))
                     })
                     .text_color(if seg.warning {
                         warning
@@ -1547,38 +1769,90 @@ impl Render for StatusBarHost {
                         text
                     } else {
                         muted
-                    })
-                    .child(seg.text.clone()),
-            );
-        }
-        if !review_placed {
-            left = left.children(review_field(review_text, muted));
+                    });
+                if seg.warning {
+                    pill = pill.child(icon_shape("notice-warning", 14.0, cx).text_color(warning));
+                }
+                pill = pill.child(seg.text.clone());
+                doc_group = doc_group.child(with_tooltip(pill, seg.tooltip.clone()));
+            }
+            if !review_placed {
+                doc_group = doc_group.children(review_field(review_text, muted, text, palette));
+            }
+            left = left.child(doc_group);
+            has_left_group = true;
         }
         if !self.status_text.is_empty() {
+            if has_left_group {
+                left = left.child(status_divider(palette.divider));
+            }
             left = left.child(
                 div()
                     .id("hikari-status-text")
                     .a11y_static_text(self.status_text.clone())
                     .flex_1()
                     .min_w_0()
+                    .px(px(STATUS_PILL_PADDING_X))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .font_features(tabular_figures())
                     .text_color(muted)
                     .child(self.status_text.clone()),
             );
+            has_left_group = true;
         }
+
         right_segments.sort_by_key(|(idx, seg)| (right_rank(&seg.id), *idx));
+        let mut has_right_group = false;
+        let mut current_group_kind: Option<RightStatusGroup> = None;
+        let mut current_group: Option<Div> = None;
         for (idx, seg) in right_segments {
+            let group_kind = right_group(&seg.id);
+            if current_group_kind != Some(group_kind) {
+                if let Some(group) = current_group.take() {
+                    if has_right_group {
+                        right = right.child(status_divider(palette.divider));
+                    }
+                    right = right.child(group);
+                    has_right_group = true;
+                }
+                current_group_kind = Some(group_kind);
+                current_group = Some(
+                    div()
+                        .flex()
+                        .flex_row_for(dir)
+                        .items_center()
+                        .gap(px(STATUS_ITEM_GAP)),
+                );
+            }
             let colour = if seg.warning { warning } else { muted };
             let is_video_name = seg.id == "video_name";
+            let item_hover = colour_to_rgba(if seg.warning {
+                palette.warning_hover
+            } else {
+                palette.hover
+            });
             let mut item = div()
                 .id(("hikari-status-seg", idx))
                 .a11y_static_text(seg.text.clone())
                 .flex()
                 .flex_row_for(dir)
                 .items_center()
-                .gap(px(4.0));
+                .gap(px(4.0))
+                .px(px(STATUS_PILL_PADDING_X))
+                .py(px(STATUS_PILL_PADDING_Y))
+                .rounded(radius)
+                .when(!is_video_name, |d| d.font_features(tabular_figures()))
+                .when(seg.warning, |d| {
+                    d.bg(colour_to_rgba(palette.warning_bg))
+                        .when_some(palette.warning_border, |d, b| {
+                            d.border_1().border_color(colour_to_rgba(b))
+                        })
+                })
+                .when(seg.tooltip.is_some() || seg.warning, |d| {
+                    d.hover(move |s| s.bg(item_hover))
+                });
             if seg.warning {
                 item = item.child(icon_shape("notice-warning", 14.0, cx).text_color(warning));
             }
@@ -1590,7 +1864,6 @@ impl Render for StatusBarHost {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .font_features(tabular_figures())
                             .text_color(if seg.warning { warning } else { text })
                             .child(value),
                     )
@@ -1607,7 +1880,17 @@ impl Render for StatusBarHost {
                 ),
                 None => item.text_color(colour).child(seg.text.clone()),
             };
-            right = right.child(with_tooltip(item, seg.tooltip.clone()));
+            if let Some(group) = current_group.as_mut() {
+                *group =
+                    std::mem::replace(group, div()).child(with_tooltip(item, seg.tooltip.clone()));
+            }
+        }
+        if let Some(group) = current_group {
+            if has_right_group {
+                right = right.child(status_divider(palette.divider));
+            }
+            right = right.child(group);
+            has_right_group = true;
         }
         let visible_plugins: Vec<&PluginStatusItem> = self
             .plugin_items
@@ -1615,14 +1898,24 @@ impl Render for StatusBarHost {
             .filter(|item| item.visible && !self.hidden_items.contains(&item.key))
             .collect();
         if !visible_plugins.is_empty() {
-            let mut row = div().flex().flex_row_for(dir).items_center().gap(px(14.0));
+            if has_right_group {
+                right = right.child(status_divider(palette.divider));
+            }
+            let mut row = div()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(STATUS_ITEM_GAP));
             for (ix, item) in visible_plugins.into_iter().enumerate() {
-                row = row.child(plugin_field(ix, item, roles, dir, window, cx));
+                row = row.child(plugin_field(ix, item, roles, palette, dir, window, cx));
             }
             right = right.child(row);
         }
 
         if let Some(slot) = &self.progress {
+            if has_left_group {
+                left = left.child(status_divider(palette.divider));
+            }
             let stop_label = self.cached_stop_label.clone();
             let fill_px = px(slot.fraction.unwrap_or(0.35) * 96.0);
             let mut bar_track = div()
@@ -1647,20 +1940,27 @@ impl Render for StatusBarHost {
                 .flex_row_for(dir)
                 .items_center()
                 .gap(px(ThemeMetrics::SPACING[1]))
-                .child(div().text_color(text).child(slot.label.clone()))
+                .child(
+                    div()
+                        .font_features(tabular_figures())
+                        .text_color(text)
+                        .child(slot.label.clone()),
+                )
                 .child(bar_track);
             if slot.cancellable && !slot.cancelled {
                 progress_box = progress_box.child(
                     div()
                         .id("hikari-status-stop")
                         .a11y_button(stop_label.clone())
-                        .px(px(ThemeMetrics::SPACING[1]))
+                        .px(px(STATUS_PILL_PADDING_X))
+                        .py(px(STATUS_PILL_PADDING_Y))
                         .rounded(radius)
-                        .border_1()
-                        .border_color(border)
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(palette.high_contrast, |d| d.border_1().border_color(border))
                         .text_color(text)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
+                        .active(move |s| s.bg(pressed_bg))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _: &MouseDownEvent, _window, cx| {
@@ -1686,7 +1986,7 @@ impl Render for StatusBarHost {
             .h(px(status_bar_height(cx)))
             .w_full()
             .px(px(STATUS_MARGIN))
-            .gap(px(STATUS_FIELD_SPACING))
+            .gap(px(STATUS_GROUP_GAP))
             .bg(bg)
             .border_t_1()
             .border_color(border)
@@ -1701,5 +2001,71 @@ impl Render for StatusBarHost {
             .child(left)
             .child(right)
             .children(working_popover)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+    use super::{RightStatusGroup, StatusBarPalette, right_group, right_rank};
+
+    #[test]
+    fn warning_and_danger_pills_keep_aa_contrast_across_all_builtin_themes() {
+        for builtin in BuiltinTheme::ALL {
+            let theme = builtin_resolved(builtin, &ThemePicks::default());
+            let palette = StatusBarPalette::from_theme(theme);
+            let bar_bg = theme.roles.background();
+
+            for (label, bg) in [
+                ("warning rest", palette.warning_bg),
+                ("warning hover", palette.warning_hover),
+                ("warning pressed", palette.warning_pressed),
+            ] {
+                let surface = bg.composite(bar_bg);
+                let ratio = theme.roles.warning().contrast_ratio(surface);
+                assert!(
+                    ratio >= 4.5,
+                    "{builtin:?} {label} contrast {ratio:.2} < 4.5"
+                );
+            }
+            for (label, bg) in [
+                ("danger rest", palette.danger_bg),
+                ("danger hover", palette.danger_hover),
+                ("danger pressed", palette.danger_pressed),
+            ] {
+                let surface = bg.composite(bar_bg);
+                let ratio = theme.roles.danger().contrast_ratio(surface);
+                assert!(
+                    ratio >= 4.5,
+                    "{builtin:?} {label} contrast {ratio:.2} < 4.5"
+                );
+            }
+            assert_eq!(
+                palette.warning_border.is_some(),
+                theme.theme_type.is_high_contrast(),
+                "{builtin:?} high-contrast border"
+            );
+        }
+    }
+
+    #[test]
+    fn right_status_groups_partition_ranked_fields_contiguously() {
+        let ordered = [
+            ("video_zoom", RightStatusGroup::Geometry),
+            ("video_resolution", RightStatusGroup::Geometry),
+            ("subtitles_resolution", RightStatusGroup::Geometry),
+            ("frames_per_second", RightStatusGroup::Timing),
+            ("video_duration", RightStatusGroup::Timing),
+            ("video_name", RightStatusGroup::MediaFile),
+            ("cps", RightStatusGroup::Other),
+        ];
+        let mut last_rank = 0;
+        for (id, expected) in ordered {
+            let rank = right_rank(id);
+            assert!(rank >= last_rank, "{id} rank order");
+            last_rank = rank;
+            assert_eq!(right_group(id), expected, "{id}");
+        }
     }
 }

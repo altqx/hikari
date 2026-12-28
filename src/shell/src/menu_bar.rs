@@ -10,7 +10,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{Colour, ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::adapters::{I18nEntity, LocaleChanged};
@@ -558,19 +558,44 @@ impl MenuOpenHooks {
 }
 
 const TITLE_HEIGHT: f32 = 26.0;
-const TITLE_PADDING_X: f32 = 8.0;
+const TITLE_PADDING_X: f32 = 9.0;
+const TITLE_GAP: f32 = 2.0;
 const MORE_WIDTH: f32 = 24.0;
 const MORE_ICON_SIZE: f32 = 14.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MenuBarPalette {
+    hover: Colour,
+    open: Colour,
+    open_border: Option<Colour>,
+    focus: Colour,
+    text: Colour,
+}
+
+impl MenuBarPalette {
+    fn from_theme(theme: ResolvedTheme) -> Self {
+        let roles = theme.roles;
+        let high_contrast = theme.theme_type.is_high_contrast();
+        Self {
+            hover: roles.hover(),
+            open: roles.pressed(),
+            open_border: high_contrast.then(|| roles.line()),
+            focus: roles.focus(),
+            text: roles.text(),
+        }
+    }
+}
+
 /// How many leading titles stay in the bar. The More button needs room only once a title folds.
-fn unfolded_titles(titles: &[f32], more: f32, room: f32) -> usize {
-    if titles.iter().sum::<f32>() <= room {
+fn unfolded_titles(titles: &[f32], more: f32, gap: f32, room: f32) -> usize {
+    let all_gaps = gap * titles.len().saturating_sub(1) as f32;
+    if titles.iter().sum::<f32>() + all_gaps <= room {
         return titles.len();
     }
     titles
         .iter()
         .scan(more, |used, title| {
-            *used += title;
+            *used += title + gap;
             Some(*used)
         })
         .take_while(|used| *used <= room)
@@ -1135,7 +1160,7 @@ impl MenuBarHost {
                     f32::from(line.width) + 2.0 * TITLE_PADDING_X
                 })
                 .collect();
-            unfolded_titles(&widths, MORE_WIDTH, f32::from(room))
+            unfolded_titles(&widths, MORE_WIDTH, TITLE_GAP, f32::from(room))
         });
         let folds = self.unfolded < count;
         match self.keyboard_stop {
@@ -1179,15 +1204,21 @@ impl MenuBarHost {
         label.into_owned().into()
     }
 
-    fn render_more_button(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let raised = colour_to_rgba(roles.raised());
+    fn render_more_button(
+        &self,
+        palette: MenuBarPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let hover_bg = colour_to_rgba(palette.hover);
+        let open_bg = colour_to_rgba(palette.open);
+        let radius = px(ThemeMetrics::RADIUS);
         let is_open = self.is_more_open();
         let keyboard_current =
             self.keyboard_stop == Some(KeyboardStop::More) && self.open.is_none();
         let label = self.more_label(cx);
         let captured = self.more_bounds.clone();
-        let button = div()
+        let mut button = div()
             .id("hikari-more-menus")
             .role(accesskit::Role::Button)
             .aria_label(label.clone())
@@ -1199,19 +1230,7 @@ impl MenuBarHost {
             .justify_center()
             .w(px(MORE_WIDTH))
             .h(px(TITLE_HEIGHT))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .hover(move |s| s.bg(raised))
-            .when(is_open || keyboard_current, |d| d.bg(raised))
-            .when(keyboard_current, |d| {
-                d.aria_overlay_focus().child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .border_1()
-                        .border_color(colour_to_rgba(roles.focus())),
-                )
-            })
+            .rounded(radius)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1222,7 +1241,7 @@ impl MenuBarHost {
             .children(icon_element(
                 "menu-more",
                 MORE_ICON_SIZE,
-                roles.text(),
+                palette.text,
                 false,
                 window,
                 cx,
@@ -1237,6 +1256,31 @@ impl MenuBarHost {
                 .left_0()
                 .size_full(),
             );
+        if is_open {
+            button = button.bg(open_bg).when_some(palette.open_border, |d, b| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(colour_to_rgba(b)),
+                )
+            });
+        } else if keyboard_current {
+            button = button.bg(hover_bg).aria_overlay_focus().child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(colour_to_rgba(palette.focus)),
+            );
+        } else {
+            button = button
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(open_bg));
+        }
         if is_open {
             button
         } else {
@@ -1376,10 +1420,12 @@ impl Render for MenuBarHost {
         self.refresh_labels(cx);
         self.fold_titles(window, cx);
         let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let focus = colour_to_rgba(roles.focus());
-        let text = colour_to_rgba(roles.text());
+        let palette = MenuBarPalette::from_theme(theme);
+        let hover_bg = colour_to_rgba(palette.hover);
+        let open_bg = colour_to_rgba(palette.open);
+        let focus = colour_to_rgba(palette.focus);
+        let text = colour_to_rgba(palette.text);
+        let radius = px(ThemeMetrics::RADIUS);
         let dir = self.i18n.read(cx).direction();
 
         let menu_bar_name = SharedString::from(
@@ -1394,6 +1440,7 @@ impl Render for MenuBarHost {
             .flex()
             .flex_row_for(dir)
             .items_center()
+            .gap(px(TITLE_GAP))
             .h(px(ThemeMetrics::HEADER_HEIGHT))
             .w_full()
             .type_role(TypeRole::BODY, cx)
@@ -1469,25 +1516,35 @@ impl Render for MenuBarHost {
                     .left_0()
                     .size_full(),
                 );
-            if is_open || keyboard_current {
-                btn = btn.bg(raised);
-            } else {
-                btn = btn.hover(move |s| s.bg(raised));
-            }
-            if keyboard_current {
-                btn = btn.aria_overlay_focus().child(
+            if is_open {
+                btn = btn.bg(open_bg).when_some(palette.open_border, |d, b| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(colour_to_rgba(b)),
+                    )
+                });
+            } else if keyboard_current {
+                btn = btn.bg(hover_bg).aria_overlay_focus().child(
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(ThemeMetrics::RADIUS))
+                        .rounded(radius)
                         .border_1()
                         .border_color(focus),
                 );
+            } else {
+                btn = btn
+                    .hover(move |s| s.bg(hover_bg))
+                    .active(move |s| s.bg(open_bg));
             }
             bar = bar.child(btn);
         }
         if self.unfolded < self.cached_top_labels.len() {
-            bar = bar.child(self.render_more_button(window, cx));
+            bar = bar.child(self.render_more_button(palette, window, cx));
         } else {
             self.more_bounds.set(None);
         }
@@ -1554,7 +1611,9 @@ impl Render for MenuBarHost {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_mnemonic, unfolded_titles};
+    use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+
+    use super::{MenuBarPalette, TITLE_GAP, parse_mnemonic, unfolded_titles};
 
     #[test]
     fn the_last_menus_fold_once_the_titles_do_not_fit() {
@@ -1567,7 +1626,51 @@ mod tests {
             (63.0, 0),
             (-20.0, 0),
         ] {
-            assert_eq!(unfolded_titles(&titles, 24.0, room), shown, "room {room}");
+            assert_eq!(
+                unfolded_titles(&titles, 24.0, 0.0, room),
+                shown,
+                "gap=0 room {room}"
+            );
+        }
+        for (room, shown) in [
+            (154.0, 3),
+            (153.0, 2),
+            (118.0, 2),
+            (117.0, 1),
+            (66.0, 1),
+            (65.0, 0),
+        ] {
+            assert_eq!(
+                unfolded_titles(&titles, 24.0, TITLE_GAP, room),
+                shown,
+                "gap={TITLE_GAP} room {room}"
+            );
+        }
+    }
+
+    #[test]
+    fn top_menu_pills_distinguish_hover_and_open_with_aa_contrast_across_all_builtin_themes() {
+        for builtin in BuiltinTheme::ALL {
+            let theme = builtin_resolved(builtin, &ThemePicks::default());
+            let palette = MenuBarPalette::from_theme(theme);
+            let bar_bg = theme.roles.background();
+            let hover_surface = palette.hover.composite(bar_bg);
+            let open_surface = palette.open.composite(bar_bg);
+            assert_ne!(hover_surface, bar_bg, "{builtin:?} hover must stand out");
+            assert_ne!(open_surface, hover_surface, "{builtin:?} open vs hover");
+            assert!(
+                palette.text.contrast_ratio(hover_surface) >= 4.5,
+                "{builtin:?} hover text contrast"
+            );
+            assert!(
+                palette.text.contrast_ratio(open_surface) >= 4.5,
+                "{builtin:?} open text contrast"
+            );
+            assert_eq!(
+                palette.open_border.is_some(),
+                theme.theme_type.is_high_contrast(),
+                "{builtin:?} high-contrast open border"
+            );
         }
     }
 
