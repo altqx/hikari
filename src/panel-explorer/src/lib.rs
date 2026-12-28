@@ -17,7 +17,8 @@ pub use explorer::{
 pub use git_status::{ExplorerGitMap, GitDecoration, RowGitDecoration};
 pub use text_file::{
     LineEnding, LoadedTextFile, MAX_TEXT_FILE_BYTES, TextFileError, canonical_tab_path,
-    is_known_binary_file, load_text_file, save_text_file, text_file_tab_key,
+    is_known_binary_file, load_text_file, resolve_regular_file_path, save_text_file,
+    text_file_tab_key,
 };
 pub use text_file_tab::{
     TextFileTab, format_text_file_error, open_text_file_or_notify, open_text_file_tab,

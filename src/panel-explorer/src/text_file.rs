@@ -1,4 +1,6 @@
+use std::collections::hash_map::RandomState;
 use std::fs::{self, File, OpenOptions};
+use std::hash::BuildHasher as _;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -70,9 +72,38 @@ pub fn clean_path(path: &Path) -> PathBuf {
     out
 }
 
-/// Returns the canonical path of `path` when resolvable, otherwise a cleaned path.
+fn parent_dir_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+/// Resolves `path`'s parent directory canonically while preserving the leaf filename without
+/// dereferencing a leaf symlink.
 pub fn canonical_tab_path(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| clean_path(path))
+    let cleaned = clean_path(path);
+    let Some(name) = cleaned.file_name() else {
+        return fs::canonicalize(&cleaned).unwrap_or(cleaned);
+    };
+    let parent = parent_dir_of(&cleaned);
+    match fs::canonicalize(parent) {
+        Ok(canon_parent) => canon_parent.join(name),
+        Err(_) => cleaned,
+    }
+}
+
+/// Verifies `path` is an existing regular file (refusing symlinks and non-regular files) before
+/// resolving its parent directory canonically for tab deduplication.
+pub fn resolve_regular_file_path(path: &Path) -> Result<PathBuf, TextFileError> {
+    let meta = fs::symlink_metadata(path).map_err(|err| TextFileError::Io(err.to_string()))?;
+    if meta.file_type().is_symlink() {
+        return Err(TextFileError::SymlinkNotAllowed);
+    }
+    if !meta.is_file() {
+        return Err(TextFileError::NotAFile);
+    }
+    Ok(canonical_tab_path(path))
 }
 
 /// Returns the deduplication key used by [`hikari_shell::TabView::tab_key`] for a text file.
@@ -147,9 +178,38 @@ pub fn format_for_disk(content: &str, line_ending: LineEnding, has_bom: bool) ->
     out
 }
 
-/// Loads `path` into memory after verifying it is a regular, non-binary, UTF-8 file within [`MAX_TEXT_FILE_BYTES`].
+fn open_regular_file_for_read(path: &Path) -> Result<File, TextFileError> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // O_NOFOLLOW closes symlink swap TOCTOU; O_NONBLOCK prevents hanging on a swapped FIFO.
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    opts.open(path).map_err(|err| {
+        #[cfg(unix)]
+        if err.raw_os_error() == Some(libc::ELOOP) {
+            return TextFileError::SymlinkNotAllowed;
+        }
+        TextFileError::Io(err.to_string())
+    })
+}
+
+/// Loads `path` into memory after verifying it is a regular, non-symlink, non-binary UTF-8 file
+/// within [`MAX_TEXT_FILE_BYTES`].
 pub fn load_text_file(path: &Path) -> Result<LoadedTextFile, TextFileError> {
-    let meta = fs::metadata(path).map_err(|err| TextFileError::Io(err.to_string()))?;
+    let pre = fs::symlink_metadata(path).map_err(|err| TextFileError::Io(err.to_string()))?;
+    if pre.file_type().is_symlink() {
+        return Err(TextFileError::SymlinkNotAllowed);
+    }
+    if !pre.is_file() {
+        return Err(TextFileError::NotAFile);
+    }
+    let file = open_regular_file_for_read(path)?;
+    let meta = file
+        .metadata()
+        .map_err(|err| TextFileError::Io(err.to_string()))?;
     if !meta.is_file() {
         return Err(TextFileError::NotAFile);
     }
@@ -159,8 +219,7 @@ pub fn load_text_file(path: &Path) -> Result<LoadedTextFile, TextFileError> {
             limit: MAX_TEXT_FILE_BYTES,
         });
     }
-    let file = File::open(path).map_err(|err| TextFileError::Io(err.to_string()))?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(MAX_TEXT_FILE_BYTES as usize));
     file.take(MAX_TEXT_FILE_BYTES.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|err| TextFileError::Io(err.to_string()))?;
@@ -203,10 +262,10 @@ pub fn save_text_file(
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(TextFileError::Io(err.to_string())),
     };
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or(TextFileError::NotAFile)?;
+    if path.file_name().is_none() {
+        return Err(TextFileError::NotAFile);
+    }
+    let parent = parent_dir_of(path);
     if !parent.is_dir() {
         return Err(TextFileError::NotAFile);
     }
@@ -241,7 +300,8 @@ fn create_sibling_temp_file(parent: &Path) -> Result<(PathBuf, File), TextFileEr
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".hikari-text-save-{pid}-{seq}.tmp"));
+        let nonce = RandomState::new().hash_one((pid, seq));
+        let candidate = parent.join(format!(".hikari-text-save-{pid}-{seq}-{nonce:016x}.tmp"));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -268,7 +328,7 @@ pub fn display_path(path: &Path, project_root: Option<&Path>) -> String {
         if let Ok(rel) = path.strip_prefix(root) {
             return to_native_path(rel);
         }
-        let canon_root = canonical_tab_path(root);
+        let canon_root = fs::canonicalize(root).unwrap_or_else(|_| clean_path(root));
         let canon_path = canonical_tab_path(path);
         if let Ok(rel) = canon_path.strip_prefix(&canon_root) {
             return to_native_path(rel);
@@ -280,11 +340,13 @@ pub fn display_path(path: &Path, project_root: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::{
         LineEnding, MAX_TEXT_FILE_BYTES, TextFileError, display_path, format_for_disk,
-        is_known_binary_file, line_count, load_text_file, save_text_file, text_file_tab_key,
+        is_known_binary_file, line_count, load_text_file, parent_dir_of, resolve_regular_file_path,
+        save_text_file, text_file_tab_key,
     };
 
     static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -353,12 +415,13 @@ mod tests {
             format_for_disk("a\r\nb", LineEnding::Crlf, false),
             b"a\r\nb"
         );
+        assert_eq!(parent_dir_of(Path::new("notes.txt")), Path::new("."));
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn refuses_binary_invalid_utf8_oversized_directories_and_symlinks() {
+    fn refuses_binary_invalid_utf8_oversized_directories_symlinks_and_fifos() {
         let dir = temp_dir("guards");
 
         let nul_path = dir.join("blob.dat");
@@ -381,17 +444,21 @@ mod tests {
 
         assert_eq!(load_text_file(&dir), Err(TextFileError::NotAFile));
         assert_eq!(
+            resolve_regular_file_path(&dir),
+            Err(TextFileError::NotAFile)
+        );
+        assert_eq!(
             save_text_file(&dir, "x", LineEnding::Lf, false),
             Err(TextFileError::NotAFile)
         );
 
-        assert!(is_known_binary_file(std::path::Path::new("video.MKV")));
-        assert!(is_known_binary_file(std::path::Path::new("font.otf")));
-        assert!(is_known_binary_file(std::path::Path::new("poster.png")));
-        assert!(!is_known_binary_file(std::path::Path::new(".gitignore")));
-        assert!(!is_known_binary_file(std::path::Path::new("script.lua")));
-        assert!(!is_known_binary_file(std::path::Path::new("ep01.hss")));
-        assert!(!is_known_binary_file(std::path::Path::new("icon.svg")));
+        assert!(is_known_binary_file(Path::new("video.MKV")));
+        assert!(is_known_binary_file(Path::new("font.otf")));
+        assert!(is_known_binary_file(Path::new("poster.png")));
+        assert!(!is_known_binary_file(Path::new(".gitignore")));
+        assert!(!is_known_binary_file(Path::new("script.lua")));
+        assert!(!is_known_binary_file(Path::new("ep01.hss")));
+        assert!(!is_known_binary_file(Path::new("icon.svg")));
 
         #[cfg(unix)]
         {
@@ -400,11 +467,28 @@ mod tests {
             fs::write(&target, b"real").unwrap();
             std::os::unix::fs::symlink(&target, &link).unwrap();
             assert_eq!(
+                resolve_regular_file_path(&link),
+                Err(TextFileError::SymlinkNotAllowed)
+            );
+            assert_eq!(load_text_file(&link), Err(TextFileError::SymlinkNotAllowed));
+            assert_eq!(
                 save_text_file(&link, "escape", LineEnding::Lf, false),
                 Err(TextFileError::SymlinkNotAllowed)
             );
             assert_eq!(fs::read(&target).unwrap(), b"real");
-            assert_eq!(text_file_tab_key(&link), text_file_tab_key(&target));
+
+            let fifo = dir.join("pipe.fifo");
+            if std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                assert_eq!(
+                    resolve_regular_file_path(&fifo),
+                    Err(TextFileError::NotAFile)
+                );
+                assert_eq!(load_text_file(&fifo), Err(TextFileError::NotAFile));
+            }
         }
 
         let sub = dir.join("sub");

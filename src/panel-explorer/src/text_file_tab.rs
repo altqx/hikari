@@ -15,9 +15,10 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ControlColours, body_text, rgba, theme_icon};
 use hikari_shell::{
     CommandError, DialogButton, DialogButtonRole, DialogSpec, I18nHandle, LayoutDirection,
-    LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, TabView, UiFont,
-    ViewTabId, ViewTabState, WorkspaceHandle, active_theme, command_window, open_view_tab,
-    post_notice, show_dialog, window_project, with_text_menu,
+    LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, ProjectChanged,
+    ProjectsHandle, TabView, UiFont, ViewTabId, ViewTabState, WorkspaceHandle, active_theme,
+    command_window, open_view_tab, post_notice, shell_window_of, show_dialog, window_project,
+    with_text_menu,
 };
 use hikari_theme::{TypeRole, UiFontStyled as _};
 use hikari_workspace::explorer::classify;
@@ -28,8 +29,8 @@ use crate::explorer::{
     EXPLORER_PANEL_NAME, refresh_explorers_for_saved_file, row_icon, to_native_path,
 };
 use crate::text_file::{
-    LineEnding, LoadedTextFile, MAX_TEXT_FILE_BYTES, TextFileError, canonical_tab_path,
-    display_path, line_count, load_text_file, save_text_file, text_file_tab_key,
+    LineEnding, LoadedTextFile, TextFileError, canonical_tab_path, display_path, line_count,
+    load_text_file, resolve_regular_file_path, save_text_file, text_file_tab_key,
 };
 
 const TOOLBAR_PAD_X: f32 = 10.0;
@@ -91,6 +92,21 @@ fn text_file_icon(path: &Path) -> &'static str {
     row_icon(&row)
 }
 
+fn rope_equals_str(editor: &EditorState, expected: &str) -> bool {
+    let rope = editor.text();
+    if rope.len() != expected.len() {
+        return false;
+    }
+    let mut rest = expected;
+    for chunk in rope.chunks() {
+        match rest.strip_prefix(chunk) {
+            Some(next) => rest = next,
+            None => return false,
+        }
+    }
+    rest.is_empty()
+}
+
 /// Formats a [`TextFileError`] into a localized user-facing message.
 pub fn format_text_file_error(error: &TextFileError, path: &Path, cx: &App) -> SharedString {
     let file = file_display_name(path);
@@ -134,12 +150,16 @@ pub struct TextFileTab {
     tab_key: SharedString,
     icon: &'static str,
     opened_in: WindowId,
+    cached_project_root: Option<PathBuf>,
+    cached_display_path: SharedString,
     editor: Entity<EditorState>,
     saved_content: String,
     line_ending: LineEnding,
     has_bom: bool,
     disk_modified: Option<SystemTime>,
     dirty: bool,
+    can_undo: bool,
+    can_redo: bool,
     line_count: usize,
     cursor_line: usize,
     cursor_col: usize,
@@ -147,6 +167,7 @@ pub struct TextFileTab {
     _editor_sub: Subscription,
     _editor_obs: Subscription,
     _i18n_sub: Option<Subscription>,
+    _project_sub: Option<Subscription>,
 }
 
 impl TextFileTab {
@@ -161,6 +182,9 @@ impl TextFileTab {
         let canonical = canonical_tab_path(&path);
         let tab_key: SharedString = text_file_tab_key(&canonical).into();
         let icon = text_file_icon(&canonical);
+        let project_root = window_project(opened_in, cx).map(|p| p.root);
+        let cached_display_path: SharedString =
+            display_path(&canonical, project_root.as_deref()).into();
         let initial_lines = line_count(&loaded.content);
         let initial_text = loaded.content.clone();
 
@@ -183,11 +207,11 @@ impl TextFileTab {
 
         let editor_sub = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.sync_from_editor(&editor, true, cx);
+                this.sync_content(&editor, cx);
             }
         });
         let editor_obs = cx.observe(&editor, |this, editor, cx| {
-            this.sync_from_editor(&editor, false, cx);
+            this.sync_cursor_and_history(&editor, cx);
         });
         let i18n_sub = cx
             .try_global::<I18nHandle>()
@@ -197,18 +221,34 @@ impl TextFileTab {
                     cx.notify();
                 })
             });
+        let project_sub = cx
+            .try_global::<ProjectsHandle>()
+            .map(|handle| handle.0.clone())
+            .map(|projects| {
+                cx.subscribe(&projects, |this, _, event: &ProjectChanged, cx| {
+                    if event.window == this.opened_in {
+                        let next_root = window_project(this.opened_in, cx).map(|p| p.root);
+                        this.update_cached_display_path(next_root);
+                        cx.notify();
+                    }
+                })
+            });
 
         Self {
             path: canonical,
             tab_key,
             icon,
             opened_in,
+            cached_project_root: project_root,
+            cached_display_path,
             editor,
             saved_content: loaded.content,
             line_ending: loaded.line_ending,
             has_bom: loaded.has_bom,
             disk_modified: loaded.modified,
             dirty: false,
+            can_undo: false,
+            can_redo: false,
             line_count: initial_lines,
             cursor_line: 1,
             cursor_col: 1,
@@ -216,6 +256,7 @@ impl TextFileTab {
             _editor_sub: editor_sub,
             _editor_obs: editor_obs,
             _i18n_sub: i18n_sub,
+            _project_sub: project_sub,
         }
     }
 
@@ -247,6 +288,10 @@ impl TextFileTab {
         self.disk_modified
     }
 
+    pub fn error_message(&self) -> Option<&SharedString> {
+        self.error_message.as_ref()
+    }
+
     pub fn editor_state(&self) -> &Entity<EditorState> {
         &self.editor
     }
@@ -255,34 +300,60 @@ impl TextFileTab {
         self.editor.read(cx).value().to_string()
     }
 
-    fn sync_from_editor(
-        &mut self,
-        editor: &Entity<EditorState>,
-        clear_error: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn update_cached_display_path(&mut self, next_root: Option<PathBuf>) {
+        if next_root != self.cached_project_root {
+            self.cached_display_path = display_path(&self.path, next_root.as_deref()).into();
+            self.cached_project_root = next_root;
+        }
+    }
+
+    fn sync_content(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
         let state = editor.read(cx);
-        let next_dirty = state.text().len() != self.saved_content.len()
-            || state.value().as_ref() != self.saved_content.as_str();
+        let next_dirty = !rope_equals_str(state, &self.saved_content);
         let next_lines = state.text().lines_len().max(1);
         let pos = state.cursor_position();
         let next_line = pos.line as usize + 1;
         let next_col = pos.character as usize + 1;
+        let next_can_undo = state.can_undo();
+        let next_can_redo = state.can_redo();
 
         let changed = next_dirty != self.dirty
             || next_lines != self.line_count
             || next_line != self.cursor_line
             || next_col != self.cursor_col
-            || (clear_error && self.error_message.is_some());
+            || next_can_undo != self.can_undo
+            || next_can_redo != self.can_redo
+            || self.error_message.is_some();
 
         self.dirty = next_dirty;
         self.line_count = next_lines;
         self.cursor_line = next_line;
         self.cursor_col = next_col;
-        if clear_error {
-            self.error_message = None;
-        }
+        self.can_undo = next_can_undo;
+        self.can_redo = next_can_redo;
+        self.error_message = None;
         if changed {
+            cx.notify();
+        }
+    }
+
+    fn sync_cursor_and_history(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
+        let state = editor.read(cx);
+        let pos = state.cursor_position();
+        let next_line = pos.line as usize + 1;
+        let next_col = pos.character as usize + 1;
+        let next_can_undo = state.can_undo();
+        let next_can_redo = state.can_redo();
+
+        if next_line != self.cursor_line
+            || next_col != self.cursor_col
+            || next_can_undo != self.can_undo
+            || next_can_redo != self.can_redo
+        {
+            self.cursor_line = next_line;
+            self.cursor_col = next_col;
+            self.can_undo = next_can_undo;
+            self.can_redo = next_can_redo;
             cx.notify();
         }
     }
@@ -334,6 +405,8 @@ impl TextFileTab {
                 self.has_bom = loaded.has_bom;
                 self.disk_modified = loaded.modified;
                 self.dirty = false;
+                self.can_undo = false;
+                self.can_redo = false;
                 self.line_count = next_lines;
                 self.cursor_line = 1;
                 self.cursor_col = 1;
@@ -406,7 +479,10 @@ impl TextFileTab {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let mods = event.keystroke.modifiers;
-        let primary = (mods.control || mods.platform) && !mods.alt && !mods.shift;
+        #[cfg(target_os = "macos")]
+        let primary = mods.platform && !mods.control && !mods.alt && !mods.shift;
+        #[cfg(not(target_os = "macos"))]
+        let primary = mods.control && !mods.platform && !mods.alt && !mods.shift;
         if primary && event.keystroke.key.eq_ignore_ascii_case("s") {
             if self.dirty {
                 let _ = self.save(cx);
@@ -419,9 +495,7 @@ impl TextFileTab {
         let dir = direction(cx);
         let c = ControlColours::active(cx);
         let roles = active_theme(cx).roles;
-        let shell = command_window(Some(window), cx).unwrap_or(self.opened_in);
-        let project_root = window_project(shell, cx).map(|p| p.root);
-        let shown_path = display_path(&self.path, project_root.as_deref());
+        let shown_path = self.cached_display_path.clone();
         let encoding_badge = tr(self.encoding_badge_ftl(), cx);
         let lines_label = tr_count("explorer-text-lines", self.line_count, cx);
         let cursor_label = tr_args(
@@ -545,8 +619,7 @@ impl TabView for TextFileTab {
         self.tab_key.clone()
     }
 
-    fn tab_state(&self, cx: &App) -> ViewTabState {
-        let state = self.editor.read(cx);
+    fn tab_state(&self, _cx: &App) -> ViewTabState {
         ViewTabState {
             title: file_display_name(&self.path).into(),
             icon: self.icon,
@@ -554,8 +627,8 @@ impl TabView for TextFileTab {
             changed: self.dirty,
             commands: vec![
                 ("GLOBAL_SAVE_SUBS", self.dirty),
-                ("GLOBAL_UNDO", state.can_undo()),
-                ("GLOBAL_REDO", state.can_redo()),
+                ("GLOBAL_UNDO", self.can_undo),
+                ("GLOBAL_REDO", self.can_redo),
             ],
             guide_panel: Some(EXPLORER_PANEL_NAME),
         }
@@ -644,6 +717,14 @@ impl TabView for TextFileTab {
 
 impl Render for TextFileTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx)
+            && shell != self.opened_in
+        {
+            self.opened_in = shell;
+            let next_root = window_project(shell, cx).map(|p| p.root);
+            self.update_cached_display_path(next_root);
+        }
+
         let c = ControlColours::active(cx);
         let theme = active_theme(cx);
         let roles = theme.roles;
@@ -714,14 +795,15 @@ impl Render for TextFileTab {
     }
 }
 
-/// Opens `path` in a deduplicated [`TextFileTab`], activating an existing tab if already open.
+/// Opens `path` in a deduplicated [`TextFileTab`], refusing symlinks before canonicalization and
+/// activating an existing tab if already open.
 pub fn open_text_file_tab(
     path: &Path,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<ViewTabId, TextFileError> {
-    let canonical = canonical_tab_path(path);
-    let key = text_file_tab_key(&canonical);
+    let resolved = resolve_regular_file_path(path)?;
+    let key = text_file_tab_key(&resolved);
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
         && let Some(existing) = workspace.read(cx).find_view(&key)
     {
@@ -729,9 +811,9 @@ pub fn open_text_file_tab(
         return Ok(existing);
     }
 
-    let loaded = load_text_file(&canonical)?;
+    let loaded = load_text_file(&resolved)?;
     let shell = command_window(Some(&*window), cx).unwrap_or(WindowId(0));
-    let view = cx.new(|cx| TextFileTab::new(canonical, loaded, shell, window, cx));
+    let view = cx.new(|cx| TextFileTab::new(resolved, loaded, shell, window, cx));
     open_view_tab(view, shell, cx)
         .ok_or_else(|| TextFileError::Io("workspace unavailable".to_owned()))
 }
@@ -755,9 +837,6 @@ pub fn open_text_file_or_notify(path: &Path, window: &mut Window, cx: &mut App) 
     }
 }
 
-/// Maximum size limit in MiB for user-facing messages.
-pub const MAX_TEXT_FILE_MIB: u64 = MAX_TEXT_FILE_BYTES / (1024 * 1024);
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -767,8 +846,8 @@ mod tests {
 
     use futures::FutureExt as _;
     use gpui::{
-        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-        TestAppContext, Window, div,
+        AppContext as _, Context, Entity, EntityInputHandler as _, IntoElement, ParentElement as _,
+        Render, Styled as _, TestAppContext, Window, div,
     };
     use hikari_i18n::I18n;
     use hikari_settings::WindowId;
@@ -817,6 +896,19 @@ mod tests {
         dir
     }
 
+    fn replace_all(
+        editor: &Entity<gpui_component::input::EditorState>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        editor.update(cx, |state, cx| {
+            let len = state.value().len();
+            state.set_selected_range(0..len, cx);
+            state.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
     #[gpui::test]
     fn text_file_tab_deduplicates_edits_saves_reloads_and_guards_close(cx: &mut TestAppContext) {
         let dir = temp_dir("lifecycle");
@@ -850,6 +942,24 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
+        #[cfg(unix)]
+        {
+            let ext_target = dir.join("external.txt");
+            let link_path = dir.join("symlink.txt");
+            fs::write(&ext_target, b"secret\n").unwrap();
+            std::os::unix::fs::symlink(&ext_target, &link_path).unwrap();
+            assert_eq!(
+                cx.update(|window, cx| open_text_file_tab(&link_path, window, cx)),
+                Err(TextFileError::SymlinkNotAllowed)
+            );
+            cx.update(|window, cx| open_text_file_or_notify(&link_path, window, cx));
+            assert_eq!(ws.read_with(cx, |ws, _| ws.tabs_in(WindowId(0)).count()), 0);
+            assert!(notices.borrow().iter().any(|post| matches!(
+                post,
+                LogPost::Notice(req) if req.severity == LogSeverity::Error && req.text.contains("symlink.txt")
+            )));
+        }
+
         let first = cx.update(|window, cx| open_text_file_tab(&gitignore, window, cx).unwrap());
         let dup = cx.update(|window, cx| {
             open_text_file_tab(&dir.join("./.gitignore"), window, cx).unwrap()
@@ -863,6 +973,7 @@ mod tests {
             assert_eq!(state.title, ".gitignore");
             assert!(!state.changed);
             assert!(state.commands.contains(&("GLOBAL_SAVE_SUBS", false)));
+            assert!(state.commands.contains(&("GLOBAL_UNDO", false)));
             let (any_view, _) = ws.view(first, cx).expect("view entity");
             any_view.downcast::<TextFileTab>().expect("TextFileTab")
         });
@@ -873,17 +984,14 @@ mod tests {
             tab.editor_state().clone()
         });
 
-        cx.update(|window, cx| {
-            editor.update(cx, |state, cx| {
-                state.set_value("*.lwi\nbuild/\n*.tmp\n", window, cx);
-            });
-        });
+        cx.update(|window, cx| replace_all(&editor, "*.lwi\nbuild/\n*.tmp\n", window, cx));
         cx.run_until_parked();
 
         ws.read_with(cx, |ws, _| {
             let state = ws.view_state(first).expect("view state");
             assert!(state.changed);
             assert!(state.commands.contains(&("GLOBAL_SAVE_SUBS", true)));
+            assert!(state.commands.contains(&("GLOBAL_UNDO", true)));
         });
 
         let cancel_task = cx.update(|window, cx| ask_view_to_close(first, window, cx).unwrap());
@@ -911,11 +1019,7 @@ mod tests {
         assert_eq!(fs::read(&gitignore).unwrap(), b"*.lwi\nbuild/\n*.tmp\n");
         assert!(!tab_view.read_with(cx, |tab, _| tab.is_dirty()));
 
-        cx.update(|window, cx| {
-            editor.update(cx, |state, cx| {
-                state.set_value("*.lwi\n", window, cx);
-            });
-        });
+        cx.update(|window, cx| replace_all(&editor, "*.lwi\n", window, cx));
         cx.run_until_parked();
         let cmd_res = cx.update(|window, cx| {
             CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
@@ -923,11 +1027,7 @@ mod tests {
         assert_eq!(cmd_res, Ok(Value::Null));
         assert_eq!(fs::read(&gitignore).unwrap(), b"*.lwi\n");
 
-        cx.update(|window, cx| {
-            editor.update(cx, |state, cx| {
-                state.set_value("unsaved draft\n", window, cx);
-            });
-        });
+        cx.update(|window, cx| replace_all(&editor, "unsaved draft\n", window, cx));
         cx.run_until_parked();
         let discard_task = cx.update(|window, cx| ask_view_to_close(first, window, cx).unwrap());
         cx.run_until_parked();
@@ -940,6 +1040,27 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(discard_task.now_or_never(), Some(true));
         assert_eq!(fs::read(&gitignore).unwrap(), b"*.lwi\n");
+
+        // Deterministic failed Save during ask_view_to_close aborts close and preserves edits.
+        fs::remove_file(&gitignore).unwrap();
+        fs::create_dir(&gitignore).unwrap();
+        let failed_save_task =
+            cx.update(|window, cx| ask_view_to_close(first, window, cx).unwrap());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            dialog_host.update(cx, |host, cx| {
+                assert!(host.is_open());
+                host.choose(Some("save"), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(failed_save_task.now_or_never(), Some(false));
+        tab_view.read_with(cx, |tab, cx| {
+            assert!(tab.is_dirty());
+            assert!(tab.error_message().is_some());
+            assert_eq!(tab.current_text(cx), "unsaved draft\n");
+        });
+        fs::remove_dir(&gitignore).unwrap();
 
         fs::write(&gitignore, b"line1\r\nline2\r\n").unwrap();
         cx.update(|window, cx| {
