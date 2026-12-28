@@ -234,17 +234,24 @@ pub fn stem_family_tokens(name: &str) -> Vec<String> {
     tokens
 }
 
+const MAX_FUZZY_TOKEN_LEN: usize = 64;
+
+fn eq_ignoring_spaces(spaced: &str, compact: &str) -> bool {
+    spaced.bytes().filter(|&b| b != b' ').eq(compact.bytes())
+}
+
 /// Returns known canonical modern equivalent family names for a legacy or aliased family name.
 pub fn canonical_equivalents(name: &str) -> &'static [&'static str] {
-    let key = normalize_family_key(name);
+    let tokens = tokenize_family(name);
+    let key = tokens.join(" ");
     for &(alias, targets) in CANONICAL_ALIASES {
         if alias == key {
             return targets;
         }
     }
-    let compact = compact_key(&tokenize_family(name));
+    let compact = compact_key(&tokens);
     for &(alias, targets) in CANONICAL_ALIASES {
-        if alias.replace(' ', "") == compact {
+        if eq_ignoring_spaces(alias, &compact) {
             return targets;
         }
     }
@@ -281,7 +288,6 @@ fn is_distinctive_token(tok: &str) -> bool {
 }
 
 fn score_candidate(
-    req_tokens: &[String],
     req_key: &str,
     req_compact: &str,
     req_stem: &[String],
@@ -346,8 +352,13 @@ fn score_candidate(
         if req_stem.len() == 1 && cand_stem.len() == 1 {
             let a = &req_stem[0];
             let b = &cand_stem[0];
-            let min_len = a.chars().count().min(b.chars().count());
-            let max_dist = if min_len >= 8 {
+            let a_len = a.chars().count();
+            let b_len = b.chars().count();
+            let min_len = a_len.min(b_len);
+            let max_len = a_len.max(b_len);
+            let max_dist = if max_len > MAX_FUZZY_TOKEN_LEN {
+                0
+            } else if min_len >= 8 {
                 2
             } else if min_len >= 6 {
                 1
@@ -365,7 +376,6 @@ fn score_candidate(
         }
     }
 
-    let _ = req_tokens;
     None
 }
 
@@ -402,14 +412,9 @@ pub fn suggest_installed_equivalents(
         if dedup_key.is_empty() || !seen.insert(dedup_key) {
             continue;
         }
-        if let Some((match_kind, score)) = score_candidate(
-            &req_tokens,
-            &req_key,
-            &req_compact,
-            &req_stem,
-            &req_canonical,
-            family,
-        ) {
+        if let Some((match_kind, score)) =
+            score_candidate(&req_key, &req_compact, &req_stem, &req_canonical, family)
+        {
             matches.push(FontSuggestion {
                 family: family.clone(),
                 match_kind,

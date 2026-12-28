@@ -155,7 +155,7 @@ pub fn detect_char_script(ch: char) -> Option<&'static str> {
         0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF => Some("arabic"),
         0x0900..=0x097F => Some("devanagari"),
         0x0B80..=0x0BFF => Some("tamil"),
-        0x0E01..=0x0E3A | 0x0E40..=0x0E4E => Some("thai"),
+        0x0E01..=0x0E3A | 0x0E40..=0x0E4E | 0x0E50..=0x0E59 => Some("thai"),
         0x0E80..=0x0EFF => Some("lao"),
         0x1000..=0x109F => Some("myanmar"),
         0x1780..=0x17FF => Some("khmer"),
@@ -447,6 +447,7 @@ mod tests {
         assert_eq!(canonical_script_name("ta"), Some("tamil"));
         assert_eq!(canonical_script_name("unknown_script"), None);
         assert_eq!(detect_char_script('ส'), Some("thai"));
+        assert_eq!(detect_char_script('๑'), Some("thai"));
         assert_eq!(detect_char_script('こ'), Some("japanese"));
         assert_eq!(detect_char_script('漢'), Some("cjk"));
         assert_eq!(detect_char_script('한'), Some("korean"));

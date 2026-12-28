@@ -9999,6 +9999,41 @@
                 "lineCount": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "suggestions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "family": {
+                        "type": "string"
+                      },
+                      "sources": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "matchKind": {
+                        "enum": [
+                          "canonical_alias",
+                          "normalized_exact",
+                          "stem_exact",
+                          "token_overlap"
+                        ]
+                      },
+                      "coversUsedText": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "family",
+                      "sources",
+                      "matchKind",
+                      "coversUsedText"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -10041,6 +10076,63 @@
                 "char",
                 "lineIds",
                 "count"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "scriptMismatches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "family": {
+                  "type": "string"
+                },
+                "script": {
+                  "type": "string"
+                },
+                "styles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "lineIds": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/LineId"
+                  }
+                },
+                "missingCount": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "totalScriptChars": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "sampleMissingChars": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "suggestedFamilies": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "family",
+                "script",
+                "styles",
+                "lineIds",
+                "missingCount",
+                "totalScriptChars",
+                "sampleMissingChars",
+                "suggestedFamilies"
               ],
               "additionalProperties": false
             }

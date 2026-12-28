@@ -3260,12 +3260,26 @@ Audits the active Document's styles and dialogue lines for missing font families
 | `missingFamilies[].styles` | array of string | yes |  |
 | `missingFamilies[].lineIds` | array of [LineId](#lineid) | yes |  |
 | `missingFamilies[].lineCount` | integer | yes | At least 0. |
+| `missingFamilies[].suggestions` | array of objects |  |  |
+| `missingFamilies[].suggestions[].family` | string | yes |  |
+| `missingFamilies[].suggestions[].sources` | array of string | yes |  |
+| `missingFamilies[].suggestions[].matchKind` | one of `canonical_alias`, `normalized_exact`, `stem_exact` or `token_overlap` | yes |  |
+| `missingFamilies[].suggestions[].coversUsedText` | boolean | yes |  |
 | `missingGlyphs` | array of objects | yes |  |
 | `missingGlyphs[].family` | string | yes |  |
 | `missingGlyphs[].codepoint` | string | yes |  |
 | `missingGlyphs[].char` | string | yes |  |
 | `missingGlyphs[].lineIds` | array of [LineId](#lineid) | yes |  |
 | `missingGlyphs[].count` | integer | yes | At least 1. |
+| `scriptMismatches` | array of objects |  |  |
+| `scriptMismatches[].family` | string | yes |  |
+| `scriptMismatches[].script` | string | yes |  |
+| `scriptMismatches[].styles` | array of string | yes |  |
+| `scriptMismatches[].lineIds` | array of [LineId](#lineid) | yes |  |
+| `scriptMismatches[].missingCount` | integer | yes | At least 1. |
+| `scriptMismatches[].totalScriptChars` | integer | yes | At least 1. |
+| `scriptMismatches[].sampleMissingChars` | array of string | yes |  |
+| `scriptMismatches[].suggestedFamilies` | array of string | yes |  |
 | `fauxStyles` | array of objects | yes |  |
 | `fauxStyles[].family` | string | yes |  |
 | `fauxStyles[].requestedWeight` | integer | yes |  |

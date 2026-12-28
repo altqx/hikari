@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hikari_api::{
     AiReviewHost, Api, ApiHost, AppPlaces, Caller, DocumentHost, FileHost, FontHost, ProjectHost,
     ProjectList, ProjectState, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
-    WorkspaceDocument, errors,
+    WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -66,6 +66,16 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
+}
+
+fn assert_result_matches_schema(op_name: &str, result: &Value) {
+    let registry = Api::registry();
+    let spec = registry.find(op_name).expect("operation registered");
+    assert_eq!(
+        validate(&spec.result, result, registry.defs()),
+        None,
+        "{op_name} result failed schema validation: {result}"
+    );
 }
 
 fn fixture_path(rel: &str) -> PathBuf {
@@ -455,6 +465,7 @@ fn fonts_audit_detects_missing_families_glyphs_faux_styles_and_unused_attachment
     let audit = api
         .call(&mut host, &caller, "fonts.audit", &json!({}))
         .unwrap();
+    assert_result_matches_schema("fonts.audit", &audit);
     assert_eq!(audit["ok"], json!(false));
     assert_eq!(audit["summary"]["missingFamiliesCount"], json!(1));
     assert_eq!(audit["summary"]["missingGlyphsCount"], json!(2));
@@ -766,6 +777,7 @@ fn fonts_audit_handles_reset_tags_unused_styles_and_bold_italic_faux_accuracy() 
             &json!({ "includeUnusedStyles": false }),
         )
         .unwrap();
+    assert_result_matches_schema("fonts.audit", &audit);
 
     let faux = audit["fauxStyles"].as_array().unwrap();
     assert_eq!(faux.len(), 2);
@@ -836,6 +848,7 @@ fn fonts_audit_handles_reset_tags_unused_styles_and_bold_italic_faux_accuracy() 
             &json!({ "includeUnusedStyles": false }),
         )
         .unwrap();
+    assert_result_matches_schema("fonts.audit", &clean_audit);
     assert_eq!(clean_audit["fauxStyles"], json!([]));
     assert_eq!(clean_audit["ok"], json!(true));
 }
@@ -1166,6 +1179,7 @@ fn fonts_audit_flags_script_mismatches_and_suggests_installed_canonical_equivale
     let audit = api
         .call(&mut host, &caller, "fonts.audit", &json!({}))
         .unwrap();
+    assert_result_matches_schema("fonts.audit", &audit);
     assert_eq!(audit["ok"], json!(false));
 
     let mismatches = audit["scriptMismatches"].as_array().unwrap();
@@ -1226,9 +1240,119 @@ fn fonts_audit_flags_script_mismatches_and_suggests_installed_canonical_equivale
     let filtered_audit = api
         .call(&mut host_filtered, &caller, "fonts.audit", &json!({}))
         .unwrap();
+    assert_result_matches_schema("fonts.audit", &filtered_audit);
     let mplus_thai = &filtered_audit["missingFamilies"].as_array().unwrap()[0];
     assert!(
         mplus_thai.get("suggestions").is_none(),
         "Latin-only installed M PLUS 1p must be filtered out when text is Thai: {mplus_thai:?}"
+    );
+
+    struct BatchCoverOnlyService {
+        faces: Vec<SystemFace>,
+    }
+
+    impl FontServicePort for BatchCoverOnlyService {
+        fn resolve(
+            &self,
+            _environment: &FontServiceEnvironment,
+            _requests: &[FontRequest],
+        ) -> Result<FontReport, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+
+        fn system_faces(&self) -> Vec<SystemFace> {
+            self.faces.clone()
+        }
+
+        fn faces_cover(
+            &self,
+            faces: &[SystemFace],
+            _environment: &FontServiceEnvironment,
+            characters: &[char],
+        ) -> Vec<bool> {
+            faces
+                .iter()
+                .map(|f| {
+                    if f.listed_family == "Sarabun" {
+                        true
+                    } else {
+                        characters.iter().all(|c| c.is_ascii())
+                    }
+                })
+                .collect()
+        }
+
+        fn collect(
+            &self,
+            _script: &[u8],
+            _environment: &FontServiceEnvironment,
+            _cancel: Option<&AtomicBool>,
+        ) -> Result<FontCollection, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+
+        fn verify_reimport(
+            &self,
+            _script: &[u8],
+            _collection: &FontCollection,
+            _default_family: &str,
+        ) -> Result<ReimportCheck, FontError> {
+            Err(FontError::RendererUnavailable)
+        }
+    }
+
+    struct BatchFontHost(BatchCoverOnlyService);
+    impl FontHost for BatchFontHost {
+        fn service(&self) -> Option<&dyn FontServicePort> {
+            Some(&self.0)
+        }
+    }
+
+    let virtual_faces = vec![
+        SystemFace {
+            listed_family: "Arial".to_owned(),
+            families: vec!["Arial".to_owned()],
+            weight: 400,
+            width: 100,
+            ..SystemFace::default()
+        },
+        SystemFace {
+            listed_family: "Sarabun".to_owned(),
+            families: vec!["Sarabun".to_owned()],
+            weight: 400,
+            width: 100,
+            ..SystemFace::default()
+        },
+    ];
+    let batch_host = BatchFontHost(BatchCoverOnlyService {
+        faces: virtual_faces,
+    });
+    let batch_script = ass_script(
+        &[
+            "Style: Main,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: Legacy,TH Sarabun New,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &[
+            "Dialogue: 0,0:00:00.00,0:00:02.00,Main,,0,0,0,,สวัสดี",
+            "Dialogue: 0,0:00:02.00,0:00:04.00,Legacy,,0,0,0,,สวัสดี",
+        ],
+    );
+    let mut docs_batch = TestDocs::from_ass(&batch_script);
+    let mut host_batch = ApiHost {
+        documents: Some(&mut docs_batch),
+        fonts: Some(&batch_host),
+        ..ApiHost::default()
+    };
+    let batch_audit = api
+        .call(&mut host_batch, &caller, "fonts.audit", &json!({}))
+        .unwrap();
+    assert_result_matches_schema("fonts.audit", &batch_audit);
+    assert_eq!(
+        batch_audit["scriptMismatches"][0]["suggestedFamilies"],
+        json!(["Sarabun"])
+    );
+    assert_eq!(
+        batch_audit["missingFamilies"][0]["suggestions"][0]["family"],
+        json!("Sarabun")
     );
 }

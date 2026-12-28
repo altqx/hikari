@@ -2982,6 +2982,12 @@ export interface FontsAuditResult {
         styles: string[];
         lineIds: LineId[];
         lineCount: number;
+        suggestions?: {
+            family: string;
+            sources: string[];
+            matchKind: "canonical_alias" | "normalized_exact" | "stem_exact" | "token_overlap";
+            coversUsedText: boolean;
+        }[];
     }[];
     missingGlyphs: {
         family: string;
@@ -2989,6 +2995,16 @@ export interface FontsAuditResult {
         char: string;
         lineIds: LineId[];
         count: number;
+    }[];
+    scriptMismatches?: {
+        family: string;
+        script: string;
+        styles: string[];
+        lineIds: LineId[];
+        missingCount: number;
+        totalScriptChars: number;
+        sampleMissingChars: string[];
+        suggestedFamilies: string[];
     }[];
     fauxStyles: {
         family: string;
