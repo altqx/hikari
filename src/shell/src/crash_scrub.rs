@@ -64,6 +64,61 @@ mod tests {
                 "Error: file1.ass (missing font)",
                 &["Sub", "Stone"][..],
             ),
+            (
+                "Saved [SubGroup] Steins;Gate - 01.ass",
+                "Saved file1.ass",
+                &["SubGroup", "Steins", "Gate"][..],
+            ),
+            (
+                "Saved [SubGroup] Girls' Last Tour - 01.ass",
+                "Saved file1.ass",
+                &["SubGroup", "Girls", "Last", "Tour"][..],
+            ),
+            (
+                "Saved file1.secret_show_name.ass",
+                "Saved file1.ass",
+                &["secret_show_name"][..],
+            ),
+            (
+                "05:41:45 Info    Saved foo.ass",
+                "05:41:45 Info    Saved file1.ass",
+                &["foo.ass"][..],
+            ),
+            (
+                "05:41:45 Info    [Alphabet-Works] Kumo desu ga, Nani ka - 01.ass",
+                "05:41:45 Info    file1.ass",
+                &["Alphabet-Works", "Kumo", "Nani"][..],
+            ),
+            (
+                "นำฟีเจอร์ “แก้ไขข้อผิดพลาดเล็กน้อย” ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน custom-rules.ini โดยไม่ได้ใช้งาน",
+                "นำฟีเจอร์ “\u{2039}text\u{203A}” ออกแล้ว กฎที่ตั้งไว้ยังอยู่ใน file1.ini โดยไม่ได้ใช้งาน",
+                &["custom-rules"][..],
+            ),
+            (
+                "FFMS2 indexed episode.mkv",
+                "FFMS2 indexed file1.mkv",
+                &["episode.mkv"][..],
+            ),
+            (
+                "Converted 12 lines from episode.ass",
+                "Converted 12 lines from file1.ass",
+                &["episode.ass"][..],
+            ),
+            (
+                "Error parsing header of episode.ass",
+                "Error parsing header of file1.ass",
+                &["episode.ass"][..],
+            ),
+            (
+                "file1.ass , \u{3000}foo.ass",
+                "file1.ass , \u{3000}file1.ass",
+                &["foo.ass"][..],
+            ),
+            (
+                "file1.ass ,\u{00A0}bar.ass",
+                "file1.ass ,\u{00A0}file1.ass",
+                &["bar.ass"][..],
+            ),
         ];
 
         for (input, expected, forbidden) in cases {
@@ -77,6 +132,14 @@ mod tests {
                 );
             }
         }
+
+        let mut repeated_scrubber = CrashScrubber::new();
+        let repeated = format!("file1.{}", "!a.ass".repeat(4000));
+        let scrubbed_repeated = repeated_scrubber.scrub(&repeated);
+        assert!(
+            !scrubbed_repeated.contains("!a.ass"),
+            "repeated bare filenames must be scrubbed in linear time"
+        );
 
         let untouched_prose = [
             "Qt 6.11.2 ready",

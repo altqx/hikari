@@ -195,7 +195,13 @@ fn is_file_placeholder_prefix(s: &str) -> bool {
         return false;
     };
     let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
-    digits > 0 && rest.as_bytes().get(digits) == Some(&b'.')
+    if digits == 0 {
+        return false;
+    }
+    let Some(ext_tail) = rest[digits..].strip_prefix('.') else {
+        return false;
+    };
+    !ext_tail.is_empty() && ext_tail.split('.').all(is_known_extension)
 }
 
 fn is_font_prefix(before: &str) -> bool {
@@ -533,6 +539,7 @@ impl CrashScrubber {
         }
         let mut out: Option<String> = None;
         let mut copied_until = 0;
+        let mut scan_floor = 0;
         let mut scan = 0;
         while let Some(rel_dot) = input[scan..].find('.') {
             let dot_pos = scan + rel_dot;
@@ -552,24 +559,27 @@ impl CrashScrubber {
                 continue;
             }
             let ext_end = extend_chained_extensions(&input, dot_pos + 1 + ext_len);
-            let word_start = find_bare_word_start(&input, copied_until, dot_pos);
+            let word_start = find_bare_word_start(&input, scan_floor, dot_pos);
             if word_start == dot_pos {
+                scan_floor = ext_end;
                 scan = ext_end;
                 continue;
             }
             let word = &input[word_start..ext_end];
             if is_placeholder_only(word) || is_file_placeholder_prefix(word) {
+                scan_floor = ext_end;
                 scan = ext_end;
                 continue;
             }
 
-            let file_start = find_bare_filename_start(&input, copied_until, word_start);
+            let file_start = find_bare_filename_start(&input, scan_floor, word_start);
             let token = &input[file_start..ext_end];
             let ph = self.placeholder(token);
             let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
             buf.push_str(&input[copied_until..file_start]);
             buf.push_str(&ph);
             copied_until = ext_end;
+            scan_floor = ext_end;
             scan = ext_end;
         }
         match out {
@@ -896,14 +906,29 @@ const ENGLISH_PROSE_CONTEXT: &[&str] = &[
     "also",
     "an",
     "are",
+    "attachment",
+    "attachments",
     "audio",
     "backup",
     "be",
     "been",
+    "block",
+    "blocks",
+    "buffer",
+    "bytes",
     "cache",
     "called",
+    "chapter",
+    "chapters",
+    "charset",
+    "checksum",
+    "config",
     "corrupt",
     "current",
+    "data",
+    "destination",
+    "dialog",
+    "dialogue",
     "did",
     "directory",
     "dirty",
@@ -911,7 +936,12 @@ const ENGLISH_PROSE_CONTEXT: &[&str] = &[
     "document",
     "does",
     "empty",
+    "encoding",
+    "entries",
+    "entry",
     "error",
+    "event",
+    "events",
     "exist",
     "exists",
     "file",
@@ -919,14 +949,23 @@ const ENGLISH_PROSE_CONTEXT: &[&str] = &[
     "folder",
     "font",
     "fonts",
+    "format",
+    "frame",
+    "frames",
+    "graph",
     "had",
     "has",
     "have",
+    "header",
+    "headers",
     "here",
     "if",
+    "input",
     "invalid",
     "is",
     "its",
+    "keyframe",
+    "keyframes",
     "layout",
     "layouts",
     "line",
@@ -934,18 +973,27 @@ const ENGLISH_PROSE_CONTEXT: &[&str] = &[
     "local",
     "log",
     "macro",
+    "manifest",
     "match",
     "matches",
     "may",
+    "metadata",
     "might",
     "must",
     "named",
     "no",
+    "node",
+    "nodes",
     "notice",
     "now",
+    "options",
     "original",
+    "output",
+    "packet",
+    "packets",
     "panel",
     "path",
+    "peaks",
     "plugin",
     "project",
     "remain",
@@ -954,29 +1002,47 @@ const ENGLISH_PROSE_CONTEXT: &[&str] = &[
     "report",
     "rule",
     "rules",
+    "schema",
     "script",
+    "section",
+    "sections",
+    "settings",
     "should",
+    "signature",
     "some",
+    "source",
     "stale",
     "stay",
     "stays",
     "still",
+    "stream",
+    "streams",
+    "style",
+    "styles",
     "subtitle",
     "subtitles",
+    "syntax",
     "tab",
     "tab's",
+    "tag",
+    "tags",
+    "target",
     "that",
     "the",
     "there",
     "this",
+    "timecode",
+    "timecodes",
     "track",
     "tracks",
     "unexpected",
     "unknown",
     "unsaved",
+    "version",
     "video",
     "warning",
     "was",
+    "waveform",
     "were",
     "when",
     "while",
@@ -1023,6 +1089,23 @@ const THAI_PROSE_PREFIXES: &[&str] = &[
     "ไม่พบ",
 ];
 
+const THAI_PROSE_SUFFIXES: &[&str] = &[
+    "กำลังเปิด",
+    "เนื่องจาก",
+    "บันทึกเป็น",
+    "ยังบันทึก",
+    "ลงใน",
+    "สำหรับ",
+    "อยู่ใน",
+    "ออกแล้ว",
+    "เปิดใหม่เป็น",
+    "แปลงเป็น",
+    "ไปที่",
+    "ไปยัง",
+    "ไว้ที่",
+    "ไว้ใน",
+];
+
 fn is_ascii_word_in(sorted_list: &[&str], word: &str) -> bool {
     if word.is_empty() || word.len() > 24 || !word.is_ascii() {
         return false;
@@ -1043,7 +1126,53 @@ fn is_prose_word_any(word: &str) -> bool {
     is_ascii_word_in(ENGLISH_PROSE_DIRECT, word) || is_ascii_word_in(ENGLISH_PROSE_CONTEXT, word)
 }
 
-fn is_bare_hard_delimiter(text: &str, idx: usize, ch: char) -> bool {
+fn is_log_timestamp(tok: &str) -> bool {
+    let b = tok.as_bytes();
+    if b.len() < 8 {
+        return false;
+    }
+    let hms = b[0].is_ascii_digit()
+        && b[1].is_ascii_digit()
+        && b[2] == b':'
+        && b[3].is_ascii_digit()
+        && b[4].is_ascii_digit()
+        && b[5] == b':'
+        && b[6].is_ascii_digit()
+        && b[7].is_ascii_digit();
+    if !hms {
+        return false;
+    }
+    if b.len() == 8 {
+        return true;
+    }
+    matches!(b[8], b'.' | b',') && b.len() > 9 && b[9..].iter().all(u8::is_ascii_digit)
+}
+
+fn is_log_severity(tok: &str) -> bool {
+    matches!(
+        tok.to_ascii_lowercase().as_str(),
+        "info" | "warn" | "warning" | "error" | "debug" | "trace" | "notice" | "fatal" | "critical"
+    )
+}
+
+fn has_opening_single_quote(text: &str, floor: usize, end: usize) -> bool {
+    for (rel, ch) in text[floor..end].char_indices() {
+        if ch != '\'' {
+            continue;
+        }
+        let pos = floor + rel;
+        let prev_alnum = text[..pos]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        if !prev_alnum {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_bare_hard_delimiter(text: &str, floor: usize, idx: usize, ch: char) -> bool {
     if matches!(
         ch,
         '\n' | '\r'
@@ -1062,7 +1191,6 @@ fn is_bare_hard_delimiter(text: &str, idx: usize, ch: char) -> bool {
             | '<'
             | '>'
             | '|'
-            | ';'
             | '/'
             | '\\'
             | '\u{00B7}'
@@ -1071,17 +1199,23 @@ fn is_bare_hard_delimiter(text: &str, idx: usize, ch: char) -> bool {
         return true;
     }
     if ch == '\'' {
-        let prev_alnum = text[..idx]
-            .chars()
-            .next_back()
-            .is_some_and(char::is_alphanumeric);
-        let next_alnum = text[idx + 1..]
-            .chars()
-            .next()
-            .is_some_and(char::is_alphanumeric);
-        return !(prev_alnum && next_alnum);
+        let prev = text[..idx].chars().next_back();
+        let next = text[idx + 1..].chars().next();
+        if prev.is_some_and(char::is_alphanumeric) && next.is_some_and(char::is_alphanumeric) {
+            return false;
+        }
+        if matches!(prev, Some('s' | 'S'))
+            && text[..idx - 1]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+            && !has_opening_single_quote(text, floor, idx)
+        {
+            return false;
+        }
+        return true;
     }
-    if ch == ':' {
+    if matches!(ch, ':' | ';') {
         return text[idx + 1..]
             .chars()
             .next()
@@ -1115,12 +1249,16 @@ fn extend_chained_extensions(text: &str, mut ext_end: usize) -> usize {
 }
 
 fn find_bare_word_start(text: &str, floor: usize, dot_pos: usize) -> usize {
+    let min_start = ceil_char_boundary(
+        text,
+        dot_pos.saturating_sub(MAX_BARE_FILENAME_BYTES).max(floor),
+    );
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut start = dot_pos;
-    for (rel, ch) in text[floor..dot_pos].char_indices().rev() {
-        let idx = floor + rel;
-        if ch.is_whitespace() || is_bare_hard_delimiter(text, idx, ch) {
+    for (rel, ch) in text[min_start..dot_pos].char_indices().rev() {
+        let idx = min_start + rel;
+        if ch.is_whitespace() || is_bare_hard_delimiter(text, min_start, idx, ch) {
             break;
         }
         match ch {
@@ -1164,6 +1302,61 @@ fn ceil_char_boundary(text: &str, mut idx: usize) -> usize {
     idx
 }
 
+fn is_thai_prose_boundary(tok: &str) -> bool {
+    THAI_PROSE_SUFFIXES
+        .iter()
+        .any(|suffix| tok.ends_with(suffix))
+}
+
+fn consume_prose_prefix(text: &str, slice: &[(usize, usize)]) -> usize {
+    let mut consumed = 0usize;
+    while consumed < slice.len() {
+        let (s, e) = slice[consumed];
+        let tok = &text[s..e];
+        if THAI_PROSE_PREFIXES.contains(&tok) {
+            consumed += 1;
+            continue;
+        }
+        if consumed > 0
+            && tok.bytes().all(|b| b.is_ascii_digit())
+            && consumed + 1 < slice.len()
+            && {
+                let next = &text[slice[consumed + 1].0..slice[consumed + 1].1];
+                is_lowercase_ascii(next) && is_prose_word_any(next)
+            }
+        {
+            consumed += 1;
+            continue;
+        }
+        if is_ascii_word_in(ENGLISH_PROSE_DIRECT, tok) {
+            let ambiguous = is_ascii_word_in(ENGLISH_PROSE_TITLE_AMBIGUOUS, tok);
+            if !ambiguous
+                || is_lowercase_ascii(tok)
+                || (consumed + 1 < slice.len()
+                    && is_lowercase_ascii(&text[slice[consumed + 1].0..slice[consumed + 1].1])
+                    && is_prose_word_any(&text[slice[consumed + 1].0..slice[consumed + 1].1]))
+            {
+                consumed += 1;
+                continue;
+            }
+            break;
+        }
+        if is_ascii_word_in(ENGLISH_PROSE_CONTEXT, tok) {
+            let next_is_lower_prose = consumed + 1 < slice.len() && {
+                let next = &text[slice[consumed + 1].0..slice[consumed + 1].1];
+                is_lowercase_ascii(next) && is_prose_word_any(next)
+            };
+            if is_lowercase_ascii(tok) || next_is_lower_prose {
+                consumed += 1;
+                continue;
+            }
+            break;
+        }
+        break;
+    }
+    consumed
+}
+
 fn find_bare_filename_start(text: &str, floor: usize, word_start: usize) -> usize {
     let min_start = ceil_char_boundary(
         text,
@@ -1178,7 +1371,7 @@ fn find_bare_filename_start(text: &str, floor: usize, word_start: usize) -> usiz
 
     for (rel, ch) in text[min_start..word_start].char_indices().rev() {
         let idx = min_start + rel;
-        if is_bare_hard_delimiter(text, idx, ch) {
+        if is_bare_hard_delimiter(text, min_start, idx, ch) {
             hard_start = idx + ch.len_utf8();
             hit_delimiter = true;
             break;
@@ -1245,48 +1438,40 @@ fn find_bare_filename_start(text: &str, floor: usize, word_start: usize) -> usiz
         if is_placeholder_only(tok)
             || is_file_placeholder_prefix(tok)
             || is_sentence_period_token(tok)
+            || is_thai_prose_boundary(tok)
         {
             start_idx = i + 1;
         }
     }
-    if start_idx == 0 && text[tokens[0].0..tokens[0].1] == *"," {
-        start_idx = 1;
+    if start_idx < tokens.len() && text[tokens[start_idx].0..tokens[start_idx].1] == *"," {
+        start_idx += 1;
+    }
+    if start_idx < tokens.len() && is_log_timestamp(&text[tokens[start_idx].0..tokens[start_idx].1])
+    {
+        start_idx += 1;
+        if start_idx < tokens.len()
+            && is_log_severity(&text[tokens[start_idx].0..tokens[start_idx].1])
+        {
+            start_idx += 1;
+        }
     }
 
     let slice = &tokens[start_idx..];
-    let mut consumed = 0usize;
-    while consumed < slice.len() {
-        let (s, e) = slice[consumed];
-        let tok = &text[s..e];
-        if THAI_PROSE_PREFIXES.contains(&tok) {
-            consumed += 1;
-            continue;
+    let mut consumed = consume_prose_prefix(text, slice);
+    if consumed == 0 && slice.len() >= 2 {
+        let first = &text[slice[0].0..slice[0].1];
+        let second = &text[slice[1].0..slice[1].1];
+        let first_is_identifier = !first.is_empty()
+            && first
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+        let second_is_verb_or_status = is_lowercase_ascii(second)
+            && ((is_ascii_word_in(ENGLISH_PROSE_DIRECT, second)
+                && !is_ascii_word_in(ENGLISH_PROSE_TITLE_AMBIGUOUS, second))
+                || matches!(second, "error" | "warning" | "failed"));
+        if first_is_identifier && second_is_verb_or_status {
+            consumed = 1 + consume_prose_prefix(text, &slice[1..]);
         }
-        if is_ascii_word_in(ENGLISH_PROSE_DIRECT, tok) {
-            let ambiguous = is_ascii_word_in(ENGLISH_PROSE_TITLE_AMBIGUOUS, tok);
-            if !ambiguous
-                || is_lowercase_ascii(tok)
-                || (consumed + 1 < slice.len()
-                    && is_lowercase_ascii(&text[slice[consumed + 1].0..slice[consumed + 1].1])
-                    && is_prose_word_any(&text[slice[consumed + 1].0..slice[consumed + 1].1]))
-            {
-                consumed += 1;
-                continue;
-            }
-            break;
-        }
-        if is_ascii_word_in(ENGLISH_PROSE_CONTEXT, tok) {
-            let next_is_lower_prose = consumed + 1 < slice.len() && {
-                let next = &text[slice[consumed + 1].0..slice[consumed + 1].1];
-                is_lowercase_ascii(next) && is_prose_word_any(next)
-            };
-            if is_lowercase_ascii(tok) || next_is_lower_prose {
-                consumed += 1;
-                continue;
-            }
-            break;
-        }
-        break;
     }
 
     let final_idx = start_idx + consumed;
@@ -1294,15 +1479,16 @@ fn find_bare_filename_start(text: &str, floor: usize, word_start: usize) -> usiz
         word_start
     } else {
         let mut pos = tokens[final_idx].0;
-        if text[pos..word_start].starts_with(", ") {
-            pos += 2;
-            while pos < word_start
-                && text[pos..word_start]
-                    .chars()
-                    .next()
-                    .is_some_and(char::is_whitespace)
+        if let Some(after_comma) = text[pos..word_start].strip_prefix(',')
+            && after_comma.chars().next().is_some_and(char::is_whitespace)
+        {
+            pos += 1;
+            while let Some(ch) = text[pos..word_start]
+                .chars()
+                .next()
+                .filter(|c| c.is_whitespace())
             {
-                pos += 1;
+                pos += ch.len_utf8();
             }
         }
         pos
