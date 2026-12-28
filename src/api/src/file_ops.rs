@@ -700,11 +700,7 @@ pub enum RegularReadError {
     Io,
 }
 
-/// Reads at most `max_bytes` from a regular non-symlink file, refusing symlinks, FIFOs, and TOCTOU swaps.
-pub fn read_regular_file_bounded(
-    path: &Path,
-    max_bytes: usize,
-) -> Result<Vec<u8>, RegularReadError> {
+fn open_regular_file_checked(path: &Path) -> Result<(fs::File, fs::Metadata), RegularReadError> {
     let pre = fs::symlink_metadata(path).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             RegularReadError::NotFound
@@ -717,9 +713,6 @@ pub fn read_regular_file_bounded(
     }
     if !pre.is_file() {
         return Err(RegularReadError::NotRegularFile);
-    }
-    if pre.len() > max_bytes as u64 {
-        return Err(RegularReadError::TooLarge);
     }
 
     let mut opts = OpenOptions::new();
@@ -753,6 +746,16 @@ pub fn read_regular_file_bounded(
             return Err(RegularReadError::Symlink);
         }
     }
+    Ok((file, fd_meta))
+}
+
+/// Reads at most `max_bytes` from a regular non-symlink file, refusing files larger than `max_bytes`,
+/// symlinks, FIFOs, and TOCTOU swaps.
+pub fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Vec<u8>, RegularReadError> {
+    let (file, fd_meta) = open_regular_file_checked(path)?;
     if fd_meta.len() > max_bytes as u64 {
         return Err(RegularReadError::TooLarge);
     }
@@ -764,6 +767,17 @@ pub fn read_regular_file_bounded(
     if bytes.len() > max_bytes {
         return Err(RegularReadError::TooLarge);
     }
+    Ok(bytes)
+}
+
+/// Reads up to `at_most` prefix bytes from a regular non-symlink file without rejecting longer files,
+/// while still refusing symlinks, FIFOs, and TOCTOU swaps.
+pub fn read_regular_file_prefix(path: &Path, at_most: usize) -> Result<Vec<u8>, RegularReadError> {
+    let (file, fd_meta) = open_regular_file_checked(path)?;
+    let mut bytes = Vec::with_capacity((fd_meta.len() as usize).min(at_most));
+    file.take(at_most as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| RegularReadError::Io)?;
     Ok(bytes)
 }
 
@@ -1159,7 +1173,7 @@ mod tests {
     struct DiskFiles;
     impl FileHost for DiskFiles {
         fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-            read_regular_file_bounded(Path::new(path), at_most).ok()
+            read_regular_file_prefix(Path::new(path), at_most).ok()
         }
         fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
             false
@@ -1242,12 +1256,40 @@ mod tests {
         assert_eq!(ok.bytes, b"HikariSub Source 1\n");
         assert!(!ok.from_staged);
 
+        let ok_path = project.join("ok.hss");
+        assert_eq!(read_regular_file_prefix(&ok_path, 1), Ok(vec![b'H']));
+        assert_eq!(
+            read_regular_file_bounded(&ok_path, 1),
+            Err(RegularReadError::TooLarge)
+        );
+        let unreviewed_err =
+            check_unreviewed_write(&host, &caller, &ok_path.to_string_lossy(), "ok.hss")
+                .unwrap_err();
+        assert_eq!(unreviewed_err.code, errors::REFUSED);
+        assert_eq!(unreviewed_err.data["reason"], json!("not_reviewed"));
+
+        let oversized_path = project.join("oversized.txt");
+        fs::write(&oversized_path, vec![b'a'; MAX_FILE_BYTES + 2]).unwrap();
+        let too_large_err = op_files_read(
+            &mut api,
+            &host,
+            &caller,
+            &json!({ "folder": PROJECT_FOLDER_HANDLE, "path": "oversized.txt" }),
+        )
+        .unwrap_err();
+        assert_eq!(too_large_err.code, errors::REFUSED);
+        assert_eq!(too_large_err.data["reason"], json!("too_large"));
+
         #[cfg(unix)]
         {
             let escape_link = project.join("escape_link.hss");
             std::os::unix::fs::symlink(outside.join("leak.hss"), &escape_link).unwrap();
             assert_eq!(
                 read_regular_file_bounded(&escape_link, 1024),
+                Err(RegularReadError::Symlink)
+            );
+            assert_eq!(
+                read_regular_file_prefix(&escape_link, 1),
                 Err(RegularReadError::Symlink)
             );
             let escape_err =
@@ -1278,6 +1320,10 @@ mod tests {
             assert!(status.success());
             assert_eq!(
                 read_regular_file_bounded(&fifo, 1024),
+                Err(RegularReadError::NotRegularFile)
+            );
+            assert_eq!(
+                read_regular_file_prefix(&fifo, 1),
                 Err(RegularReadError::NotRegularFile)
             );
             let fifo_err =

@@ -111,7 +111,7 @@ pub(super) struct ReviewPort {
 }
 
 fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
-    hikari_api::read_regular_file_bounded(Path::new(path), limit).ok()
+    hikari_api::read_regular_file_prefix(Path::new(path), limit).ok()
 }
 
 pub(super) struct FilesPort<'a, 'b>(pub(super) AppCell<'a, 'b>);

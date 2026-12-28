@@ -1082,11 +1082,10 @@ pub(crate) fn op_hss_check(
     let (id, revision, source, doc_path, project, has_pending_review) = {
         let (id, session) = target(host, caller, params)?;
         let source = live_hss_source(session, id, true)?;
-        let has_pending_review = caller.reviewed
-            && host
-                .review
-                .as_deref()
-                .is_some_and(|review| review.has_pending_document_edits(id, session));
+        let has_pending_review = host
+            .review
+            .as_deref()
+            .is_some_and(|review| review.has_pending_document_edits(id, session));
         let (doc_path, project) = document_paths(host, Some(id));
         (
             id,

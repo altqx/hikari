@@ -568,11 +568,10 @@ pub(crate) fn op_karaoke_template_preview(
                 .project
                 .and_then(|proj| proj.project_of(doc_id))
                 .map(|state| PathBuf::from(state.root));
-            let has_pending_review = caller.reviewed
-                && host
-                    .review
-                    .as_deref()
-                    .is_some_and(|review| review.has_pending_document_edits(doc_id, session));
+            let has_pending_review = host
+                .review
+                .as_deref()
+                .is_some_and(|review| review.has_pending_document_edits(doc_id, session));
             (bytes, block_id, doc_path, project_root, has_pending_review)
         })
     };
