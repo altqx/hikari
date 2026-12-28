@@ -10,8 +10,9 @@ use hikari_document::{
 use hikari_fonts::{
     CoverageCheck, FaceTraits, FontAttachment, FontCategory, FontServiceEnvironment,
     FontServicePort, MAX_FONT_FILE_BYTES, SystemFace, canonical_script_name, check_chars_coverage,
-    font_names, has_glyph, infer_traits_from_name, inspect_face_traits, is_font_extension,
-    listed_family, read_font_file, script_sample_chars, sha256_hex, try_external_faces,
+    detect_char_script, font_names, has_glyph, infer_traits_from_name, inspect_face_traits,
+    is_font_extension, listed_family, read_font_file, script_sample_chars, sha256_hex,
+    suggest_installed_equivalents, try_external_faces,
 };
 use hikari_subtitle::{
     AttachmentKind, SubtitleFormat, attachment_bytes, attachment_name, attachments, decode_styles,
@@ -33,6 +34,8 @@ const MAX_LIST_LIMIT: usize = 500;
 const DEFAULT_SEARCH_LIMIT: usize = 25;
 const MAX_SEARCH_LIMIT: usize = 100;
 const DEFAULT_MAX_MISSING_GLYPHS: usize = 200;
+const MAX_FONT_SUGGESTIONS: usize = 5;
+const MAX_SAMPLE_MISSING_CHARS: usize = 12;
 const MAX_PROJECT_SCAN_DEPTH: usize = 3;
 const MAX_PROJECT_SCAN_FILES: usize = 512;
 const BYTE_ORDER_MARK: char = '\u{FEFF}';
@@ -1137,6 +1140,329 @@ fn attachment_is_used(rec: &AttachedFontRecord, used_families: &HashSet<String>)
     rec.families.is_empty() && used_families.contains(&file_stem_lower(&rec.name))
 }
 
+struct InstalledFamily<'a> {
+    display_name: String,
+    best_tier: FontTier,
+    sources: Vec<&'static str>,
+    preferred: &'a FontEntry,
+}
+
+fn build_installed_families(entries: &[FontEntry]) -> BTreeMap<String, InstalledFamily<'_>> {
+    let mut by_norm: BTreeMap<String, Vec<&FontEntry>> = BTreeMap::new();
+    for entry in entries {
+        by_norm
+            .entry(normalize_family(&entry.family))
+            .or_default()
+            .push(entry);
+    }
+    let mut out = BTreeMap::new();
+    for (norm, faces) in by_norm {
+        let preferred = *faces
+            .iter()
+            .min_by_key(|e| {
+                (
+                    e.tier,
+                    usize::from(e.italic),
+                    (e.weight - 400).abs(),
+                    e.face_index,
+                )
+            })
+            .expect("non-empty family group");
+        let mut sources: Vec<&'static str> = faces.iter().map(|e| e.tier.as_str()).collect();
+        sources.sort_unstable();
+        sources.dedup();
+        out.insert(
+            norm,
+            InstalledFamily {
+                display_name: preferred.family.clone(),
+                best_tier: preferred.tier,
+                sources,
+                preferred,
+            },
+        );
+    }
+    out
+}
+
+fn system_faces_cover_supported(
+    faces: &[SystemFace],
+    service: &dyn FontServicePort,
+    env: &FontServiceEnvironment,
+) -> bool {
+    let probe = &faces[..faces.len().min(3)];
+    !probe.is_empty()
+        && service
+            .faces_cover(probe, env, &[])
+            .into_iter()
+            .any(|ok| ok)
+}
+
+fn probe_entry_coverage_transient(
+    entry: &FontEntry,
+    chars: &[char],
+    cache: &HashMap<PathBuf, Option<Arc<[u8]>>>,
+) -> Option<CoverageCheck> {
+    if let Some(ref bytes) = entry.bytes {
+        return Some(check_chars_coverage(bytes, entry.face_index, chars));
+    }
+    let path = entry.source_path.as_ref()?;
+    if let Some(cached) = cache.get(path) {
+        return cached
+            .as_ref()
+            .map(|bytes| check_chars_coverage(bytes, entry.face_index, chars));
+    }
+    let raw = read_font_file(path)?;
+    Some(check_chars_coverage(&raw, entry.face_index, chars))
+}
+
+fn entry_category_without_disk(
+    entry: &FontEntry,
+    cache: &HashMap<PathBuf, Option<Arc<[u8]>>>,
+) -> FontCategory {
+    if let Some(ref bytes) = entry.bytes {
+        return inspect_face_traits(bytes, entry.face_index, &entry.family).category;
+    }
+    if let Some(ref path) = entry.source_path
+        && let Some(Some(bytes)) = cache.get(path)
+    {
+        return inspect_face_traits(bytes, entry.face_index, &entry.family).category;
+    }
+    infer_traits_from_name(&entry.family).1
+}
+
+fn suggest_for_missing_family(
+    requested: &str,
+    usage_chars: &[char],
+    installed: &BTreeMap<String, InstalledFamily<'_>>,
+    available_names: &[String],
+    service: Option<&dyn FontServicePort>,
+    env: &FontServiceEnvironment,
+    cache: &HashMap<PathBuf, Option<Arc<[u8]>>>,
+) -> Vec<Value> {
+    let raw_suggestions = suggest_installed_equivalents(requested, available_names, 12);
+    if raw_suggestions.is_empty() {
+        return Vec::new();
+    }
+
+    let non_latin_chars: Vec<char> = usage_chars
+        .iter()
+        .copied()
+        .filter(|&ch| detect_char_script(ch).is_some_and(|s| s != "latin" && s != "latin_extended"))
+        .collect();
+
+    let candidates: Vec<(hikari_fonts::FontSuggestion, &InstalledFamily<'_>)> = raw_suggestions
+        .into_iter()
+        .filter_map(|sug| {
+            let cand = installed.get(&normalize_family(&sug.family))?;
+            Some((sug, cand))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    let mut sys_indices = Vec::new();
+    let mut sys_faces = Vec::new();
+    for (idx, (_, cand)) in candidates.iter().enumerate() {
+        if cand.preferred.bytes.is_none()
+            && let Some(ref sf) = cand.preferred.system_face
+        {
+            sys_indices.push(idx);
+            sys_faces.push(sf.clone());
+        }
+    }
+
+    let mut sys_non_latin_ok: HashMap<usize, bool> = HashMap::new();
+    let mut sys_all_ok: HashMap<usize, bool> = HashMap::new();
+    let use_service_cover = if !usage_chars.is_empty()
+        && let Some(svc) = service
+        && !sys_faces.is_empty()
+        && system_faces_cover_supported(&sys_faces, svc, env)
+    {
+        if !non_latin_chars.is_empty() {
+            let nl_cov = svc.faces_cover(&sys_faces, env, &non_latin_chars);
+            for (&idx, ok) in sys_indices.iter().zip(nl_cov) {
+                sys_non_latin_ok.insert(idx, ok);
+            }
+        }
+        let all_cov = svc.faces_cover(&sys_faces, env, usage_chars);
+        for (&idx, ok) in sys_indices.iter().zip(all_cov) {
+            sys_all_ok.insert(idx, ok);
+        }
+        true
+    } else {
+        false
+    };
+
+    let mut ranked = Vec::new();
+    for (idx, (sug, cand)) in candidates.into_iter().enumerate() {
+        let covers_used_text = if usage_chars.is_empty() {
+            true
+        } else if use_service_cover && let Some(&all_ok) = sys_all_ok.get(&idx) {
+            if !non_latin_chars.is_empty() && !sys_non_latin_ok.get(&idx).copied().unwrap_or(false)
+            {
+                continue;
+            }
+            all_ok
+        } else if let Some(check) =
+            probe_entry_coverage_transient(cand.preferred, usage_chars, cache)
+        {
+            if !non_latin_chars.is_empty() {
+                let covered_set: HashSet<char> = check.covered.iter().copied().collect();
+                if !non_latin_chars.iter().any(|ch| covered_set.contains(ch)) {
+                    continue;
+                }
+            }
+            check.covers_all()
+        } else {
+            true
+        };
+        ranked.push((covers_used_text, sug.score, cand.best_tier, sug, cand));
+    }
+
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| {
+                a.3.family
+                    .to_ascii_lowercase()
+                    .cmp(&b.3.family.to_ascii_lowercase())
+            })
+    });
+
+    ranked
+        .into_iter()
+        .take(MAX_FONT_SUGGESTIONS)
+        .map(|(covers_used_text, _, _, sug, cand)| {
+            json!({
+                "family": cand.display_name,
+                "sources": cand.sources,
+                "matchKind": sug.match_kind.as_str(),
+                "coversUsedText": covers_used_text,
+            })
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn suggest_for_script_mismatch(
+    mismatched_norm: &str,
+    mismatched_category: FontCategory,
+    missing_script_chars: &[char],
+    all_used_chars: &[char],
+    installed: &BTreeMap<String, InstalledFamily<'_>>,
+    service: Option<&dyn FontServicePort>,
+    env: &FontServiceEnvironment,
+    cache: &HashMap<PathBuf, Option<Arc<[u8]>>>,
+) -> Vec<String> {
+    if missing_script_chars.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ranked: Vec<(bool, bool, FontTier, String)> = Vec::new();
+    let mut sys_cands: Vec<&InstalledFamily<'_>> = Vec::new();
+    let mut sys_faces: Vec<SystemFace> = Vec::new();
+    let mut fallback_cands: Vec<&InstalledFamily<'_>> = Vec::new();
+
+    for (norm, cand) in installed {
+        if norm == mismatched_norm {
+            continue;
+        }
+        if let Some(ref bytes) = cand.preferred.bytes {
+            if !check_chars_coverage(bytes, cand.preferred.face_index, missing_script_chars)
+                .covers_all()
+            {
+                continue;
+            }
+            let covers_all_used =
+                check_chars_coverage(bytes, cand.preferred.face_index, all_used_chars).covers_all();
+            let category_match = mismatched_category != FontCategory::Unknown
+                && entry_category_without_disk(cand.preferred, cache) == mismatched_category;
+            ranked.push((
+                covers_all_used,
+                category_match,
+                cand.best_tier,
+                cand.display_name.clone(),
+            ));
+        } else if let Some(ref sf) = cand.preferred.system_face {
+            sys_cands.push(cand);
+            sys_faces.push(sf.clone());
+        } else {
+            fallback_cands.push(cand);
+        }
+    }
+
+    if !sys_cands.is_empty() {
+        let mut handled_by_service = false;
+        if let Some(svc) = service {
+            let probe_cover = svc.faces_cover(&sys_faces, env, missing_script_chars);
+            let matched: Vec<(&InstalledFamily<'_>, SystemFace)> = sys_cands
+                .iter()
+                .zip(sys_faces.iter())
+                .zip(probe_cover)
+                .filter(|&(_, ok)| ok)
+                .map(|((&cand, sf), _)| (cand, sf.clone()))
+                .collect();
+            if !matched.is_empty() {
+                handled_by_service = true;
+                let matched_faces: Vec<SystemFace> =
+                    matched.iter().map(|(_, sf)| sf.clone()).collect();
+                let all_used_cover = svc.faces_cover(&matched_faces, env, all_used_chars);
+                for ((cand, _), covers_all_used) in matched.into_iter().zip(all_used_cover) {
+                    let category_match = mismatched_category != FontCategory::Unknown
+                        && entry_category_without_disk(cand.preferred, cache)
+                            == mismatched_category;
+                    ranked.push((
+                        covers_all_used,
+                        category_match,
+                        cand.best_tier,
+                        cand.display_name.clone(),
+                    ));
+                }
+            } else if system_faces_cover_supported(&sys_faces, svc, env) {
+                handled_by_service = true;
+            }
+        }
+        if !handled_by_service {
+            fallback_cands.extend(sys_cands);
+        }
+    }
+
+    for cand in fallback_cands {
+        let Some(check) =
+            probe_entry_coverage_transient(cand.preferred, missing_script_chars, cache)
+        else {
+            continue;
+        };
+        if !check.covers_all() {
+            continue;
+        }
+        let covers_all_used = probe_entry_coverage_transient(cand.preferred, all_used_chars, cache)
+            .is_some_and(|c| c.covers_all());
+        let category_match = mismatched_category != FontCategory::Unknown
+            && entry_category_without_disk(cand.preferred, cache) == mismatched_category;
+        ranked.push((
+            covers_all_used,
+            category_match,
+            cand.best_tier,
+            cand.display_name.clone(),
+        ));
+    }
+
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.to_ascii_lowercase().cmp(&b.3.to_ascii_lowercase()))
+    });
+    ranked
+        .into_iter()
+        .take(MAX_FONT_SUGGESTIONS)
+        .map(|(_, _, _, name)| name)
+        .collect()
+}
+
 pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let (id, session) = target(host, caller, params)?;
     let include_unused_styles = params
@@ -1150,6 +1476,11 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         .unwrap_or(DEFAULT_MAX_MISSING_GLYPHS);
 
     let inv = build_inventory(host, caller, Some((id, session.document())), None);
+    let installed_families = build_installed_families(&inv.entries);
+    let available_family_names: Vec<String> = installed_families
+        .values()
+        .map(|f| f.display_name.clone())
+        .collect();
     let service = host.fonts.and_then(FontHost::service);
     let scan = scan_document_fonts(session.document());
     let mut cache = HashMap::new();
@@ -1157,6 +1488,7 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
     let mut used_fonts = Vec::new();
     let mut missing_families = Vec::new();
     let mut missing_glyphs = Vec::new();
+    let mut script_mismatches = Vec::new();
     let mut faux_styles = Vec::new();
     let mut used_family_norms = HashSet::new();
 
@@ -1213,25 +1545,55 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
             }));
         }
 
+        let used_non_ws_chars: Vec<char> = usage
+            .chars
+            .keys()
+            .copied()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+
         if !available {
-            missing_families.push(json!({
+            let suggestions = suggest_for_missing_family(
+                &usage.display_name,
+                &used_non_ws_chars,
+                &installed_families,
+                &available_family_names,
+                service,
+                &inv.service_env,
+                &cache,
+            );
+            let mut entry = json!({
                 "family": usage.display_name,
                 "styles": styles,
                 "lineIds": line_ids,
                 "lineCount": usage.line_ids.len(),
-            }));
+            });
+            if !suggestions.is_empty()
+                && let Some(obj) = entry.as_object_mut()
+            {
+                obj.insert("suggestions".to_owned(), Value::Array(suggestions));
+            }
+            missing_families.push(entry);
         } else {
             let preferred = pick_best_face(&inv.entries, &usage.display_name, false, false);
+            let preferred_category = preferred
+                .map(|face| entry_traits(face, &mut cache).category)
+                .unwrap_or(FontCategory::Unknown);
+            #[derive(Default)]
+            struct ScriptStats {
+                total_chars: usize,
+                missing_chars: Vec<char>,
+                missing_line_ids: BTreeSet<u64>,
+            }
+            let mut script_stats: BTreeMap<&'static str, ScriptStats> = BTreeMap::new();
+
             for (&ch, (char_lines, count)) in &usage.chars {
-                if missing_glyphs.len() >= max_missing_glyphs {
-                    break;
-                }
                 let covered = preferred.is_some_and(|face| {
                     entry_has_glyph(face, ch, service, &inv.service_env, &mut cache)
                 }) || matching_faces
                     .iter()
                     .any(|face| entry_has_glyph(face, ch, service, &inv.service_env, &mut cache));
-                if !covered {
+                if !covered && missing_glyphs.len() < max_missing_glyphs {
                     missing_glyphs.push(json!({
                         "family": usage.display_name,
                         "codepoint": format!("U+{:04X}", ch as u32),
@@ -1240,6 +1602,46 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
                         "count": count,
                     }));
                 }
+                if let Some(script) = detect_char_script(ch) {
+                    let st = script_stats.entry(script).or_default();
+                    st.total_chars += 1;
+                    if !covered {
+                        st.missing_chars.push(ch);
+                        st.missing_line_ids.extend(char_lines.iter().copied());
+                    }
+                }
+            }
+
+            for (script, st) in script_stats {
+                if st.missing_chars.is_empty() {
+                    continue;
+                }
+                let suggested_families = suggest_for_script_mismatch(
+                    norm,
+                    preferred_category,
+                    &st.missing_chars,
+                    &used_non_ws_chars,
+                    &installed_families,
+                    service,
+                    &inv.service_env,
+                    &cache,
+                );
+                let sample_missing: Vec<String> = st
+                    .missing_chars
+                    .iter()
+                    .take(MAX_SAMPLE_MISSING_CHARS)
+                    .map(char::to_string)
+                    .collect();
+                script_mismatches.push(json!({
+                    "family": usage.display_name,
+                    "script": script,
+                    "styles": styles,
+                    "lineIds": st.missing_line_ids.iter().copied().collect::<Vec<_>>(),
+                    "missingCount": st.missing_chars.len(),
+                    "totalScriptChars": st.total_chars,
+                    "sampleMissingChars": sample_missing,
+                    "suggestedFamilies": suggested_families,
+                }));
             }
         }
 
@@ -1272,8 +1674,11 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         }
     }
 
-    let ok = missing_families.is_empty() && missing_glyphs.is_empty() && faux_styles.is_empty();
-    Ok(json!({
+    let ok = missing_families.is_empty()
+        && missing_glyphs.is_empty()
+        && script_mismatches.is_empty()
+        && faux_styles.is_empty();
+    let mut result = json!({
         "document": id.0,
         "revision": session.revision(),
         "ok": ok,
@@ -1292,7 +1697,16 @@ pub(crate) fn op_fonts_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value
         "fauxStyles": faux_styles,
         "attachedFonts": attached_fonts,
         "unusedAttachments": unused_attachments,
-    }))
+    });
+    if !script_mismatches.is_empty()
+        && let Some(obj) = result.as_object_mut()
+    {
+        obj.insert(
+            "scriptMismatches".to_owned(),
+            Value::Array(script_mismatches),
+        );
+    }
+    Ok(result)
 }
 
 pub(crate) fn op_fonts_check_coverage(

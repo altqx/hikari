@@ -1865,8 +1865,9 @@ function Change:set_info(key, value) end
 ---@field ok boolean
 ---@field summary { stylesCount: integer, usedFamiliesCount: integer, missingFamiliesCount: integer, missingGlyphsCount: integer, fauxStylesCount: integer, attachedFontsCount: integer, unusedAttachmentsCount: integer }
 ---@field usedFonts { family: string, styles: string[], lineCount: integer, available: boolean, sources: string[], variants: { bold: integer, italic: boolean, lineCount: integer, fauxBold: boolean, fauxItalic: boolean }[] }[]
----@field missingFamilies { family: string, styles: string[], lineIds: hikari.LineId[], lineCount: integer }[]
+---@field missingFamilies { family: string, styles: string[], lineIds: hikari.LineId[], lineCount: integer, suggestions?: { family: string, sources: string[], matchKind: "canonical_alias"|"normalized_exact"|"stem_exact"|"token_overlap", coversUsedText: boolean }[] }[]
 ---@field missingGlyphs { family: string, codepoint: string, char: string, lineIds: hikari.LineId[], count: integer }[]
+---@field scriptMismatches? { family: string, script: string, styles: string[], lineIds: hikari.LineId[], missingCount: integer, totalScriptChars: integer, sampleMissingChars: string[], suggestedFamilies: string[] }[]
 ---@field fauxStyles { family: string, requestedWeight: integer, requestedItalic: boolean, fauxBold: boolean, fauxItalic: boolean, styles: string[], lineIds: hikari.LineId[] }[]
 ---@field attachedFonts { name: string, families: string[], size: integer, used: boolean }[]
 ---@field unusedAttachments { name: string, families: string[], size: integer }[]

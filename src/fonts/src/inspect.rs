@@ -107,6 +107,11 @@ pub const SCRIPT_PROBES: &[(&str, &str)] = &[
     ("greek", "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"),
     ("arabic", "ابتثجحخدذرزسشصضطظعغفقكلمنهوي"),
     ("hebrew", "אבגדהוזחטיכלמנסעפצקרשת"),
+    ("tamil", "அஆஇஈஉஊஎஏஐஒஓகஙசஞடணதநபமயரலவழளறன"),
+    ("devanagari", "अआइईउऊएऐओऔकखगघचछजझटठडढतथदधनपफबभमयरलवशषसह"),
+    ("lao", "ກຂຄງຈສຊຍດຕຖທນບປຜຝພຟມຢຣລວຫອຮ"),
+    ("khmer", "កខគឃងចឆជឈញដឋឌឍណតថទធនបផពភមយរលវសហឡអ"),
+    ("myanmar", "ကခဂဃငစဆဇဈညတထဒဓနပဖဗဘမယရလဝသဟဠအ"),
     ("symbols", "♪♫★☆♥♦♣♠→←↑↓•…—–©®™°±×÷"),
 ];
 
@@ -123,11 +128,41 @@ pub fn canonical_script_name(script: &str) -> Option<&'static str> {
         "el" => Some("greek"),
         "ar" => Some("arabic"),
         "he" => Some("hebrew"),
+        "ta" => Some("tamil"),
+        "hi" | "sa" => Some("devanagari"),
+        "lo" => Some("lao"),
+        "km" => Some("khmer"),
+        "my" => Some("myanmar"),
         "symbol" => Some("symbols"),
         other => SCRIPT_PROBES
             .iter()
             .find(|&&(name, _)| name == other)
             .map(|&(name, _)| name),
+    }
+}
+
+/// Classifies a Unicode scalar value into its canonical writing script name, or `None` for
+/// script-neutral characters (whitespace, digits, punctuation, and symbols).
+pub fn detect_char_script(ch: char) -> Option<&'static str> {
+    match ch as u32 {
+        0x0041..=0x005A | 0x0061..=0x007A => Some("latin"),
+        0x00C0..=0x00D6 | 0x00D8..=0x00F6 | 0x00F8..=0x024F | 0x1E00..=0x1EFF => {
+            Some("latin_extended")
+        }
+        0x0370..=0x03FF | 0x1F00..=0x1FFF => Some("greek"),
+        0x0400..=0x052F => Some("cyrillic"),
+        0x0590..=0x05FF => Some("hebrew"),
+        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF => Some("arabic"),
+        0x0900..=0x097F => Some("devanagari"),
+        0x0B80..=0x0BFF => Some("tamil"),
+        0x0E01..=0x0E3A | 0x0E40..=0x0E4E | 0x0E50..=0x0E59 => Some("thai"),
+        0x0E80..=0x0EFF => Some("lao"),
+        0x1000..=0x109F => Some("myanmar"),
+        0x1780..=0x17FF => Some("khmer"),
+        0x3040..=0x309F | 0x30A0..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => Some("japanese"),
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF => Some("cjk"),
+        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => Some("korean"),
+        _ => None,
     }
 }
 
@@ -409,6 +444,17 @@ mod tests {
         let thai_check = check_chars_coverage(&thai, 0, &['ก', 'ข', 'ค']);
         assert!(thai_check.covers_all());
         assert_eq!(canonical_script_name("hangul"), Some("korean"));
+        assert_eq!(canonical_script_name("ta"), Some("tamil"));
         assert_eq!(canonical_script_name("unknown_script"), None);
+        assert_eq!(detect_char_script('ส'), Some("thai"));
+        assert_eq!(detect_char_script('๑'), Some("thai"));
+        assert_eq!(detect_char_script('こ'), Some("japanese"));
+        assert_eq!(detect_char_script('漢'), Some("cjk"));
+        assert_eq!(detect_char_script('한'), Some("korean"));
+        assert_eq!(detect_char_script('П'), Some("cyrillic"));
+        assert_eq!(detect_char_script('வ'), Some("tamil"));
+        assert_eq!(detect_char_script('A'), Some("latin"));
+        assert_eq!(detect_char_script('1'), None);
+        assert_eq!(detect_char_script('♪'), None);
     }
 }

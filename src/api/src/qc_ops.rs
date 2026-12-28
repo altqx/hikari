@@ -499,6 +499,174 @@ fn visible_plain_text(raw: &str, format: SubtitleFormat) -> String {
     checked_text(raw, format).text
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct ThaiUnicodeDefect {
+    code: &'static str,
+    count: usize,
+    message: String,
+}
+
+fn is_thai_consonant(ch: char) -> bool {
+    ('\u{0E01}'..='\u{0E2E}').contains(&ch)
+}
+
+fn is_thai_combining_vowel(ch: char) -> bool {
+    ch == '\u{0E31}' || ('\u{0E34}'..='\u{0E3A}').contains(&ch)
+}
+
+fn is_thai_post_vowel_mark(ch: char) -> bool {
+    ('\u{0E47}'..='\u{0E4C}').contains(&ch)
+}
+
+fn is_thai_tone_mark(ch: char) -> bool {
+    ('\u{0E48}'..='\u{0E4B}').contains(&ch)
+}
+
+fn is_thai_combining_mark(ch: char) -> bool {
+    is_thai_combining_vowel(ch) || ('\u{0E47}'..='\u{0E4E}').contains(&ch)
+}
+
+fn check_thai_unicode(visible: &str) -> Vec<ThaiUnicodeDefect> {
+    if !visible
+        .chars()
+        .any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
+    {
+        return Vec::new();
+    }
+    let chars: Vec<char> = visible.chars().collect();
+    let mut defects = Vec::new();
+    let mut anchored = false;
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let ch = chars[i];
+
+        if ch == '\u{0E40}' && chars.get(i + 1) == Some(&'\u{0E40}') {
+            defects.push(ThaiUnicodeDefect {
+                code: "thai_unicode.double_sara_e",
+                count: 1,
+                message: format!(
+                    "Double sara e \"เเ\" (U+0E40 U+0E40) at char {i}; replace with \"แ\" (U+0E41)."
+                ),
+            });
+            anchored = false;
+            i += 2;
+            continue;
+        }
+
+        if is_thai_combining_mark(ch) && !anchored {
+            let mut end = i + 1;
+            while end < chars.len() && is_thai_combining_mark(chars[end]) {
+                end += 1;
+            }
+            let snippet: String = chars[i..end].iter().collect();
+            let codes: Vec<String> = chars[i..end]
+                .iter()
+                .map(|&c| format!("U+{:04X}", c as u32))
+                .collect();
+            defects.push(ThaiUnicodeDefect {
+                code: "thai_unicode.orphan_combining_mark",
+                count: end - i,
+                message: format!(
+                    "Orphan Thai combining mark(s) \"{snippet}\" ({}) at char {i} without a preceding Thai consonant.",
+                    codes.join(" ")
+                ),
+            });
+            anchored = false;
+            i = end;
+            continue;
+        }
+
+        if ch == '\u{0E4D}' && chars.get(i + 1) == Some(&'\u{0E32}') {
+            defects.push(ThaiUnicodeDefect {
+                code: "thai_unicode.decomposed_sara_am",
+                count: 1,
+                message: format!(
+                    "Decomposed sara am (U+0E4D U+0E32) at char {i}; replace with precomposed \"ำ\" (U+0E33)."
+                ),
+            });
+            anchored = false;
+            i += 2;
+            continue;
+        }
+
+        if ch == '\u{0E4D}'
+            && let Some(&tone) = chars.get(i + 1)
+            && is_thai_tone_mark(tone)
+            && chars.get(i + 2) == Some(&'\u{0E32}')
+        {
+            let mut suggested = String::new();
+            if i > 0 && is_thai_consonant(chars[i - 1]) {
+                suggested.push(chars[i - 1]);
+            }
+            suggested.push(tone);
+            suggested.push('\u{0E33}');
+            defects.push(ThaiUnicodeDefect {
+                code: "thai_unicode.decomposed_sara_am",
+                count: 1,
+                message: format!(
+                    "Decomposed sara am with tone mark (U+0E4D U+{:04X} U+0E32) at char {i}; normalize to \"{suggested}\".",
+                    tone as u32
+                ),
+            });
+            anchored = false;
+            i += 3;
+            continue;
+        }
+
+        if is_thai_combining_mark(ch) && chars.get(i + 1) == Some(&ch) {
+            let mut end = i + 2;
+            while end < chars.len() && chars[end] == ch {
+                end += 1;
+            }
+            let run_len = end - i;
+            defects.push(ThaiUnicodeDefect {
+                code: "thai_unicode.duplicate_combining_mark",
+                count: run_len,
+                message: format!(
+                    "Duplicate Thai combining mark U+{:04X} ({run_len}x) at char {i}; collapse to a single mark.",
+                    ch as u32
+                ),
+            });
+            anchored = true;
+            i = end - 1;
+            continue;
+        }
+
+        if is_thai_post_vowel_mark(ch)
+            && let Some(&vowel) = chars.get(i + 1)
+            && is_thai_combining_vowel(vowel)
+        {
+            let mut bad = String::new();
+            let mut suggested = String::new();
+            if i > 0 && is_thai_consonant(chars[i - 1]) {
+                bad.push(chars[i - 1]);
+                suggested.push(chars[i - 1]);
+            }
+            bad.push(ch);
+            bad.push(vowel);
+            suggested.push(vowel);
+            suggested.push(ch);
+            defects.push(ThaiUnicodeDefect {
+                code: "thai_unicode.tone_before_vowel",
+                count: 1,
+                message: format!(
+                    "Thai mark U+{:04X} precedes vowel U+{:04X} (\"{bad}\") at char {i}; normalize to \"{suggested}\".",
+                    ch as u32, vowel as u32
+                ),
+            });
+            anchored = true;
+            i += 2;
+            continue;
+        }
+
+        anchored = is_thai_consonant(ch) || (anchored && is_thai_combining_mark(ch));
+        i += 1;
+    }
+
+    defects
+}
+
 pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
     let (doc_id, session) = target(host, caller, params)?;
     let document = session.document();
@@ -690,6 +858,20 @@ pub(crate) fn op_qc_audit(host: &ApiHost<'_>, caller: &Caller, params: &Value) -
                         thresholds.max_duration_ms
                     ),
                 });
+            }
+            if wants_cat(QcCategory::Problem) {
+                let visible = visible_plain_text(&raw, format);
+                for defect in check_thai_unicode(&visible) {
+                    push(QcFinding {
+                        line_id: line.id,
+                        line_index,
+                        severity: ProblemSeverity::Warning,
+                        category: QcCategory::Problem,
+                        metric: defect.count as f64,
+                        threshold: 0.0,
+                        detail: format!("[{}] {}", defect.code, defect.message),
+                    });
+                }
             }
         }
 
@@ -2505,4 +2687,96 @@ pub(crate) fn op_document_compare(
         "truncated": truncated,
         "changes": changes,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thai_unicode_lint_catches_all_five_defect_classes_with_zero_false_positives() {
+        let defect_cases: &[(&str, &str, &str)] = &[
+            ("น้ัน", "thai_unicode.tone_before_vowel", "นั้"),
+            ("เช่ียวชาญ", "thai_unicode.tone_before_vowel", "ชี่"),
+            ("กู้ภัย", "thai_unicode.tone_before_vowel", "กู้"),
+            ("พ์ิเศษ", "thai_unicode.tone_before_vowel", "พิ์"),
+            ("ยักษ์์", "thai_unicode.duplicate_combining_mark", "U+0E4C"),
+            ("ก่่", "thai_unicode.duplicate_combining_mark", "U+0E48"),
+            ("กิิ", "thai_unicode.duplicate_combining_mark", "U+0E34"),
+            ("เเขาวงกต", "thai_unicode.double_sara_e", "U+0E41"),
+            ("เเล้ว", "thai_unicode.double_sara_e", "U+0E41"),
+            (
+                "ค\u{0E4D}\u{0E32}",
+                "thai_unicode.decomposed_sara_am",
+                "U+0E33",
+            ),
+            (
+                "น\u{0E4D}\u{0E49}\u{0E32}",
+                "thai_unicode.decomposed_sara_am",
+                "น้ำ",
+            ),
+            (
+                "น\u{0E49}\u{0E4D}\u{0E32}",
+                "thai_unicode.decomposed_sara_am",
+                "U+0E33",
+            ),
+            ("ี่นาย", "thai_unicode.orphan_combining_mark", "U+0E35 U+0E48"),
+            ("สวัสดี ่ครับ", "thai_unicode.orphan_combining_mark", "U+0E48"),
+            ("ABCิ", "thai_unicode.orphan_combining_mark", "U+0E34"),
+            ("123้", "thai_unicode.orphan_combining_mark", "U+0E49"),
+            ("(่)", "thai_unicode.orphan_combining_mark", "U+0E48"),
+            ("เ่", "thai_unicode.orphan_combining_mark", "U+0E48"),
+            ("า้", "thai_unicode.orphan_combining_mark", "U+0E49"),
+            ("นำ้", "thai_unicode.orphan_combining_mark", "U+0E49"),
+        ];
+
+        for &(sample, expected_code, expected_hint) in defect_cases {
+            let defects = check_thai_unicode(sample);
+            assert_eq!(
+                defects.len(),
+                1,
+                "expected 1 defect for {sample:?}, got {defects:?}"
+            );
+            assert_eq!(defects[0].code, expected_code, "sample {sample:?}");
+            assert!(
+                defects[0].message.contains(expected_hint),
+                "expected {expected_hint:?} in {:?}",
+                defects[0].message
+            );
+        }
+
+        let tagged_clean = visible_plain_text(
+            "{TL: เเ น้ัน ี่นาย}{\\i1}เชี่ยวชาญ{\\i0}\\Nน้ำที่ผู้กั้นยักษ์",
+            SubtitleFormat::Ass,
+        );
+        assert!(
+            check_thai_unicode(&tagged_clean).is_empty(),
+            "ASS tags and comments must not cause false positives: {tagged_clean:?}"
+        );
+
+        let tagged_bad = visible_plain_text("{\\b1}น้ัน{\\b0}\\Nี่นาย", SubtitleFormat::Ass);
+        let tagged_defects = check_thai_unicode(&tagged_bad);
+        let tagged_codes: Vec<&str> = tagged_defects.iter().map(|d| d.code).collect();
+        assert_eq!(
+            tagged_codes,
+            vec![
+                "thai_unicode.tone_before_vowel",
+                "thai_unicode.orphan_combining_mark",
+            ]
+        );
+
+        let clean_samples = [
+            "น้ำ ที่ ผู้ เชี่ยวชาญ กั้น ยักษ์ พันธุ์ สิทธิ์ ก็ เป็น อยู่ อื่นๆ อึ้ง",
+            "สงครามของเหล่าไคจู ก๋วยเตี๋ยว เดี๋ยว เกี๊ยว เปรี้ยงปร้าง",
+            "พุทธํ พรหฺม ฤดู ฤษี ฯลฯ ๑๒๓๔๕๖๗๘๙๐",
+            "Hello world 123 — 日本語 한국어",
+        ];
+        for clean in clean_samples {
+            let defects = check_thai_unicode(clean);
+            assert!(
+                defects.is_empty(),
+                "false positive on clean text {clean:?}: {defects:?}"
+            );
+        }
+    }
 }
