@@ -61,8 +61,8 @@ const ROW_LEFT: f32 = 22.0;
 const HEADING_LEFT: f32 = 10.0;
 const GUTTER: f32 = 13.0;
 const COLUMN_GAP: f32 = 5.0;
-const PAGE_X: f32 = 24.0;
-const PAGE_Y: f32 = 20.0;
+const PAGE_X: f32 = 0.0;
+const PAGE_Y: f32 = 8.0;
 const FUNCTION_SHARE: f32 = 0.65;
 
 const fn area_ftl(window: HotkeyWindow) -> &'static str {
@@ -740,6 +740,7 @@ impl ShortcutsPageView {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .rounded(px(8.0))
             .bg(rgba(c.field))
             .border_1()
             .border_color(rgba(c.line))
@@ -860,6 +861,7 @@ impl ShortcutsPageView {
         .bg(rgba(c.raised))
         .border_b_1()
         .border_color(rgba(c.line))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgba(c.muted))
     }
 
@@ -988,13 +990,16 @@ impl ShortcutsPageView {
             .when(selected, |el| {
                 let bar = div()
                     .absolute()
-                    .top_0()
-                    .bottom_0()
+                    .top(px(4.0))
+                    .bottom(px(4.0))
                     .w(px(3.0))
+                    .rounded(px(1.5))
                     .bg(rgba(c.accent));
                 el.bg(rgba(c.select))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(if rtl { bar.right_0() } else { bar.left_0() })
             })
+            .when(!selected, |el| el.hover(move |s| s.bg(rgba(c.hover))))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select(position, cx);

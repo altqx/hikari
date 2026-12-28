@@ -46,11 +46,12 @@ pub use shortcuts::{
 };
 pub use shortcuts_page::{ShortcutArea, ShortcutItem, ShortcutsPageView};
 pub use sidebar::{
-    SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_CHILD_INDENT_STEP_PX,
-    SIDEBAR_ICON_GAP_PX, SIDEBAR_ICON_WIDTH_PX, SIDEBAR_PARENT_LABEL_X_PX, SIDEBAR_ROW_HEIGHT_PX,
-    SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_PAD_Y_PX, SIDEBAR_WIDTH_PX, SidebarEntry, SidebarEntryKind,
-    SidebarRowGeometry, build_sidebar_entries, builtin_page_has_sections, builtin_page_order,
-    compute_sidebar_geometry, parent_page_of,
+    SIDEBAR_ACTIVE_PILL_INSET_Y_PX, SIDEBAR_ACTIVE_PILL_WIDTH_PX, SIDEBAR_CHEVRON_GAP_PX,
+    SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_CHILD_INDENT_STEP_PX, SIDEBAR_ICON_GAP_PX,
+    SIDEBAR_ICON_WIDTH_PX, SIDEBAR_PARENT_LABEL_X_PX, SIDEBAR_ROW_HEIGHT_PX,
+    SIDEBAR_ROW_INSET_X_PX, SIDEBAR_ROW_PAD_X_PX, SIDEBAR_ROW_PAD_Y_PX, SIDEBAR_ROW_RADIUS_PX,
+    SIDEBAR_WIDTH_PX, SidebarEntry, SidebarEntryKind, SidebarRowGeometry, build_sidebar_entries,
+    builtin_page_has_sections, builtin_page_order, compute_sidebar_geometry, parent_page_of,
 };
 pub use sync::{
     FontUpdateState, SystemColorScheme, apply_settings_to_app, apply_validated_settings,

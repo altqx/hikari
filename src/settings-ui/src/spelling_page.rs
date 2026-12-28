@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Context, HighlightStyle, InteractiveText, IntoElement, ParentElement as _,
-    SharedString, Styled as _, StyledText, UnderlineStyle, Window, div,
+    AnyElement, App, Context, FontWeight, HighlightStyle, InteractiveText, IntoElement,
+    ParentElement as _, SharedString, Styled as _, StyledText, UnderlineStyle, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
@@ -13,9 +13,9 @@ use hikari_shell::{
 use hikari_theme::UiFont;
 use serde_json::Value;
 
-use crate::own_rows::{INDENT, column, muted_note};
+use crate::own_rows::muted_note;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
-use crate::qt_page::{NOTE_TEXT, line_of};
+use crate::qt_page::{NOTE_TEXT, ROW_PAD_X, ROW_PAD_Y, card_note_block, line_of};
 
 const CREDITS_COMMAND: &str = "GLOBAL_HELPERS";
 const GROUP_COLUMNS: usize = 2;
@@ -49,8 +49,10 @@ impl SettingsPanelView {
             .read(cx)
             .boolean(ids::EDITOR_SPELLCHECKER, WindowId::YOURS);
         let note = (checks_spelling && self.grammar_is_on(cx)).then(|| {
-            muted_note(self.tr("options-while-spelling-is-checked-harper", cx), cx)
-                .into_any_element()
+            card_note_block(muted_note(
+                self.tr("options-while-spelling-is-checked-harper", cx),
+                cx,
+            ))
         });
         self.rows_with(rows, None, note.into_iter().collect(), window, cx)
     }
@@ -64,7 +66,7 @@ impl SettingsPanelView {
         let enabled = self.grammar_is_on(cx);
         let overridden = project_overrides(self.shell_window, cx);
         let dir = program_direction(cx);
-        let mut grid = div().ms_for(dir, px(INDENT)).flex().flex_col().gap(px(8.0));
+        let mut grid = div().flex().flex_col().gap(px(10.0));
         for groups in grammar_groups.chunks(GROUP_COLUMNS) {
             let boxes = groups.iter().map(|group| {
                 let in_project = overridden.contains(&group.setting);
@@ -83,14 +85,18 @@ impl SettingsPanelView {
             );
         }
         let choose_first = (!enabled).then(|| {
-            muted_note(self.tr("options-choose-an-english-above-to", cx), cx)
-                .mt(px(-4.0))
-                .into_any_element()
+            muted_note(self.tr("options-choose-an-english-above-to", cx), cx).into_any_element()
         });
-        let mut items: Vec<_> = choose_first.into_iter().collect();
-        items.push(grid.into_any_element());
-        items.push(self.grammar_licence(grammar_version, cx));
-        column(items)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .px(px(ROW_PAD_X))
+            .py(px(ROW_PAD_Y))
+            .children(choose_first)
+            .child(grid)
+            .child(self.grammar_licence(grammar_version, cx))
+            .into_any_element()
     }
 
     fn rule_group(
@@ -113,6 +119,7 @@ impl SettingsPanelView {
             .gap(px(6.0))
             .child(
                 div()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rgba(if enabled { c.text } else { c.muted }))
                     .child(group.title.clone()),
             )
@@ -184,9 +191,9 @@ impl SettingsPanelView {
             },
         );
         div()
-            .ms_for(program_direction(cx), px(INDENT))
-            .mt(px(6.0))
-            .line_height(UiFont::label_height(cx))
+            .mt(px(4.0))
+            .text_size(px(NOTE_TEXT))
+            .line_height(line_of(NOTE_TEXT, cx))
             .text_color(rgba(c.muted))
             .child(licence)
             .into_any_element()

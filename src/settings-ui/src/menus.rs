@@ -112,7 +112,7 @@ impl SettingsPanelView {
             .around(button)
             .absolute()
             .end_for(program_direction(cx), px(0.0))
-            .top(px(-4.0))
+            .top(px(0.0))
             .when(!shown, |el| el.opacity(0.0))
             .into_any_element()
     }

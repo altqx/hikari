@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use gpui::{AnyElement, App, Context, IntoElement as _, Window};
+use gpui::{
+    AnyElement, App, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+};
 use hikari_settings::{
     CATALOGUE_ROWS, CATALOGUE_SECTIONS, CatalogueSearchResult, WindowId, ids,
     section_shows_in_yours,
@@ -9,6 +11,7 @@ use hikari_shell::{SettingsPageRegistry, SettingsTab};
 
 use crate::appearance_page::has_icon_themes;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
+use crate::qt_page::ROW_PAD_X;
 use crate::sidebar::parent_page_of;
 
 /// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
@@ -48,15 +51,6 @@ pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
         || cx
             .try_global::<SettingsPageRegistry>()
             .is_some_and(|registry| registry.has_section(section))
-}
-
-/// Whether `section` is its page's first, which has no line above its title.
-pub(crate) fn opens_page(section: &str) -> bool {
-    let page = parent_page_of(section);
-    CATALOGUE_SECTIONS
-        .iter()
-        .find(|other| parent_page_of(other.id) == page)
-        .is_some_and(|first| first.id == section)
 }
 
 impl SettingsPanelView {
@@ -152,7 +146,7 @@ impl SettingsPanelView {
             self.section_views.insert(section.to_owned(), view);
         }
         let view = self.section_views.get(section)?.clone();
-        Some(view.into_any_element())
+        Some(div().p(px(ROW_PAD_X)).child(view).into_any_element())
     }
 
     /// The sections drawn on `page_id` for the current search, each with its setting rows.

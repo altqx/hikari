@@ -10,7 +10,7 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::catalogue_section_of;
-use hikari_shell::controls::{ControlColours, LinkButton, rgba};
+use hikari_shell::controls::{Button, ControlColours, LinkButton, icon_element, rgba};
 use hikari_shell::{
     InlineBarParts, InlineBarSeverity, LocaleDirectionExt as _, SectionTops, SettingsPageId,
     SettingsTab, inline_bar, program_direction,
@@ -18,16 +18,17 @@ use hikari_shell::{
 
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::ProjectSection;
-use crate::qt_page::{HEADING_TEXT, body_text_px, line_of};
+use crate::qt_page::{HEADING_TEXT, ROW_PAD_X, body_text_px, card_divider, line_of, section_card};
 use crate::section_views::has_own_view;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 pub(crate) const CONTENT_X: f32 = 24.0;
-const CONTENT_TOP: f32 = 12.0;
+const CONTENT_TOP: f32 = 16.0;
 const CONTENT_BOTTOM: f32 = 36.0;
-const HEADING_TOP: f32 = 12.0;
-const PAGE_GAP: f32 = 24.0;
-const ROW_GAP: f32 = 12.0;
+const HEADING_TOP: f32 = 8.0;
+const PAGE_GAP: f32 = 28.0;
+const ROW_GAP: f32 = 14.0;
+pub(crate) const SECTION_TOP: f32 = 8.0;
 const FOLLOW_SLACK: f32 = 8.0;
 const SHORTCUTS_ROOM_BELOW: f32 = 96.0;
 const NEAR: f32 = 120.0;
@@ -71,7 +72,7 @@ pub(crate) enum Content {
     FileProblem,
     LandingNote,
     Text(String),
-    Heading { title: SharedString, ruled: bool },
+    Heading { title: SharedString },
     Page(SettingsPageId),
     Shortcuts,
     Section(usize, &'static str, Vec<VisibleSettingRow>),
@@ -88,14 +89,14 @@ pub(crate) struct Item {
 }
 
 impl Item {
-    pub(crate) fn heading(page: &str, title: SharedString, ruled: bool, first: bool) -> Self {
+    pub(crate) fn heading(page: &str, title: SharedString, first: bool) -> Self {
         let gap = if first { 0.0 } else { PAGE_GAP - ROW_GAP };
         Self {
             anchor: Some(Anchor::Page(page.to_owned())),
-            name: format!("page {page} {ruled}"),
+            name: format!("page {page}"),
             margin: gap + HEADING_TOP,
             guess: GUESSED_TITLE,
-            content: Content::Heading { title, ruled },
+            content: Content::Heading { title },
         }
     }
 
@@ -104,7 +105,7 @@ impl Item {
         Self {
             anchor: Some(Anchor::Section(id.to_owned())),
             name: format!("section {id} {rows} {kind}"),
-            margin: if index > 0 { ROW_GAP } else { 0.0 },
+            margin: if index > 0 { SECTION_TOP } else { 0.0 },
             guess: GUESSED_TITLE + GUESSED_ROW * rows as f32,
             content,
         }
@@ -611,7 +612,7 @@ impl SettingsPanelView {
                 continue;
             };
             let first = items.is_empty();
-            items.push(Item::heading(&page_id, entry.label.into(), false, first));
+            items.push(Item::heading(&page_id, entry.label.into(), first));
             let registered = SettingsPageId::new(page_id.clone());
             if self.has_external_view(&registered, cx) {
                 items.push(Item::page(registered));
@@ -648,26 +649,20 @@ impl SettingsPanelView {
             Content::LandingNote => self
                 .render_landing_note(window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
-            Content::Text(text) => div()
-                .text_color(rgba(c.muted))
-                .child(text)
-                .into_any_element(),
-            Content::Heading { title, ruled } => div()
+            Content::Text(text) => self.render_empty_search(text, window, cx),
+            Content::Heading { title } => div()
                 .mt(px(margin))
                 .flex()
                 .flex_col()
-                .gap(px(ROW_GAP))
                 .child(
                     div()
+                        .px(px(2.0))
                         .text_size(px(HEADING_TEXT))
                         .line_height(line_of(HEADING_TEXT, cx))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgba(c.text))
                         .child(title),
                 )
-                .when(ruled, |el| {
-                    el.child(div().h(px(1.0)).mt(px(6.0)).mb(px(4.0)).bg(rgba(c.line)))
-                })
                 .into_any_element(),
             Content::Page(page) => self
                 .ensure_external_view(&page, window, cx)
@@ -718,6 +713,41 @@ impl SettingsPanelView {
         Some(i18n.format("options-no-settings-match", &args))
     }
 
+    fn render_empty_search(
+        &self,
+        text: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let clear = (!self.search_query().trim().is_empty()).then(|| {
+            Button::new("settings-empty-clear-search", self.tr("options-clear", cx))
+                .icon("clear")
+                .on_click(cx.listener(|this, _, _, cx| this.show_search("", cx)))
+        });
+        section_card(&c)
+            .px(px(24.0))
+            .py(px(32.0))
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .size(px(36.0))
+                    .rounded(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(c.raised))
+                    .border_1()
+                    .border_color(rgba(c.line))
+                    .children(icon_element("search", 18.0, c.muted, false, window, cx)),
+            )
+            .child(div().text_center().text_color(rgba(c.muted)).child(text))
+            .children(clear)
+            .into_any_element()
+    }
+
     fn shortcut_results(
         &mut self,
         window: &mut Window,
@@ -737,44 +767,78 @@ impl SettingsPanelView {
             return None;
         }
         let c = ControlColours::active(cx);
+        let dir = program_direction(cx);
         let mut args = FluentArgs::new();
         args.set("count", matches.len() as i64);
         let show_all = self
             .i18n
             .read(cx)
             .format("options-show-all-shortcuts", &args);
-        let rows = matches
-            .into_iter()
-            .take(SHORTCUT_RESULTS)
-            .map(|(name, key)| {
+        let mut card = section_card(&c);
+        for (idx, (name, key)) in matches.into_iter().take(SHORTCUT_RESULTS).enumerate() {
+            if idx > 0 {
+                card = card.child(card_divider(&c));
+            }
+            card = card.child(
                 div()
+                    .px(px(ROW_PAD_X))
+                    .py(px(10.0))
                     .flex()
-                    .flex_row_for(program_direction(cx))
+                    .flex_row_for(dir)
+                    .items_center()
                     .gap(px(8.0))
-                    .child(div().flex_1().min_w_0().child(name))
-                    .child(div().text_color(rgba(c.muted)).children(key))
-            });
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(rgba(c.text))
+                            .child(name),
+                    )
+                    .when_some(key, |el, key| {
+                        el.child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(rgba(c.raised))
+                                .border_1()
+                                .border_color(rgba(c.line))
+                                .font_family(hikari_theme::DEFAULT_MONO_FONT_FAMILY)
+                                .text_size(px(11.0))
+                                .text_color(rgba(c.muted))
+                                .child(key),
+                        )
+                    }),
+            );
+        }
+        card = card.child(card_divider(&c)).child(
+            div()
+                .px(px(ROW_PAD_X))
+                .py(px(10.0))
+                .flex()
+                .flex_row_for(dir)
+                .child(
+                    LinkButton::new("settings-all-shortcuts", show_all)
+                        .icon("hotkeys")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_shortcuts_for(&words, window, cx);
+                        })),
+                ),
+        );
         Some(
             div()
                 .mt(px(PAGE_GAP - ROW_GAP))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .child(
                     div()
-                        .font_weight(FontWeight::BOLD)
+                        .px(px(2.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(c.text))
                         .child(self.tr("options-shortcuts", cx)),
                 )
-                .children(rows)
-                .child(
-                    div().flex().flex_row_for(program_direction(cx)).child(
-                        LinkButton::new("settings-all-shortcuts", show_all)
-                            .icon("hotkeys")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show_shortcuts_for(&words, window, cx);
-                            })),
-                    ),
-                )
+                .child(card)
                 .into_any_element(),
         )
     }

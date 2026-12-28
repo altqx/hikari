@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, Context, IntoElement as _, Subscription, Window};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{MemoryStorage, Settings};
 use hikari_settings_import::{SettingsImportStore, program_folder};
-use hikari_shell::controls::Button;
+use hikari_shell::controls::{Button, ControlColours};
 use hikari_shell::keymap_data::{LegacyScriptImport, MAX_LEGACY_HOTKEY_FILE_BYTES};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
@@ -13,9 +13,9 @@ use hikari_shell::{
 };
 use serde_json::json;
 
-use crate::own_rows::{column, muted_note};
+use crate::own_rows::muted_note;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::RowFrame;
+use crate::qt_page::{RowFrame, card_note_block, divided_card_rows};
 
 type ImportStore = SettingsImportStore<Settings<MemoryStorage>>;
 
@@ -202,9 +202,9 @@ impl SettingsPanelView {
         let mut rows = vec![self.render_frame(settings, buttons, window, cx)];
         if legacy.available && !legacy.found {
             let text = self.tr("settings-import-nothing-to-import-was-found", cx);
-            rows.push(muted_note(text, cx).into_any_element());
+            rows.push(card_note_block(muted_note(text, cx)));
         }
         rows.push(self.render_frame(scripts, vec![shortcuts.into_any_element()], window, cx));
-        column(rows)
+        divided_card_rows(rows, &ControlColours::active(cx))
     }
 }
