@@ -411,6 +411,7 @@ fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut T
         frame_width: 320,
         frame_height: 240,
         zoom_percent: 1.0,
+        zoom_fit: false,
         duration_ms: 1960,
         fps: 23.976,
         aspect: source_aspect(SourceGeometry {
@@ -436,7 +437,7 @@ fn status_workflow_displays_video_fields_tooltip_and_mismatch_warning(cx: &mut T
         );
         assert_eq!(
             bar.segment("video_duration").unwrap().text.as_ref(),
-            "Length 00:00:01,960"
+            "Length 00:00:01.960"
         );
         let fps = bar.segment("frames_per_second").unwrap();
         assert_eq!(fps.text.as_ref(), "23.976 fps");
