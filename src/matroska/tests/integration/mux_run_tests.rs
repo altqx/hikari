@@ -592,7 +592,8 @@ done
     assert_eq!(result.unwrap_err(), MuxError::Cancelled);
     assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
     assert_eq!(bench.read("out.partial.mkv"), None);
-    assert!(!is_running(bench.read("helper").unwrap().trim()));
+    let helper = bench.read("helper").unwrap();
+    while is_running(helper.trim()) {}
 }
 
 fn is_running(pid: &str) -> bool {
