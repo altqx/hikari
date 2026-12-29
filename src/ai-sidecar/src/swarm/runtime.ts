@@ -5,6 +5,7 @@ import { type PlanUpdatePatch, SharedBoard } from "./board";
 import { type MonitorNudge, SwarmMonitor, type SwarmMonitorOptions } from "./monitor";
 import {
     type BoardMessage,
+    type QueuedWorker,
     type HonyaBibleEntry,
     type HonyaLiveSnapshot,
     type QaStatus,
@@ -32,6 +33,10 @@ import {
 } from "./types";
 
 export const kDefaultMaxActiveWorkers = 4;
+export const kMaxUnattendedWakes = 40;
+const kReportBytes = 11_000;
+const kPostOverheadBytes = 120;
+const kLeastPostBytes = 80;
 
 export interface SwarmRuntimeOptions {
     swarmId?: string;
@@ -45,6 +50,8 @@ export interface SwarmRuntimeOptions {
     monitor?: SwarmMonitorOptions;
     onEvent?: (event: SwarmEvent) => void;
     runWorkerTurn?: WorkerTurnRunner;
+    onQueued?: (sessionId: string, swarmId: string, queued: QueuedWorker[]) => void;
+    reportToCoordinator?: (sessionId: string, text: string) => void;
     cancelMcpTasks?: () => void;
     coordinatorHistory?: () => readonly Message[];
 }
@@ -88,10 +95,40 @@ interface WorkerRecord {
     currentTask?: string;
     abort?: AbortController;
     pendingWake: boolean;
+    fork?: string;
+    toldLength: number;
 }
 
 function cloneHistory(messages: readonly Message[]): Message[] {
     return messages.map((m) => structuredClone(m));
+}
+
+function digest(messages: readonly BoardMessage[]): string {
+    return messages.map((m) => `#${m.seq} [${m.channel}] ${m.from}: ${m.body}`).join("\n");
+}
+
+const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
+
+function reportDigest(messages: readonly BoardMessage[]): string {
+    if (utf8Length(digest(messages)) <= kReportBytes)
+        return digest(messages);
+    const share = Math.max(kLeastPostBytes, Math.floor(kReportBytes / messages.length) - kPostOverheadBytes);
+    return digest(messages.map((message) => utf8Length(message.body) <= share ? message : {
+        ...message,
+        body: `${new TextDecoder().decode(Buffer.from(message.body).subarray(0, share)).replace(/\uFFFD+$/, "")}… `
+            + `[cut: swarm_status since ${message.seq - 1} has the rest]`,
+    }));
+}
+
+function isExternalAgent(model: SessionModel): boolean {
+    return model.providerId.startsWith("agent:");
+}
+
+function untold(worker: WorkerRecord): string {
+    return worker.history.slice(worker.toldLength)
+        .filter((message) => message.author === "user")
+        .flatMap((message) => message.parts.flatMap((part) => part.type === "text" ? [part.text] : []))
+        .join("\n\n");
 }
 
 function usageTokens(usage?: Partial<Usage>): { input: number; output: number } {
@@ -122,6 +159,8 @@ export class SwarmRuntime {
     private readonly clock: SwarmClock;
     private readonly onEvent?: (event: SwarmEvent) => void;
     private readonly runWorkerTurn?: WorkerTurnRunner;
+    private readonly onQueued?: SwarmRuntimeOptions["onQueued"];
+    private readonly reportToCoordinator?: (sessionId: string, text: string) => void;
     private readonly cancelMcpTasks?: () => void;
     private readonly coordinatorHistory?: () => readonly Message[];
 
@@ -132,10 +171,13 @@ export class SwarmRuntime {
     private honyaLive?: HonyaLiveSnapshot;
     private readonly activePromises = new Set<Promise<void>>();
 
+    private coordinatorSeq = 0;
+    private unattendedWakes = 0;
     private totalInputTokens = 0;
     private totalOutputTokens = 0;
     private spentUsd = 0;
     private budgetExceeded = false;
+    private isHeldByUser = false;
     private budgetExceededReason?: string;
 
     constructor(options: SwarmRuntimeOptions) {
@@ -149,6 +191,8 @@ export class SwarmRuntime {
         this.clock = options.clock ?? defaultSwarmClock();
         this.onEvent = options.onEvent;
         this.runWorkerTurn = options.runWorkerTurn;
+        this.onQueued = options.onQueued;
+        this.reportToCoordinator = options.reportToCoordinator;
         this.cancelMcpTasks = options.cancelMcpTasks;
         this.coordinatorHistory = options.coordinatorHistory;
 
@@ -171,6 +215,22 @@ export class SwarmRuntime {
             return;
         this.coordinatorMode = mode;
         this.emit({ event: "snapshot", swarmId: this.swarmId, snapshot: this.snapshot() });
+    }
+
+    setCoordinatorModel(model: SessionModel): void {
+        if (this.coordinatorModel.providerId === model.providerId && this.coordinatorModel.model === model.model)
+            return;
+        this.coordinatorModel = { ...model };
+        this.emit({ event: "snapshot", swarmId: this.swarmId, snapshot: this.snapshot() });
+    }
+
+    coordinatorRead(messages: readonly BoardMessage[]): void {
+        const seen = new Set(messages.map((message) => message.seq));
+        for (const { seq } of this.board.read({ since: this.coordinatorSeq })) {
+            if (!seen.has(seq))
+                return;
+            this.coordinatorSeq = seq;
+        }
     }
 
     setTitle(title: string, goal?: SwarmGoal, caller = "coordinator"): { title: string; plan?: SwarmPlan } {
@@ -196,6 +256,8 @@ export class SwarmRuntime {
     }
 
     addWorkers(spec: AddWorkerSpec, caller = "coordinator"): WorkerSnapshot[] {
+        if (caller !== "coordinator")
+            throw new Error(`Only the coordinator may add workers; ask it on the board (called by "${caller}").`);
         this.assertCanDispatch();
         if (!spec.brief || !spec.brief.trim())
             throw new Error("swarm_add requires a non-empty brief.");
@@ -216,6 +278,8 @@ export class SwarmRuntime {
         const targetScopes = this.resolveShardScopes(targets.length, spec.scope, spec.scopes);
         const channels = this.resolveChannels(spec.channels);
         const baseModel = spec.model ? { ...spec.model } : { ...this.coordinatorModel };
+        if (spec.fork && isExternalAgent(baseModel))
+            throw new Error("An external agent can't start from another conversation. Leave out fork and put what it needs in the brief.");
         const forkedHistory = this.resolveForkHistory(spec.fork);
 
         for (let i = 0; i < targets.length; i++) {
@@ -262,6 +326,8 @@ export class SwarmRuntime {
                 lastPostSeq: 0,
                 currentTask: item.taskLabel ?? spec.currentTask,
                 pendingWake: false,
+                ...(spec.fork ? { fork: spec.fork } : {}),
+                toldLength: forkedHistory.length,
             };
             this.workers.set(item.name, record);
             const snap = this.workerSnapshot(record);
@@ -273,6 +339,8 @@ export class SwarmRuntime {
                 : `@${item.name} ${spec.brief.trim()}`;
             if (spec.wake !== false) {
                 this.post({ from: caller, channel: channels[0], to: [item.name], body });
+            } else {
+                record.history.push({ author: "user", parts: [{ type: "text", text: body }] });
             }
         }
         return created.map((w) => this.workerSnapshot(this.workers.get(w.name)!));
@@ -301,15 +369,25 @@ export class SwarmRuntime {
             this.emit({ event: "qa_updated", swarmId: this.swarmId, entry: structuredClone(entry) });
         }
 
+        if (message.from === "user") {
+            this.release();
+            if (this.state === "stopped" && this.mentionedWorkers(message).length > 0)
+                this.reopen();
+        }
         if ((this.state === "running" || this.state === "paused") && !this.budgetExceeded) {
-            const targets = this.mentionedWorkers(message);
-            for (const worker of targets) {
+            if (message.from === "coordinator" || message.from === "user")
+                this.unattendedWakes = 0;
+            for (const worker of this.mentionedWorkers(message)) {
+                if (++this.unattendedWakes > kMaxUnattendedWakes)
+                    break;
                 if (this.state === "running")
                     this.wakeWorker(worker);
                 else
                     this.queuePausedWake(worker);
             }
         }
+        if (message.mentions.includes("coordinator") && message.from !== "coordinator" && this.state === "running")
+            this.report();
         return message;
     }
 
@@ -347,9 +425,11 @@ export class SwarmRuntime {
             }
             const worker = this.workers.get(target)!;
             worker.model = { ...spec.model };
-            const notice = spec.reason
-                ? `Model switched to ${spec.model.providerId}/${spec.model.model} (${spec.reason}). Continue with existing history.`
-                : `Model switched to ${spec.model.providerId}/${spec.model.model}. Continue with existing history.`;
+            const why = spec.reason ? ` (${spec.reason})` : "";
+            const next = isExternalAgent(spec.model)
+                ? "The earlier conversation may be missing: read the board and ask @coordinator for what you need."
+                : "Continue with existing history.";
+            const notice = `Model switched to ${spec.model.providerId}/${spec.model.model}${why}. ${next}`;
             worker.history.push({ author: "user", parts: [{ type: "text", text: notice }] });
             if (worker.state === "stopped" && this.state === "running")
                 worker.state = "waiting";
@@ -420,6 +500,9 @@ export class SwarmRuntime {
             throw new Error(`Worker "${name}" is killed and cannot be resumed.`);
         if (worker.state !== "paused" && worker.state !== "stopped")
             return this.workerSnapshot(worker);
+        this.release();
+        if (this.state === "stopped" && this.reopen())
+            worker.pendingWake = true;
         worker.state = "waiting";
         const snap = this.workerSnapshot(worker);
         this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: snap });
@@ -453,9 +536,28 @@ export class SwarmRuntime {
             }
         }
         this.drainWakeQueue();
+        this.reportWhenIdle();
+    }
+
+    /** Lets the coordinator go on with a swarm that the user stopped, from their next message on. */
+    release(): void {
+        this.isHeldByUser = false;
+    }
+
+    /** Runs a stopped swarm again; its workers stay stopped until someone mentions them. */
+    reopen(): boolean {
+        if (this.isHeldByUser)
+            throw new Error("The user stopped this swarm. Wait for their next message.");
+        if (this.state !== "stopped" || this.budgetExceeded || this.workers.size === 0)
+            return false;
+        this.state = "running";
+        this.reason = undefined;
+        this.emit({ event: "state_changed", swarmId: this.swarmId, state: this.state });
+        return true;
     }
 
     stopAll(reason = "Emergency stop"): void {
+        this.isHeldByUser = true;
         this.stopWorkers(reason);
         this.cancelMcpTasks?.();
     }
@@ -486,6 +588,11 @@ export class SwarmRuntime {
         this.wakeQueue.length = 0;
         this.monitor?.stop();
         this.emit({ event: "state_changed", swarmId: this.swarmId, state: this.state, ...(reason ? { reason } : {}) });
+    }
+
+    private assertCanTakePosts(): void {
+        if (this.state === "done" || this.budgetExceeded)
+            throw new Error("This swarm has ended, so its workers can't take messages any more.");
     }
 
     setQaStatus(seq: number, status: QaStatus, note?: string, artifactIndex = 0): QaTimelineEntry {
@@ -611,6 +718,7 @@ export class SwarmRuntime {
         case "switch_worker_model":
             return { ok: true, ...this.switchModel(cmd) };
         case "post_message": {
+            this.assertCanTakePosts();
             const msg = this.post({
                 from: cmd.from ?? "user",
                 channel: cmd.channel,
@@ -624,6 +732,8 @@ export class SwarmRuntime {
             return { ok: true, worker };
         }
         case "set_qa_status": {
+            if (cmd.status === "fix_requested")
+                this.assertCanTakePosts();
             const entry = this.setQaStatus(cmd.seq, cmd.status, cmd.note, cmd.artifactIndex ?? 0);
             return { ok: true, entry };
         }
@@ -852,6 +962,8 @@ export class SwarmRuntime {
         if (!this.wakeQueue.includes(worker.name))
             this.wakeQueue.push(worker.name);
         this.drainWakeQueue();
+        if (this.wakeQueue.includes(worker.name))
+            this.onQueued?.(this.sessionId, this.swarmId, this.queuedWorkers());
     }
 
     private drainWakeQueue(): void {
@@ -866,14 +978,26 @@ export class SwarmRuntime {
         }
     }
 
+    private newPosts(worker: WorkerRecord): BoardMessage[] {
+        return this.board.read({ since: worker.readSeq, channels: [...new Set([...worker.channels, "#general", "#qa"])] });
+    }
+
+    private queuedWorkers(): QueuedWorker[] {
+        return this.wakeQueue.flatMap((name) => {
+            const worker = this.workers.get(name);
+            if (!worker)
+                return [];
+            const unread = this.newPosts(worker).filter((message) => message.from !== name);
+            const prompt = [untold(worker), digest(unread)].filter(Boolean).join("\n\n");
+            return [{ worker: name, prompt, model: worker.model, scope: worker.scope }];
+        });
+    }
+
     private launchWorkerTurn(worker: WorkerRecord): void {
         const runner = this.runWorkerTurn;
         if (!runner)
             return;
-        const fetched = this.board.read({
-            since: worker.readSeq,
-            channels: [...new Set([...worker.channels, "#general", "#qa"])],
-        });
+        const fetched = this.newPosts(worker);
         const maxSeq = fetched.reduce((acc, m) => Math.max(acc, m.seq), worker.readSeq);
         const unread = fetched.filter((m) => m.from !== worker.name);
         worker.readSeq = maxSeq;
@@ -884,14 +1008,27 @@ export class SwarmRuntime {
         this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
 
         if (unread.length > 0) {
-            const digest = unread.map((m) => `#${m.seq} [${m.channel}] ${m.from}: ${m.body}`).join("\n");
-            worker.history.push({ author: "user", parts: [{ type: "text", text: digest }] });
+            worker.history.push({ author: "user", parts: [{ type: "text", text: digest(unread) }] });
         }
+
+        let toldBefore = worker.toldLength;
 
         const runPromise = Promise.resolve()
             .then(() =>
                 runner({
                     swarmId: this.swarmId,
+                    sessionId: this.sessionId,
+                    takePrompt: () => {
+                        const prompt = untold(worker);
+                        toldBefore = worker.toldLength;
+                        worker.toldLength = worker.history.length;
+                        return prompt;
+                    },
+                    returnPrompt: () => {
+                        worker.toldLength = Math.min(worker.toldLength, toldBefore);
+                    },
+                    queued: () => this.queuedWorkers(),
+                    ...(worker.fork ? { fork: worker.fork } : {}),
                     worker: this.workerSnapshot(worker),
                     unreadMessages: unread,
                     history: worker.history,
@@ -899,9 +1036,20 @@ export class SwarmRuntime {
                 }),
             )
             .then((result) => {
+                if (result.usage || result.costUsd)
+                    this.recordUsage(worker.name, result.usage, result.costUsd ?? 0);
                 if (worker.abort !== controller)
                     return;
+                if (result.failure !== undefined)
+                    throw new Error(result.failure);
                 worker.abort = undefined;
+                if (result.stopped) {
+                    worker.state = "stopped";
+                    this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
+                    if (result.stopped.all && (this.state === "running" || this.state === "paused"))
+                        this.stopWorkers(result.stopped.reason);
+                    return;
+                }
                 if (result.currentTask !== undefined)
                     worker.currentTask = result.currentTask;
                 if (result.appendedHistory?.length) {
@@ -910,8 +1058,6 @@ export class SwarmRuntime {
                 } else if (result.replyText) {
                     worker.history.push({ author: "assistant", parts: [{ type: "text", text: result.replyText }] });
                 }
-                if (result.usage || result.costUsd)
-                    this.recordUsage(worker.name, result.usage, result.costUsd ?? 0);
                 if (worker.state === "working") {
                     worker.state = this.state === "stopped" ? "stopped" : "waiting";
                     this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
@@ -954,8 +1100,25 @@ export class SwarmRuntime {
             .finally(() => {
                 this.activePromises.delete(runPromise);
                 this.drainWakeQueue();
+                this.reportWhenIdle();
             });
         this.activePromises.add(runPromise);
+    }
+
+    private reportWhenIdle(): void {
+        if (this.state === "running" && this.activeWorkingCount() === 0 && this.wakeQueue.length === 0)
+            this.report("Every worker is waiting now.");
+    }
+
+    private report(status = ""): void {
+        const unread = this.board.read({ since: this.coordinatorSeq }).filter((message) => message.from !== "coordinator");
+        this.coordinatorSeq = this.board.headSeq;
+        if (unread.length === 0)
+            return;
+        const limit = this.unattendedWakes > kMaxUnattendedWakes
+            ? "Workers woke each other too often, so their mentions wake nobody until you post." : "";
+        this.reportToCoordinator?.(this.sessionId,
+            [`Swarm "${this.title || this.swarmId}":`, status, limit, reportDigest(unread)].filter(Boolean).join("\n"));
     }
 
     private handleMonitorNudge(nudge: MonitorNudge): void {
@@ -1002,6 +1165,9 @@ export class SwarmManager {
         private readonly defaults: {
             onEvent?: (event: SwarmEvent) => void;
             cancelMcpTasks?: () => void;
+            runWorkerTurn?: WorkerTurnRunner;
+            onQueued?: (sessionId: string, swarmId: string, queued: QueuedWorker[]) => void;
+            reportToCoordinator?: (sessionId: string, text: string) => void;
             clock?: SwarmClock;
             maxActiveWorkers?: number;
         } = {},
@@ -1017,6 +1183,9 @@ export class SwarmManager {
         const runtime = new SwarmRuntime({
             clock: this.defaults.clock,
             maxActiveWorkers: this.defaults.maxActiveWorkers,
+            runWorkerTurn: this.defaults.runWorkerTurn,
+            onQueued: this.defaults.onQueued,
+            reportToCoordinator: this.defaults.reportToCoordinator,
             ...options,
             onEvent: (event) => {
                 options.onEvent?.(event);

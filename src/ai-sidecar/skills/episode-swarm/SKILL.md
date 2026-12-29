@@ -21,7 +21,7 @@ Run a multi-stage, `$swarm`-structured episode production using disjoint `SwarmS
    - Read `hikari://media/active`, `hikari://documents/{id}/info`, `hikari://documents/{id}/diagnostics`, `hikari://fonts/active`, and `lines_list` / `blocks_list`.
    - Call `swarm_title` and `swarm_plan_update` with the six work-item groups (`Translation`, `TLC`, `Typesetting`, `Timing`, `QC`, `Mux`) and act/scene task slices.
 2. **Lock Honya Bible (`glossary-bible`).**
-   - Spawn `glossary-bible` (`HonyaFilesScope`) on `#bible` to read and lock `PROJECT.md`, `GLOSSARY.md`, `CHARACTERS.md`, and `STYLE.md`, resolve conflicts, and project a clean `HonyaLiveSnapshot`.
+   - Spawn `glossary-bible` (`HonyaFilesScope`) on `#bible` to read and lock `PROJECT.md`, `GLOSSARY.md`, `CHARACTERS.md`, and `STYLE.md`, resolve conflicts, and post on `#bible` that no conflict is open.
 3. **Parallel Production (`honya-translator-1..N`, `typesetter-1..N`, optional `karaoke-kfx`).**
    - Shard translators by act/scene with strictly disjoint `LineFieldScope` leases (`fields: ["text"]` or `["translation", "unconfirmed"]`); every translated line must pass `auditLine` against the locked bible.
    - Shard typesetters by sign/scene with disjoint `SignBlockScope` leases (`hss_check`/`hss_patch`, `typeset_*`, `effects_*` including `textures.image`); never mutate dialogue lines.
@@ -34,7 +34,7 @@ Run a multi-stage, `$swarm`-structured episode production using disjoint `SwarmS
 
 ## Hard Rules
 
-- **Strict scope isolation:** Never assign overlapping writable `SwarmScope`s to live workers; let Rust `SwarmMerger` rebase disjoint patches into per-worker `AiReview` changes.
+- **Strict scope isolation:** Never assign overlapping writable `SwarmScope`s to live workers. HikariSub refuses a write outside a worker's scope, and keeps each worker's edits as review changes of its own.
 - **Mode & budget ceiling:** Workers never exceed the coordinator's `AgentMode` or shared token/cost budget; sleeping `waiting` workers consume zero turns until `@mentioned`.
 - **Honya authority:** Only `glossary-bible` edits Honya project files; translators and typesetters escalate new terms on `#bible` so signs and dialogue never diverge.
 - **Visual proof:** Every sign or animated effect goes to `#qa` as `Screenshot: hikari://clips/{id} | @MM:SS.mmm L<id> <caption>` or `Clip: hikari://clips/{id} | @MM:SS.mmm L<id> <caption>`.

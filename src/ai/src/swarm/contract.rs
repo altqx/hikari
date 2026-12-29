@@ -475,6 +475,10 @@ impl SwarmProjection {
         self.active_swarm = None;
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.swarms.is_empty()
+    }
+
     pub fn active_swarm_id(&self) -> Option<&str> {
         self.active_swarm.as_deref()
     }

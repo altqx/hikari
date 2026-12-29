@@ -249,7 +249,7 @@ fn advance_turn(
                 json!({})
             };
             if let Some(obj) = p.as_object_mut() {
-                obj.insert("sessionId".to_owned(), json!(session));
+                obj.entry("sessionId").or_insert_with(|| json!(session));
             }
             send(
                 stdout,
