@@ -139,22 +139,22 @@ fn search_shift_pattern(kind: i32, text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let rest = &text[i..];
+        let rest = &bytes[i..];
         let matched = match kind {
-            POSITION => rest.strip_prefix("pos(").and_then(|after| {
-                let len = after.bytes().take_while(|&b| b != b')').count();
+            POSITION => rest.strip_prefix(b"pos(").and_then(|after| {
+                let len = after.iter().take_while(|&&b| b != b')').count();
                 (len > 0).then_some((i + 4, len))
             }),
-            ORIGIN => rest.strip_prefix("org(").and_then(|after| {
-                let len = after.bytes().take_while(|&b| b != b')').count();
+            ORIGIN => rest.strip_prefix(b"org(").and_then(|after| {
+                let len = after.iter().take_while(|&&b| b != b')').count();
                 (len > 0).then_some((i + 4, len))
             }),
             CLIP => {
-                if let Some(after) = rest.strip_prefix("iclip(") {
-                    let len = after.bytes().take_while(|&b| b != b')').count();
+                if let Some(after) = rest.strip_prefix(b"iclip(") {
+                    let len = after.iter().take_while(|&&b| b != b')').count();
                     (len > 0).then_some((i + 6, len))
-                } else if let Some(after) = rest.strip_prefix("clip(") {
-                    let len = after.bytes().take_while(|&b| b != b')').count();
+                } else if let Some(after) = rest.strip_prefix(b"clip(") {
+                    let len = after.iter().take_while(|&&b| b != b')').count();
                     (len > 0).then_some((i + 5, len))
                 } else {
                     None
@@ -195,8 +195,8 @@ fn search_shift_pattern(kind: i32, text: &str) -> Option<(usize, usize)> {
                     None
                 }
             }
-            _ => rest.strip_prefix("move(").and_then(|after| {
-                let len = after.bytes().take_while(|&b| b != b')').count();
+            _ => rest.strip_prefix(b"move(").and_then(|after| {
+                let len = after.iter().take_while(|&&b| b != b')').count();
                 (len > 0).then_some((i + 5, len))
             }),
         };
@@ -836,11 +836,7 @@ impl PositionShifterTool {
                         visual.pop();
                     }
                     txt.replace_range(abs_start..abs_start + len_match, &visual);
-                    let mut next_pos = (text_position + start_match + len_match).min(txt.len());
-                    while next_pos < txt.len() && !txt.is_char_boundary(next_pos) {
-                        next_pos += 1;
-                    }
-                    text_position = next_pos;
+                    text_position = abs_start + visual.len();
                 }
             }
             staged.push((id, txt.into_bytes(), edits_translation(&line)));

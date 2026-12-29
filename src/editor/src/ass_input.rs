@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -328,6 +329,43 @@ impl ShapedParagraph {
             TextAlign::Right
         }
     }
+}
+
+/// Where [`WrappedLine::position_for_index`] puts each byte offset, end included, in one pass.
+fn positions_in_line(line: &WrappedLine, line_height: Pixels) -> Vec<Point<Pixels>> {
+    let len = line.len();
+    let mut positions = Vec::with_capacity(len + 1);
+    if let Some(rows) = line.bidi_rows() {
+        for (row_ix, row) in rows.iter().enumerate() {
+            let y = line_height * row_ix as f32;
+            positions.extend(
+                (positions.len()..=row.range.end).map(|index| point(row.x_for_index(index), y)),
+            );
+        }
+        positions.resize(len + 1, Point::default());
+        return positions;
+    }
+    let layout = &line.unwrapped_layout;
+    let mut xs = Vec::with_capacity(len + 1);
+    for glyph in layout.runs.iter().flat_map(|run| &run.glyphs) {
+        if glyph.index >= xs.len() {
+            xs.resize(glyph.index + 1, glyph.position.x);
+        }
+    }
+    xs.resize(len + 1, layout.width);
+    let row_ends = line
+        .wrap_boundaries()
+        .iter()
+        .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+        .chain([len]);
+    let mut row_start = 0;
+    for (row_ix, row_end) in row_ends.enumerate() {
+        let y = line_height * row_ix as f32;
+        positions
+            .extend((positions.len()..=row_end).map(|index| point(xs[index] - xs[row_start], y)));
+        row_start = row_end;
+    }
+    positions
 }
 
 fn right_aligned_row_offsets(line: &WrappedLine, align_width: Pixels) -> SmallVec<[Pixels; 2]> {
@@ -1062,6 +1100,36 @@ impl AssTextInput {
             .unwrap_or_else(|| point(px(0.0), px(0.0)));
         let x = last.row_offset(pos.y, self.last_line_height) + pos.x;
         Some(point(x, last.y_offset + pos.y))
+    }
+
+    /// Answers like [`Self::position_for_utf8`], for asking about every character.
+    fn positions_for_utf8(&self) -> impl Fn(usize) -> Option<Point<Pixels>> {
+        let line_height = self.last_line_height;
+        let in_paragraphs: Vec<_> = self
+            .last_paragraphs
+            .iter()
+            .map(|para| positions_in_line(&para.line, line_height))
+            .collect();
+        move |offset| {
+            let Some(last) = self.last_paragraphs.len().checked_sub(1) else {
+                return Some(Point::default());
+            };
+            let offset = offset.min(self.content.len());
+            let after = self
+                .last_paragraphs
+                .partition_point(|para| para.byte_end < offset);
+            let (index, offset) = match self.last_paragraphs.get(after) {
+                Some(para) if para.byte_start <= offset => (after, offset),
+                _ => (last, self.last_paragraphs[last].byte_end),
+            };
+            let para = &self.last_paragraphs[index];
+            let pos = in_paragraphs[index]
+                .get(offset - para.byte_start)
+                .copied()
+                .unwrap_or_default();
+            let x = para.row_offset(pos.y, line_height) + pos.x;
+            Some(point(x, para.y_offset + pos.y))
+        }
     }
 
     fn index_for_local_point(&self, local: Point<Pixels>) -> usize {
@@ -2375,6 +2443,7 @@ impl Render for AssTextInput {
             colours.field_border()
         };
 
+        let positions = OnceCell::new();
         let a11y_runs = TextRunsA11y::capture_if_active(
             window,
             || self.content.as_ref(),
@@ -2385,8 +2454,9 @@ impl Render for AssTextInput {
             }),
             |range| {
                 let bounds = self.last_bounds?;
-                let start = self.position_for_utf8(range.start)?;
-                let end = self.position_for_utf8(range.end).unwrap_or(start);
+                let position = positions.get_or_init(|| self.positions_for_utf8());
+                let start = position(range.start)?;
+                let end = position(range.end).unwrap_or(start);
                 Some(Bounds::from_corners(
                     point(bounds.left() + start.x, bounds.top() + start.y),
                     point(
@@ -2556,9 +2626,53 @@ fn leading_tags_before<'a>(whole: &'a str, end: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{VisualRun, px};
+    use gpui::{TestAppContext, TextRun, VisualRun, font, px};
 
-    use super::{caret_in_new_text, row_in_text, without_line_breaks, x_spans};
+    use super::{caret_in_new_text, positions_in_line, row_in_text, without_line_breaks, x_spans};
+
+    #[gpui::test]
+    fn one_pass_puts_every_offset_where_the_line_layout_does(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let line_height = px(20.0);
+        for (text, wraps) in [
+            ("", false),
+            ("{\\p1}m 0 0 l 100 0 100 100 0 100 l 5 5 6 6 7 7", true),
+            ("สวัสดีชาวโลก 🎉 one two three e\u{301}", true),
+            (
+                "abc \u{645}\u{631}\u{62d}\u{628}\u{627} 123 \u{628}\u{643}\u{645} def",
+                true,
+            ),
+        ] {
+            for wrap_width in [None, Some(px(100.0))] {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font("Sans"),
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let lines = cx
+                    .update(|window, _| {
+                        window.text_system().shape_text(
+                            text.into(),
+                            px(16.0),
+                            &[run],
+                            wrap_width,
+                            None,
+                        )
+                    })
+                    .unwrap();
+                let line = &lines[0];
+                let slow: Vec<_> = (0..=line.len())
+                    .map(|at| line.position_for_index(at, line_height).unwrap_or_default())
+                    .collect();
+                assert_eq!(positions_in_line(line, line_height), slow, "{text}");
+                let wrapped = slow.iter().any(|at| at.y > px(0.0));
+                assert_eq!(wrapped, wraps && wrap_width.is_some(), "{text}");
+            }
+        }
+    }
 
     #[test]
     fn a_selection_covers_the_letters_where_each_reading_direction_draws_them() {
