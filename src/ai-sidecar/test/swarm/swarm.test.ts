@@ -661,7 +661,7 @@ describe("$swarm runtime", () => {
             hikariApiVersion: 1,
             version: "0.1.0",
             packages: {},
-        }, undefined, { runWorkerTurn: async () => ({}) });
+        });
         await hostPeer.request(Method.initialize, { protocolVersion: 1, hikariApiVersion: 1, buildId: "test" });
         await hostPeer.request(Method.sessionNew, {
             sessionId: "manual-sess",

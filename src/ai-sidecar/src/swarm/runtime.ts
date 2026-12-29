@@ -1004,13 +1004,8 @@ export class SwarmManager {
             cancelMcpTasks?: () => void;
             clock?: SwarmClock;
             maxActiveWorkers?: number;
-            runWorkerTurn?: WorkerTurnRunner;
         } = {},
     ) {}
-
-    get canRunWorkers(): boolean {
-        return this.defaults.runWorkerTurn !== undefined;
-    }
 
     getOrCreate(options: Omit<SwarmRuntimeOptions, "onEvent" | "cancelMcpTasks"> & {
         onEvent?: (event: SwarmEvent) => void;
@@ -1022,7 +1017,6 @@ export class SwarmManager {
         const runtime = new SwarmRuntime({
             clock: this.defaults.clock,
             maxActiveWorkers: this.defaults.maxActiveWorkers,
-            runWorkerTurn: this.defaults.runWorkerTurn,
             ...options,
             onEvent: (event) => {
                 options.onEvent?.(event);

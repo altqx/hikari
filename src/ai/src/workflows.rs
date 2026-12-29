@@ -146,7 +146,7 @@ pub fn is_builtin_workflow_id(id: &str) -> bool {
 }
 
 pub fn builtin_workflow_templates() -> Vec<WorkflowTemplate> {
-    let mut templates = vec![
+    vec![
         WorkflowTemplate {
             id: BUILTIN_FULL_EPISODE_SWARM_ID.to_owned(),
             name: "Full episode Honya and typeset swarm".to_owned(),
@@ -207,9 +207,7 @@ pub fn builtin_workflow_templates() -> Vec<WorkflowTemplate> {
             built_in: true,
             scope: WorkflowScope::BuiltIn,
         },
-    ];
-    templates.retain(|template| template.workflow_mode.is_offered());
-    templates
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1436,9 +1434,16 @@ mod tests {
         let project = temp_root("crud-proj");
         let mut store = WorkflowTemplateStore::new(Some(user.clone()), Some(project.clone()));
 
-        assert_eq!(store.templates().len(), 4);
-        assert!(store.get(BUILTIN_QC_CPS_OVERLAPS_ID).unwrap().built_in);
-        assert!(store.get(BUILTIN_FULL_EPISODE_SWARM_ID).is_none());
+        assert_eq!(store.templates().len(), 5);
+        assert!(store.get(BUILTIN_FULL_EPISODE_SWARM_ID).unwrap().built_in);
+        assert_eq!(
+            store
+                .get(BUILTIN_FULL_EPISODE_SWARM_ID)
+                .unwrap()
+                .swarm_preset
+                .as_deref(),
+            Some("episode-swarm")
+        );
 
         assert!(matches!(
             store.delete(WorkflowScope::BuiltIn, BUILTIN_QC_CPS_OVERLAPS_ID),
@@ -1501,10 +1506,11 @@ mod tests {
         );
 
         let dup = store
-            .duplicate(BUILTIN_QC_CPS_OVERLAPS_ID, WorkflowScope::User)
+            .duplicate(BUILTIN_FULL_EPISODE_SWARM_ID, WorkflowScope::User)
             .unwrap();
         assert!(!dup.built_in);
         assert_eq!(dup.scope, WorkflowScope::User);
+        assert_eq!(dup.swarm_preset.as_deref(), Some("episode-swarm"));
         assert!(
             user.join("presets/ai-workflows")
                 .join(format!("{}.json", dup.id))
@@ -1665,7 +1671,7 @@ mod tests {
             .unwrap();
         }
         let mut cap_store = WorkflowTemplateStore::new(None, Some(cap_root.clone()));
-        assert_eq!(cap_store.templates().len(), 4 + MAX_WORKFLOW_TEMPLATES);
+        assert_eq!(cap_store.templates().len(), 5 + MAX_WORKFLOW_TEMPLATES);
         let extra = WorkflowTemplate {
             id: "overflow-flow".to_owned(),
             name: "Overflow".to_owned(),

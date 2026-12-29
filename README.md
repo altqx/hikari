@@ -45,7 +45,7 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.5`, rewritten in Rust
         <source media="(prefers-color-scheme: light)" srcset="docs/readme/ai-review-light.webp">
         <img src="docs/readme/ai-review-dark.webp" alt="The Agent panel thread beside the Review panel, with one change kept, one undone and one still waiting">
       </picture>
-      <p>Hikari AI works in threads on your own provider, Claude Code, Codex or an ACP agent. Every edit waits in the Review panel, with double-<code>Esc</code> checkpoint rewind and <code>Ctrl+K</code> quick actions.</p>
+      <p>Hikari AI works in threads and <code>$swarm</code> multi-agent runs on your own provider, Claude Code, Codex or an ACP agent. Every edit waits in the Review panel, with double-<code>Esc</code> checkpoint rewind and <code>Ctrl+K</code> quick actions.</p>
     </td>
     <td width="50%">
       <picture>
@@ -192,6 +192,7 @@ The `main` branch holds HikariSub 0.1 (currently `0.1.0-rc.5`, rewritten in Rust
 - 9 bundled SEP-2640 [Skills](docs/ai-skills.md) (`bulk-code-edit`, `episode-swarm`, `fonts-and-typography`, `hss-authoring`, `karaoke-templater`, `node-editor`, `translation`, `typesetting`, `video-cut-mux-burn`), plus user and Project Skills.
 - Sandboxed `document_script` (Code Mode, no filesystem or network I/O) for bulk JS/TS edits with `dry_run` preview, alongside structured `hss_patch` and `hss_check`.
 - Multimodal video and audio models: OpenAI `gpt-6.3-astra` local `video_read`, Gemini File API relay streaming, OpenRouter multimodal routing, and automatic timestamped PNG filmstrip plus audio peaks fallback for vision-only models.
+- `$swarm` multi-agent episode workflow and Swarm UI (Thread, Overview and Board views, Honya Bible and Visual QA timeline) for splitting translation, timing, typesetting and QC across an episode.
 - Live Follow AI tracks the Lines and video frames the agent inspects or edits. Every edit waits in the Review panel, Grid and Line editor until you keep or undo it, and each thread has its own permission mode and cost cap.
 - Double-`Esc` / `/rewind` checkpoint rewind in three scopes: Subtitles and chat, Subtitles only, or Fork thread here.
 - `Ctrl+K` quick actions on the current selection, right-click actions (Rewrite, Shorten to 15 CPS, Fix spelling and grammar, Translate), and built-in, synced user and Project AI workflow templates.

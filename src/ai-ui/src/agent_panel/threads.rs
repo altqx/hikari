@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, ThreadListItem};
-use hikari_ai::thread::{ThreadFilter, ThreadKind, ThreadSearchHit, WorkflowMode};
+use hikari_ai::thread::{ThreadFilter, ThreadKind, ThreadSearchHit};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{ScrollBar, TextField, ToolButton, follow_rows, theme_icon};
 use hikari_shell::{
@@ -1198,10 +1198,7 @@ impl Render for ThreadRailView {
             ),
         ];
         let mut kind_row = flow_row(cx).flex_none().flex_wrap().gap(px(4.0));
-        let offered = |kind: &Option<ThreadKind>| {
-            *kind != Some(ThreadKind::Swarm) || WorkflowMode::Swarm.is_offered()
-        };
-        for (id, ftl, kind) in kind_pills.into_iter().filter(|(_, _, kind)| offered(kind)) {
+        for (id, ftl, kind) in kind_pills {
             kind_row = kind_row.child(
                 self.filter_pill(id, tr_cx(cx, ftl), self.kind_filter == kind, cx)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
