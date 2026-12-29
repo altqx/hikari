@@ -2329,7 +2329,8 @@ mod tests {
         let AppMode::Desktop(weird) = mode(&["--", "-weird.ass"]) else {
             panic!("expected desktop mode for -- -weird.ass");
         };
-        assert_eq!(weird.files, vec!["/tmp/-weird.ass"]);
+        let files: Vec<&Path> = weird.files.iter().map(Path::new).collect();
+        assert_eq!(files, [Path::new("/tmp/-weird.ass")]);
         assert_eq!(
             mode(&["--export-docs", "/tmp/out"]),
             AppMode::ExportDocs(Some(PathBuf::from("/tmp/out")))
