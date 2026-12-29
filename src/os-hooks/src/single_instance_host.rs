@@ -2055,7 +2055,7 @@ mod platform {
             unsafe { CloseHandle(low) };
             return Err(io::Error::last_os_error());
         }
-        let app_w = wide(&program.to_string_lossy());
+        let app_w = wide(program);
         let mut cmd_w = wide(command_line);
         // SAFETY: Zero-initializing STARTUPINFOW and PROCESS_INFORMATION structs.
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
