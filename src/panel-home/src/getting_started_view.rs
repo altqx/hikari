@@ -30,12 +30,12 @@ use hikari_shell::{
     CommandRegistry, DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LayoutDirection, LocaleDirectionExt as _, Modality, SettingsHandle, active_theme,
     builtin_theme_title, colour_to_rgba, dialog_text_size, open_dialog_window, set_active_theme,
-    text_tooltip, theme_pair_setting,
+    text_direction, text_tooltip, theme_pair_setting,
 };
 use hikari_theme::{
     BuiltinTheme, ColourTheme, HikariTheme, IconBridge, ResolvedTheme, ThemeMetrics, ThemeName,
-    TypeRole, UiFont, UiFontStyled as _, accent_choice_for, colour_themes, picks_from_settings,
-    resolve,
+    TypeRole, UiFont, UiFontStyled as _, accent_choice_for, colour_themes, effective_colour_theme,
+    picks_from_settings, resolve,
 };
 
 mod bring_over;
@@ -216,7 +216,7 @@ pub struct GettingStartedSetup {
     pub dictionaries: Vec<(String, String)>,
     pub renderers: Vec<String>,
     pub renderer_labels: Vec<String>,
-    /// Why an imported macro shortcut would run nothing; empty when it works.
+    /// Why an imported macro shortcut would run nothing; `None` when it works.
     pub macro_problem: SharedMacroProblemFn,
     pub open_anything_keys: String,
     pub sample_frames: Vec<Option<std::sync::Arc<gpui::RenderImage>>>,
@@ -449,7 +449,7 @@ impl GettingStartedView {
         if labels.is_empty() || ids.len() != labels.len() || names.len() != labels.len() {
             return;
         }
-        self.lists.output_devices = ids
+        let devices = ids
             .into_iter()
             .zip(names)
             .enumerate()
@@ -464,11 +464,22 @@ impl GettingStartedView {
             })
             .collect();
         self.device_labels = labels;
-        let index = choices["index"].as_i64().unwrap_or(0);
-        if !self.touched.contains("audio.outputDevice") {
-            self.values
-                .insert("audio.outputDevice".into(), SettingValue::Int(index));
+        self.replace_output_devices(devices, choices["index"].as_i64().unwrap_or(0));
+    }
+
+    fn replace_output_devices(&mut self, devices: Vec<OutputDeviceChoice>, saved_row: i64) {
+        const SETTING: &str = "audio.outputDevice";
+        let row = usize::try_from(self.int(SETTING))
+            .ok()
+            .filter(|_| self.touched.contains(SETTING))
+            .and_then(|picked| self.lists.output_devices.get(picked))
+            .and_then(|picked| devices.iter().position(|device| device.id == picked.id));
+        if row.is_none() {
+            self.touched.remove(SETTING);
         }
+        let row = row.map_or(saved_row, |row| row as i64);
+        self.values.insert(SETTING.into(), SettingValue::Int(row));
+        self.lists.output_devices = devices;
     }
 
     fn text(&self, id: &str) -> String {
@@ -491,18 +502,15 @@ impl GettingStartedView {
     }
 
     fn staged_theme(&self, cx: &App) -> ColourTheme {
-        let id = if self.flag("appearance.followSystem") == Some(true) {
+        effective_colour_theme(
+            &colour_themes(cx),
+            &self.text("appearance.theme"),
+            self.flag("appearance.followSystem") == Some(true),
             self.start_theme
                 .as_ref()
-                .map(|t| t.0.clone())
-                .unwrap_or_default()
-        } else {
-            self.text("appearance.theme")
-        };
-        colour_themes(cx)
-            .into_iter()
-            .find(|theme| theme.id == id)
-            .unwrap_or_else(|| BuiltinTheme::Dark.into())
+                .map(|(_, theme)| theme.theme_type.is_dark()),
+            |side| self.text(theme_pair_setting(side)),
+        )
     }
 
     fn resolved(&self, theme: &ColourTheme) -> ResolvedTheme {
@@ -1324,6 +1332,21 @@ impl GettingStartedView {
         rows.into_any_element()
     }
 
+    fn toggle_high_contrast(&mut self, cx: &mut Context<Self>) {
+        let staged = self.staged_theme(cx).file.theme_type;
+        let next = match (staged.is_high_contrast(), staged.is_dark()) {
+            (false, true) => BuiltinTheme::HighContrastBlack,
+            (false, false) => BuiltinTheme::HighContrastWhite,
+            (true, true) => BuiltinTheme::Dark,
+            (true, false) => BuiltinTheme::Light,
+        };
+        self.put(
+            "appearance.theme",
+            SettingValue::Text(next.id().to_owned()),
+            cx,
+        );
+    }
+
     fn choose_theme(&mut self, theme: &ColourTheme, cx: &mut Context<Self>) {
         self.put("appearance.theme", SettingValue::Text(theme.id.clone()), cx);
         let pair = theme_pair_setting(theme.file.theme_type);
@@ -1552,7 +1575,7 @@ impl GettingStartedView {
                     .aria_label(name.clone())
                     .aria_toggled(toggled(chosen))
                     .flex()
-                    .flex_row_for(LayoutDirection::from_rtl(reads_right_to_left(name)))
+                    .flex_row_for(text_direction(name))
                     .items_center()
                     .h(px(30.0))
                     .px(px(6.0))
@@ -1643,7 +1666,6 @@ impl GettingStartedView {
     fn render_look_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let staged = self.staged_theme(cx);
         let high_contrast = staged.file.theme_type.is_high_contrast();
-        let dark = staged.file.theme_type.is_dark();
         let (built_in, from_plugins): (Vec<_>, Vec<_>) = colour_themes(cx)
             .into_iter()
             .partition(|theme| matches!(theme.name, ThemeName::BuiltIn(_)));
@@ -1666,19 +1688,7 @@ impl GettingStartedView {
                     tr("getting-started-high-contrast", cx),
                     high_contrast,
                     true,
-                    move |this, cx| {
-                        let next = match (high_contrast, dark) {
-                            (false, true) => BuiltinTheme::HighContrastBlack,
-                            (false, false) => BuiltinTheme::HighContrastWhite,
-                            (true, true) => BuiltinTheme::Dark,
-                            (true, false) => BuiltinTheme::Light,
-                        };
-                        this.put(
-                            "appearance.theme",
-                            SettingValue::Text(next.id().to_owned()),
-                            cx,
-                        );
-                    },
+                    Self::toggle_high_contrast,
                     cx,
                 ))
                 .into_any_element(),
@@ -2778,12 +2788,6 @@ impl Render for GettingStartedView {
     }
 }
 
-fn reads_right_to_left(text: &str) -> bool {
-    text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| {
-        matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
-    })
-}
-
 fn normalize_locale_key(tag: &str) -> String {
     tag.trim().replace('-', "_").to_ascii_lowercase()
 }
@@ -2881,7 +2885,7 @@ mod tests {
                 dictionaries: test_dictionaries(),
                 renderers: vec!["libass".to_owned()],
                 renderer_labels: vec!["libass".to_owned()],
-                macro_problem: Arc::new(|_| String::new()),
+                macro_problem: Arc::new(|_| None),
                 open_anything_keys: "Ctrl+K".to_owned(),
                 sample_frames: Vec::new(),
                 sample_spelling: Box::new(move |text, symbol| {
@@ -3061,6 +3065,45 @@ mod tests {
                 "en_US"
             );
             assert_eq!(cx.global::<I18nHandle>().0.read(cx).language(), "");
+        });
+    }
+
+    #[gpui::test]
+    fn high_contrast_shows_and_undoes_while_following_the_system(cx: &mut TestAppContext) {
+        let (view, _) = create_view(cx, Arc::default());
+        view.update(cx, |view, cx| {
+            assert_eq!(view.flag("appearance.followSystem"), Some(true));
+            view.toggle_high_contrast(cx);
+            assert_eq!(view.staged_theme(cx).id, "highContrastBlack");
+            view.toggle_high_contrast(cx);
+            assert_eq!(view.staged_theme(cx).id, "dark");
+        });
+    }
+
+    #[gpui::test]
+    fn a_picked_sound_device_keeps_its_row_when_the_list_changes(cx: &mut TestAppContext) {
+        const SETTING: &str = "audio.outputDevice";
+        let devices = |ids: &[&str]| -> Vec<OutputDeviceChoice> {
+            ids.iter()
+                .map(|id| OutputDeviceChoice {
+                    kind: if id.is_empty() {
+                        OutputDeviceKind::SystemDefault
+                    } else {
+                        OutputDeviceKind::Device
+                    },
+                    id: (*id).to_owned(),
+                    name: (*id).to_owned(),
+                })
+                .collect()
+        };
+        let (view, _) = create_view(cx, Arc::default());
+        view.update(cx, |view, cx| {
+            view.replace_output_devices(devices(&["", "a", "b"]), 0);
+            view.choose(SETTING, 2, cx);
+            view.replace_output_devices(devices(&["", "b"]), 0);
+            assert_eq!(view.int(SETTING), 1);
+            view.replace_output_devices(devices(&["", "a"]), 0);
+            assert_eq!(view.int(SETTING), 0);
         });
     }
 }

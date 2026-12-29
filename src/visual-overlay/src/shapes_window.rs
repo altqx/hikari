@@ -153,10 +153,10 @@ fn active_line_text(shell: WindowId, cx: &App) -> String {
     let Some(active) = session.selection().active else {
         return String::new();
     };
-    session
-        .document()
+    let document = session.document();
+    document
         .line(active)
-        .map(|line| line_text(line))
+        .map(|line| line_text(Some(document), line))
         .unwrap_or_default()
 }
 

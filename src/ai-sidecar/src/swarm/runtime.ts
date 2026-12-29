@@ -456,6 +456,11 @@ export class SwarmRuntime {
     }
 
     stopAll(reason = "Emergency stop"): void {
+        this.stopWorkers(reason);
+        this.cancelMcpTasks?.();
+    }
+
+    stopWorkers(reason: string): void {
         this.state = "stopped";
         this.reason = reason;
         this.wakeQueue.length = 0;
@@ -472,7 +477,6 @@ export class SwarmRuntime {
                 this.emit({ event: "worker_updated", swarmId: this.swarmId, worker: this.workerSnapshot(worker) });
             }
         }
-        this.cancelMcpTasks?.();
         this.emit({ event: "state_changed", swarmId: this.swarmId, state: this.state, reason });
     }
 
@@ -1034,6 +1038,17 @@ export class SwarmManager {
 
     forSession(sessionId: string): SwarmRuntime | undefined {
         return this.bySessionId.get(sessionId);
+    }
+
+    discard(sessionId: string): void {
+        for (const [swarmId, swarm] of this.bySwarmId) {
+            if (swarm.sessionId !== sessionId)
+                continue;
+            if (swarm.runState === "running" || swarm.runState === "paused")
+                swarm.stopWorkers("Thread deleted");
+            this.bySwarmId.delete(swarmId);
+        }
+        this.bySessionId.delete(sessionId);
     }
 
     stopAll(reason = "Emergency stop"): void {

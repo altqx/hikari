@@ -264,6 +264,37 @@ fn inserted_deleted_and_moved_lines_come_back_in_place() {
 }
 
 #[test]
+fn a_line_back_from_an_undone_deletion_keeps_its_earlier_changes_in_review() {
+    let mut f = Fixture::new();
+    let (l2, l4) = (f.l2, f.l4);
+    let first = f.review.begin_turn("ai", "Reword", 0);
+    f.ai("Reword", |d| {
+        set_line_text(d, l2, b"2") && set_line_text(d, l4, b"4")
+    });
+    f.review.begin_turn("ai", "Cut", 0);
+    f.ai("Cut", |d| d.remove_line(l2) && d.remove_line(l4));
+    let cut = ReviewTarget {
+        change: Some(f.review.changes(DOC)[1].id),
+        ..ReviewTarget::default()
+    };
+    assert_eq!(
+        f.review.undo(DOC, &mut f.sessions.session, cut, false),
+        Ok(true)
+    );
+    assert_eq!(
+        texts(&f.sessions.session),
+        [&b"one"[..], b"2", b"three", b"4"]
+    );
+    assert_eq!(f.review.pending_lines(DOC, &f.sessions.session), 2);
+
+    assert_eq!(f.review.restore(first, &mut f.sessions, false), Ok(1));
+    assert_eq!(
+        texts(&f.sessions.session),
+        [&b"one"[..], b"two", b"three", b"four"]
+    );
+}
+
+#[test]
 fn style_and_script_info_changes_are_items_too() {
     let mut f = Fixture::new();
     f.ai("Signs", |d| {

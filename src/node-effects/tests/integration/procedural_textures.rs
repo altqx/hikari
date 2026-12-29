@@ -813,6 +813,58 @@ fn image_node_roundtrips_hss_hash_and_ass_relative_path() {
 }
 
 #[test]
+fn a_grouped_image_node_stays_valid_and_gets_its_hash_in_hss() {
+    use hikari_hss_session::{HssBinding, convert_to_hss};
+    use hikari_node_effects::{FsImageSource, GraphLines, grouped_nodes, hash_image_bytes};
+
+    let root = temp_dir("hss-grouped-image");
+    let png = encode_png(16, 16, |_, _| [255, 255, 255, 255]);
+    fs::write(root.join("logo.png"), &png).unwrap();
+    let port = FsImageSource::new(&root, Some(&root));
+    let plain = texture_graph(
+        r#""type": "textures.image", "fields": {"file": "logo.png"}"#,
+        r##"{"levels": 2, "colours": ["#000000", "#FFFFFF"]}"##,
+    );
+    let grouped = grouped_nodes(&parse_graph(&plain).unwrap(), &["tex".to_owned()], "grp").unwrap();
+    assert!(validate_graph(&grouped).is_empty());
+
+    let mut doc = document_with(&graph_text(&grouped));
+    let graphs = GraphLines::of(&doc);
+    let converted = convert_to_hss(&doc, &root.join("ep.ass")).unwrap();
+    doc.set_native(Some(converted.native));
+    assert_eq!(graphs.into_blocks_with_images(&mut doc, Some(&port)), 1);
+
+    let binding = HssBinding::of(&doc).unwrap();
+    let body = binding
+        .hss()
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            hikari_hss::HssBlock::Graph(g) => Some(g.body.join("\n")),
+            _ => None,
+        })
+        .unwrap();
+    let stored = parse_graph(&body).unwrap();
+    let problems = validate_graph(&stored);
+    assert!(problems.is_empty(), "{problems:?}");
+    let group = stored
+        .nodes
+        .iter()
+        .find(|n| n.node_type == "groups.group")
+        .unwrap();
+    let image = group.fields["graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["type"] == "textures.image")
+        .unwrap();
+    let hashed = format!("logo.png {}", hash_image_bytes(&png));
+    assert_eq!(image["fields"]["file"].as_str(), Some(hashed.as_str()));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn image_node_warns_on_sha256_mismatch_while_still_generating_drawings() {
     use hikari_node_effects::{FsImageSource, ProblemSeverity, hash_image_bytes};
 

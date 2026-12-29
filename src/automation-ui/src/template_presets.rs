@@ -1422,16 +1422,18 @@ pub fn char_range(text: &str, byte_start_1based: usize, byte_len: usize) -> Opti
 pub fn strip_ass_tags_plain(text: &[u8]) -> String {
     let s = String::from_utf8_lossy(text);
     let mut out = String::with_capacity(s.len());
-    let mut depth = 0usize;
-    for ch in s.chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(ch),
-            _ => {}
-        }
+    let mut rest = &*s;
+    while let Some((shown, block)) = rest.split_once('{') {
+        let Some((_, after)) = block.split_once('}') else {
+            break;
+        };
+        out.push_str(shown);
+        rest = after;
     }
-    out.replace("\\N", " ")
+    out.push_str(rest);
+    ["\\N", "\\n", "\\h"]
+        .iter()
+        .fold(out, |text, escape| text.replace(escape, " "))
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -1458,7 +1460,10 @@ mod tests {
         fs::create_dir_all(&dir).expect("create temp dir");
 
         let oversized = dir.join("oversized.ass");
-        fs::write(&oversized, vec![b' '; MAX_PRESET_FILE_BYTES as usize + 64]).unwrap();
+        let mut padded = [BUILTIN_PRESETS[0].bytes, b"\n;"].concat();
+        padded.resize(MAX_PRESET_FILE_BYTES as usize + 64, b' ');
+        assert!(read_karaoke_preset(&padded).is_some());
+        fs::write(&oversized, padded).unwrap();
         let plugins = vec![PluginKaraokePreset {
             plugin_name: "p".into(),
             file: oversized,

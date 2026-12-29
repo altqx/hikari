@@ -116,6 +116,8 @@ script-properties-copy-it-here = Skopiuj tutaj
 
 script-properties-not-copied = Nie udało się skopiować { $file }: { $reason }
 
+script-properties-not-saved = Nie udało się zapisać właściwości skryptu.
+
 script-properties-lines-in-file =
     { $count ->
         [one] { $count } linijka

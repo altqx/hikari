@@ -106,6 +106,12 @@ fn legacy_section_alias(target: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn plugin_rows(cx: &App) -> Vec<PluginCatalogueRow> {
+    cx.try_global::<SettingsPageRegistry>()
+        .map(|reg| reg.plugin_rows(cx))
+        .unwrap_or_default()
+}
+
 fn has_external_section(section_id: &str, cx: &App) -> bool {
     cx.try_global::<SettingsPageRegistry>().is_some_and(|reg| {
         reg.list_live(cx)
@@ -150,7 +156,6 @@ pub struct SettingsPanelView {
     pub(crate) legacy: Option<LegacySettings>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
-    plugin_rows: Vec<PluginCatalogueRow>,
     shortcuts_page: Option<Entity<ShortcutsPageView>>,
     shortcuts_shown: Option<HotkeyFilterMode>,
     /// The settings that differ from their default, as of this frame.
@@ -268,7 +273,6 @@ impl SettingsPanelView {
             legacy: None,
             search_query: String::new(),
             search_result: None,
-            plugin_rows: Vec::new(),
             shortcuts_page: None,
             shortcuts_shown: None,
             modified: BTreeSet::new(),
@@ -345,19 +349,6 @@ impl SettingsPanelView {
 
     pub fn search_result(&self) -> Option<&CatalogueSearchResult> {
         self.search_result.as_ref()
-    }
-
-    pub(crate) fn plugin_rows(&self) -> &[PluginCatalogueRow] {
-        &self.plugin_rows
-    }
-
-    pub fn set_plugin_rows(&mut self, rows: Vec<PluginCatalogueRow>, cx: &mut Context<Self>) {
-        self.plugin_rows = rows;
-        if !self.search_query.is_empty() {
-            let query = self.search_query.clone();
-            self.recompute_search(&query, cx);
-        }
-        cx.notify();
     }
 
     pub fn set_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
@@ -777,7 +768,7 @@ impl SettingsPanelView {
         let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
         let i18n = self.i18n.read(cx);
         let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
-        let mut res = search_catalogue(query, &self.plugin_rows, &changed, project, &tr);
+        let mut res = search_catalogue(query, &plugin_rows(cx), &changed, project, &tr);
 
         let lower_words: Vec<String> = query
             .split_whitespace()

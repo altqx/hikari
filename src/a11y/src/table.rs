@@ -23,6 +23,10 @@ pub enum TableA11yAction {
         line: A11yLineKey,
         column: A11yColumnKey,
     },
+    SetRowSelected {
+        line: A11yLineKey,
+        selected: bool,
+    },
     SetFoldExpanded {
         line: A11yLineKey,
         expanded: bool,
@@ -93,6 +97,7 @@ impl VirtualTableA11yState {
 
 struct EmittedCellBinding {
     key: CellKey,
+    selected: bool,
     fold: FoldState,
     node_id: accesskit::NodeId,
 }
@@ -201,6 +206,19 @@ impl Element for TableActionBinder {
                 },
             );
 
+            let on_click = self.on_action.clone();
+            let selected = !cell.selected;
+            window.on_a11y_action(cell.node_id, accesskit::Action::Click, move |_, w, cx| {
+                on_click(
+                    TableA11yAction::SetRowSelected {
+                        line: key.line,
+                        selected,
+                    },
+                    w,
+                    cx,
+                );
+            });
+
             match cell.fold {
                 FoldState::Collapsed => {
                     let on_expand = self.on_action.clone();
@@ -275,7 +293,7 @@ where
     let column_count = snapshot.column_count;
 
     element
-        .role(accesskit::Role::Table)
+        .role(accesskit::Role::Grid)
         .aria_label(table_name)
         .aria_row_count(row_count)
         .aria_column_count(column_count)
@@ -329,6 +347,7 @@ fn emit_table_snapshot(
         node.set_size_of_set(snapshot.row_count);
         node.set_selected(cell.selected);
         node.set_read_only();
+        node.add_action(accesskit::Action::Click);
         node.add_action(accesskit::Action::Focus);
         node.add_action(accesskit::Action::ScrollIntoView);
         match cell.fold {
@@ -351,6 +370,7 @@ fn emit_table_snapshot(
             }
             emitted.cells.push(EmittedCellBinding {
                 key: cell.key,
+                selected: cell.selected,
                 fold: cell.fold,
                 node_id: id,
             });

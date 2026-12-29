@@ -336,6 +336,15 @@ fn localize_with<'a>(
         if let Some(obj) = setting.definition.as_object_mut() {
             replace_json_str(obj, "title", &mut lookup_locale);
             replace_json_str(obj, "description", &mut lookup_locale);
+            replace_json_str(obj, "group", &mut lookup_locale);
+            replace_json_str(obj, "deprecated", &mut lookup_locale);
+            if let Some(words) = obj.get_mut("keywords").and_then(Value::as_array_mut) {
+                for word in words {
+                    if let Value::String(word) = word {
+                        replace_field(word, &mut lookup_locale);
+                    }
+                }
+            }
             if let Some(opts) = obj.get_mut("options").and_then(Value::as_array_mut) {
                 for opt in opts {
                     if let Some(opt_obj) = opt.as_object_mut() {
@@ -674,13 +683,27 @@ pub fn missing_text(manifest: &Manifest, english: &Catalog) -> Option<(String, S
             english,
         );
         if let Some(obj) = s.definition.as_object() {
-            if let Some(d) = obj.get("description").and_then(Value::as_str) {
-                find_missing(
-                    &mut missing,
-                    d,
-                    || format!("/contributes/settings/{i}/description"),
-                    english,
-                );
+            for field in ["description", "group", "deprecated"] {
+                if let Some(text) = obj.get(field).and_then(Value::as_str) {
+                    find_missing(
+                        &mut missing,
+                        text,
+                        || format!("/contributes/settings/{i}/{field}"),
+                        english,
+                    );
+                }
+            }
+            if let Some(words) = obj.get("keywords").and_then(Value::as_array) {
+                for (j, word) in words.iter().enumerate() {
+                    if let Some(word) = word.as_str() {
+                        find_missing(
+                            &mut missing,
+                            word,
+                            || format!("/contributes/settings/{i}/keywords/{j}"),
+                            english,
+                        );
+                    }
+                }
             }
             if let Some(opts) = obj.get("options").and_then(Value::as_array) {
                 for (j, opt) in opts.iter().enumerate() {
@@ -704,5 +727,80 @@ pub fn missing_text(manifest: &Manifest, english: &Catalog) -> Option<(String, S
             english,
         );
     }
+    missing.or_else(|| missing_content_text(manifest, english))
+}
+
+fn missing_in_list<T, const N: usize>(
+    items: &[T],
+    list: &str,
+    fields: impl Fn(&T) -> [(&'static str, &str); N],
+    english: &Catalog,
+) -> Option<(String, String)> {
+    let mut missing = None;
+    for (i, item) in items.iter().enumerate() {
+        for (field, text) in fields(item) {
+            find_missing(
+                &mut missing,
+                text,
+                || format!("/contributes/{list}/{i}/{field}"),
+                english,
+            );
+        }
+    }
     missing
+}
+
+fn missing_content_text(m: &Manifest, english: &Catalog) -> Option<(String, String)> {
+    missing_in_list(
+        &m.nodes,
+        "nodes",
+        |x| [("title", &x.title), ("summary", &x.summary)],
+        english,
+    )
+    .or_else(|| missing_in_list(&m.formats, "formats", |x| [("title", &x.title)], english))
+    .or_else(|| missing_in_list(&m.programs, "programs", |x| [("title", &x.title)], english))
+    .or_else(|| missing_in_list(&m.styles, "styles", |x| [("title", &x.title)], english))
+    .or_else(|| missing_in_list(&m.graphs, "graphs", |x| [("title", &x.title)], english))
+    .or_else(|| missing_in_list(&m.layouts, "layouts", |x| [("title", &x.title)], english))
+    .or_else(|| {
+        missing_in_list(
+            &m.dictionaries,
+            "dictionaries",
+            |x| [("title", &x.title)],
+            english,
+        )
+    })
+    .or_else(|| {
+        missing_in_list(
+            &m.snippets,
+            "snippets",
+            |x| [("title", &x.title), ("description", &x.description)],
+            english,
+        )
+    })
+    .or_else(|| {
+        missing_in_list(
+            &m.mcp_servers,
+            "mcpServers",
+            |x| [("title", &x.title), ("description", &x.description)],
+            english,
+        )
+    })
+    .or_else(|| {
+        missing_in_list(
+            &m.language_servers,
+            "languageServers",
+            |x| [("title", &x.title)],
+            english,
+        )
+    })
+    .or_else(|| missing_in_list(&m.themes, "themes", |x| [("title", &x.title)], english))
+    .or_else(|| {
+        missing_in_list(
+            &m.icon_themes,
+            "iconThemes",
+            |x| [("title", &x.title)],
+            english,
+        )
+    })
 }

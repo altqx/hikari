@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::format::atoi_str;
 use crate::gradient_geometry::{
     Contour, MaskFrame, Point, Rect, Shape, as_rect, box_mask, format_shape, inset, linear_frame,
     parse_drawing, rect_contour, ring_mask, slab, star_mask, vignette_mask, wedge_mask,
@@ -271,23 +272,6 @@ struct ClipRead {
     shape: Shape,
 }
 
-fn atoi_prefix(s: &str) -> i32 {
-    let s = s.trim_start();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
-        i += 1;
-    }
-    let start_digits = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == start_digits {
-        return 0;
-    }
-    s[..i].parse::<i32>().unwrap_or(0)
-}
-
 fn clip_of(pieces: &[TextPiece]) -> Option<ClipRead> {
     for p in pieces {
         if !p.block {
@@ -327,7 +311,7 @@ fn clip_of(pieces: &[TextPiece]) -> Option<ClipRead> {
             if let Some(comma) = inner.find(',')
                 && !inner[..comma].contains('m')
             {
-                let scale = atoi_prefix(&inner[..comma]).max(1);
+                let scale = atoi_str(&inner[..comma]).max(1);
                 divisor = 2_f64.powi(scale - 1);
                 draw = &inner[comma + 1..];
             }

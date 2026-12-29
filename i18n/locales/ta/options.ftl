@@ -318,6 +318,8 @@ options-glossary = சொற்களஞ்சியம்
 
 options-change-the-active-line-when = தேர்வில் சேர்க்கும்போது செயலில் உள்ள வரியை மாற்று
 
+options-do-not-centre-the-active = செயலில் உள்ள வரிக்குச் செல்லும்போது அதை மையப்படுத்த வேண்டாம்
+
 options-keep-the-selection-when-duplicating = வரிகளை நகலாக்கும்போது தேர்வை வை
 
 options-find-the-visible-line-after = முழுத் திரையிலிருந்து வெளியேறிய பின் தெரியும் வரியைக் கண்டுபிடி

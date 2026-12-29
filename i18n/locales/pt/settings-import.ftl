@@ -141,3 +141,137 @@ settings-import-the-import-could-not-be = Não foi possível preparar a importa�
 settings-import-there-is-no-earlier-generation = Não há nenhum backup de configurações anterior disponível para restaurar.
 
 settings-import-the-settings-before-the-import = Suas configurações anteriores entrarão em vigor na próxima reinicialização.
+
+settings-import-note-file-encoding = Lido como { $arg1 }
+
+settings-import-note-file-records = Registros lidos: { $arg1 }
+
+settings-import-note-file-not-text = Não é um texto válido, então nada é lido dele
+
+settings-import-note-file-choose-encoding = Não é UTF-8. Nada é lido até você escolher uma codificação
+
+settings-import-note-file-too-large = Maior que 16 MB, então nada é lido dele
+
+settings-import-note-old-names = De uma versão mais antiga: os nomes antigos são lidos como os novos
+
+settings-import-note-unclosed-block = Um bloco sem o “{ "}" }” de fechamento é ignorado
+
+settings-import-note-short-config = A versão anterior não usava um arquivo com 10 registros ou menos
+
+settings-import-note-hotkeys-outdated = A versão anterior considerou este arquivo desatualizado e usou os atalhos padrão
+
+settings-import-note-hotkeys-recovered = A versão anterior usava os atalhos padrão em vez deste arquivo; aqui são lidos os atalhos do próprio arquivo
+
+settings-import-note-personal-dictionary = Seu dicionário pessoal
+
+settings-import-note-fix-minor-errors = O HikariSub não tem mais Corrigir pequenos erros
+
+settings-import-note-themes = Os temas da versão anterior e suas cores não são importados
+
+settings-import-note-renamed = Renomeado de { $arg1 }
+
+settings-import-note-no-toolbar = O HikariSub não tem barra de ferramentas principal
+
+settings-import-note-updater = O padrão do próprio HikariSub é usado
+
+settings-import-note-editor-always = O editor está sempre visível; os layouts substituem o seu botão
+
+settings-import-note-layouts = As predefinições e os layouts salvos substituem as disposições de Exibir
+
+settings-import-note-old-name = Um nome antigo que a versão anterior já não lia
+
+settings-import-note-unknown-option = O HikariSub não conhece esta configuração
+
+settings-import-note-read-as = Valor inválido; a versão anterior o lia como “{ $arg1 }”
+
+settings-import-note-not-settled = Mantido para revisão: o HikariSub talvez não o use
+
+settings-import-note-foreign-path = Inclui um caminho de outro sistema operacional
+
+settings-import-note-no-renderer = { $arg1 } não está instalado aqui, então o libass é usado
+
+settings-import-note-yours-kept = Seu valor atual é mantido, a menos que você escolha importar
+
+settings-import-note-changed-since = Alterado desde a última importação, então seu valor é mantido
+
+settings-import-note-set-again = Definido novamente em { $arg1 }; vale o último
+
+settings-import-note-audio-reset = A versão anterior usou os padrões de áudio porque o AudioConfig.txt não existia ou era de outra versão
+
+settings-import-note-not-in-files = Não está nos arquivos da versão anterior; seu valor atual permanece
+
+settings-import-note-blank-keys = Nenhuma tecla está definida, o que não prova que o atalho foi removido de propósito
+
+settings-import-note-bad-macro-name = Este nome não indica a qual script e macro pertence
+
+settings-import-note-macro-later = Associado ao seu script quando os scripts são carregados
+
+settings-import-note-macro-taken = Outra macro já usa estas teclas
+
+settings-import-note-exit-closes = Aqui, Sair com Alt+F4 fecha apenas a sua janela, como Fechar janela
+
+settings-import-note-no-panel-letter = Não indica para qual painel é o atalho
+
+settings-import-note-no-such-key = O HikariSub não tem uma tecla chamada “{ $arg1 }”
+
+settings-import-note-keys-as-text = Estas teclas não têm equivalente aqui e são mantidas como texto
+
+settings-import-note-default-not-listed = Não está no arquivo da versão anterior, que então usava { $arg1 }; escolha para remover o atalho
+
+settings-import-note-legacy-unbound = Não está no arquivo da versão anterior, então não tinha teclas lá; escolha para remover o atalho
+
+settings-import-note-your-keys = Seu atalho para { $arg1 } usa estas teclas; revise antes de importar
+
+settings-import-note-default-keys = O atalho padrão de { $arg1 } usa estas teclas
+
+settings-import-note-keys-go-to = As teclas dele vão para { $arg1 }
+
+settings-import-note-aegisub-unbound = O Aegisub não tem teclas para isto neste painel; escolha para remover o atalho
+
+settings-import-note-indexing = A indexação é automática
+
+settings-import-note-macros-panel = As macros e seus atalhos ficam no painel Automação
+
+settings-import-note-dummy-audio = Um vídeo fictício tem seu próprio áudio silencioso
+
+settings-import-note-save-as = Salvar como converte para ASS
+
+settings-import-note-export-as = Exportar como grava uma cópia nesse formato
+
+settings-import-note-aegisub-hotkeys = Atalhos do Aegisub lidos: { $arg1 }
+
+settings-import-note-aegisub-invalid = Não é um arquivo de atalhos válido do Aegisub, então nada é lido dele
+
+settings-import-note-no-command = O HikariSub não tem este comando
+
+settings-import-note-recent-menu = Um menu de arquivos recentes, não um comando
+
+settings-import-note-mac-window = Um comando de janela do macOS; o atalho do próprio sistema o executa
+
+settings-import-note-audio-setting = Defina em Configurações › Áudio
+
+settings-import-note-language = O idioma é definido em Configurações › Geral
+
+settings-import-note-new-window = Mova uma aba para fora para abrir uma nova janela
+
+settings-import-note-karaoke = Use o botão de karaokê no painel de áudio
+
+settings-import-note-charset = O HikariSub detecta sozinho a codificação do arquivo
+
+settings-import-note-select-all = A grade sempre usa Ctrl+A para Selecionar tudo
+
+settings-import-note-aspect = Use Alterar proporção
+
+settings-import-note-detach = Mude o layout para mover o painel de vídeo
+
+settings-import-note-no-panel = O HikariSub não tem um painel para “{ $arg1 }”
+
+settings-import-note-one-key = Cada painel mantém um atalho por comando; { $arg1 } é importado
+
+settings-import-note-keys-taken = Estas teclas vão para { $arg1 }, que vem primeiro
+
+settings-import-note-copied = Copiado sem alterações
+
+settings-import-note-dictionary-pair = Um dicionário precisa dos arquivos .dic e .aff
+
+settings-import-note-bundled = Substituiria o dicionário de mesmo nome que vem com o HikariSub

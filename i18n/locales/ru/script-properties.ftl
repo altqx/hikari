@@ -116,6 +116,8 @@ script-properties-copy-it-here = Скопировать сюда
 
 script-properties-not-copied = Не удалось скопировать { $file }: { $reason }
 
+script-properties-not-saved = Не удалось сохранить свойства скрипта.
+
 script-properties-lines-in-file =
     { $count ->
         [one] { $count } строка

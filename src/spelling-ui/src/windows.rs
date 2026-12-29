@@ -196,7 +196,7 @@ mod tests {
 
     use gpui::TestAppContext;
     use hikari_ass::load_ass;
-    use hikari_document::DocumentSession;
+    use hikari_document::{DocumentSession, DraftChange};
     use hikari_i18n::I18n;
     use hikari_settings::{Defaults, ids};
     use hikari_shell::{
@@ -209,6 +209,7 @@ mod tests {
     use super::*;
     use crate::controller::WalkOp;
     use crate::grammar::HarperGrammarBackend;
+    use crate::panel::found_in_line;
 
     const SECOND_WINDOW: WindowId = WindowId(1);
 
@@ -359,6 +360,62 @@ mod tests {
             assert!(idle.current.is_none());
             assert_eq!(idle.empty_action, i18n.get("spelling-check-spelling"));
         });
+    }
+
+    #[gpui::test]
+    fn a_check_held_back_by_an_invalid_edit_is_not_reported_as_finished(cx: &mut TestAppContext) {
+        let folder = Folder::new("held-back-check");
+        cx.update(|cx| install(&folder.0, cx));
+        load(cx);
+        let mut session = one_line("fine\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,fyne");
+        let line = session.document().lines().next().unwrap().id;
+        let invalid = DraftChange {
+            margin_left: Some(-1),
+            ..DraftChange::default()
+        };
+        assert!(session.edit_draft(line, &invalid));
+        assert!(session.draft_problem().is_some());
+        let i18n = I18n::bundled();
+        let spelling = cx.update(|cx| window_spelling_service(FIRST_WINDOW, cx));
+        spelling.update(cx, |spelling, _| {
+            spelling
+                .run_walk_op(1, &mut session, WalkOp::Start)
+                .0
+                .unwrap();
+            let state = spelling.walk_view_state(Some(&session), false, false, false, &i18n);
+            assert!(state.current.is_none());
+            assert_eq!(
+                state.empty_heading,
+                i18n.get("documents-the-edited-line-cannot-be")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn a_misspelled_translation_is_shown_in_the_translation(cx: &mut TestAppContext) {
+        let folder = Folder::new("translation-context");
+        cx.update(|cx| install(&folder.0, cx));
+        load(cx);
+        let ass = "[Script Info]\nTLMode: Yes\nTLMode Style: O\n\
+            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Comment: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,Bonjour tout le monde\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,,fine fyne fine\n";
+        let mut session = DocumentSession::from_loaded(load_ass(ass.as_bytes()));
+        let i18n = I18n::bundled();
+        let spelling = cx.update(|cx| window_spelling_service(FIRST_WINDOW, cx));
+        let found = spelling.update(cx, |spelling, _| {
+            spelling
+                .run_walk_op(1, &mut session, WalkOp::Start)
+                .0
+                .unwrap();
+            spelling
+                .walk_view_state(Some(&session), false, false, false, &i18n)
+                .current
+                .expect("the misspelled translation")
+        });
+        let (context, mark) = found_in_line(session.document(), &found).unwrap();
+        assert_eq!(context, ("fine ".to_owned(), " fine".to_owned()));
+        assert_eq!(mark.map(|mark| (mark.start, mark.end)), Some((5, 8)));
     }
 
     #[gpui::test]

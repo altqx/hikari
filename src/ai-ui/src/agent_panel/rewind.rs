@@ -374,16 +374,7 @@ impl AgentPanelView {
         let checkpoint = checkpoint_for(turn.review_turn, cx);
         let subtitle_missing =
             turn.review_turn == 0 || checkpoint.as_ref().is_some_and(ReviewCheckpoint::is_empty);
-        let can_confirm = match bar.scope {
-            RewindScope::SubtitlesOnly => {
-                if self.restore_checkpoint_cb.is_some() && checkpoint.is_none() {
-                    turn.review_turn > 0
-                } else {
-                    !subtitle_missing
-                }
-            }
-            RewindScope::SubtitlesAndChat | RewindScope::ForkThreadHere => true,
-        };
+        let can_confirm = bar.scope != RewindScope::SubtitlesOnly || !subtitle_missing;
 
         let turn_count = bar.turns.len();
         let turn_num = bar.selected_turn_pos + 1;
@@ -550,7 +541,7 @@ impl AgentPanelView {
             }
         }
 
-        if selected_scope == RewindScope::SubtitlesOnly && !can_confirm {
+        if selected_scope != RewindScope::ForkThreadHere && subtitle_missing {
             box_view = box_view.child(
                 div()
                     .type_role(TypeRole::SMALL, cx)

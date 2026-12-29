@@ -397,10 +397,11 @@ impl VisualSubBar {
         if !scrub.active && dx.abs() < 3.0 {
             return;
         }
-        scrub.last_x = x;
+        let whole_dx = dx.round();
+        scrub.last_x += whole_dx;
         scrub.active = true;
         let step = scrub.step * if shift { 0.1 } else { 1.0 };
-        let next = scrub.current + f64::from(dx.round()) * step;
+        let next = scrub.current + f64::from(whole_dx) * step;
         let text = format_number(next);
         if text == scrub.sent {
             return;

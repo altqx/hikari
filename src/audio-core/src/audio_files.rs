@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use hikari_document::DocumentSession;
+use hikari_settings::owned_file::replace_file;
 
 use crate::audio_box::AudioBox;
 use crate::display_audio::{DisplayAudio, is_being_written, is_cache_part_of};
@@ -161,16 +162,16 @@ pub fn wav_bytes_16bit_mono(sample_rate: i32, samples: &[i16]) -> Result<Vec<u8>
     Ok(out)
 }
 
-fn check_target_not_symlink_or_dir(path: &Path) -> Result<bool, SaveAudioError> {
+fn check_target_not_symlink_or_dir(path: &Path) -> Result<(), SaveAudioError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || meta.is_dir() {
                 Err(SaveAudioError::InvalidTarget)
             } else {
-                Ok(true)
+                Ok(())
             }
         }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(SaveAudioError::Io(err)),
     }
 }
@@ -211,16 +212,7 @@ pub fn write_file_atomically_checked(path: &Path, bytes: &[u8]) -> Result<(), Sa
         return Err(SaveAudioError::Io(err));
     }
 
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        #[cfg(windows)]
-        {
-            if check_target_not_symlink_or_dir(path)?
-                && fs::remove_file(path).is_ok()
-                && fs::rename(&tmp_path, path).is_ok()
-            {
-                return Ok(());
-            }
-        }
+    if let Err(err) = replace_file(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(SaveAudioError::Io(err));
     }

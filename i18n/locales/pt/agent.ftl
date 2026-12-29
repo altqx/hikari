@@ -939,10 +939,6 @@ agent-visual-frame-unavailable = Prévia do quadro indisponível
 
 agent-clip-preview-title = Clipe de prévia com legenda fixa
 
-agent-clip-play = Reproduzir
-
-agent-clip-pause = Pausar
-
 agent-clip-open = Abrir prévia
 
 agent-clip-jump = Ir para o início
@@ -958,6 +954,8 @@ agent-batch-mode-hss = Patch HSS
 agent-batch-mode-apply = Edição em lote
 
 agent-batch-dry-run = Simulação
+
+agent-batch-not-applied = Não aplicado
 
 agent-batch-affected-lines =
     { $count ->
@@ -1132,6 +1130,8 @@ agent-swarm-bible-empty = Nenhum glossário ou bíblia de personagens carregado.
 
 agent-swarm-bible-lock = Travar
 
+agent-swarm-bible-lock-failed = O termo está travado somente nesta execução. Não foi possível atualizar o GLOSSARY.md.
+
 agent-swarm-bible-conflict = Conflito
 
 agent-swarm-bible-policy-locked = Travado
@@ -1195,6 +1195,8 @@ agent-swarm-board-placeholder-all = Envie mensagem ao mural ou mencione @agente�
 agent-swarm-board-target-all = Todos
 
 agent-swarm-board-send = Enviar
+
+agent-swarm-message-unsent = Não foi possível enviar sua mensagem ao Swarm. Tente novamente.
 
 agent-swarm-board-seq = #{ $seq }
 

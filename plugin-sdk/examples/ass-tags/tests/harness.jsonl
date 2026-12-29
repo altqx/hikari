@@ -1,5 +1,8 @@
 {"complete": {"text": "{\\fa}Hello", "offset": 4}, "expect": {"items": [{"label": "\\fad", "from": 1, "to": 4}]}}
 {"hover": {"text": "\\fad(100,100)"}, "expect": {"text": "Fade in and out (ms)"}}
-{"run": "strip-tags", "expect": {"stripped": 1}}
+{"hover": {"text": "{\\fad(100,100)\\blur2}Hi", "offset": 17}, "expect": {"text": "Gaussian edge blur", "from": 14, "to": 20}}
+{"hover": {"text": "{\\fad(100,100)\\blur2}Hi", "offset": 21}, "expect": null}
+{"hover": {"text": "{\\clip(0,0,1,1)}", "offset": 3}, "expect": null}
+{"run": "strip-tags", "expect": {"stripped": 2}}
 {"run": "strip-tags", "expect": {"stripped": 0}}
-{"call": "lines.get", "params": {"ids": [1]}, "expect": {"lines": [{"text": "Hello world"}]}}
+{"call": "lines.get", "params": {"ids": [1, 3, 4]}, "expect": {"lines": [{"text": "Hello world"}, {"text": "Hello"}, {"text": "a { b"}]}}

@@ -9,7 +9,7 @@ import { kindOfStatus, ProviderError } from "./errors";
 import { kKeyPlaceholder } from "./relay";
 import { sdk } from "./sdks";
 import { nativeSearch, providerState } from "./search";
-import type { AudioPart, MediaResolution, Request, StopReason, VideoPart } from "./types";
+import type { AudioPart, MediaResolution, ReasoningEffort, Request, StopReason, VideoPart } from "./types";
 
 type Json = Record<string, unknown>;
 
@@ -24,6 +24,16 @@ const kMediaResolutionLevels: Record<MediaResolution, string> = {
     medium: "MEDIA_RESOLUTION_MEDIUM",
     high: "MEDIA_RESOLUTION_HIGH",
 };
+
+const kThinkingBudgets: Record<ReasoningEffort, number> = { low: 1024, medium: 8192, high: 24576 };
+
+/** Gemini 2.5 takes a token budget, and Gemini 3 and later a level, of which Gemini 3 Pro has no medium. */
+function thinkingConfig(model: string, effort: ReasoningEffort | undefined): Json | undefined {
+    const version = Number(/^gemini-(\d+(?:\.\d+)?)/.exec(model)?.[1] ?? 0);
+    if (!effort || version < 2.5 || (effort === "medium" && model.startsWith("gemini-3-pro")))
+        return undefined;
+    return version < 3 ? { thinkingBudget: kThinkingBudgets[effort] } : { thinkingLevel: effort.toUpperCase() };
+}
 
 const kRefused = new Set([
     "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
@@ -293,6 +303,7 @@ async function deleteGeminiFile(options: ClientOptions, fileName: string): Promi
 async function buildContents(
     options: ClientOptions,
     request: Request,
+    search: boolean,
     signal: AbortSignal,
     uploadedFiles: string[],
 ): Promise<Json[]> {
@@ -301,7 +312,8 @@ async function buildContents(
     const callNames = new Map<string, string>();
     const out: Json[] = [];
     for (const message of request.messages) {
-        const kept = message.author === "assistant" ? providerState(message, "gemini") as Json[] | undefined : undefined;
+        const kept = search && message.author === "assistant"
+            ? providerState(message, "gemini") as Json[] | undefined : undefined;
         if (kept) {
             for (const part of kept) {
                 const call = part.functionCall as Json | undefined;
@@ -495,12 +507,13 @@ export function geminiClient(options: ClientOptions): Client {
         },
         async complete(request, out, signal, cache) {
             const search = nativeSearch(config, request);
+            const thinking = thinkingConfig(request.model, request.reasoningEffort);
             const rawParts: Json[] = [];
             const uploadedFiles: string[] = [];
             let serverTools = false;
             let stop: StopReason | undefined;
             try {
-                const contents = await buildContents(options, request, signal, uploadedFiles);
+                const contents = await buildContents(options, request, search, signal, uploadedFiles);
                 const stream = await ai.models.generateContentStream({
                     model: request.model,
                     contents: contents as never,
@@ -508,6 +521,7 @@ export function geminiClient(options: ClientOptions): Client {
                         abortSignal: signal,
                         ...(cache ? { cachedContent: cache } : prefix(request, search) as never),
                         ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
+                        ...(thinking ? { thinkingConfig: thinking as never } : {}),
                     },
                 });
                 for await (const chunk of stream as AsyncIterable<Json>) {

@@ -195,6 +195,52 @@ fn inline_run_without_model_nothing_sent() {
 }
 
 #[test]
+fn inline_run_with_no_sidecar_fails_every_line_of_a_large_selection() {
+    const LINES: u64 = 20_000;
+    let providers = Arc::new(Mutex::new(Providers::new(
+        MemConfig::default(),
+        MemKeys::default(),
+    )));
+    let mut provider = preset_provider(Preset::OpenAI, "oa", "OpenAI");
+    provider.models = vec![Model {
+        id: "m".to_owned(),
+        ..Model::default()
+    }];
+    providers
+        .lock()
+        .unwrap()
+        .add(provider, "sk-inline")
+        .unwrap();
+    let config = providers.lock().unwrap().config().clone();
+    let prepared = prep("hello");
+    let jobs = (1..=LINES).map(|key| InlineJob {
+        key,
+        prepared: prepared.clone(),
+    });
+    let failed = Arc::new(Mutex::new(Vec::new()));
+    let ended = Arc::new(Mutex::new(None));
+    let (failed_c, ended_c) = (Arc::clone(&failed), Arc::clone(&ended));
+    let run = InlineRun::new(
+        Role::Translator,
+        jobs.collect(),
+        InlineWiring {
+            requests: Some(Arc::new(AiRequests::new(providers, Arc::new(|| None)))),
+            config: Some(Arc::new(move || Some(config.clone()))),
+            line_done: Some(Arc::new(move |line| {
+                if line.error.is_some() {
+                    failed_c.lock().unwrap().push(line.key);
+                }
+            })),
+            finished: Some(Arc::new(move |end| *ended_c.lock().unwrap() = Some(end))),
+            ..InlineWiring::default()
+        },
+    );
+    run.start();
+    assert_eq!(*ended.lock().unwrap(), Some(InlineEnd::Done));
+    assert!(failed.lock().unwrap().iter().copied().eq(1..=LINES));
+}
+
+#[test]
 fn translation_pipeline_handles_large_batch_and_dropped_keys() {
     let (host, providers, reqs, dir) = make_setup("pipe-large", "inline-upper", None);
     let jobs: Vec<TranslationJob> = (1..=500)

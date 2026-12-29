@@ -1,5 +1,6 @@
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_subtitle::{DocumentTime, LineId, SharedLine, SubtitleFormat, TimeField};
+use hikari_editor_core::micro_dvd_field_time;
+use hikari_subtitle::{DocumentTime, FrameRate, LineId, SharedLine, SubtitleFormat, TimeField};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const US_PER_MS: i64 = 1000;
@@ -12,14 +13,18 @@ pub fn zero_it(ms: i32) -> i32 {
     (ms / 10) * 10
 }
 
-pub fn micro_dvd_fps(document: &SubtitleDocument) -> Option<f64> {
+pub fn micro_dvd_rate(document: &SubtitleDocument) -> Result<Option<FrameRate>, CommandRefusal> {
     if document.parts().format != SubtitleFormat::MicroDvd {
-        return None;
+        return Ok(None);
     }
-    let Some(rate) = document.parts().frame_rate else {
-        return Some(0.0);
-    };
-    Some(rate.numerator as f64 / rate.denominator as f64)
+    match document.parts().frame_rate {
+        Some(rate) if rate.numerator > 0 && rate.denominator > 0 => Ok(Some(rate)),
+        _ => Err(CommandRefusal::Invalid),
+    }
+}
+
+pub fn micro_dvd_frame(ms: i32, rate: Option<FrameRate>) -> Option<i64> {
+    micro_dvd_field_time(i64::from(ms), rate).map(|time| time.frame)
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -28,14 +33,10 @@ pub struct Retime {
     pub end_ms: Option<i32>,
 }
 
-fn apply_time(field: &mut TimeField, frame: &mut Option<i64>, ms: i32, fps: Option<f64>) {
+fn apply_time(field: &mut TimeField, frame: &mut Option<i64>, ms: i32, rate: Option<FrameRate>) {
     let clamped = ms.max(0);
     field.value = DocumentTime::from_microseconds(i64::from(clamped) * US_PER_MS);
-    if let Some(fps) = fps
-        && fps > 0.0
-    {
-        *frame = Some(((clamped as f32) * ((fps as f32) / 1000.0)).ceil() as i64);
-    }
+    *frame = micro_dvd_frame(clamped, rate).or(*frame);
 }
 
 pub fn retime(
@@ -44,7 +45,7 @@ pub fn retime(
     times: &BTreeMap<LineId, Retime>,
 ) -> Result<bool, CommandRefusal> {
     let touches: BTreeSet<LineId> = times.keys().copied().collect();
-    let fps = micro_dvd_fps(session.document());
+    let rate = micro_dvd_rate(session.document()).unwrap_or_default();
     let selection = session.selection().clone();
     let version = session.next_change_version();
     let mut changed = false;
@@ -63,12 +64,12 @@ pub fn retime(
             let mut updated = (**existing).clone();
             if let Some(start) = t.start_ms {
                 let mut frame = updated.start_frame();
-                apply_time(&mut updated.start, &mut frame, start, fps);
+                apply_time(&mut updated.start, &mut frame, start, rate);
                 updated.set_start_frame(frame);
             }
             if let Some(end) = t.end_ms {
                 let mut frame = updated.end_frame();
-                apply_time(&mut updated.end, &mut frame, end, fps);
+                apply_time(&mut updated.end, &mut frame, end, rate);
                 updated.set_end_frame(frame);
             }
             let after = (

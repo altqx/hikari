@@ -1,4 +1,7 @@
 use hikari_automation::*;
+use hikari_lua_protocol::{HostService, HostServiceRequest};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn linux_context() -> AutomationPathContext {
     AutomationPathContext {
@@ -51,6 +54,8 @@ fn decode_path_legacy_quirks_are_pinned() {
     let c = linux_context();
     assert_eq!(decode_automation_path("?axxix/f", &c), "/media/show/f");
     assert_eq!(decode_automation_path("?other/f", &c), "?other/f");
+    assert_eq!(decode_automation_path("?auxié/f", &c), "/media/show/f");
+    assert_eq!(decode_automation_path("?videé", &c), "/media/show");
     assert_eq!(decode_automation_path("?a", &c), "?a");
     assert_eq!(decode_automation_path("C:\\x\\y", &c), "C:/x/y");
     let mut none = c;
@@ -77,6 +82,44 @@ fn decode_path_windows_separators() {
         decode_automation_path("?temp/x", &c),
         "C:\\Hikari\\Automation\\temp\\x"
     );
+}
+
+type PickReply = Box<dyn FnOnce(Option<Vec<String>>)>;
+
+#[derive(Default)]
+struct OpenPickers(Vec<PickReply>);
+
+impl FilePickerPort for OpenPickers {
+    fn pick(&mut self, _: FilePickerRequest, reply: PickReply) {
+        self.0.push(reply);
+    }
+
+    fn withdraw(&mut self) {}
+}
+
+#[test]
+fn a_withdrawn_file_picker_leaves_the_next_runs_picker_open() {
+    let memory = RouterMemory::default();
+    let mut pickers = OpenPickers::default();
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    for run in [1, 2] {
+        memory.withdraw();
+        let mut router = AutomationServiceRouter::with_memory(&memory);
+        router.set_file_picker(Some(&mut pickers));
+        let answers = Rc::clone(&answers);
+        router.handle(
+            &HostServiceRequest {
+                service: HostService::OpenFiles,
+                run,
+                ..HostServiceRequest::default()
+            },
+            Box::new(move |reply| answers.borrow_mut().push((run, reply.strings))),
+        );
+    }
+    for reply in pickers.0 {
+        reply(Some(vec!["/picked.ass".to_owned()]));
+    }
+    assert_eq!(*answers.borrow(), [(2, vec!["/picked.ass".to_owned()])]);
 }
 
 #[test]

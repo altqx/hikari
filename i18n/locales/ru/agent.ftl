@@ -955,10 +955,6 @@ agent-visual-frame-unavailable = Предпросмотр кадра недос�
 
 agent-clip-preview-title = Прожжённый клип предпросмотра
 
-agent-clip-play = Воспроизвести
-
-agent-clip-pause = Пауза
-
 agent-clip-open = Открыть предпросмотр
 
 agent-clip-jump = Перейти в начало
@@ -974,6 +970,8 @@ agent-batch-mode-hss = Патч HSS
 agent-batch-mode-apply = Пакетная правка
 
 agent-batch-dry-run = Пробный прогон
+
+agent-batch-not-applied = Не применено
 
 agent-batch-affected-lines =
     { $count ->
@@ -1153,6 +1151,8 @@ agent-swarm-bible-empty = Глоссарий или справочник пер�
 
 agent-swarm-bible-lock = Закрепить
 
+agent-swarm-bible-lock-failed = Термин закреплён только для этого запуска. Не удалось обновить GLOSSARY.md.
+
 agent-swarm-bible-conflict = Конфликт
 
 agent-swarm-bible-policy-locked = Закреплено
@@ -1216,6 +1216,8 @@ agent-swarm-board-placeholder-all = Написать на доску или уп
 agent-swarm-board-target-all = Всем
 
 agent-swarm-board-send = Отправить
+
+agent-swarm-message-unsent = Не удалось отправить сообщение рою. Повторите попытку.
 
 agent-swarm-board-seq = #{ $seq }
 

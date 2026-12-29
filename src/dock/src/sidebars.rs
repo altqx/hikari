@@ -417,27 +417,6 @@ impl SideBarFrameState {
         self.effective_width(edge, window_width, middle_min_width)
     }
 
-    /// Resizes `edge` by dragging its inner edge `outward_delta` pixels (positive widens the bar),
-    /// clamping to [`Self::side_bar_room`] and collapsing below [`SIDEBAR_MIN_WIDTH`].
-    pub fn resize_edge_by(
-        &mut self,
-        edge: SideBarEdge,
-        outward_delta: f32,
-        window_width: f32,
-        middle_min_width: f32,
-    ) -> f32 {
-        if !self.slot(edge).open {
-            return 0.0;
-        }
-        let current = self.effective_width(edge, window_width, middle_min_width);
-        self.resize_edge_to(
-            edge,
-            current + outward_delta,
-            window_width,
-            middle_min_width,
-        )
-    }
-
     /// Serializes the side-bar state to JSON for persistence across restarts.
     pub fn to_json(&self) -> Result<String, DockError> {
         serde_json::to_string(self).map_err(|err| DockError::Serialization(err.to_string()))

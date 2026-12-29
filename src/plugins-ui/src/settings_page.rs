@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -13,6 +13,7 @@ use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType};
 use hikari_plugin_protocol::project_plugins::projectable;
 use hikari_plugin_runtime::secrets::{PluginSecrets, SecretOwner};
+use hikari_settings::{PluginCatalogueRow, search_catalogue};
 use hikari_shell::controls::{
     BODY_TEXT, Button, CONTROL_HEIGHT, CheckBox, ComboBox, ControlColours, FieldLook, TextField,
     ToolButton, field_frame,
@@ -104,8 +105,62 @@ fn text_of(definition: &Value, key: &str) -> String {
         .to_owned()
 }
 
+fn note_of(setting: &Setting) -> String {
+    let deprecated = text_of(&setting.definition, "deprecated");
+    if deprecated.is_empty() {
+        text_of(&setting.definition, "description")
+    } else {
+        deprecated
+    }
+}
+
+fn setting_id(plugin: &str, setting: &Setting) -> String {
+    format!("plugin.{plugin}.{}", setting.id)
+}
+
+fn catalogue_row(plugin: &ManagedPluginSnapshot, setting: &Setting) -> PluginCatalogueRow {
+    let keywords = setting.definition.get("keywords").and_then(Value::as_array);
+    PluginCatalogueRow {
+        setting: setting_id(&plugin.id, setting),
+        plugin: plugin.id.clone(),
+        plugin_name: plugin.name.clone(),
+        label: setting.title.clone(),
+        description: note_of(setting),
+        keywords: keywords
+            .into_iter()
+            .flatten()
+            .filter_map(|word| word.as_str().map(str::to_owned))
+            .collect(),
+        projectable: projectable(setting),
+    }
+}
+
+fn catalogue_rows(cx: &App) -> Vec<PluginCatalogueRow> {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() else {
+        return Vec::new();
+    };
+    rt.with_state(|st| {
+        let mut plugins: Vec<&ManagedPluginSnapshot> = st.plugins.values().collect();
+        plugins.sort_by_key(|plugin| plugin.name.to_lowercase());
+        plugins
+            .into_iter()
+            .flat_map(|plugin| {
+                let settings = plugin.manifest.settings.iter();
+                settings.map(move |setting| catalogue_row(plugin, setting))
+            })
+            .collect()
+    })
+}
+
+fn settings_found(tab: SettingsTab, query: &str, cx: &App) -> BTreeSet<String> {
+    let translate = |id: &'static str| -> Cow<'static, str> { tr(cx, id).to_string().into() };
+    let project = tab == SettingsTab::Project;
+    search_catalogue::<&str>(query, &catalogue_rows(cx), &[], project, &translate).settings
+}
+
 #[derive(Clone)]
 struct Row {
+    tab: SettingsTab,
     plugin: String,
     setting: Setting,
     value: Value,
@@ -115,8 +170,8 @@ struct Row {
 }
 
 impl Row {
-    fn key(&self, tab: SettingsTab) -> String {
-        let side = if tab == SettingsTab::Project {
+    fn key(&self) -> String {
+        let side = if self.tab == SettingsTab::Project {
             "p"
         } else {
             "y"
@@ -129,12 +184,7 @@ impl Row {
     }
 
     fn note(&self) -> String {
-        let deprecated = self.deprecated();
-        if deprecated.is_empty() {
-            text_of(&self.setting.definition, "description")
-        } else {
-            deprecated
-        }
+        note_of(&self.setting)
     }
 
     fn list(&self) -> Vec<String> {
@@ -242,11 +292,10 @@ impl PluginsSettingsPageView {
             .values(&root, plugin, cx)
     }
 
-    fn sections(&self, cx: &mut App) -> Vec<Section> {
+    fn sections(&self, tab: SettingsTab, query: &str, cx: &mut App) -> Vec<Section> {
         let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
             return Vec::new();
         };
-        let tab = self.tab(cx);
         let mut plugins: Vec<ManagedPluginSnapshot> = rt.with_state(|st| {
             st.plugins
                 .values()
@@ -255,8 +304,8 @@ impl PluginsSettingsPageView {
                 .collect()
         });
         plugins.sort_by_key(|p| p.name.to_lowercase());
+        let found = (!query.is_empty()).then(|| settings_found(tab, query, cx));
         let secrets = plugin_secrets(cx);
-        let query = self.state.read(cx).search_query.trim().to_lowercase();
         let mut out = Vec::new();
         for plugin in plugins {
             let owner = SecretOwner::new(&plugin.id, plugin.is_dev);
@@ -313,6 +362,7 @@ impl PluginsSettingsPageView {
                     }
                 };
                 let row = Row {
+                    tab,
                     plugin: plugin.id.clone(),
                     setting: setting.clone(),
                     value,
@@ -323,19 +373,9 @@ impl PluginsSettingsPageView {
                 if !row.deprecated().is_empty() && !row.changed {
                     continue;
                 }
-                if !query.is_empty() {
-                    let haystack = format!(
-                        "{} {} {} plugin.{}.{}",
-                        plugin.name,
-                        setting.title,
-                        row.note(),
-                        plugin.id,
-                        setting.id
-                    )
-                    .to_lowercase();
-                    if !haystack.contains(&query) {
-                        continue;
-                    }
+                let id = setting_id(&plugin.id, setting);
+                if found.as_ref().is_some_and(|found| !found.contains(&id)) {
+                    continue;
                 }
                 let group = text_of(&setting.definition, "group");
                 match groups.iter_mut().find(|(name, _)| *name == group) {
@@ -352,15 +392,19 @@ impl PluginsSettingsPageView {
     }
 
     fn row_by_key(&self, key: &str, cx: &mut App) -> Option<Row> {
-        let tab = self.tab(cx);
-        self.sections(cx)
+        let tab = if key.starts_with("p:") {
+            SettingsTab::Project
+        } else {
+            SettingsTab::Yours
+        };
+        self.sections(tab, "", cx)
             .into_iter()
             .flat_map(|s| s.groups.into_iter().flat_map(|(_, rows)| rows))
-            .find(|row| row.key(tab) == key)
+            .find(|row| row.key() == key)
     }
 
     fn keep(&mut self, row: &Row, value: Value, cx: &mut Context<Self>) {
-        let key = row.key(self.tab(cx));
+        let key = row.key();
         let problem = self.store(row, value, cx);
         if problem.is_empty() {
             self.problems.remove(&key);
@@ -371,7 +415,7 @@ impl PluginsSettingsPageView {
     }
 
     fn store(&self, row: &Row, value: Value, cx: &mut App) -> String {
-        match self.tab(cx) {
+        match row.tab {
             SettingsTab::Project => self.keep_in_project(row, &value, cx),
             SettingsTab::Yours => self.keep_yours(row, value, cx),
         }
@@ -395,7 +439,7 @@ impl PluginsSettingsPageView {
     }
 
     fn reset(&mut self, row: &Row, cx: &mut Context<Self>) {
-        let value = match self.tab(cx) {
+        let value = match row.tab {
             SettingsTab::Project => Value::Null,
             SettingsTab::Yours => row.setting.fallback(),
         };
@@ -406,8 +450,12 @@ impl PluginsSettingsPageView {
         let Some((row, item)) = self.row_of_field(key, cx) else {
             return;
         };
-        match row.typed(item, text) {
-            Typed::Unchanged => {}
+        match row.typed(item, text.clone()) {
+            Typed::Unchanged => {
+                if self.shows_stored(&row, cx) && self.problems.remove(&row.key()).is_some() {
+                    cx.notify();
+                }
+            }
             Typed::Changed(value) => self.keep(&row, value, cx),
             Typed::NotANumber => {
                 let problem = tr(cx, "options-enter-a-number").to_string();
@@ -415,6 +463,17 @@ impl PluginsSettingsPageView {
                 cx.notify();
             }
         }
+        if !self.problems.contains_key(&row.key()) {
+            self.synced.insert(key.to_owned(), text);
+        }
+    }
+
+    fn shows_stored(&self, row: &Row, cx: &App) -> bool {
+        row.list().iter().enumerate().all(|(index, item)| {
+            self.texts
+                .get(&format!("{}#{index}", row.key()))
+                .is_none_or(|field| field.read(cx).value().as_ref() == item.as_str())
+        })
     }
 
     /// The row whose field has `key`, and the item the field is for when the row is a list.
@@ -536,8 +595,7 @@ impl PluginsSettingsPageView {
     }
 
     fn control(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let tab = self.tab(cx);
-        let key = row.key(tab);
+        let key = row.key();
         let this = cx.entity().downgrade();
         let error = self.problems.contains_key(&key);
         match row.setting.setting_type {
@@ -810,8 +868,7 @@ impl PluginsSettingsPageView {
         let muted = colour_to_rgba(theme.roles.muted());
         let danger = colour_to_rgba(theme.roles.danger());
         let raised = colour_to_rgba(theme.roles.raised());
-        let tab = self.tab(cx);
-        let key = row.key(tab);
+        let key = row.key();
         let inline = row.setting.setting_type == SettingType::Boolean;
         let mut control = Some(self.control(row, window, cx));
         let this = cx.entity().downgrade();
@@ -828,7 +885,7 @@ impl PluginsSettingsPageView {
             );
         }
         if row.changed {
-            let label = if tab == SettingsTab::Project {
+            let label = if row.tab == SettingsTab::Project {
                 tr(cx, "options-use-yours")
             } else {
                 tr_args(
@@ -1023,8 +1080,9 @@ impl Render for PluginsSettingsPageView {
         let text = colour_to_rgba(theme.roles.text());
         let muted = colour_to_rgba(theme.roles.muted());
         let tab = self.tab(cx);
-        let searching = !self.state.read(cx).search_query.trim().is_empty();
-        let sections = self.sections(cx);
+        let query = self.state.read(cx).search_query.trim().to_owned();
+        let searching = !query.is_empty();
+        let sections = self.sections(tab, &query, cx);
 
         let page = div()
             .id("settingsPagePlugins")
@@ -1149,10 +1207,14 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
             setting_ids: manifest
                 .settings
                 .iter()
-                .map(|setting| format!("plugin.{}.{}", manifest.id, setting.id).into())
+                .map(|setting| setting_id(&manifest.id, setting).into())
                 .collect(),
         };
         Some(plugins.into_iter().map(section).collect())
+    }
+
+    fn plugin_rows(&self, cx: &App) -> Vec<PluginCatalogueRow> {
+        catalogue_rows(cx)
     }
 
     fn has_project_content(&self, cx: &App) -> bool {
@@ -1170,13 +1232,13 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
 mod tests {
     use gpui::TestAppContext;
     use hikari_plugin_protocol::registry::InstalledPlugin;
+    use hikari_shell::SettingsPageRegistry;
 
     use super::*;
     use crate::runtime::PluginRuntimeState;
 
-    #[gpui::test]
-    fn text_typed_into_a_setting_is_kept_when_the_window_closes(cx: &mut TestAppContext) {
-        let runtime = cx.update(|cx| {
+    fn install_plugin(cx: &mut TestAppContext) -> PluginRuntimeGlobal {
+        cx.update(|cx| {
             gpui_component::init(cx);
             hikari_shell::install_shell_globals(cx);
             let manifest = Manifest {
@@ -1205,26 +1267,55 @@ mod tests {
             });
             cx.set_global(runtime.clone());
             runtime
-        });
-        let window = cx.add_window(|_, cx| {
-            let state = cx.new(|_| SettingsPageState::default());
-            PluginsSettingsPageView::new(state, cx)
-        });
-        cx.run_until_parked();
+        })
+    }
 
-        window
-            .update(cx, |page, window, cx| {
-                let field = page.texts["y:p/terms#1"].clone();
-                field.update(cx, |field, cx| {
-                    field.focus(window, cx);
-                    field.set_value("second", window, cx);
-                });
-                window.remove_window();
-            })
-            .expect("open window");
-        cx.run_until_parked();
+    #[gpui::test]
+    fn the_settings_search_finds_a_plugins_settings_by_its_filter(cx: &mut TestAppContext) {
+        install_plugin(cx);
+        cx.update(|cx| {
+            let mut registry = SettingsPageRegistry::new();
+            registry.register(PluginsSettingsPageRegistration);
+            let rows = registry.plugin_rows(cx);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].plugin, "p");
+            let page = BTreeSet::from(["plugin.p.terms".to_owned()]);
+            let found = |query: &str| settings_found(SettingsTab::Yours, query, cx);
+            assert_eq!(found("@plugin:p"), page);
+            assert_eq!(found("@plugin:p TERMS"), page);
+            assert_eq!(found("@plugin:p other"), BTreeSet::new());
+            assert_eq!(found("@plugin:other"), BTreeSet::new());
+        });
+    }
 
-        let kept = runtime.with_state(|st| st.plugins["p"].settings["terms"].clone());
-        assert_eq!(kept, json!(["first", "second"]));
+    #[gpui::test]
+    fn text_typed_into_a_setting_is_kept_when_the_window_closes(cx: &mut TestAppContext) {
+        let runtime = install_plugin(cx);
+        for (typed, tab_at_close) in [
+            ("second", SettingsTab::Yours),
+            ("third", SettingsTab::Project),
+        ] {
+            let window = cx.add_window(|_, cx| {
+                let state = cx.new(|_| SettingsPageState::default());
+                PluginsSettingsPageView::new(state, cx)
+            });
+            cx.run_until_parked();
+
+            window
+                .update(cx, |page, window, cx| {
+                    let field = page.texts["y:p/terms#1"].clone();
+                    field.update(cx, |field, cx| {
+                        field.focus(window, cx);
+                        field.set_value(typed, window, cx);
+                    });
+                    page.state.update(cx, |state, _| state.tab = tab_at_close);
+                    window.remove_window();
+                })
+                .expect("open window");
+            cx.run_until_parked();
+
+            let kept = runtime.with_state(|st| st.plugins["p"].settings["terms"].clone());
+            assert_eq!(kept, json!(["first", typed]), "{tab_at_close:?}");
+        }
     }
 }

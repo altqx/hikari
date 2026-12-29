@@ -326,7 +326,7 @@ impl AiSettingsController {
             return self.settle_draft(generation, next);
         }
         let key = if !test.key.is_empty() || !test.provider.needs_key || !test.editing {
-            Some(test.key)
+            Some(test.key.clone())
         } else {
             self.stored_key(&test.provider.id)
         };
@@ -351,6 +351,7 @@ impl AiSettingsController {
                 if st.draft_generation == generation {
                     st.probed = Some(Probed {
                         provider: test.provider,
+                        typed_key: test.key,
                         models,
                     });
                 }
@@ -398,7 +399,7 @@ impl AiSettingsController {
             .expect("settings ctrl")
             .probed
             .take()
-            .filter(|probed| same_endpoint(&probed.provider, &provider));
+            .filter(|probed| probed.typed_key == key && same_endpoint(&probed.provider, &provider));
         let tested = probed.is_some();
         if let Some(probed) = probed {
             provider.models = probed.models;

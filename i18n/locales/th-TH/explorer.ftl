@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = โหลดใหม่จากดิส�
 
 explorer-text-reload-confirm-message = ละทิ้งการเปลี่ยนแปลงที่ยังไม่ได้บันทึกใน “{ $file }” และโหลดใหม่จากดิสก์หรือไม่?
 
+explorer-text-changed-on-disk-title = ไฟล์บนดิสก์เปลี่ยนไป
+
+explorer-text-changed-on-disk-message = “{ $file }” บนดิสก์เปลี่ยนไปตั้งแต่เปิดหรือบันทึก ต้องการเขียนทับด้วยฉบับของคุณ หรือโหลดใหม่และเสียการแก้ไขของคุณ?
+
+explorer-text-overwrite = เขียนทับ
+
 explorer-text-cannot-open-title = เปิดไฟล์ไม่ได้
 
 explorer-text-binary-file = “{ $file }” เป็นไฟล์ไบนารีและแก้ไขเป็นข้อความไม่ได้

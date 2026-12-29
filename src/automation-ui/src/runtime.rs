@@ -41,7 +41,7 @@ use crate::repeat::{
 use crate::resolution_ui::ResolutionDialogHandle;
 use crate::script_dialog::{
     DialogShownOptions, ScriptDialogController, ScriptDialogHandle, ScriptDialogViewEvent,
-    open_script_dialog,
+    open_script_dialog, sync_active_i18n,
 };
 
 mod approved_script;
@@ -376,7 +376,9 @@ impl AutomationRuntime {
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| {
-                cx.subscribe(&i18n, |rt: &mut Self, _, _: &LocaleChanged, cx| {
+                follow_language(&i18n, cx);
+                cx.subscribe(&i18n, |rt: &mut Self, i18n, _: &LocaleChanged, cx| {
+                    follow_language(&i18n, cx);
                     rt.reload_for_locale(cx);
                 })
             });
@@ -1227,6 +1229,11 @@ fn tr(cx: &App, id: &str) -> String {
     cx.try_global::<I18nHandle>()
         .map(|h| h.0.read(cx).get(id).into_owned())
         .unwrap_or_else(|| hikari_i18n::I18n::bundled().get(id).into_owned())
+}
+
+fn follow_language(i18n: &Entity<I18nEntity>, cx: &App) {
+    let i18n = i18n.read(cx).runtime();
+    sync_active_i18n(i18n.language(), i18n.pseudo());
 }
 
 fn read_trace_level(manager: &mut AutomationManager, cx: &App) {

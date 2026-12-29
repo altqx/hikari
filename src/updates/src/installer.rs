@@ -48,7 +48,7 @@ pub struct ExitAction {
 }
 
 /// Result of fetching a URL over an injected [`UpdateTransport`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
     Status(u16),
     TooLarge,

@@ -8,6 +8,7 @@ use hikari_document::{
     load_ass_file_sync, load_subtitle_file_sync, start_background_autosave, start_background_load,
     start_background_load_with_options,
 };
+use hikari_subtitle::Extradata;
 use hikari_task_pool::TaskPool;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -128,18 +129,21 @@ fn background_load_handles_missing_file_and_cancellation() {
     }
     assert_eq!(handle.progress().phase, LoadPhase::Failed);
 
-    let large = dir.path().join("large.ass");
-    fs::write(&large, generate_ass(50_000)).unwrap();
-    let (cancel_handle, cancel_rx) = start_background_load(&pool, large, None, None);
+    let script = dir.path().join("script.ass");
+    fs::write(&script, generate_ass(1)).unwrap();
+    let busy_pool = TaskPool::new(1);
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    busy_pool.submit(move || {
+        let _ = release_rx.recv();
+    });
+    let (cancel_handle, cancel_rx) = start_background_load(&busy_pool, script, None, None);
     cancel_handle.cancel();
+    release_tx.send(()).unwrap();
     match cancel_rx.recv_timeout(Duration::from_secs(10)).unwrap() {
         LoadCompletion::Cancelled { .. } => {
             assert_eq!(cancel_handle.progress().phase, LoadPhase::Cancelled);
         }
-        LoadCompletion::Loaded(_) => {
-            assert_eq!(cancel_handle.progress().phase, LoadPhase::Done);
-        }
-        other => panic!("unexpected result: {other:?}"),
+        other => panic!("expected Cancelled, got {other:?}"),
     }
 }
 
@@ -279,10 +283,23 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
         line_id,
         &DraftChange {
             text: Some(b"Unsaved draft line".to_vec()),
+            translation: Some(b"Translated draft".to_vec()),
+            translation_carried: true,
+            extra: Some(vec![
+                Extradata {
+                    key: b"order".to_vec(),
+                    value: b"2 1\n\0\xff".to_vec(),
+                },
+                Extradata {
+                    key: b"empty".to_vec(),
+                    value: Vec::new(),
+                },
+            ]),
             layer: Some(3),
             ..DraftChange::default()
         },
     );
+    let pending = docs.session(doc).unwrap().draft_change().unwrap().1.clone();
 
     let session = docs.session(doc).unwrap();
     let version = session.version();
@@ -326,12 +343,7 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
 
     let loaded = store.read("doc-1", 1).expect("read generation 1");
     assert_eq!(loaded.draft_row, Some(0));
-    let draft = loaded.draft.expect("draft restored");
-    assert_eq!(
-        draft.text.as_deref(),
-        Some(b"Unsaved draft line".as_slice())
-    );
-    assert_eq!(draft.layer, Some(3));
+    assert_eq!(loaded.draft, Some(pending));
 
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)

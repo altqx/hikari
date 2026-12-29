@@ -69,7 +69,7 @@ fn an_explicit_stable_only_choice_outlives_the_build() {
 #[test]
 fn unread_settings_are_mapped_legacy_settings_the_store_still_keeps() {
     let mut settings = Settings::new(MemoryStorage::default());
-    assert_eq!(UNREAD_SETTINGS.len(), 26);
+    assert_eq!(UNREAD_SETTINGS.len(), 24);
     for id in UNREAD_SETTINGS {
         let s = setting(id);
         assert_eq!(s.disposition, SettingDisposition::Mapped, "{id}");

@@ -283,7 +283,13 @@ pub(super) fn about_rows_view(index: usize, item: &Value, cx: &App) -> Vec<Div> 
 }
 
 pub(super) fn setting_label_of(setting: &str, cx: &App) -> String {
-    hikari_settings::catalogue_label(setting, &|id| Cow::Owned(tr_cx(cx, id).to_string()))
+    hikari_settings::catalogue_label(setting, &|id| {
+        let mut args = FluentArgs::new();
+        for (name, value) in hikari_settings::catalogue_text_args(id) {
+            args.set(*name, *value);
+        }
+        Cow::Owned(tr_fmt_cx(cx, id, &args).to_string())
+    })
 }
 
 pub(super) fn setting_title_of(item: &Value, cx: &App) -> String {
@@ -725,12 +731,16 @@ impl TimelineView {
                     .hover(move |s| s.bg(raised))
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.toggle_expanded(index, TAG_THOUGHT, cx);
+                            if !event.is_held {
+                                this.toggle_expanded(index, TAG_THOUGHT, cx);
+                            }
                             cx.stop_propagation();
                         }
                     }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.toggle_expanded(index, TAG_THOUGHT, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if !matches!(event, ClickEvent::Keyboard(_)) {
+                            this.toggle_expanded(index, TAG_THOUGHT, cx);
+                        }
                     }))
                     .child(theme_icon(chevron, 12.0, true, window, cx))
                     .child(
@@ -836,12 +846,16 @@ impl TimelineView {
                     .hover(move |s| s.bg(raised))
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                            if !event.is_held {
+                                this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                            }
                             cx.stop_propagation();
                         }
                     }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if !matches!(event, ClickEvent::Keyboard(_)) {
+                            this.toggle_expanded(first_index, TAG_TOOL_GROUP, cx);
+                        }
                     }))
                     .child(theme_icon(
                         if any_running { "run-busy" } else { "search" },
@@ -1278,7 +1292,7 @@ impl TimelineView {
     }
 
     fn setting_label(&self, setting: &str, cx: &App) -> String {
-        hikari_settings::catalogue_label(setting, &|id| Cow::Owned(tr_cx(cx, id).to_string()))
+        setting_label_of(setting, cx)
     }
 
     fn setting_title(&self, item: &Value, cx: &App) -> String {

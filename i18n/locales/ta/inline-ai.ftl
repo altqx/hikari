@@ -178,6 +178,12 @@ inline-ai-line-failed =
        *[other] வரிகள் { $arg1 } தோல்வியடைந்தன: { $arg2 }.
     }
 
+inline-ai-answer-not-written =
+    { $count ->
+        [one] வரி { $arg1 } இல் பதிலை எழுத முடியவில்லை.
+       *[other] வரிகள் { $arg1 } இல் பதில்களை எழுத முடியவில்லை.
+    }
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
         [one] வரி { $arg1 } மதிப்பாய்வாளரால் ஏற்கப்படவில்லை; உறுதிப்படுத்தப்படவில்லை எனக் குறிக்கப்பட்டது.

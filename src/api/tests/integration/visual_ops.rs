@@ -205,6 +205,34 @@ impl MediaHost for FakeMedia {
     }
 }
 
+struct VariableRateMedia(Vec<i64>);
+
+impl MediaHost for VariableRateMedia {
+    fn video_open(&self) -> bool {
+        true
+    }
+
+    fn video_size(&self) -> (u32, u32) {
+        (1920, 1080)
+    }
+
+    fn video_fps(&self) -> Option<f64> {
+        Some(25.0)
+    }
+
+    fn video_frame_count(&self) -> Option<u64> {
+        Some(self.0.len() as u64)
+    }
+
+    fn ms_from_frame(&self, frame: u64) -> Option<i64> {
+        self.0.get(frame as usize).copied()
+    }
+
+    fn frame_bgra(&mut self, _frame: u64, _with_subtitles: bool) -> Option<VideoFrameData> {
+        None
+    }
+}
+
 struct BoxRenderer {
     seen_resolutions: Vec<(u32, u32)>,
     seen_times: Vec<i64>,
@@ -586,6 +614,17 @@ Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,OTHER\n";
     assert_eq!(edge["collision"]["collides"], false);
     assert!(edge["collision"]["minDistancePx"].as_f64().unwrap() > 1700.0);
 
+    host.media = None;
+    let timed_by_other = api
+        .call(
+            &mut host,
+            &caller,
+            "visual.measure_text_bbox",
+            &json!({ "text": "SIGN", "againstLineId": ids[1].0 }),
+        )
+        .unwrap();
+    assert_eq!(timed_by_other["timeMs"], 2500);
+
     assert_eq!(
         docs.session(DocumentId(1)).unwrap().revision(),
         rev_before,
@@ -888,6 +927,32 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
             .count(),
         1
     );
+
+    let mut variable = VariableRateMedia(vec![0, 10, 20, 30, 40, 200, 240]);
+    let mut variable_host = ApiHost {
+        documents: Some(&mut docs),
+        review: Some(&mut review),
+        motion: Some(&motion_host),
+        media: Some(&mut variable),
+        typeset: Some(&typeset),
+        ..ApiHost::default()
+    };
+    api.call(
+        &mut variable_host,
+        &caller,
+        "motion.apply_tracking",
+        &json!({ "lineIds": [line_id.0], "trackId": "ae-1" }),
+    )
+    .unwrap();
+    let last_start = docs
+        .session(DocumentId(1))
+        .unwrap()
+        .document()
+        .lines()
+        .map(|line| line.start.value.microseconds() / 1000)
+        .max()
+        .unwrap();
+    assert!((30..=40).contains(&last_start), "{last_start}");
 
     let long_script = "[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\

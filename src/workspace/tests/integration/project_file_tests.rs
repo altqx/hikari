@@ -535,6 +535,7 @@ track = [
 fn a_name_with_quotes_or_backslashes_costs_no_comment() {
     let dir = TempProject::new("quoted-names");
     let text = r#"version = 1
+note = """say "hello""""
 # Ours
 [mux.preset."The \"BD\" cut"] # the discs
 title = "{title}"

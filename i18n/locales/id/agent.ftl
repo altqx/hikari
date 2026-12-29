@@ -859,10 +859,6 @@ agent-visual-frame-unavailable = Pratinjau bingkai tidak tersedia
 
 agent-clip-preview-title = Klip pratinjau hardsub
 
-agent-clip-play = Putar
-
-agent-clip-pause = Jeda
-
 agent-clip-open = Buka pratinjau
 
 agent-clip-jump = Lompat ke awal
@@ -878,6 +874,8 @@ agent-batch-mode-hss = Patch HSS
 agent-batch-mode-apply = Suntingan massal
 
 agent-batch-dry-run = Uji coba
+
+agent-batch-not-applied = Tidak diterapkan
 
 agent-batch-affected-lines = { $count } baris
 
@@ -1027,6 +1025,8 @@ agent-swarm-bible-empty = Belum ada glosarium atau panduan karakter yang dimuat.
 
 agent-swarm-bible-lock = Kunci
 
+agent-swarm-bible-lock-failed = Istilah hanya dikunci untuk proses ini. GLOSSARY.md tidak dapat diperbarui.
+
 agent-swarm-bible-conflict = Konflik
 
 agent-swarm-bible-policy-locked = Dikunci
@@ -1090,6 +1090,8 @@ agent-swarm-board-placeholder-all = Kirim pesan ke papan atau @sebut pekerja…
 agent-swarm-board-target-all = Semua
 
 agent-swarm-board-send = Kirim
+
+agent-swarm-message-unsent = Tidak dapat mengirim pesan Anda ke Swarm. Coba lagi.
 
 agent-swarm-board-seq = #{ $seq }
 

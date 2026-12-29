@@ -216,6 +216,8 @@ styles-hidden-by-the-project-s-3e498633 = 프로젝트 사본에 가려졌습니
 
 styles-this-catalogue-comes-with-a = 플러그인에서 제공되며 읽기 전용입니다.
 
+styles-this-catalogue-could-not-be-read = 이 목록의 파일을 읽을 수 없어 변경할 수 없습니다. 다시 시도하려면 목록을 다시 선택하십시오.
+
 styles-copy-to-my-catalogues = 내 목록으로 복사
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = 선택한 목록 스타일을 이 파일로 복사
@@ -272,7 +274,7 @@ styles-130-johab = 130 - 조합형 한글
 
 styles-134-chinese-gb2312 = 134 - 중국어 GB2312
 
-styles-135-chinese-big5 = 135 - 중국어 BIG5
+styles-136-chinese-big5 = 136 - 중국어 BIG5
 
 styles-161-greek = 161 - 그리스어
 

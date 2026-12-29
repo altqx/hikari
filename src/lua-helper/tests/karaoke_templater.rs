@@ -178,20 +178,42 @@ impl KtHarness {
 }
 
 #[test]
-fn karaoke_templater_corpus_covers_every_kind() {
-    let files = list_corpus(&corpus_dir());
-    for name in [
-        "stock-tutorials.ass",
-        "stock-modifiers.ass",
-        "stock-environment.ass",
-        "stock-furigana.ass",
-        "stock-inline-fx.ass",
-        "km-minimal.ass",
-        "ke4.ass",
-        "errors.ass",
-        "late-template.ass",
-    ] {
-        assert!(files.iter().any(|f| f == name), "missing {name}");
+fn karaoke_templater_stock_documents_match_aegisub_322_byte_for_byte() {
+    let mut h = KtHarness::new();
+    let docs = list_corpus(&corpus_dir());
+    assert_eq!(docs.len(), 9);
+    let pristine = pristine_script();
+    let bundled_before = corpus_dir().join("kara-templater-hikari.lua");
+    let scripts = [
+        pristine.as_str(),
+        bundled_before.to_str().unwrap(),
+        BUILTIN_KARAOKE_TEMPLATER,
+    ];
+    for name in docs {
+        let doc = corpus_dir().join(&name);
+        let golden = golden_of(&doc);
+        for script in scripts {
+            assert_eq!(
+                h.templated_file(&doc, script, APPLY),
+                golden,
+                "{script} mismatch on {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn karaoke_templater_departures_match_their_goldens() {
+    let mut h = KtHarness::new();
+    for (dir, count) in [(corpus_dir(), 3), (karaok_dir(), 16)] {
+        let dir = dir.join("departures");
+        let docs = list_corpus(&dir);
+        assert_eq!(docs.len(), count);
+        for name in docs {
+            let doc = dir.join(&name);
+            let made = h.templated_file(&doc, BUILTIN_KARAOKE_TEMPLATER, APPLY);
+            assert_eq!(made, golden_of(&doc), "{name}");
+        }
     }
 }
 

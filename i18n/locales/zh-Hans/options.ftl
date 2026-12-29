@@ -313,6 +313,8 @@ options-glossary = 术语表
 
 options-change-the-active-line-when = 扩展选区时切换当前行
 
+options-do-not-centre-the-active = 跳转到当前行时不将其居中
+
 options-keep-the-selection-when-duplicating = 复制行时保持原选区
 
 options-find-the-visible-line-after = 退出全屏后定位到当前可见行

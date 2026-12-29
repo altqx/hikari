@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use hikari_document::{DocumentSession, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_settings::WindowId;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, EmptyStateView, I18nEntity,
     LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
@@ -24,12 +24,13 @@ use hikari_tools::shift_times::ShiftTimesSettings;
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
     TimingEdge, TimingReason, TimingSuggestion, TimingToward, accept_timing, change_lead,
-    extend_neighbour, nudge_edge_by_frames, nudge_edge_by_ms, snap_to_adjacent_keyframe,
-    snap_to_scene, suggest_timing,
+    extend_neighbour, nudge_edge_by_frames, nudge_edge_by_ms, postprocessor_filter_ids,
+    snap_to_adjacent_keyframe, snap_to_scene, suggest_timing,
 };
 use serde_json::json;
 
 use crate::shift_times_panel::{build_shift_timebase, has_shift_timebase};
+use crate::shift_times_state::StoredSettings;
 
 pub const TIMING_ASSISTANT_COMMAND_ID: &str = "GLOBAL_TIMING_ASSISTANT";
 pub const TIMING_ASSISTANT_ACCEPT_COMMAND_ID: &str = "GLOBAL_TIMING_ASSISTANT_ACCEPT";
@@ -55,7 +56,7 @@ pub(crate) fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> g
         .ceil()
 }
 
-/// Postprocessor rules and line filter the assistant applies, read from `postprocessor.*` settings.
+/// Postprocessor rules and line filter the assistant applies, read from the settings.
 pub fn postprocessor_run_settings(cx: &App) -> ShiftTimesSettings {
     let mut s = ShiftTimesSettings::default();
     let Some(store) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
@@ -75,8 +76,9 @@ pub fn postprocessor_run_settings(cx: &App) -> ShiftTimesSettings {
     s.keyframe_after_start = int("postprocessor.keyframeAfterStart");
     s.keyframe_before_end = int("postprocessor.keyframeBeforeEnd");
     s.keyframe_after_end = int("postprocessor.keyframeAfterEnd");
-    s.which_lines = int("postprocessor.whichLines");
-    s.styles = store.text("postprocessor.styles", WindowId(0)).into_bytes();
+    let (lines_id, styles_id) = postprocessor_filter_ids(&StoredSettings(store));
+    s.which_lines = int(lines_id);
+    s.styles = store.text(styles_id, WindowId(0)).into_bytes();
     s.time_per_character = int("convert.timePerCharacter");
     s
 }
@@ -93,7 +95,13 @@ fn style_chosen(settings: &ShiftTimesSettings, line: &SharedLine) -> bool {
 }
 
 fn is_assistant_setting(id: &str) -> bool {
-    id.starts_with("postprocessor.") || id == "convert.timePerCharacter"
+    id.starts_with("postprocessor.")
+        || [
+            ids::SHIFT_TIMES_WHICH_LINES,
+            ids::SHIFT_TIMES_STYLES,
+            "convert.timePerCharacter",
+        ]
+        .contains(&id)
 }
 
 /// Video timing the assistant and timing helpers need: an exact timebase, keyframes, and the shown frame.
@@ -669,9 +677,11 @@ impl TimingAssistantView {
             } else {
                 (None, None)
             };
-            if accept_timing_suggestion(start, end, cx) {
-                self.accepted += 1;
+            if !accept_timing_suggestion(start, end, cx) {
+                report_helper(false, cx);
+                return;
             }
+            self.accepted += 1;
         } else {
             skip_timing_suggestion(cx);
             self.skipped += 1;

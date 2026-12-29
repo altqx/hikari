@@ -172,11 +172,12 @@ fn strip_syllables(karaoke: &KaraokeBlock) -> Vec<StripSyllable> {
 
 #[cfg(test)]
 mod tests {
-    use hikari_grid_core::LineTableModel;
+    use hikari_grid_core::{GridColumn, LineTableModel};
     use hikari_hss_session::open_hss;
     use hikari_subtitle::DocumentTime;
 
     use super::*;
+    use crate::geometry::ColumnLayout;
 
     const SONG: &str = "HikariSub Source 1
 
@@ -219,5 +220,23 @@ translation: star
         assert_eq!(shown(&model), boxes("shi", 1500));
         let part = &model.source_row(1).unwrap().kind;
         assert!(matches!(part, Some(SourceKind::KaraokePart { .. })));
+    }
+
+    #[test]
+    fn dragging_the_number_column_of_a_karaoke_grid_adds_only_the_drag() {
+        let document = SubtitleDocument::new(open_hss(SONG.as_bytes(), None).document);
+        let mut model = LineTableModel::new();
+        model.set_source_rows(source_rows(&document));
+        model.set_document(&document, None);
+        let mut layout = ColumnLayout::new(20.0);
+        layout.recompute(&model, 2, 0.0);
+        let is_number = |col: &GridColumn| *col == GridColumn::Number;
+        let number = layout.columns().iter().position(is_number).unwrap();
+        let shown = layout.widths()[number];
+
+        assert!(layout.karaoke_gutter() > 0.0);
+        assert!(layout.resize_left_of_divider(number, shown + 1.0));
+        layout.recompute(&model, 2, 0.0);
+        assert_eq!(layout.widths()[number], shown + 1.0);
     }
 }

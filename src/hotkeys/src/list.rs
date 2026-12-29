@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use crate::accel::same_chord;
 use crate::ids::{
     FIRST_SCRIPT_HOTKEY_ID, HotkeyKey, HotkeyWindow, VIDEO_5_SECONDS_BACKWARD_ID,
     VIDEO_PLAY_PAUSE_ID, hotkey_name, hotkey_names, hotkey_order, hotkey_window_name,
@@ -477,7 +478,10 @@ impl HotkeyList {
         }
         let mut out = Vec::new();
         for (i, other) in self.rows.iter().enumerate() {
-            if i != index && other.accel == row.accel && windows_overlap(other.key, row.key) {
+            if i != index
+                && same_chord(&other.accel, &row.accel)
+                && windows_overlap(other.key, row.key)
+            {
                 out.push(i);
             }
         }
@@ -690,7 +694,7 @@ impl HotkeyList {
         self.copy
             .iter()
             .filter_map(|(&key, hotkey)| {
-                (hotkey.accel == accel && key.id != target_id).then_some(key)
+                (same_chord(&hotkey.accel, accel) && key.id != target_id).then_some(key)
             })
             .collect()
     }
@@ -909,13 +913,19 @@ impl HotkeyList {
     fn move_in_history(&mut self, to: usize) {
         self.iter = to;
         let actual = self.history[to].clone();
-        for i in 0..self.rows.len() {
-            if i < actual.len() && !Rc::ptr_eq(&self.rows[i], &actual[i]) {
+        for row in &self.rows {
+            if !actual.iter().any(|kept| kept.key == row.key) {
+                self.copy.remove(&row.key);
+                self.modified = true;
+            }
+        }
+        for (i, row) in actual.iter().enumerate() {
+            if !self.rows.get(i).is_some_and(|r| Rc::ptr_eq(r, row)) {
                 self.copy.insert(
-                    actual[i].key,
+                    row.key,
                     Hotkey {
-                        name: actual[i].name.clone(),
-                        accel: actual[i].accel.clone(),
+                        name: row.name.clone(),
+                        accel: row.accel.clone(),
                     },
                 );
                 self.modified = true;
@@ -1013,7 +1023,7 @@ pub struct HotkeyNowResult {
 
 fn holding_accel(live: &HotkeyMap, accel: &str) -> Vec<HotkeyKey> {
     live.iter()
-        .filter_map(|(&key, hotkey)| (hotkey.accel == accel).then_some(key))
+        .filter_map(|(&key, hotkey)| same_chord(&hotkey.accel, accel).then_some(key))
         .collect()
 }
 

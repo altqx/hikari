@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use hikari_ass::{SaveOptions, encode_ass, extradata_value, load_ass};
 use hikari_document::{Command, DocumentSession, Selection};
 use hikari_motion_data::{
-    DeriveProblem, ExtendAt, FitConfidence, FrameTimes, MotionFollow, MotionOptions, PolynomialFit,
-    Track, apply_motion, check_extend, check_motion, derive_motion, extend_track,
+    DeriveProblem, ExtendAt, ExtendProblem, FitConfidence, FrameTimes, MotionFollow, MotionOptions,
+    PolynomialFit, Track, apply_motion, check_extend, check_motion, derive_motion, extend_track,
     extend_tracked_lines, extend_values, extrapolate_move, extrapolate_moves, fit_polynomial,
     parse, revert_motion, worst_confidence, write,
 };
@@ -757,6 +757,40 @@ fn extend_tracked_lines_grows_the_end_line_and_tracks_it() {
         select_all(&mut session);
         assert!(derive_motion(&session, &times, None).is_ok());
     }
+}
+
+#[test]
+fn tracked_lines_grow_back_to_the_first_frame_of_the_video() {
+    let times = corpus_times();
+    let track = track_of(sign_frames(&times), 10.0, 0.0, 0.0);
+    let mut session = tracked_sign(&times, &track);
+    select_all(&mut session);
+    let start_of = |session: &DocumentSession| {
+        let line = session.document().lines().next().expect("a line");
+        line.start.value.microseconds() / 1000
+    };
+    let before = i32::try_from(times.frame_from_ms(start_of(&session))).expect("a frame");
+
+    let too_far = check_extend(&session, &times, before + 1, ExtendAt::Start, None);
+    assert_eq!(too_far.unwrap_err().problem, ExtendProblem::BeforeVideo);
+    extend_tracked_lines(&mut session, &times, before, ExtendAt::Start, false, None)
+        .expect("the video has these frames");
+    assert_eq!(start_of(&session), 0);
+}
+
+#[test]
+fn a_fit_nothing_could_check_has_very_low_confidence() {
+    for values in [&[5.0][..], &[5.0, 9.0]] {
+        assert_eq!(
+            fit_polynomial(values).confidence(),
+            FitConfidence::VeryLow,
+            "{values:?}"
+        );
+    }
+    assert_eq!(
+        fit_polynomial(&[5.0, 9.0, 13.0]).confidence(),
+        FitConfidence::Good
+    );
 }
 
 #[test]

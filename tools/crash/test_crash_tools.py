@@ -275,6 +275,38 @@ class Symbolize(unittest.TestCase):
         self.assertEqual(stacks, {symbolize.MAIN: [("hikarisub", 0x1316E0)]})
         self.assertEqual(version, "0.1.0")
 
+    def test_downloads_the_symbols_of_the_reports_processor(self):
+        system = "System\n  HikariSub 0.1.0 (stable) · {}\n  {} · {} · GPUI 0.2 · 1 screen(s) at 1x · layout default\n"
+        crash = "Crash\n  SIGSEGV (signal) in 0.1.0\n  #0  {}   +0x10\n\n"
+        event = {"properties": {"crashed_version": "0.1.0", "arch": "arm64", "$exception_list": [
+            {"type": "SIGSEGV", "stacktrace": {"frames": [{"module": "hikarisub", "offset": "0x10"}]}}]}}
+        record = "hikari-crash 1\nversion 0.1.0\ntype SIGSEGV\nframe hikarisub 0x10\n"
+        for text, extra, wanted in (
+            (crash.format("hikarisub") + system.format("deb", "Ubuntu 26.04", "arm64"), [],
+             "hikarisub-symbols-0.1.0-linux-aarch64.tar.xz"),
+            (crash.format("hikarisub") + system.format("deb", "Ubuntu 26.04", "x86_64"), [],
+             "hikarisub-symbols-0.1.0-linux-x86_64.tar.xz"),
+            (crash.format("HikariSub.exe") + system.format("setup", "Windows 11", "arm64"), [],
+             "HikariSub-0.1.0-windows-arm64-symbols.zip"),
+            (json.dumps(event), [], "hikarisub-symbols-0.1.0-linux-aarch64.tar.xz"),
+            (record, ["--arch", "x86_64"], "hikarisub-symbols-0.1.0-linux-x86_64.tar.xz"),
+            (record, [], None),
+        ):
+            with self.subTest(wanted=wanted), tempfile.TemporaryDirectory() as d:
+                report = Path(d, "report.txt")
+                report.write_text(text, encoding="utf-8")
+                asked = []
+
+                def gh(args, **_):
+                    asked.append(args[args.index("--pattern") + 1])
+                    raise subprocess.CalledProcessError(1, args)
+
+                with (mock.patch.dict(os.environ, {"XDG_CACHE_HOME": d}), mock.patch("subprocess.run", gh),
+                      mock.patch.object(sys, "argv", ["symbolize.py", str(report), *extra]),
+                      self.assertRaises(subprocess.CalledProcessError if wanted else SystemExit)):
+                    symbolize.main()
+                self.assertEqual(asked, [wanted] if wanted else [])
+
     @unittest.skipUnless(shutil.which("rustc") and (shutil.which("llvm-symbolizer") if os.name == "nt" else
                                                     shutil.which("nm") and (shutil.which("llvm-symbolizer") or
                                                                             shutil.which("addr2line"))),

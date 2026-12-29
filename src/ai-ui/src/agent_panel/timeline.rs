@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -266,7 +266,6 @@ pub struct TimelineView {
     pub(super) clip_meta_cache: HashMap<String, Option<ClipMetadata>>,
     pub(super) visual_cache: VisualReviewCache,
     pub(super) visual_compare_states: HashMap<usize, VisualCompareState>,
-    pub(super) playing_clips: HashSet<String>,
     pub(super) change_card_states: HashMap<usize, ChangeCardState>,
     pub(super) batch_undone: BTreeSet<usize>,
     pub(super) answer: answer::AnswerState,
@@ -323,7 +322,6 @@ impl TimelineView {
             clip_meta_cache: HashMap::new(),
             visual_cache: VisualReviewCache::new(),
             visual_compare_states: HashMap::new(),
-            playing_clips: HashSet::new(),
             change_card_states: HashMap::new(),
             batch_undone: BTreeSet::new(),
             answer: answer::AnswerState::default(),
@@ -468,12 +466,11 @@ impl TimelineView {
         });
     }
 
-    pub(super) fn set_composer_text(&self, text: String, window: &mut Window, cx: &mut App) {
+    fn edit_queued_message(&self, message_id: u64, window: &mut Window, cx: &mut App) {
         let panel = self.panel.clone();
         window.defer(cx, move |window, cx| {
             let _ = panel.update(cx, |panel, cx| {
-                panel.set_composer_text(text, window, cx);
-                panel.focus_composer(window, cx);
+                panel.edit_queued_message(message_id, window, cx);
             });
         });
     }
@@ -1044,13 +1041,13 @@ impl TimelineView {
         if thread.child.is_some() || thread.queued.is_empty() {
             return None;
         }
+        let message_id = thread.queued_messages.first()?.id;
         let roles = active_theme(cx).roles;
         let queued = tr_fmt_cx(cx, "agent-queued", &{
             let mut args = FluentArgs::new();
             args.set("arg1", thread.queued.clone());
             args
         });
-        let edit_text = thread.queued.clone();
         Some(
             padded(flow_row(cx), 8.0, 4.0, cx)
                 .mx(panel_padding_px())
@@ -1075,16 +1072,15 @@ impl TimelineView {
                     Button::new("agentSteerNow", tr_cx(cx, "agent-steer-now"))
                         .flat()
                         .disabled(!thread.running)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.controller.steer();
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.controller.steer_queued(message_id);
                             cx.notify();
                         })),
                 )
                 .child(
                     ToolButton::new("agentQueuedEdit", "edit", tr_cx(cx, "agent-edit")).on_click(
                         cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.controller.set_queued("");
-                            this.set_composer_text(edit_text.clone(), window, cx);
+                            this.edit_queued_message(message_id, window, cx);
                         }),
                     ),
                 )
@@ -1094,10 +1090,12 @@ impl TimelineView {
                         "clear",
                         tr_cx(cx, "agent-remove-8cc8aa74"),
                     )
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.controller.set_queued("");
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.controller.remove_queued(message_id);
+                            cx.notify();
+                        },
+                    )),
                 )
                 .into_any_element(),
         )

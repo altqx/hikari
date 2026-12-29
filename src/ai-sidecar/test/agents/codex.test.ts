@@ -117,6 +117,18 @@ describe("Codex through its app-server", () => {
         expect(h.spawned).toHaveLength(1);
     }, 30_000);
 
+    test("a turn Codex refuses leaves the chosen model and effort to go with the next one", async () => {
+        const h = harness();
+        await h.session.prompt({ sessionId: "t1", prompt: h.script({ reply: "one" }) });
+        h.session.useModel("gpt-fake-mini");
+        await expect(h.session.prompt({ sessionId: "t1", prompt: h.script({ refuse: "busy" }), reasoningEffort: "high" }))
+            .rejects.toThrow("busy");
+        await h.session.prompt({ sessionId: "t1", prompt: h.script({ reply: "two" }) });
+        h.session.close();
+        expect(h.logged("turn/start").map((p) => [(p as Record<string, unknown>).model, (p as Record<string, unknown>).effort]))
+            .toEqual([[undefined, undefined], ["gpt-fake-mini", "high"], ["gpt-fake-mini", "high"]]);
+    }, 30_000);
+
     test("a character that Codex's output splits across two reads arrives whole", async () => {
         const h = harness();
         await h.session.prompt({ sessionId: "t1", prompt: h.script({ reply: "あいう", splitReply: true }) });

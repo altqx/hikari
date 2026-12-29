@@ -1,6 +1,6 @@
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{SaveOptions, encode_ass, encode_subtitle};
 use hikari_matroska::{MatroskaCodec, matroska_codec, matroska_document, matroska_line};
-use hikari_subtitle::{DocumentTime, SubtitleFormat};
+use hikari_subtitle::{DocumentTime, Line, SharedLine, SubtitleFormat};
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -300,6 +300,39 @@ fn empty_track_is_an_empty_ass_document() {
     assert_eq!(doc.parts().format, SubtitleFormat::Ass);
     assert_eq!(doc.lines().count(), 0);
     assert_eq!(doc.script_info(b"YCbCr Matrix"), Some(&b"TV.601"[..]));
+}
+
+#[test]
+fn text_packets_save_as_srt_with_every_cue() {
+    let packet = |start, line: &[u8]| matroska_line(start, 1000, line, MatroskaCodec::Text);
+    let saved = |doc: &hikari_subtitle::Document<SharedLine>| {
+        text(&encode_subtitle(doc.parts(), SaveOptions::default()))
+    };
+    let two = [packet(1000, b"Hello\nyou"), packet(3000, b"World")];
+    let mut doc = matroska_document(b"", &two, MatroskaCodec::Text);
+    let both = concat!(
+        "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\nyou\r\n\r\n",
+        "2\r\n00:00:03,000 --> 00:00:04,000\r\nWorld\r\n\r\n",
+    );
+    assert_eq!(saved(&doc), both);
+
+    let first = doc.lines().next().unwrap();
+    let mut edited: Line = (**first).clone();
+    edited.text = b"Howdy".to_vec();
+    assert!(doc.replace_line(SharedLine::new(edited)));
+    assert_eq!(saved(&doc), both.replace("Hello\r\nyou", "Howdy"));
+
+    let arrow = [packet(1000, b"Hello"), packet(3000, b"a --> b")];
+    let doc = matroska_document(b"", &arrow, MatroskaCodec::Text);
+    let texts: Vec<_> = doc.lines().map(|line| text(&line.text)).collect();
+    assert_eq!(texts, ["Hello", "a --> b"]);
+    assert_eq!(
+        saved(&doc).trim_end(),
+        concat!(
+            "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n\r\n",
+            "2\r\n00:00:03,000 --> 00:00:04,000\r\na --> b",
+        )
+    );
 }
 
 #[test]

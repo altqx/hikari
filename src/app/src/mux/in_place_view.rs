@@ -14,6 +14,7 @@ use hikari_matroska::mux::in_place::{
 use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::{MuxError, MuxPlan, MuxSource, TrackFlags};
 use hikari_shell::controls::Button;
+use hikari_workspace::native_path;
 
 use super::fonts::FontPlace;
 use super::window::{MuxWindow, Stage};
@@ -241,12 +242,7 @@ pub(crate) fn after_edits(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
 
 fn shown_path(video: &Path) -> SharedString {
     let real = video.canonicalize().unwrap_or_else(|_| video.to_path_buf());
-    let shown = real.display().to_string();
-    if let Some(share) = shown.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{share}").into();
-    }
-    let plain = shown.strip_prefix(r"\\?\").map(str::to_owned);
-    plain.unwrap_or(shown).into()
+    native_path(&real.to_string_lossy(), cfg!(windows)).into()
 }
 
 fn change_line(change: &VideoChange, cx: &App) -> SharedString {

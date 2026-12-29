@@ -1,5 +1,5 @@
 use crate::center_times::centered_time;
-use crate::retime::{US_PER_MS, micro_dvd_fps, ms_of, zero_it};
+use crate::retime::{US_PER_MS, micro_dvd_frame, micro_dvd_rate, ms_of, zero_it};
 use crate::timebase::LegacyTimebase;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
 use hikari_subtitle::{
@@ -645,10 +645,7 @@ pub fn plan_shift(
     if s.by_frames && !exact {
         return Err(ShiftProblem::NoExactTimebase.into());
     }
-    let fps = micro_dvd_fps(doc);
-    if fps.is_some_and(|v| v <= 0.0) {
-        return Err(CommandRefusal::Invalid.into());
-    }
+    micro_dvd_rate(doc)?;
     let mut pp = s.postprocessor;
     if pp != 0 {
         if doc.parts().format == SubtitleFormat::TmPlayer || pp < 16 {
@@ -1243,7 +1240,7 @@ pub fn shift_times(
     step_name: &[u8],
 ) -> Result<ShiftOutcome, ShiftFailure> {
     let plan = plan_shift(session, s, context, visible)?;
-    let fps = micro_dvd_fps(session.document());
+    let rate = micro_dvd_rate(session.document())?;
     let touched: BTreeSet<LineId> = plan.lines.iter().map(|l| l.id).collect();
     let version = if plan.lines.iter().any(|l| l.marked) {
         Some(session.next_change_version())
@@ -1264,9 +1261,7 @@ pub fn shift_times(
                 let mut updated = (**existing).clone();
                 let set = |field: &mut TimeField, frame_field: &mut Option<i64>, ms: i32| {
                     field.value = DocumentTime::from_microseconds(i64::from(ms) * US_PER_MS);
-                    if let Some(fps) = fps {
-                        *frame_field = Some(((ms as f32) * ((fps as f32) / 1000.0)).ceil() as i64);
-                    }
+                    *frame_field = micro_dvd_frame(ms, rate).or(*frame_field);
                 };
                 let mut sf = updated.start_frame();
                 let mut ef = updated.end_frame();
@@ -1315,11 +1310,12 @@ pub fn shift_profile_text(name: &str, s: &ShiftTimesSettings) -> String {
     )
 }
 
+const SHIFT_PROFILE_VALUES: &str = ": Time: ";
+
 pub fn shift_profile_name(text: &str) -> &str {
-    match text.find(':') {
-        Some(pos) => &text[..pos],
-        None => text,
-    }
+    text.split_once(SHIFT_PROFILE_VALUES)
+        .or_else(|| text.split_once(':'))
+        .map_or(text, |(name, _)| name)
 }
 
 fn c_atoi_str(s: &str) -> i32 {
@@ -1348,51 +1344,44 @@ fn c_atoi_str(s: &str) -> i32 {
 }
 
 pub fn apply_shift_profile(text: &str, mut s: ShiftTimesSettings) -> ShiftTimesSettings {
-    let rest = match text.find(':') {
-        Some(colon) => {
-            let after = &text[colon + 1..];
-            if after.is_empty() { "" } else { &after[1..] }
-        }
-        None => "",
+    let Some((_, values)) = text.split_once(SHIFT_PROFILE_VALUES) else {
+        return s;
     };
-    let tokens: Vec<&str> = rest.split(' ').collect();
-    let mut k = 1_usize;
-    let mut next = || -> Option<&str> {
-        let v = *tokens.get(k)?;
-        k += 2;
-        Some(v)
-    };
-    if let Some(v) = next() {
+    let (before_styles, from_styles) = values.split_once(" StylesText: ").unwrap_or((values, ""));
+    let mut fields = before_styles.split(' ').step_by(2);
+    if let Some(v) = fields.next() {
         s.time_ms = c_atoi_str(v);
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.forward = v == "1";
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.by_frames = v == "1";
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.tag_times = v == "1";
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.from_start_time = v == "1";
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.move_to_video_time = v == "1";
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.move_to_audio_time = v == "1";
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.which_lines = c_atoi_str(v);
     }
-    if let Some(v) = next() {
-        s.styles = v.as_bytes().to_vec();
-    }
-    if let Some(v) = next() {
+    let Some((styles, after_styles)) = from_styles.rsplit_once(" WhichTimes: ") else {
+        return s;
+    };
+    s.styles = styles.as_bytes().to_vec();
+    let mut fields = after_styles.split(' ').step_by(2);
+    if let Some(v) = fields.next() {
         s.which_times = c_atoi_str(v);
     }
-    if let Some(v) = next() {
+    if let Some(v) = fields.next() {
         s.correct_end_times = c_atoi_str(v);
     }
     s

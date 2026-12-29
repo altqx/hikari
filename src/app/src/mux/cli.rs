@@ -584,14 +584,29 @@ mod tests {
 
     use super::*;
 
+    fn required<T>(found: Option<T>, what: &str) -> Option<T> {
+        let is_required = std::env::var_os("HIKARI_REQUIRE_MKVTOOLNIX").is_some();
+        assert!(
+            found.is_some() || !is_required,
+            "HIKARI_REQUIRE_MKVTOOLNIX is set but {what} was not found"
+        );
+        if found.is_none() {
+            eprintln!("mux test skipped: {what} was not found");
+        }
+        found
+    }
+
+    fn mkvtoolnix() -> Option<MkvToolNixTools> {
+        let tools = find_tools(None).ok();
+        let tools = tools.filter(|_| hikari_font_sys::is_vcpkg_enabled());
+        required(tools, "MKVToolNix or the vcpkg font stack")
+    }
+
     #[gpui::test]
     fn an_episode_is_muxed_once_until_it_changes_and_no_other_file_is_replaced(
         cx: &mut TestAppContext,
     ) {
-        let Some(tools) = find_tools(None)
-            .ok()
-            .filter(|_| hikari_font_sys::is_vcpkg_enabled())
-        else {
+        let Some(tools) = mkvtoolnix() else {
             return;
         };
         let folder = std::env::temp_dir().join(format!("hikari-mux-cli-{}", std::process::id()));
@@ -762,15 +777,13 @@ mod tests {
     fn cli_mux_preserves_track_order_exports_recipe_and_cuts_flac_via_ffmpeg(
         cx: &mut TestAppContext,
     ) {
-        let (Ok(tools), Ok(ff)) = (
-            find_tools(None),
-            hikari_matroska::ffmpeg::find_ffmpeg(None, None),
-        ) else {
+        let Some(tools) = mkvtoolnix() else {
             return;
         };
-        if !hikari_font_sys::is_vcpkg_enabled() {
+        let ffmpeg = hikari_matroska::ffmpeg::find_ffmpeg(None, None).ok();
+        let Some(ff) = required(ffmpeg, "ffmpeg") else {
             return;
-        }
+        };
         let folder =
             std::env::temp_dir().join(format!("hikari-mux-flac-cli-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
@@ -921,6 +934,40 @@ mod tests {
         assert_eq!(muxed.tracks[2].name.as_deref(), Some("Thai"));
         assert_eq!(muxed.tracks[2].effective_language(), "th");
         assert_eq!(muxed.tracks[2].flags.default, Some(true));
+
+        fs::write(
+            folder.join("long.srt"),
+            "1\n00:00:01,500 --> 00:00:02,000\nkept\n\n\
+             2\n00:00:03,500 --> 00:00:30,000\nleft out\n",
+        )
+        .unwrap();
+        for name in ["long.flac", "long.m4a"] {
+            let generated = Command::new(&ff.ffmpeg)
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=30"])
+                .arg(folder.join(name))
+                .status()
+                .unwrap();
+            assert!(generated.success());
+        }
+        let added_hss = write_hss(
+            "added.hss",
+            "split: parts:00:00:01.000-00:00:03.000\n\n\
+             [mux-track long.srt#1]\n\n[mux-track long.flac#1]\n\n[mux-track long.m4a#1]\n",
+        );
+        let added_out = folder.join("added_out.mkv");
+        let added_args = [
+            added_hss.display().to_string(),
+            "-o".to_owned(),
+            added_out.display().to_string(),
+        ];
+        assert_eq!(
+            cx.update(|cx| run_task(MuxCli::parse(&added_args).unwrap(), cx)),
+            Ended::WithWarnings
+        );
+        let added = read_source(&tools, &added_out, None).unwrap();
+        assert_eq!(added.tracks.len(), 6);
+        let duration = added.duration_ns.unwrap();
+        assert!(duration < 2_500_000_000, "{duration}");
 
         let dual_flac_mkv = folder.join("dual_flac.mkv");
         let dual_gen = Command::new(&ff.ffmpeg)

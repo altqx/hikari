@@ -890,11 +890,7 @@ pub(crate) fn resolve_confined_read_path(
     if let Some(proj) = project_folder(host, caller) {
         folders.push(proj);
     }
-    if let Some(grants) = api.caller_grants(&caller.id) {
-        folders.extend(grants.folders.iter().cloned());
-    }
     if !caller.reviewed
-        && folders.is_empty()
         && let Some(proj) = host.project.and_then(|p| p.project())
         && !proj.root.is_empty()
     {
@@ -904,6 +900,9 @@ pub(crate) fn resolve_confined_read_path(
             path: proj.root,
             writable: false,
         });
+    }
+    if let Some(grants) = api.caller_grants(&caller.id) {
+        folders.extend(grants.folders.iter().cloned());
     }
 
     let candidate = Path::new(raw_path);

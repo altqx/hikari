@@ -11,6 +11,7 @@ use crate::service::{
     CollectedFont, FontAttachment, FontCollection, FontError, FontServiceEnvironment,
     FontServicePort, NameMatch, ResolvedFace, SelectionStage, SystemFace,
 };
+use crate::sfnt::external_faces;
 
 const BYTE_ORDER_MARK: char = '\u{FEFF}';
 
@@ -683,16 +684,17 @@ pub fn parse_tags_named(text: &str, names: &[&str]) -> Vec<Tag> {
                 tag.pop();
             }
             for &name in names {
-                if !tag.starts_with(name) || tag.len() <= name.len() {
-                    continue;
-                }
-                let rest = &tag[name.len()..];
-                let Some(first) = rest.chars().next() else {
+                let Some(rest) = tag.strip_prefix(name) else {
                     continue;
                 };
+                if rest.is_empty() && name != "r" {
+                    continue;
+                }
+                let first = rest.chars().next().unwrap_or_default();
+                let takes_text = matches!(name, "fn" | "r");
                 if !(first == '('
                     || first.is_ascii_digit()
-                    || name == "fn"
+                    || takes_text
                     || first == '.'
                     || first == '-'
                     || first == '+')
@@ -711,7 +713,7 @@ pub fn parse_tags_named(text: &str, names: &[&str]) -> Vec<Tag> {
                             None => after.to_owned(),
                         };
                     }
-                } else if name != "fn" && !is_c_double(&value) {
+                } else if !takes_text && !is_c_double(&value) {
                     let digits: String = value
                         .chars()
                         .take_while(|&c| c.is_ascii_digit() || c == '.' || c == '-' || c == '+')
@@ -862,27 +864,22 @@ pub fn scan<L: LineFields + LinePayload + Clone>(
                 view.translation
             };
             let text = String::from_utf8_lossy(raw);
-            let tags = parse_tags(&text);
+            let tags = parse_tags_named(&text, &["fn", "b", "i", "p", "r"]);
             let style_name = String::from_utf8_lossy(view.style);
             let lstyle = styles.get(style_name.as_ref());
             let mut ifont = lstyle.map_or_else(String::new, |st| st.fontname.clone());
             let mut bold = lstyle.map_or(0, |st| i32::from(st.bold));
             let mut italic = lstyle.map_or(0, |st| i32::from(st.italic));
             let mut new_font = false;
-            let mut last_plain = false;
-            let mut text_having_font = String::new();
-            let tags_size = tags.len();
 
-            for (j, tag) in tags.iter().enumerate() {
+            for tag in &tags {
                 if tag.name == "p" || tag.name == "pvector" {
                     continue;
                 }
                 if tag.name == "plain" {
-                    text_having_font.push_str(&tag.value);
-                    if (last_plain && j < tags_size - 1) || ifont.is_empty() {
+                    if ifont.is_empty() {
                         continue;
                     }
-                    last_plain = true;
                     s.uses
                         .entry(variant_key(&ifont, bold, italic))
                         .or_default()
@@ -904,10 +901,11 @@ pub fn scan<L: LineFields + LinePayload + Clone>(
                                 .entry(i as i32)
                                 .or_default()
                                 .push(tab);
-                            new_font = false;
                         }
                     }
-                    let cleaned = text_having_font
+                    new_font = false;
+                    let cleaned = tag
+                        .value
                         .replace("\\N", "")
                         .replace("\\n", "")
                         .replace("\\h", " ");
@@ -915,7 +913,6 @@ pub fn scan<L: LineFields + LinePayload + Clone>(
                     for c in cleaned.chars() {
                         chars.insert(c);
                     }
-                    text_having_font.clear();
                 } else {
                     match tag.name.as_str() {
                         "fn" => {
@@ -925,9 +922,15 @@ pub fn scan<L: LineFields + LinePayload + Clone>(
                         }
                         "b" => bold = legacy_atoi(&tag.value),
                         "i" => italic = legacy_atoi(&tag.value),
+                        "r" => {
+                            let reset = styles.get(tag.value.trim()).or(lstyle);
+                            ifont = reset.map_or_else(String::new, |st| st.fontname.clone());
+                            bold = reset.map_or(0, |st| i32::from(st.bold));
+                            italic = reset.map_or(0, |st| i32::from(st.italic));
+                            new_font = false;
+                        }
                         _ => {}
                     }
-                    last_plain = false;
                 }
             }
         }
@@ -998,7 +1001,7 @@ struct FakeFlags {
     italic: bool,
 }
 
-fn fake_flags(v: &Variant, faces: &[SystemFace]) -> FakeFlags {
+fn fake_flags<'a>(v: &Variant, faces: impl Iterator<Item = &'a SystemFace>) -> FakeFlags {
     let mut has_bold_italic = false;
     let mut has_bold = false;
     let mut has_italic = false;
@@ -1027,7 +1030,7 @@ fn fake_flags(v: &Variant, faces: &[SystemFace]) -> FakeFlags {
         } else {
             false
         },
-        italic: v.italic && !has_italic,
+        italic: (v.italic && v.bold < 700) && !has_italic,
         normal: (!v.italic && v.bold < 700) && !has_normal,
     }
 }
@@ -1128,6 +1131,8 @@ impl<'a> FontCollector<'a> {
         };
         let is_given = |path: &str| env.external_fonts.iter().any(|font| font.name == path);
         let faces = self.fonts.system_faces();
+        let given_faces: Vec<SystemFace> =
+            env.external_fonts.iter().flat_map(external_faces).collect();
 
         if copy_fonts && !self.retrieved {
             let files: BTreeSet<&str> = faces
@@ -1250,7 +1255,7 @@ impl<'a> FontCollector<'a> {
                 continue;
             };
 
-            let fake = fake_flags(v, &faces);
+            let fake = fake_flags(v, faces.iter().chain(&given_faces));
             {
                 let flc = block_for(&mut review.found, fn_name, BlockHeader::FoundDot);
                 if fake.normal {

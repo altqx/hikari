@@ -1560,6 +1560,7 @@ pub(crate) fn op_fonts_audit(
     let mut used_fonts = Vec::new();
     let mut missing_families = Vec::new();
     let mut missing_glyphs = Vec::new();
+    let mut missing_glyphs_count = 0usize;
     let mut script_mismatches = Vec::new();
     let mut faux_styles = Vec::new();
     let mut used_family_norms = HashSet::new();
@@ -1665,14 +1666,17 @@ pub(crate) fn op_fonts_audit(
                 }) || matching_faces
                     .iter()
                     .any(|face| entry_has_glyph(face, ch, service, &inv.service_env, &mut cache));
-                if !covered && missing_glyphs.len() < max_missing_glyphs {
-                    missing_glyphs.push(json!({
-                        "family": usage.display_name,
-                        "codepoint": format!("U+{:04X}", ch as u32),
-                        "char": ch.to_string(),
-                        "lineIds": char_lines.iter().copied().collect::<Vec<_>>(),
-                        "count": count,
-                    }));
+                if !covered {
+                    missing_glyphs_count += 1;
+                    if missing_glyphs.len() < max_missing_glyphs {
+                        missing_glyphs.push(json!({
+                            "family": usage.display_name,
+                            "codepoint": format!("U+{:04X}", ch as u32),
+                            "char": ch.to_string(),
+                            "lineIds": char_lines.iter().copied().collect::<Vec<_>>(),
+                            "count": count,
+                        }));
+                    }
                 }
                 if let Some(script) = detect_char_script(ch) {
                     let st = script_stats.entry(script).or_default();
@@ -1758,7 +1762,7 @@ pub(crate) fn op_fonts_audit(
             "stylesCount": scan.styles_count,
             "usedFamiliesCount": used_fonts.len(),
             "missingFamiliesCount": missing_families.len(),
-            "missingGlyphsCount": missing_glyphs.len(),
+            "missingGlyphsCount": missing_glyphs_count,
             "fauxStylesCount": faux_styles.len(),
             "attachedFontsCount": attached_fonts.len(),
             "unusedAttachmentsCount": unused_attachments.len(),
@@ -2756,10 +2760,15 @@ pub(crate) fn op_fonts_attach(
             }));
             continue;
         }
-        if !planned_names.insert(encoded_key) {
-            continue;
-        }
-        final_additions.push((encoded_name, family, source, bytes));
+        let free_name = loop {
+            let name = unique_output_name(&safe_name, &mut planned_names);
+            let encoded = attachment_name(AttachmentKind::Font, name.as_bytes());
+            let key = String::from_utf8_lossy(&encoded).to_ascii_lowercase();
+            if replace_existing || !surviving_names.contains(&key) {
+                break encoded;
+            }
+        };
+        final_additions.push((free_name, family, source, bytes));
     }
 
     let existing_bytes: u64 = inv

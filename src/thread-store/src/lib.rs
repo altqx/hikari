@@ -1155,9 +1155,7 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 {
                     persist_index(&state.folder, cache);
                 }
-                if let Some(fts) = state.fts_index.as_mut() {
-                    fts.remove_thread(&id);
-                }
+                state.ensure_fts_loaded().remove_thread(&id);
             }
             WorkerOp::WriteIndex { entries } => {
                 let mut map = HashMap::with_capacity(entries.len());
@@ -2564,6 +2562,57 @@ mod tests {
         assert_eq!(in_cap_glossary.len(), 1);
         assert_eq!(in_cap_glossary[0].row.id, "bounded1");
         assert!(store.search("深淵魔王城", &all).is_empty());
+
+        let han = |range: std::ops::Range<u32>| -> String {
+            range.filter_map(|n| char::from_u32(0x4e00 + n)).collect()
+        };
+        let mut long_items: Vec<Value> = (0..4)
+            .map(|part| {
+                serde_json::json!({ "kind": "user", "text": han(part * 1500..(part + 1) * 1500) })
+            })
+            .collect();
+        long_items.push(serde_json::json!({ "kind": "user", "text": "フリーレンの台詞" }));
+        let long_thread = serde_json::json!({
+            "version": 2,
+            "id": "long1",
+            "title": "Long Japanese Thread",
+            "renamed": true,
+            "created": 1000,
+            "updated": 5000,
+            "mode": "auto",
+            "files": [],
+            "project": "/shows/frieren",
+            "items": long_items,
+            "history": []
+        });
+        assert!(store.save_snapshot("long1", &serde_json::to_vec(&long_thread).unwrap(), true));
+        let newest_words = store.search("フリーレン", &all);
+        assert_eq!(newest_words.len(), 1);
+        assert_eq!(newest_words[0].turn_index, Some(4));
+    }
+
+    #[test]
+    fn removing_a_thread_before_any_search_leaves_none_of_its_text_on_disk() {
+        let dir = TempDir::new("remove-scrubs-search-index");
+        let secret = "billboard confession";
+        let index_text = || fs::read_to_string(dir.0.join(FTS_FILE)).expect("search index");
+        for (id, version) in [("current", 3), ("older", 2)] {
+            let store = ThreadStore::open(&dir.path_str());
+            let thread = v1_thread_json(id, secret, 2000);
+            assert!(store.save_snapshot(id, thread.as_bytes(), true));
+            assert_eq!(store.search(secret, &ThreadFilter::default()).len(), 1);
+            drop(store);
+            let index = index_text();
+            assert!(index.contains(secret));
+            let version = format!("\"version\":{version}");
+            let stored = index.replacen("\"version\":3", &version, 1);
+            fs::write(dir.0.join(FTS_FILE), stored).unwrap();
+
+            let reopened = ThreadStore::open(&dir.path_str());
+            reopened.remove_thread(id);
+            reopened.flush();
+            assert!(!index_text().contains(secret), "{id}");
+        }
     }
 
     #[test]

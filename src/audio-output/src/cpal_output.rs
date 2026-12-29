@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -46,12 +46,6 @@ const HIDDEN_ALSA_PREFIXES: &[&str] = &[
     "phoneline",
     "cards",
 ];
-static OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
-static CACHED_DEVICES: OnceLock<Mutex<Vec<OutputDevice>>> = OnceLock::new();
-
-fn device_cache() -> &'static Mutex<Vec<OutputDevice>> {
-    CACHED_DEVICES.get_or_init(|| Mutex::new(Vec::new()))
-}
 
 #[derive(Debug, Clone)]
 pub struct CpalOptions {
@@ -77,7 +71,6 @@ pub struct CpalOutput {
     stream: Option<Stream>,
     active: Arc<AtomicBool>,
     open_device_id: String,
-    cached_devices: Vec<OutputDevice>,
 }
 
 impl Default for CpalOutput {
@@ -94,7 +87,6 @@ impl CpalOutput {
             stream: None,
             active: Arc::new(AtomicBool::new(false)),
             open_device_id: String::new(),
-            cached_devices: Vec::new(),
         }
     }
 
@@ -138,7 +130,7 @@ impl CpalOutput {
         cpal::default_host().id()
     }
 
-    fn enumerate_fresh(&self) -> Vec<OutputDevice> {
+    fn enumerate(&self) -> Vec<OutputDevice> {
         let hosts = cpal::available_hosts();
         let default_host_id = self.default_host_id(&hosts);
 
@@ -209,22 +201,11 @@ impl CpalOutput {
         }
 
         disambiguate_alsa_names(&mut out);
-
-        if let Ok(mut shared) = device_cache().lock() {
-            *shared = out.clone();
-        }
         out
     }
 
-    fn resolve_cpal_device(
-        &mut self,
-        device_id: &str,
-    ) -> Result<(Device, OutputDevice), OutputError> {
-        let list = if self.stream.is_some() {
-            self.cached_devices.clone()
-        } else {
-            self.devices()
-        };
+    fn resolve_cpal_device(&self, device_id: &str) -> Result<(Device, OutputDevice), OutputError> {
+        let list = self.enumerate();
         if device_id.is_empty() {
             let hosts = cpal::available_hosts();
             if !hosts.is_empty() {
@@ -342,20 +323,7 @@ impl Drop for CpalOutput {
 
 impl AudioOutputPort for CpalOutput {
     fn devices(&mut self) -> Vec<OutputDevice> {
-        if OPEN_STREAMS.load(Ordering::Acquire) > 0 {
-            if !self.cached_devices.is_empty() {
-                return self.cached_devices.clone();
-            }
-            if let Ok(shared) = device_cache().lock()
-                && !shared.is_empty()
-            {
-                self.cached_devices = shared.clone();
-                return self.cached_devices.clone();
-            }
-        }
-        let fresh = self.enumerate_fresh();
-        self.cached_devices = fresh.clone();
-        fresh
+        self.enumerate()
     }
 
     fn open(&mut self, device_id: &str, format: OutputFormat) -> Result<OutputFormat, OutputError> {
@@ -429,7 +397,6 @@ impl AudioOutputPort for CpalOutput {
             Err(err) => return Err(open_error(&err, device_id.is_empty())),
         };
 
-        OPEN_STREAMS.fetch_add(1, Ordering::AcqRel);
         self.engine = Some(engine);
         self.stream = Some(stream);
         self.active = active;
@@ -473,9 +440,7 @@ impl AudioOutputPort for CpalOutput {
 
     fn close(&mut self) {
         self.stop();
-        if self.stream.take().is_some() {
-            OPEN_STREAMS.fetch_sub(1, Ordering::AcqRel);
-        }
+        self.stream = None;
         self.engine = None;
         self.open_device_id.clear();
     }
@@ -1033,7 +998,7 @@ mod tests {
         assert!(out.available());
         let mut ids = HashSet::new();
         let mut defaults = 0usize;
-        for device in out.enumerate_fresh() {
+        for device in out.enumerate() {
             assert_ne!(device.id.rsplit('/').next(), Some(ALSA_NULL_DEVICE));
             assert!(
                 device.id.starts_with(&format!("{}/", device.host_api)),
@@ -1231,16 +1196,12 @@ mod tests {
     }
 
     #[test]
-    fn rescan_waits_while_a_stream_is_open() {
+    fn listing_devices_leaves_an_open_stream_running() {
         let (mut out, id) = TestPort::open_test_device();
         out.open(&id, OutputFormat::default()).expect("open");
         out.start().expect("start");
-        assert!(!out.devices().is_empty());
-        let mut other = CpalOutput::default();
-        let listed = other.devices();
-        if OPEN_STREAMS.load(Ordering::Acquire) > 0 {
-            assert!(!listed.is_empty());
-        }
+        assert!(out.devices().iter().any(|d| d.id == id));
+        CpalOutput::default().devices();
         assert!(out.status().open);
         assert!(out.status().running);
         out.close();
@@ -1439,7 +1400,7 @@ mod tests {
 
         #[cfg(target_os = "linux")]
         {
-            let devices = CpalOutput::default().enumerate_fresh();
+            let devices = CpalOutput::default().enumerate();
             let mut names = HashSet::new();
             for dev in devices.iter().filter(|d| d.host_api == "ALSA") {
                 let key = scoped_device_key(&dev.id).expect("scoped ALSA key");

@@ -123,12 +123,15 @@ pub fn path_inside(folder: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-/// `*` and `?` stay inside one `/`-separated segment; `**` crosses segments; ASCII case-insensitive.
+/// `*` and `?` stay inside one `/`-separated segment; `**` crosses segments, and `**/` also matches
+/// no folder at all; ASCII case-insensitive.
 pub fn glob_matches(pattern: &str, text: &str) -> bool {
-    glob_matches_bytes(pattern.as_bytes(), text.as_bytes())
+    match_glob(pattern.as_bytes(), text)
 }
 
-fn glob_matches_bytes(pattern: &[u8], text: &[u8]) -> bool {
+fn match_glob(pattern: &[u8], text: &str) -> bool {
+    let chars = text.char_indices();
+    let text = text.as_bytes();
     let tlen = text.len();
     let mut dp = vec![false; tlen + 1];
     let mut next = vec![false; tlen + 1];
@@ -136,7 +139,16 @@ fn glob_matches_bytes(pattern: &[u8], text: &[u8]) -> bool {
 
     let mut pi = 0usize;
     while pi < pattern.len() {
-        if pattern[pi..].starts_with(b"**") {
+        let starts_segment = pi == 0 || pattern[pi - 1] == b'/';
+        if starts_segment && pattern[pi..].starts_with(b"**/") {
+            pi += 3;
+            let mut seen = dp[0];
+            next[0] = dp[0];
+            for j in 1..=tlen {
+                next[j] = dp[j] || (seen && text[j - 1] == b'/');
+                seen |= dp[j];
+            }
+        } else if pattern[pi..].starts_with(b"**") {
             pi += 2;
             let mut seen = false;
             for j in 0..=tlen {
@@ -153,9 +165,9 @@ fn glob_matches_bytes(pattern: &[u8], text: &[u8]) -> bool {
             }
         } else if pattern[pi] == b'?' {
             pi += 1;
-            next[0] = false;
-            for j in 1..=tlen {
-                next[j] = dp[j - 1] && text[j - 1] != b'/';
+            next.fill(false);
+            for (at, c) in chars.clone() {
+                next[at + c.len_utf8()] = dp[at] && c != '/';
             }
         } else {
             let b = pattern[pi];
@@ -186,6 +198,7 @@ pub fn excluded_path(relative: &str, folder: bool, globs: &[String]) -> bool {
             continue;
         }
         let anchored = core.contains('/');
+        let core = core.strip_prefix('/').unwrap_or(core);
         let bytes = relative.as_bytes();
         let mut start = 0;
         loop {
@@ -415,6 +428,10 @@ mod tests {
             ".git/".to_owned(),
             "secrets/local.toml".to_owned(),
             "drafts/**/*.tmp".to_owned(),
+            "/raws/".to_owned(),
+            "/top.txt".to_owned(),
+            "**/notes.txt".to_owned(),
+            "kl?cz.txt".to_owned(),
         ];
         assert!(excluded_path(".env", false, &globs));
         assert!(excluded_path("sub/.ENV.local", false, &globs));
@@ -425,6 +442,17 @@ mod tests {
         assert!(excluded_path("secrets/local.toml", false, &globs));
         assert!(!excluded_path("nested/secrets/local.toml", false, &globs));
         assert!(excluded_path("drafts/a/b/c.tmp", false, &globs));
+        assert!(excluded_path("drafts/c.tmp", false, &globs));
+        assert!(excluded_path("raws/a.mkv", false, &globs));
+        assert!(!excluded_path("raws", false, &globs));
+        assert!(!excluded_path("sub/raws/a.mkv", false, &globs));
+        assert!(excluded_path("top.txt", false, &globs));
+        assert!(!excluded_path("sub/top.txt", false, &globs));
+        assert!(excluded_path("notes.txt", false, &globs));
+        assert!(excluded_path("a/b/notes.txt", false, &globs));
+        assert!(!excluded_path("my-notes.txt", false, &globs));
+        assert!(excluded_path("klúcz.txt", false, &globs));
+        assert!(!excluded_path("klúucz.txt", false, &globs));
         assert!(!excluded_path("notes/readme.md", false, &globs));
     }
 

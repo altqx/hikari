@@ -24,6 +24,9 @@ export interface ProvidersSetParams {
 
 export type MediaResolution = "low" | "medium" | "high";
 
+export const kReasoningEfforts = ["low", "medium", "high"] as const;
+export type ReasoningEffort = typeof kReasoningEfforts[number];
+
 export interface FallbackFrame {
     timestampMs: number;
     mediaType: string;
@@ -117,8 +120,9 @@ export type Part =
 export type ContentPart = Part;
 
 /**
- * An assistant message's content as the provider sent it, which goes back in its place on the same wire: the server
- * tool parts Gemini needs back as they were, and Anthropic's search results.
+ * An assistant message's content as the provider sent it, which goes back in its place on the same wire while the
+ * request searches natively: the server tool parts Gemini needs back as they were, and Anthropic's search results
+ * without its thinking.
  */
 export interface ProviderState {
     type: "providerState";
@@ -178,6 +182,8 @@ export interface Request {
     maxOutputTokens?: number;
     /** Offers the provider's own web search and page reading, where it has them. */
     webSearch?: boolean;
+    /** How hard the model thinks; left out of the request where the model or its wire takes no such setting. */
+    reasoningEffort?: ReasoningEffort;
 }
 
 export interface CompleteParams {

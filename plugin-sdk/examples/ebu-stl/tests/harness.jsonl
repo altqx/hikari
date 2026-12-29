@@ -1,1 +1,5 @@
-{"export": "ebu-stl"}
+{"export": "ebu-stl", "expectFile": "latin.stl"}
+{"import": "ebu-stl", "file": "latin.stl", "expect": {"lines": [{"start": 1000, "end": 3000, "text": "Broadcast line"}, {"start": 4000, "end": 6000, "text": "Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ straße"}]}}
+{"call": "document.apply", "params": {"revision": 0, "name": "Japanese", "edits": [{"op": "set_line", "line": 1, "fields": {"text": "くじらの話を聞くくじらの話を聞くくじらの話を聞くくじらの話を聞くくじらの話を聞くくじらの話を聞く"}}]}}
+{"export": "ebu-stl", "expectFile": "japanese.stl"}
+{"import": "ebu-stl", "file": "japanese.stl", "expect": {"lines": [{"start": 1000, "end": 3000, "text": "くじらの話を聞くくじらの話を聞くくじらの話を聞くくじらの話を聞くくじらの話を聞くくじらの話を聞く"}, {"start": 4000, "end": 6000, "text": "Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ Café “naïve” ♪ straße"}]}}

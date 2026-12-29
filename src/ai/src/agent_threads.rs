@@ -182,6 +182,7 @@ pub type HostProvider = Arc<dyn Fn() -> Option<WeakSidecarHost> + Send + Sync>;
 pub type ConfigProvider = Arc<dyn Fn() -> Option<Config> + Send + Sync>;
 pub type DefaultsProvider = Arc<dyn Fn() -> AgentDefaults + Send + Sync>;
 pub type BeginTurnFn = Arc<dyn Fn(&str, &str, u64) -> u64 + Send + Sync>;
+pub type ReviewChangeFn = Arc<dyn Fn(DocumentId, &str) -> Option<u64> + Send + Sync>;
 pub type EditingTargetFn = Arc<dyn Fn() -> Option<DocumentId> + Send + Sync>;
 pub type DocumentTitleFn = Arc<dyn Fn(DocumentId) -> String + Send + Sync>;
 pub type SafeFoldersFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
@@ -209,6 +210,7 @@ pub struct AgentWiring {
     pub api: Option<Arc<dyn AiApiHost>>,
     pub defaults: Option<DefaultsProvider>,
     pub begin_turn: Option<BeginTurnFn>,
+    pub review_change: Option<ReviewChangeFn>,
     pub editing_target: Option<EditingTargetFn>,
     pub document_title: Option<DocumentTitleFn>,
     pub safe_folders: Option<SafeFoldersFn>,
@@ -273,6 +275,7 @@ struct Inner {
     asks: BTreeMap<u64, AgentAsk>,
     waiting: HashMap<u64, SessionAdmit>,
     compact_after: HashMap<String, String>,
+    prompt_extras: HashMap<String, Vec<Value>>,
     task_waits: Vec<TaskWait>,
     estimates: BTreeMap<u64, Estimate>,
     results: HashMap<String, Vec<String>>,
@@ -366,6 +369,54 @@ fn clipped(text: &str, limit: usize) -> String {
         cut -= 1;
     }
     text[..cut].to_owned()
+}
+
+fn is_batch_edit_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "document_script" | "document.script" | "hss_patch" | "hss.patch"
+    )
+}
+
+fn clipped_batch_output(output: &str) -> String {
+    if output.len() <= OUTPUT_CHARS {
+        return output.to_owned();
+    }
+    let Ok(Value::Object(mut fields)) = serde_json::from_str(output) else {
+        return clipped(output, OUTPUT_CHARS);
+    };
+    for unshown in ["logs", "returnValue", "inserted", "diagnostics"] {
+        fields.remove(unshown);
+    }
+    let mut kept = Value::Object(fields);
+    for list in ["sample", "warnings"] {
+        while kept.to_string().len() > OUTPUT_CHARS
+            && kept
+                .get_mut(list)
+                .and_then(Value::as_array_mut)
+                .is_some_and(|entries| entries.pop().is_some())
+        {}
+    }
+    clipped(&kept.to_string(), OUTPUT_CHARS)
+}
+
+fn running_batch_edit<'a>(items: &'a mut [Value], tool: &str, name: &str) -> Option<&'a mut Value> {
+    let mut running = items.iter_mut().filter(|item| {
+        let input = item.get("input").unwrap_or(&Value::Null);
+        let label = match tool {
+            "document_script" => input
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("Run document_script"),
+            _ => string_at(input, "name"),
+        };
+        string_at(item, "kind") == "tool"
+            && string_at(item, "status") == "running"
+            && string_at(item, "tool").replace('.', "_") == tool
+            && label == name
+    });
+    let found = running.next()?;
+    running.next().is_none().then_some(found)
 }
 
 fn first_line(text: &str) -> String {
@@ -635,17 +686,45 @@ fn current_turn(thread: &AgentThread) -> u64 {
     0
 }
 
-fn history_end_for_turn(history: &[Value], turn_index: usize) -> usize {
-    let mut user_turns = 0usize;
-    for (idx, msg) in history.iter().enumerate() {
-        if string_at(msg, "author") == "user" {
-            if user_turns == turn_index + 1 {
-                return idx;
-            }
-            user_turns += 1;
+fn is_prompt(message: &Value) -> bool {
+    string_at(message, "author") == "user"
+        && !message
+            .get("parts")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|part| matches!(string_at(part, "type"), "toolResult" | "videoReadOutput"))
+            })
+}
+
+fn prompt_positions(history: &[Value]) -> Vec<usize> {
+    history
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| is_prompt(message))
+        .map(|(idx, _)| idx)
+        .collect()
+}
+
+fn history_len_before_turn(
+    user_items: &[(usize, Option<usize>)],
+    history: &[Value],
+    turn_index: usize,
+) -> usize {
+    let next_start_not_summarised = user_items[turn_index..]
+        .iter()
+        .find_map(|&(_, start)| start.filter(|&start| start <= history.len()));
+    next_start_not_summarised.unwrap_or_else(|| {
+        if turn_index == 0 {
+            0
+        } else {
+            prompt_positions(history)
+                .get(turn_index)
+                .copied()
+                .unwrap_or(history.len())
         }
-    }
-    history.len()
+    })
 }
 
 fn slice_thread_up_to_turn(
@@ -672,10 +751,7 @@ fn slice_thread_up_to_turn(
         }
         if turn_index + 1 < user_items.len() {
             let items_end = user_items[turn_index + 1].0;
-            let history_end = user_items[turn_index + 1]
-                .1
-                .filter(|&h| h <= src.history.len())
-                .unwrap_or_else(|| history_end_for_turn(&src.history, turn_index));
+            let history_end = history_len_before_turn(&user_items, &src.history, turn_index + 1);
             return Some((
                 src.items[..items_end].to_vec(),
                 src.history[..history_end].to_vec(),
@@ -684,13 +760,7 @@ fn slice_thread_up_to_turn(
         return Some((src.items.clone(), src.history.clone()));
     }
 
-    let user_hist: Vec<usize> = src
-        .history
-        .iter()
-        .enumerate()
-        .filter(|(_, msg)| string_at(msg, "author") == "user")
-        .map(|(idx, _)| idx)
-        .collect();
+    let user_hist = prompt_positions(&src.history);
     if turn_index >= user_hist.len() {
         return None;
     }
@@ -760,6 +830,7 @@ impl AgentThreads {
                     asks: BTreeMap::new(),
                     waiting: HashMap::new(),
                     compact_after: HashMap::new(),
+                    prompt_extras: HashMap::new(),
                     task_waits: Vec::new(),
                     estimates: BTreeMap::new(),
                     results: HashMap::new(),
@@ -828,6 +899,26 @@ impl AgentThreads {
         )
         .ok_or_else(|| "The AI sidecar is not connected.".to_owned())?;
         Ok(())
+    }
+
+    pub fn request_swarm_command(
+        &self,
+        swarm_id: &str,
+        command: &crate::swarm::SwarmCommand,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        let Some(host) = self.ensure_host(false) else {
+            done(false);
+            return;
+        };
+        host.request(
+            crate::sidecar_host::SWARM_COMMAND_METHOD,
+            json!({
+                "swarmId": swarm_id,
+                "command": command,
+            }),
+            Box::new(move |reply| done(reply.is_ok())),
+        );
     }
 
     pub fn on_ui_focus(&self, cb: UiFocusCb) {
@@ -1044,36 +1135,6 @@ impl AgentThreads {
             .and_then(|t| t.queued_messages.first())
             .map(|m| m.text.clone())
             .unwrap_or_default()
-    }
-
-    pub fn set_queued(&self, id: &str, text: impl Into<String>) {
-        let text = text.into();
-        if text.is_empty() {
-            self.clear_queued(id);
-            return;
-        }
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let msg_id = Self::alloc_queued_id(&mut inner);
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
-            t.queued_messages.clear();
-            t.queued_messages.push(QueuedMessage {
-                id: msg_id,
-                text,
-                attachments: Vec::new(),
-                mode: QueuedMessageMode::Queue,
-                created_at: now,
-            });
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
     }
 
     pub fn push_queued(
@@ -1334,19 +1395,11 @@ impl AgentThreads {
                     (idx, hist)
                 })
                 .collect();
-            let Some(&(items_cut, hist_cut_opt)) = user_positions.get(turn_index) else {
+            let Some(&(items_cut, _)) = user_positions.get(turn_index) else {
                 return Err(RewindError::MissingTurn);
             };
             let prompt = string_at(&t.items[items_cut], "text").to_owned();
-            let history_cut = hist_cut_opt
-                .filter(|&h| h <= t.history.len())
-                .unwrap_or_else(|| {
-                    if turn_index == 0 {
-                        0
-                    } else {
-                        history_end_for_turn(&t.history, turn_index - 1)
-                    }
-                });
+            let history_cut = history_len_before_turn(&user_positions, &t.history, turn_index);
             t.items.truncate(items_cut);
             t.history.truncate(history_cut);
             t.queued_messages.clear();
@@ -1357,6 +1410,7 @@ impl AgentThreads {
             let project = snap.project.clone();
             let was_live = inner.live.remove(thread_id);
             inner.compact_after.remove(thread_id);
+            inner.prompt_extras.remove(thread_id);
             (
                 prompt,
                 snap,
@@ -1835,6 +1889,7 @@ impl AgentThreads {
             inner.live.remove(id);
             inner.attached.remove(id);
             inner.compact_after.remove(id);
+            inner.prompt_extras.remove(id);
             (
                 waits,
                 inner.host.clone(),
@@ -1849,7 +1904,7 @@ impl AgentThreads {
         if let Some(h) = host {
             h.request(
                 "_hikari/session.close",
-                json!({ "sessionId": id }),
+                json!({ "sessionId": id, "discard": true }),
                 Box::new(|_| {}),
             );
             if let (Some(m), Some(req)) = (model, self.requests()) {
@@ -2358,7 +2413,7 @@ impl AgentThreads {
     }
 
     pub fn retry(&self, id: &str) {
-        let text = {
+        let (text, extra_parts) = {
             let mut inner = self.state.inner.lock().expect("threads");
             if inner.runs.contains_key(id) {
                 return;
@@ -2376,16 +2431,31 @@ impl AgentThreads {
                 return;
             };
             let text = string_at(&user, "text").to_owned();
+            let mut dropped = Vec::new();
             if let Some(index) = user.get("history").and_then(Value::as_i64) {
                 let keep = index.max(0) as usize;
                 if keep < t.history.len() {
-                    t.history.truncate(keep);
+                    dropped = t.history.split_off(keep);
                 }
             }
+            let extras_in_history: Vec<Value> = dropped
+                .first()
+                .and_then(|message| message.get("parts"))
+                .and_then(Value::as_array)
+                .map(|parts| {
+                    let text_parts = usize::from(!text.is_empty());
+                    parts.iter().skip(text_parts).cloned().collect()
+                })
+                .unwrap_or_default();
+            let extra_parts = inner
+                .prompt_extras
+                .entry(id.to_owned())
+                .or_insert(extras_in_history)
+                .clone();
             inner.live.remove(id);
-            text
+            (text, extra_parts)
         };
-        self.start_turn(id, text, Vec::new());
+        self.start_turn(id, text, extra_parts);
     }
 
     pub fn raise_cap(&self, id: &str) {
@@ -3121,7 +3191,11 @@ impl AgentThreads {
             t.items.push(item);
             t.preview = t.effective_preview();
             t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
+            let snap = t.clone();
+            inner
+                .prompt_extras
+                .insert(id.to_owned(), extra_parts.clone());
+            (snap, inner.on_thread_changed.clone())
         };
 
         if let Some(open) = self.open_session_payload(&updated_snap, &model, &wire) {
@@ -3165,6 +3239,7 @@ impl AgentThreads {
             );
         }
         prompt_params.insert("mode".to_owned(), json!(agent_mode_id(thread_snap.mode)));
+        self.save_snapshot(&updated_snap);
         let req_id = h
             .request(
                 "session/prompt",
@@ -3182,7 +3257,6 @@ impl AgentThreads {
                 run.request = req_id;
             }
         }
-        self.save_snapshot(&updated_snap);
         if let Some(cb) = cb {
             cb(id);
         }
@@ -3371,6 +3445,7 @@ impl AgentThreads {
                     if let Some(cb) = cb_sum {
                         cb(id, &to);
                     }
+                    self.run_queued(id);
                     return;
                 }
                 let now = self.now_ms();
@@ -3533,6 +3608,9 @@ impl AgentThreads {
                 return;
             };
             inner.runs.remove(id);
+            if notice.is_empty() {
+                inner.prompt_extras.remove(id);
+            }
             (is_task, inner.on_thread_changed.clone())
         };
         if let Some(cb) = cb {
@@ -3722,11 +3800,7 @@ impl AgentThreads {
                             run.web_calls.insert(call_id.clone());
                         }
                     }
-                    let keep_batch_edit_tool = matches!(
-                        tool.as_str(),
-                        "document_script" | "document.script" | "hss_patch" | "hss.patch"
-                    );
-                    if string_at(update, "kind") != "edit" || keep_batch_edit_tool {
+                    if string_at(update, "kind") != "edit" || is_batch_edit_tool(&tool) {
                         let input = update.get("rawInput").cloned().unwrap_or(Value::Null);
                         let mut item = json!({
                             "kind": "tool",
@@ -3792,10 +3866,12 @@ impl AgentThreads {
                             if is_web_tool(&tool_str) && status == "done" {
                                 obj.insert("urls".to_owned(), urls_of(&tool_str, &output));
                             } else {
-                                obj.insert(
-                                    "output".to_owned(),
-                                    json!(clipped(&output, OUTPUT_CHARS)),
-                                );
+                                let kept = if is_batch_edit_tool(&tool_str) {
+                                    clipped_batch_output(&output)
+                                } else {
+                                    clipped(&output, OUTPUT_CHARS)
+                                };
+                                obj.insert("output".to_owned(), json!(kept));
                             }
                         }
                     } else if status == "failed" {
@@ -5054,7 +5130,14 @@ impl AgentThreads {
             };
             self.caller_of(&inner, t)
         };
-        let ran = if operation == "document.apply" {
+        let batch_tool = match operation {
+            "document.apply" => Some("document_script"),
+            "hss.patch" => Some("hss_patch"),
+            _ => None,
+        };
+        let ran = if let Some(batch_tool) = batch_tool {
+            let shows_change = operation == "document.apply";
+            let caller_id = caller.id.clone();
             let document = params
                 .get("document")
                 .and_then(Value::as_u64)
@@ -5070,13 +5153,18 @@ impl AgentThreads {
                 let Ok(val) = result else {
                     return;
                 };
-                if val.get("changed").and_then(Value::as_bool) == Some(false) {
+                let says_no = |key: &str| val.get(key).and_then(Value::as_bool) == Some(false);
+                if says_no("changed") || says_no("applied") {
                     return;
                 }
                 let threads = AgentThreads { state };
                 let title = document
+                    .filter(|_| shows_change)
                     .and_then(|d| threads.state.wiring.document_title.as_ref().map(|f| f(d)))
                     .unwrap_or_default();
+                let change_id = document
+                    .zip(threads.state.wiring.review_change.as_ref())
+                    .and_then(|(d, f)| f(d, &caller_id));
                 let mut item = json!({
                     "kind": "change",
                     "name": name,
@@ -5094,7 +5182,18 @@ impl AgentThreads {
                     let Some(t) = inner.threads.get_mut(&id) else {
                         return;
                     };
-                    t.items.push(item);
+                    let change_id = change_id
+                        .map(|change| json!(change))
+                        .filter(|change| t.items.iter().all(|i| i.get("changeId") != Some(change)));
+                    if let Some(change) = change_id {
+                        if let Some(tool) = running_batch_edit(&mut t.items, batch_tool, &name) {
+                            tool["changeId"] = change.clone();
+                        }
+                        item["changeId"] = change;
+                    }
+                    if shows_change {
+                        t.items.push(item);
+                    }
                     if !title.is_empty() && !t.files.contains(&title) {
                         t.files.push(title);
                     }
@@ -6302,6 +6401,40 @@ mod tests {
     }
 
     #[test]
+    fn a_long_batch_edit_output_stays_readable_json() {
+        let line = "魔王の城。".repeat(40);
+        let output = json!({
+            "applied": true,
+            "summary": { "updated": 20 },
+            "sample": vec![json!({ "op": "set_line", "after": { "text": line } }); 20],
+            "logs": [line],
+        })
+        .to_string();
+        let kept = clipped_batch_output(&output);
+        assert!(output.len() > OUTPUT_CHARS && kept.len() <= OUTPUT_CHARS);
+        let kept: Value = serde_json::from_str(&kept).expect("whole JSON");
+        assert_eq!(kept["summary"]["updated"], 20);
+        assert_eq!(kept["applied"], true);
+        assert!(!kept["sample"].as_array().expect("sample").is_empty());
+    }
+
+    #[test]
+    fn a_change_id_goes_on_the_one_batch_edit_that_made_it() {
+        let running = |id: &str, summary: &str| {
+            json!({
+                "kind": "tool", "id": id, "tool": "document_script",
+                "status": "running", "input": { "summary": summary }
+            })
+        };
+        let mut items = vec![running("a", "Shift"), running("b", "Trim")];
+        let found = running_batch_edit(&mut items, "document_script", "Trim").expect("one match");
+        assert_eq!(found["id"], "b");
+        items.push(running("c", "Trim"));
+        assert!(running_batch_edit(&mut items, "document_script", "Trim").is_none());
+        assert!(running_batch_edit(&mut items, "hss_patch", "Shift").is_none());
+    }
+
+    #[test]
     fn fork_from_turn_copies_prefix_without_mutating_parent_and_persists() {
         let dir = TempDir::new("fork");
         let clock = Arc::new(AtomicI64::new(10_000));
@@ -6655,6 +6788,58 @@ mod tests {
             !threads.thread(&id).unwrap().items.is_empty(),
             "attachment-only send when idle must reach start_turn instead of dropping silently"
         );
+    }
+
+    #[test]
+    fn rewind_and_fork_at_a_summarised_turn_drop_every_later_turn_from_history() {
+        let mut thread = AgentThread {
+            id: "folded01".to_owned(),
+            ..AgentThread::default()
+        };
+        for turn in 0..5 {
+            thread.items.push(json!({
+                "kind": "user",
+                "text": format!("ask {turn}"),
+                "history": thread.history.len(),
+            }));
+            thread.history.extend([
+                json!({"author": "user", "parts": [{"type": "text", "text": format!("ask {turn}")}]}),
+                json!({"author": "assistant", "parts": [{"type": "toolCall", "id": "c", "name": "lines_list"}]}),
+                json!({"author": "user", "parts": [{"type": "toolResult", "callId": "c", "content": "[]"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": format!("reply {turn}")}]}),
+            ]);
+        }
+        apply_compaction(
+            &mut thread,
+            &json!({
+                "headEnd": 1,
+                "keptFrom": 12,
+                "message": {"author": "assistant", "parts": [{"type": "text", "text": "summary"}]},
+            }),
+        );
+        assert_eq!(thread.history.len(), 10);
+        let kept = thread.history[..2].to_vec();
+
+        for turn_index in [1, 2, 3] {
+            let dir = TempDir::new("rewind-folded");
+            let repo = ThreadRepository::open(&dir.0);
+            assert!(repo.save(&thread));
+            let clock = Arc::new(AtomicI64::new(5_000));
+            let threads = AgentThreads::new(deterministic_wiring(clock), Some(repo));
+
+            let child = threads
+                .fork_from_turn("folded01", turn_index - 1)
+                .and_then(|id| threads.thread(&id))
+                .expect("fork");
+            assert_eq!(child.history, kept, "fork before turn {turn_index}");
+            assert_eq!(
+                threads.rewind_before_turn("folded01", turn_index),
+                Ok(format!("ask {turn_index}"))
+            );
+            let rewound = threads.thread("folded01").expect("rewound thread");
+            assert_eq!(rewound.items.len(), turn_index);
+            assert_eq!(rewound.history, kept, "rewind before turn {turn_index}");
+        }
     }
 
     #[test]

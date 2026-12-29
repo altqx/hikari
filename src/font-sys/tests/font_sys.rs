@@ -479,12 +479,26 @@ mod vcpkg_tests {
         fc_lock: Mutex<()>,
     }
 
+    // SAFETY: this is the C standard library's own signature of atexit.
+    unsafe extern "C" {
+        fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
+    }
+
+    fn fixture_root() -> PathBuf {
+        std::env::temp_dir().join(format!("hikari-font-sys-{}", std::process::id()))
+    }
+
+    extern "C" fn remove_fixture_root() {
+        let _ = fs::remove_dir_all(fixture_root());
+    }
+
     fn env() -> &'static FixtureEnv {
         static ENV: OnceLock<FixtureEnv> = OnceLock::new();
         ENV.get_or_init(|| {
-            let root = std::env::temp_dir()
-                .join(format!("hikari-font-sys-{}", std::process::id()));
+            let root = fixture_root();
             let _ = fs::remove_dir_all(&root);
+            // SAFETY: the callback is a plain function that lives as long as the process.
+            assert_eq!(unsafe { atexit(remove_fixture_root) }, 0);
             let fixtures_dir = root.join("fixtures");
             #[cfg(not(windows))]
             let refresh_dir = root.join("refresh");

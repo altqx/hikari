@@ -154,7 +154,7 @@ pub fn convert_from_basic(bre: &str) -> String {
     ere
 }
 
-fn convert_word_boundaries(expr: &str) -> String {
+fn convert_escapes(expr: &str) -> String {
     let mut out = String::with_capacity(expr.len());
     let mut chars = expr.chars();
     while let Some(c) = chars.next() {
@@ -168,6 +168,15 @@ fn convert_word_boundaries(expr: &str) -> String {
                 'M' => out.push_str("[[:>:]]"),
                 'y' => out.push_str("\\b"),
                 'Y' => out.push_str("\\B"),
+                'u' => match four_hex_digits(chars.as_str()) {
+                    Some((digits, rest)) => {
+                        out.push_str("\\x{");
+                        out.push_str(digits);
+                        out.push('}');
+                        chars = rest.chars();
+                    }
+                    None => out.push_str("\\u"),
+                },
                 other => {
                     out.push('\\');
                     out.push(other);
@@ -178,6 +187,11 @@ fn convert_word_boundaries(expr: &str) -> String {
         }
     }
     out
+}
+
+fn four_hex_digits(text: &str) -> Option<(&str, &str)> {
+    text.split_at_checked(4)
+        .filter(|(digits, _)| digits.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn opts_to_str(i: bool, m: bool, s: bool, x: bool) -> String {
@@ -323,7 +337,7 @@ pub fn convert_wx_pattern_with_flags(
     if !literal {
         expr = match flavor {
             WxFlavor::Basic => convert_from_basic(&expr),
-            WxFlavor::Advanced => convert_word_boundaries(&expr),
+            WxFlavor::Advanced => convert_escapes(&expr),
             WxFlavor::Extended => expr,
         };
     }
@@ -360,6 +374,12 @@ pub fn utf16_units_to_utf8(s: &str, utf16_offset: usize) -> usize {
         units += ch.len_utf16();
     }
     s.len()
+}
+
+pub(crate) fn wx_replacement_for(subject: &str, matched: &RegexMatch, replacement: &str) -> String {
+    let rep_chars: Vec<char> = replacement.chars().collect();
+    let may_have_backrefs = replacement.contains(['\\', '&']);
+    expand_wx_replacement(subject, matched, &rep_chars, replacement, may_have_backrefs)
 }
 
 fn expand_wx_replacement(
@@ -444,59 +464,6 @@ pub fn wx_regex_replace(
         count += 1;
         let len = m.range.end - m.range.start;
         match_start = m.range.end;
-        if len == 0 {
-            if match_start >= subject.len() {
-                match_start = subject.len() + 1;
-                break;
-            }
-            if let Some(ch) = subject[match_start..].chars().next() {
-                result.push(ch);
-                match_start += ch.len_utf8();
-            } else {
-                break;
-            }
-        }
-    }
-    if match_start <= subject.len() {
-        result.push_str(&subject[match_start..]);
-    }
-    (result, count, last_error)
-}
-
-/// Performs wxRegEx-style replacement by searching each remaining tail slice with `not_bol` set after the first match.
-pub fn wx_regex_replace_slices<F>(
-    subject: &str,
-    replacement: &str,
-    max_matches: usize,
-    mut find_slice: F,
-) -> (String, usize, Option<RegexMatchError>)
-where
-    F: FnMut(&str, bool) -> Result<Option<RegexMatch>, RegexMatchError>,
-{
-    let mut result = String::with_capacity(subject.len() + subject.len() / 4);
-    let may_have_backrefs = replacement.contains(['\\', '&']);
-    let mut match_start = 0_usize;
-    let mut count = 0_usize;
-    let mut last_error = None;
-    let rep_chars: Vec<char> = replacement.chars().collect();
-
-    while (max_matches == 0 || count < max_matches) && match_start <= subject.len() {
-        let slice = &subject[match_start..];
-        let m = match find_slice(slice, count > 0) {
-            Ok(Some(m)) => m,
-            Ok(None) => break,
-            Err(err) => {
-                last_error = Some(err);
-                break;
-            }
-        };
-        let expanded = expand_wx_replacement(slice, &m, &rep_chars, replacement, may_have_backrefs);
-
-        result.push_str(&slice[..m.range.start]);
-        result.push_str(&expanded);
-        count += 1;
-        let len = m.range.end - m.range.start;
-        match_start += m.range.end;
         if len == 0 {
             if match_start >= subject.len() {
                 match_start = subject.len() + 1;

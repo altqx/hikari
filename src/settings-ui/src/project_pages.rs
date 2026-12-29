@@ -733,7 +733,6 @@ impl SettingsPanelView {
                     &id,
                     label,
                     value.as_ref(),
-                    values,
                     control,
                     enabled,
                     window,
@@ -771,7 +770,7 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    /// The project file that sets `setting`, or their folder while there is none.
+    /// The project file that sets `setting`, or the nearest folder there is while it is missing.
     pub(crate) fn project_settings_file(&self, setting: Option<&str>, cx: &App) -> Option<PathBuf> {
         let file = ProjectFile::open(&window_project(self.shell_window, cx)?.root);
         let kind = setting
@@ -779,11 +778,7 @@ impl SettingsPanelView {
             .and_then(|setting| file.source(setting))
             .unwrap_or(ProjectFileKind::Shared);
         let path = file.path(kind);
-        if path.exists() {
-            Some(path)
-        } else {
-            path.parent().map(Path::to_owned)
-        }
+        path.ancestors().find(|p| p.exists()).map(Path::to_owned)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -792,7 +787,6 @@ impl SettingsPanelView {
         id: &str,
         name: SharedString,
         value: Option<&SettingValue>,
-        values: &ProjectValues,
         control: Control,
         enabled: bool,
         window: &mut Window,
@@ -857,7 +851,6 @@ impl SettingsPanelView {
             Control::Value => {
                 let shown = text_of(value);
                 let open_id = id.to_owned();
-                let local = values.sources.get(id) == Some(&ProjectValueSource::Local);
                 div()
                     .flex()
                     .flex_row_for(program_direction(cx))
@@ -879,13 +872,7 @@ impl SettingsPanelView {
                         )
                         .icon("folder-open")
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(project) = window_project(this.shell_window, cx) {
-                                let name = if local {
-                                    "project.local.toml"
-                                } else {
-                                    "project.toml"
-                                };
-                                let file = project.root.join(".hikari").join(name);
+                            if let Some(file) = this.project_settings_file(Some(&open_id), cx) {
                                 cx.open_with_system(&file);
                             }
                         })),

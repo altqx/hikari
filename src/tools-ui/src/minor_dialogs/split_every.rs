@@ -4,10 +4,11 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window, div, px,
 };
+use hikari_document::LineId;
 use hikari_grid_core::{SplitUnit, split_every};
 use hikari_settings::{WindowId, ids};
-use hikari_shell::DialogContent;
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
+use hikari_shell::{DialogContent, shown_lines};
 use serde_json::{Value, json};
 
 use super::kit::{
@@ -86,10 +87,12 @@ impl SplitEveryDialog {
         );
         let timebase = video_timebase(cx).unwrap_or_default();
         if let Some((_, session)) = active_session(self.shell, cx) {
+            let shown = shown_lines(cx);
+            let visible = |id: LineId| shown.as_ref().is_none_or(|lines| lines.contains(&id));
             session
                 .update(cx, |s, cx| {
                     s.update_session(cx, |session| {
-                        split_every(session, &timebase, count as i32, unit, None)
+                        split_every(session, &timebase, count as i32, unit, Some(&visible))
                     })
                 })
                 .ok();

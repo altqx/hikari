@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use gpui::{App, BorrowAppContext as _, Global};
@@ -215,6 +215,10 @@ fn name_in_store(hss: &Path) -> String {
     with_slashes(&hss.to_string_lossy())
 }
 
+fn write_files(store: &Path, files: &FilesOnThisComputer) -> io::Result<()> {
+    write_file_atomically(store, &serde_json::to_vec_pretty(files)?, None)
+}
+
 /// Keeps the media files a save of `id` to `hss` had to leave out, and gives those the user should still hear of.
 pub(super) fn keep_on_this_computer(
     id: DocumentId,
@@ -268,24 +272,23 @@ pub(super) fn keep_on_this_computer(
             kept.remove(AUDIO_TRACK_KEY);
         }
     }
-    if let Some(video) = kept.get(VIDEO_KEY)
-        && known_video.as_ref() != Some(video)
-    {
-        let bars = cx.default_global::<VideoBars>();
-        bars.left_out.insert(id, video.clone());
-        crate::banners::changed(cx);
-    }
+    let new_video = kept
+        .get(VIDEO_KEY)
+        .filter(|video| known_video.as_ref() != Some(*video))
+        .cloned();
     if !kept.is_empty() {
         files.insert(name_in_store(hss), kept);
     }
     if files != before
-        && let Ok(json) = serde_json::to_vec_pretty(&files)
-        && let Some(folder) = store.parent()
-        && fs::create_dir_all(folder).is_ok()
-        && let Err(error) = write_file_atomically(&store, &json, None)
+        && let Err(error) = write_files(&store, &files)
     {
         eprintln!("{}: {error}", store.display());
         return left_out;
+    }
+    if let Some(video) = new_video {
+        let bars = cx.default_global::<VideoBars>();
+        bars.left_out.insert(id, video);
+        crate::banners::changed(cx);
     }
     let video = left_out.iter().find(|local| local.key == VIDEO_KEY);
     let video = video.map(|local| local.path.clone());

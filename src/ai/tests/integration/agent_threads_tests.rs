@@ -12,7 +12,7 @@ use hikari_ai::providers::{
 };
 use hikari_ai::requests::AiRequests;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions, WeakSidecarHost};
-use hikari_ai::thread::ThreadRepository;
+use hikari_ai::thread::{QueuedMessageMode, ThreadRepository};
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, SettledCall, StillWaiting, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Value, json};
@@ -517,6 +517,7 @@ impl Harness {
         let providers = Arc::clone(&self.providers);
         let defaults = Arc::clone(&self.defaults);
         let api_state = Arc::clone(&self.api_state);
+        let reviewed = Arc::clone(&self.api_state);
         let project = Arc::clone(&self.project);
         let refused = Arc::clone(&self.refused_agent);
         let dir_instr = self.dir.clone();
@@ -569,6 +570,10 @@ impl Harness {
                     parent_turn,
                 });
                 st.review_turns.len() as u64
+            })),
+            review_change: Some(Arc::new(move |_, _| {
+                let changes = reviewed.lock().expect("api").review_changes.len() as u64;
+                (changes > 0).then_some(changes)
             })),
             editing_target: Some(Arc::new(|| Some(DocumentId(1)))),
             document_title: Some(Arc::new(|_| "a.ass".to_owned())),
@@ -901,6 +906,7 @@ fn full_access_runs_write_into_review_and_shows_change() {
     assert_eq!(changes.len(), 1);
     assert_eq!(string_at(&changes[0], "name"), "Fix");
     assert_eq!(string_at(&changes[0], "title"), "a.ass");
+    assert_eq!(changes[0]["changeId"], 1);
     assert_eq!(h.threads.thread(&id).unwrap().files, vec!["a.ass"]);
     assert_eq!(h.api_state.lock().unwrap().review_changes.len(), 1);
     assert_eq!(h.api_state.lock().unwrap().review_changes[0].caller, "AI");
@@ -1079,6 +1085,47 @@ fn stop_withdraws_open_proposal_with_nothing_written() {
         string_at(&h.items(&id, "proposal")[0], "status"),
         "withdrawn"
     );
+}
+
+#[test]
+fn retrying_a_turn_sends_its_attachments_again() {
+    let h = Harness::new("retry-attachments");
+    let id = h.threads.create();
+    let image = json!({ "type": "image", "mediaType": "image/png", "base64": "AAAA" });
+    let hang = script(Vec::new(), json!({ "say": "Looking", "hang": true }));
+    h.threads.send_with_parts(&id, hang, vec![image.clone()]);
+    assert!(wait_for(|| !h.items(&id, "text").is_empty()));
+    h.threads.stop(&id);
+    assert!(h.idle(&id));
+
+    h.threads.retry(&id);
+    let prompts = h.received_as("session/prompt");
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[1]["prompt"][1], image);
+    assert_eq!(prompts[1]["prompt"], prompts[0]["prompt"]);
+}
+
+#[test]
+fn a_message_queued_during_a_summary_for_a_new_thread_is_sent_after_it() {
+    let h = Harness::new("queued-during-summary");
+    let id = h.threads.create();
+    let summary = json!({ "result": { "compacted": true, "summary": "So far" } });
+    h.threads
+        .send(&id, script(Vec::new(), json!({ "compact": [summary] })));
+    assert!(h.idle(&id));
+
+    assert!(
+        h.threads
+            .push_queued(&id, "Next", Vec::new(), QueuedMessageMode::Queue)
+            .is_some()
+    );
+    h.threads.new_thread_from_summary(&id);
+    assert!(wait_for(|| {
+        h.items(&id, "text")
+            .iter()
+            .any(|item| string_at(item, "text") == "ok: Next")
+    }));
+    assert!(h.threads.queued_messages(&id).is_empty());
 }
 
 #[test]

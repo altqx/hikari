@@ -287,6 +287,19 @@ fn fixtures() {
 }
 
 #[test]
+fn media_on_a_windows_share_is_not_looked_for_beside_the_subtitles() {
+    for share in ["//nas/share/ep01.mkv", r"\\nas\share\ep01.mkv"] {
+        let doc = parse(&format!(
+            "[Aegisub Project Garbage]\nVideo File: {share}\nAudio File: ep01.flac\n"
+        ));
+        let on_disk = |path: &str| path == share || path == r"C:\subs\ep01.flac";
+        let found = resolve_media_associations(&doc, r"C:\subs\ep01.ass", on_disk, true);
+        assert_eq!(found.video.unwrap().resolved.as_deref(), Some(share));
+        assert!(found.audio.unwrap().resolved.is_some());
+    }
+}
+
+#[test]
 fn saved_view_reads_non_negative_audio_track() {
     let cases = [
         ("[Aegisub Project Garbage]\nAudio Track: 2\n", Some(2)),

@@ -1,4 +1,4 @@
-use crate::dialog::{ass_color, ass_of, format_lua_number};
+use crate::dialog::{ass_color, ass_of, format_lua_number, value_as_string};
 use crate::host_proxy::HostProxy;
 use hikari_automation::karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
 use hikari_automation::script_resolution::{
@@ -16,7 +16,7 @@ use hikari_luajit::{
     create_fast_subs_userdata, push_dialogue_table, push_info_table, push_style_table,
     try_read_plain_dialogue_table,
 };
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -275,14 +275,11 @@ pub(crate) fn line_to_lua(lua: &Lua, staged: &Staged, index: usize) -> Result<Op
 }
 
 fn get_string(tbl: &Table, name: &str, cls: &str) -> Result<String> {
-    match tbl.get::<Value>(name)? {
-        Value::String(s) => Ok(s.to_string_lossy()),
-        Value::Integer(i) => Ok(i.to_string()),
-        Value::Number(n) => Ok(format_lua_number(n)),
-        _ => Err(Error::runtime(format!(
+    value_as_string(&tbl.get::<Value>(name)?).ok_or_else(|| {
+        Error::runtime(format!(
             "Invalid string '{name}' field in '{cls}' class subtitle line"
-        ))),
-    }
+        ))
+    })
 }
 
 fn get_number(tbl: &Table, name: &str, cls: &str) -> Result<f64> {
@@ -322,12 +319,7 @@ fn extra_of(tbl: &Table) -> Result<Vec<(String, String)>> {
                 let (k, v) = pair?;
                 if let Value::String(ks) = k {
                     let key = ks.to_string_lossy();
-                    let val = match v {
-                        Value::String(vs) => vs.to_string_lossy(),
-                        Value::Integer(i) => i.to_string(),
-                        Value::Number(n) => format_lua_number(n),
-                        _ => "<not a string>".to_owned(),
-                    };
+                    let val = value_as_string(&v).unwrap_or_else(|| "<not a string>".to_owned());
                     by_key.insert(key, val);
                 }
             }
@@ -378,20 +370,13 @@ pub(crate) fn lua_to_line(value: &Value) -> Result<Option<Entry>> {
     let Value::Table(tbl) = value else {
         return Err(Error::runtime("Cannot convert non table value"));
     };
-    let cls = match tbl.get::<Value>("class")? {
-        Value::String(s) => s.to_string_lossy().to_ascii_lowercase(),
-        Value::Integer(i) => i.to_string(),
-        Value::Number(n) => format_lua_number(n),
-        _ => return Err(Error::runtime("Table do not have class field")),
-    };
+    let cls = value_as_string(&tbl.get::<Value>("class")?)
+        .ok_or_else(|| Error::runtime("Table do not have class field"))?
+        .to_ascii_lowercase();
     match cls.as_str() {
         "dialogue" => {
-            let translation = match tbl.get::<Value>("text_translation")? {
-                Value::String(s) => s.to_string_lossy(),
-                Value::Integer(i) => i.to_string(),
-                Value::Number(n) => format_lua_number(n),
-                _ => String::new(),
-            };
+            let translation =
+                value_as_string(&tbl.get::<Value>("text_translation")?).unwrap_or_default();
             Ok(Some(Entry::Dialogue(MacroDialogueLine {
                 comment: get_bool(tbl, "comment", "dialogue")?,
                 layer: get_number(tbl, "layer", "dialogue")? as i32,
@@ -630,15 +615,21 @@ impl SubsHandle {
         Ok(())
     }
 
-    fn do_append(&self, lua: &Lua, args: MultiValue) -> Result<()> {
+    fn modify(&self) -> Result<RefMut<'_, Staged>> {
         let mut staged = self.staged.borrow_mut();
         check_live(&staged, &self.proxy.borrow())?;
         check_allow_modify(&mut staged)?;
+        Ok(staged)
+    }
+
+    fn do_append(&self, lua: &Lua, args: MultiValue) -> Result<()> {
+        drop(self.modify()?);
         let mut scratch = RawDialogueScratch::default();
         for v in args.iter() {
             let Some(entry) = lua_to_line_fast(lua, v, &mut scratch)? else {
                 continue;
             };
+            let mut staged = self.modify()?;
             match entry {
                 Entry::Info(line) => staged.lists.info.push(line),
                 Entry::Style(line) => staged.lists.styles.push(line),
@@ -649,9 +640,7 @@ impl SubsHandle {
     }
 
     fn do_insert(&self, lua: &Lua, mut args: MultiValue) -> Result<()> {
-        let mut staged = self.staged.borrow_mut();
-        check_live(&staged, &self.proxy.borrow())?;
-        check_allow_modify(&mut staged)?;
+        let size = self.modify()?.size();
         let first = args
             .pop_front()
             .ok_or_else(|| Error::runtime("Cannot put non numeric index"))?;
@@ -660,61 +649,37 @@ impl SubsHandle {
             Value::Number(f) => f as isize - 1,
             _ => return Err(Error::runtime("Cannot put non numeric index")),
         };
-        if start < 0 || (start as usize) > staged.size() {
+        if start < 0 || (start as usize) > size {
             return Err(Error::runtime("Out of range line index"));
         }
         let mut scratch = RawDialogueScratch::default();
-        if args.len() > 1 {
-            let sinfo = staged.lists.info.len() as isize;
-            let styles = sinfo + staged.lists.styles.len() as isize;
-            if start >= styles {
-                let mut entries = Vec::with_capacity(args.len());
-                let mut all_dialogue = true;
-                for v in args.iter() {
-                    let Some(entry) = lua_to_line_fast(lua, v, &mut scratch)? else {
-                        return Err(Error::runtime("You trying to put line of unknown class"));
-                    };
-                    if !matches!(entry, Entry::Dialogue(_)) {
-                        all_dialogue = false;
-                    }
-                    entries.push(entry);
-                }
-                if all_dialogue {
-                    let pos = ((start - styles).clamp(0, staged.dialogue_len() as isize)) as usize;
-                    let base = staged.lists.dialogues.len();
-                    let count = entries.len();
-                    staged.lists.dialogues.reserve(count);
-                    for entry in entries {
-                        if let Entry::Dialogue(line) = entry {
-                            staged.lists.dialogues.push(line);
-                        }
-                    }
-                    if pos < staged.dialogues_order.len() {
-                        staged.order_dirty = true;
-                    }
-                    staged.dialogues_order.splice(pos..pos, base..base + count);
-                    return Ok(());
-                }
-                for (offset, entry) in entries.into_iter().enumerate() {
-                    let pos = start + offset as isize;
-                    let sinfo = staged.lists.info.len() as isize;
-                    let styles = sinfo + staged.lists.styles.len() as isize;
-                    match entry {
-                        Entry::Info(line) => insert_at(&mut staged.lists.info, pos, line),
-                        Entry::Style(line) => {
-                            insert_at(&mut staged.lists.styles, pos - sinfo, line)
-                        }
-                        Entry::Dialogue(line) => staged.insert_dialogue(pos - styles, line),
-                    }
-                }
-                return Ok(());
-            }
-        }
-        for (offset, v) in args.iter().enumerate() {
-            let pos = start + offset as isize;
+        let mut entries = Vec::with_capacity(args.len());
+        for v in args.iter() {
             let Some(entry) = lua_to_line_fast(lua, v, &mut scratch)? else {
                 return Err(Error::runtime("You trying to put line of unknown class"));
             };
+            entries.push(entry);
+        }
+        let mut staged = self.modify()?;
+        let styles = (staged.lists.info.len() + staged.lists.styles.len()) as isize;
+        if start >= styles && entries.iter().all(|e| matches!(e, Entry::Dialogue(_))) {
+            let pos = ((start - styles).clamp(0, staged.dialogue_len() as isize)) as usize;
+            let base = staged.lists.dialogues.len();
+            let count = entries.len();
+            staged.lists.dialogues.reserve(count);
+            for entry in entries {
+                if let Entry::Dialogue(line) = entry {
+                    staged.lists.dialogues.push(line);
+                }
+            }
+            if pos < staged.dialogues_order.len() {
+                staged.order_dirty = true;
+            }
+            staged.dialogues_order.splice(pos..pos, base..base + count);
+            return Ok(());
+        }
+        for (offset, entry) in entries.into_iter().enumerate() {
+            let pos = start + offset as isize;
             let sinfo = staged.lists.info.len() as isize;
             let styles = sinfo + staged.lists.styles.len() as isize;
             match entry {
@@ -1099,9 +1064,12 @@ pub(crate) fn create_subtitles_userdata(lua: &Lua, handle: SubsHandle) -> Result
                 args.push_back(Value::Integer(n));
                 return h.do_delete(args);
             }
-            let mut staged = h.staged.borrow_mut();
-            check_allow_modify(&mut staged)?;
-            let entry = lua_to_line_fast(lua, &val, &mut scratch.borrow_mut())?;
+            drop(h.modify()?);
+            let mut buffer = scratch.take();
+            let entry = lua_to_line_fast(lua, &val, &mut buffer);
+            scratch.replace(buffer);
+            let entry = entry?;
+            let mut staged = h.modify()?;
             let i = (n - 1) as usize;
             let sinfo = staged.lists.info.len();
             let styles = sinfo + staged.lists.styles.len();

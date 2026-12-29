@@ -297,6 +297,15 @@ impl AiReview {
         self.changes.iter().find(|c| c.id == id)
     }
 
+    pub fn last_change_by(&self, caller_id: &str, document: DocumentId) -> Option<u64> {
+        self.changes
+            .iter()
+            .rev()
+            .filter(|c| c.document == document)
+            .find(|c| self.turn(c.turn).is_some_and(|t| t.caller == caller_id))
+            .map(|c| c.id)
+    }
+
     pub fn changes(&self, document: DocumentId) -> Vec<&ReviewChange> {
         self.changes
             .iter()
@@ -1322,36 +1331,20 @@ fn row_of(document: &SubtitleDocument, id: LineId) -> usize {
 }
 
 fn undo_items(doc: &mut SubtitleDocument, newest_first: &[Vec<&ReviewItem>]) -> bool {
-    let mut renamed: BTreeMap<u64, LineId> = BTreeMap::new();
-    let current = |renamed: &BTreeMap<u64, LineId>, id: LineId| -> LineId {
-        renamed.get(&id.0).copied().unwrap_or(id)
-    };
-    let place = |doc: &SubtitleDocument,
-                 renamed: &BTreeMap<u64, LineId>,
-                 item: &ReviewItem|
-     -> Option<LineId> {
-        let before_next = item.before_next?;
-        let next = current(renamed, before_next);
-        doc.line(next).map(|_| next)
-    };
-
     for items in newest_first {
         let mut placed: Vec<&ReviewItem> = Vec::new();
         for &item in items {
             match item.kind {
                 ItemKind::Line => {
-                    let id = current(&renamed, item.line);
                     if item.before.is_none() {
-                        doc.remove_line(id);
+                        doc.remove_line(item.line);
                     } else if item.after.is_none() || item.moved {
                         placed.push(item);
                     }
-                    if let (Some(before), Some(_)) = (&item.before, &item.after) {
-                        let mut restored = before.clone();
-                        restored.id = id;
-                        if !doc.restore_line(SharedLine::new(restored)) {
-                            return false;
-                        }
+                    if let (Some(before), Some(_)) = (&item.before, &item.after)
+                        && !doc.restore_line(SharedLine::new(before.clone()))
+                    {
+                        return false;
                     }
                 }
                 ItemKind::Style => {
@@ -1397,25 +1390,15 @@ fn undo_items(doc: &mut SubtitleDocument, newest_first: &[Vec<&ReviewItem>]) -> 
         }
         placed.sort_by_key(|a| std::cmp::Reverse(a.before_row));
         for item in placed {
-            let next = place(doc, &renamed, item);
-            if item.after.is_some() {
-                if !doc.move_line(current(&renamed, item.line), next) {
-                    return false;
-                }
-                continue;
+            let next = item.before_next.filter(|&next| doc.line(next).is_some());
+            let done = match &item.before {
+                _ if item.after.is_some() => doc.move_line(item.line, next),
+                Some(before) => doc.put_back_line(next, &SharedLine::new(before.clone())),
+                None => false,
+            };
+            if !done {
+                return false;
             }
-            let Some(before) = &item.before else {
-                return false;
-            };
-            let shared = SharedLine::new(before.clone());
-            let inserted = match next {
-                Some(before_id) => doc.insert_line_before(before_id, &shared),
-                None => doc.append_line(&shared),
-            };
-            let Some(new_id) = inserted else {
-                return false;
-            };
-            renamed.insert(item.line.0, new_id);
         }
     }
     true

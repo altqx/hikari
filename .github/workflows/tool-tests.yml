@@ -1,0 +1,66 @@
+name: Tool tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packaging/offer/**
+      - tools/crash/**
+      - tools/perf/blackbox-*.py
+      - tools/release/make-ai-manifest.py
+      - tools/release/make-update-manifest.py
+      - tools/rewrite/generate_perf.py
+      - tests/tools/blackbox_video_playback_tests.py
+      - tests/tools/generate_perf_tests.py
+      - tests/tools/make_ai_manifest_tests.py
+      - tests/tools/make_update_manifest_tests.py
+      - .github/workflows/tool-tests.yml
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - packaging/offer/**
+      - tools/crash/**
+      - tools/perf/blackbox-*.py
+      - tools/release/make-ai-manifest.py
+      - tools/release/make-update-manifest.py
+      - tools/rewrite/generate_perf.py
+      - tests/tools/blackbox_video_playback_tests.py
+      - tests/tools/generate_perf_tests.py
+      - tests/tools/make_ai_manifest_tests.py
+      - tests/tools/make_update_manifest_tests.py
+      - .github/workflows/tool-tests.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tool-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  tool-tests:
+    name: Release, crash and perf tool tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Release manifests
+        run: |
+          set -euo pipefail
+          python3 -B tests/tools/make_update_manifest_tests.py
+          python3 -B tests/tools/make_ai_manifest_tests.py
+
+      - name: Crash tools
+        run: python3 -B -m unittest discover -s tools/crash -p "test_*.py"
+
+      - name: Perf harnesses
+        run: |
+          set -euo pipefail
+          python3 -B tests/tools/blackbox_video_playback_tests.py
+          python3 -B tests/tools/generate_perf_tests.py
+          python3 -B tools/perf/blackbox-audio.py --self-test
+          python3 -B tools/perf/blackbox-automation.py --self-test

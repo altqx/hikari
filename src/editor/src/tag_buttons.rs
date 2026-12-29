@@ -698,20 +698,21 @@ impl Render for TagButtonEditorPopover {
             at.size.height -= px(Popover::GAP - ANCHOR_GAP);
             at
         });
-        Popover::new(
-            "tagButtonEditor",
-            anchor,
-            self.tr("editor-add-a-tag-button", cx),
-        )
-        .initial_focus(&tag.focus_handle(cx))
-        .on_keep(move |_, cx| {
-            outside.update(cx, |this, cx| this.dismiss(cx)).ok();
-        })
-        .on_revert(move |_, cx| {
-            escape.update(cx, |this, cx| this.dismiss(cx)).ok();
-        })
-        .child(content)
-        .into_any_element()
+        let title = if self.editing_index.is_some() {
+            "options-edit-the-tag-button"
+        } else {
+            "editor-add-a-tag-button"
+        };
+        Popover::new("tagButtonEditor", anchor, self.tr(title, cx))
+            .initial_focus(&tag.focus_handle(cx))
+            .on_keep(move |_, cx| {
+                outside.update(cx, |this, cx| this.dismiss(cx)).ok();
+            })
+            .on_revert(move |_, cx| {
+                escape.update(cx, |this, cx| this.dismiss(cx)).ok();
+            })
+            .child(content)
+            .into_any_element()
     }
 }
 

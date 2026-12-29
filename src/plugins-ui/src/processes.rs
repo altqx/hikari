@@ -977,13 +977,20 @@ mod tests {
     type Granted = Rc<RefCell<Vec<(PathBuf, bool)>>>;
 
     /// Refuses writes to anything named `kept`.
-    struct KeptFiles(Granted);
+    struct KeptFiles {
+        files: Granted,
+        folders: Granted,
+    }
 
     impl PluginFileAccess for KeptFiles {
         fn grant(&self, _: &str, path: &Path, writable: bool, _: &mut App) -> Option<String> {
-            let mut granted = self.0.borrow_mut();
+            let mut granted = self.files.borrow_mut();
             granted.push((path.to_owned(), writable));
             Some(format!("f{}", granted.len()))
+        }
+
+        fn grant_folder(&self, _: &str, path: &Path, writable: bool, _: &mut App) {
+            self.folders.borrow_mut().push((path.to_owned(), writable));
         }
 
         fn check_write(
@@ -1005,7 +1012,8 @@ mod tests {
         }
 
         fn revoke(&self, _: &str, _: &mut App) {
-            self.0.borrow_mut().clear();
+            self.files.borrow_mut().clear();
+            self.folders.borrow_mut().clear();
         }
     }
 
@@ -1048,14 +1056,17 @@ mod tests {
         std::fs::write(chosen.join("kept"), "x").unwrap();
         std::fs::write(dir.join("secret.txt"), "x").unwrap();
         let chosen = std::fs::canonicalize(chosen).unwrap();
-        let granted = Granted::default();
+        let (granted, folders) = (Granted::default(), Granted::default());
 
         cx.update(|cx| {
             gpui_component::init(cx);
             hikari_shell::install_shell_globals(cx);
             let dialogs = ChooseFolder(chosen.clone());
             cx.set_global(FileDialogService::new(Arc::new(dialogs)));
-            let access = KeptFiles(Rc::clone(&granted));
+            let access = KeptFiles {
+                files: Rc::clone(&granted),
+                folders: Rc::clone(&folders),
+            };
             cx.set_global(PluginFileAccessHandle(Rc::new(access)));
         });
         let window = cx.add_window(|window, cx| {
@@ -1105,6 +1116,8 @@ mod tests {
         );
         assert_eq!(*granted.borrow(), [(chosen.join("new/a.txt"), true)]);
         assert!(chosen.join("new").is_dir());
+        call("files.list", json!({}), None);
+        assert_eq!(*folders.borrow(), [(chosen.clone(), true)]);
 
         let outside = call("files.open", at("../secret.txt"), None);
         assert_eq!(outside["kind"], "not_granted");

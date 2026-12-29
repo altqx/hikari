@@ -11,9 +11,10 @@ use gpui::{
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
+use hikari_editor::ass_input::AssInputKind;
 use hikari_editor::{
-    EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines, WritesWhileTyping,
-    bind_ass_input_keys, register_editor_commands, register_editor_panel,
+    AssTextInput, EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines,
+    WritesWhileTyping, bind_ass_input_keys, register_editor_commands, register_editor_panel,
 };
 use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, EditorTextRole, TagCleanupOptions, TagFamilies,
@@ -158,6 +159,67 @@ fn ime_composition_and_focus_jump_work_on_ass_text_input(cx: &mut TestAppContext
         assert_eq!(panel.read(cx).state().text(), "sign");
         assert_eq!(input.read(cx).selected_range_utf8(), 0..4);
     });
+}
+
+#[gpui::test]
+fn a_field_ends_a_composition_whose_text_it_refuses(cx: &mut TestAppContext) {
+    cx.update(install_editor_globals);
+    let (input, vcx) = cx.add_window_view(|window, cx| {
+        register_shell_window(window, cx);
+        AssTextInput::new("Layer", "", cx).with_kind(AssInputKind::Line {
+            accepts: |c| c.is_ascii_digit(),
+            max_chars: 3,
+        })
+    });
+    vcx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "1", window, cx);
+            for (preedit, committed, expected) in [("か", "か", "1"), ("２３", "23", "123")] {
+                input.replace_and_mark_text_in_range(None, preedit, None, window, cx);
+                input.replace_text_in_range(None, committed, window, cx);
+                assert_eq!(input.content(), expected);
+                assert_eq!(input.marked_text(), None);
+            }
+            input.select_utf8(0..2, Some(window), cx);
+            input.replace_and_mark_text_in_range(None, "か", None, window, cx);
+            input.replace_text_in_range(None, "か", window, cx);
+            assert_eq!(input.content(), "123");
+        });
+    });
+}
+
+#[gpui::test]
+fn cut_takes_the_selected_digits_out_of_a_frame_number(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.update(|window, cx| {
+        let media = cx.global::<MediaSessionHandle>().0.clone();
+        media.update(cx, |media, cx| {
+            let timecodes = Timecodes::Cfr {
+                fps_num: 10,
+                fps_den: 1,
+                frame_count: 100,
+            };
+            media.set_video(None, VideoMetadata::default(), timecodes, Vec::new(), cx);
+        });
+        panel.update(cx, |panel, cx| {
+            panel.set_show_frames(true, cx);
+            panel.focus_field(EditorFocusField::Start, Some(window), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let start = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let field = panel.read(cx).time_field(TimeFieldRole::Start);
+            field.text.clone()
+        })
+    };
+    assert_eq!(start(vcx), "10");
+
+    vcx.simulate_keystrokes("home shift-right shift-delete");
+    assert_eq!(start(vcx), "0");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("1"));
 }
 
 #[gpui::test]

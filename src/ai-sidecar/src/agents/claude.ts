@@ -5,9 +5,9 @@ import type { HookCallbackMatcher, HookInput, Options, Query, SDKMessage, SDKUse
 
 import type { McpServer } from "../mcp/server";
 import { withSkills, type Skills } from "../skills/skills";
-import { type AgentModelInfo, ErrorCode, type SessionNewParams, type SessionPromptParams, type SessionPromptResult,
+import { type AgentModelInfo, ErrorCode, promptEffort, type SessionNewParams, type SessionPromptParams, type SessionPromptResult,
     type SessionStopReason, type SessionSteerResult, type SessionUpdate, type ToolCallKind } from "../protocol";
-import type { Part, Usage } from "../providers/types";
+import type { Part, ReasoningEffort, Usage } from "../providers/types";
 import { RpcError } from "../rpc";
 import type { ClaudeAgentSdk } from "./vendor";
 
@@ -147,9 +147,13 @@ export class ClaudeSession {
     private stderr = "";
     private system?: string;
     private model: string;
+    private effort?: ReasoningEffort;
+    private runsOn: { model: string; effort?: ReasoningEffort } = { model: "" };
+    private closed = false;
 
     constructor(readonly id: string, private readonly params: SessionNewParams, private readonly deps: ClaudeDeps) {
         this.model = params.model.model;
+        this.effort = params.reasoningEffort;
     }
 
     /** What Claude last wrote on stderr, which the sidecar also logs. */
@@ -177,6 +181,7 @@ export class ClaudeSession {
                 PostToolUse: [this.hook((input) => this.after(input))],
                 PostToolUseFailure: [this.hook((input) => this.after(input))] },
             ...(model ? { model } : {}),
+            ...(this.effort ? { effort: this.effort } : {}),
             ...(this.system ? { systemPrompt: this.system } : {}),
             ...(this.claudeSession ? { resume: this.claudeSession } : {}),
         };
@@ -185,20 +190,26 @@ export class ClaudeSession {
     async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
         if (this.turn)
             throw new RpcError(ErrorCode.busy, "A turn is already running in this session");
-        const result = new Promise<SessionStopReason | Error>((done) => (this.turn = { done, cancelled: false }));
+        const { promise: result, resolve: done } = Promise.withResolvers<SessionStopReason | Error>();
+        const turn = { done, cancelled: false };
+        this.turn = turn;
         try {
-            const switched = params.model !== undefined && params.model.model !== this.model;
             if (params.model)
                 this.model = params.model.model;
-            const live = this.query !== undefined;
+            this.effort = promptEffort(params, this.effort);
             await this.start();
-            if (switched && live)
-                await this.query!.setModel(this.model || undefined);
+            await this.applyChoices();
+            if (turn.cancelled) {
+                if (this.turn === turn)
+                    this.finish("cancelled");
+                return { stopReason: "cancelled" };
+            }
             this.deps.send({ sessionUpdate: "history", message: { author: "user", parts: params.prompt } });
             this.inbox!.push({ type: "user", message: { role: "user", content: content(params.prompt) },
                 parent_tool_use_id: null } as SDKUserMessage);
         } catch (error) {
-            this.finish(error instanceof Error ? error : new Error(String(error)));
+            if (this.turn === turn)
+                this.finish(turn.cancelled ? "cancelled" : error instanceof Error ? error : new Error(String(error)));
         }
         const stop = await result;
         if (stop instanceof Error)
@@ -224,6 +235,7 @@ export class ClaudeSession {
     }
 
     close(): void {
+        this.closed = true;
         this.cancel();
         this.inbox?.end();
         this.query?.close();
@@ -235,9 +247,26 @@ export class ClaudeSession {
             return;
         const sdk = await this.deps.sdk();
         this.system ??= this.deps.skills ? await withSkills(this.params.system, this.deps.skills) : this.params.system;
+        if (this.closed)
+            throw new Error("Claude ended the session");
+        if (this.query)
+            return;
         this.inbox = new Inbox();
         this.query = sdk.query({ prompt: this.inbox, options: this.options() });
+        this.runsOn = { model: this.model, effort: this.effort };
         void this.read(this.query);
+    }
+
+    private async applyChoices(): Promise<void> {
+        const { model, effort } = this;
+        if (this.runsOn.model !== model) {
+            await this.query!.setModel(model || undefined);
+            this.runsOn.model = model;
+        }
+        if (this.runsOn.effort !== effort) {
+            await this.query!.applyFlagSettings({ effortLevel: effort ?? null });
+            this.runsOn.effort = effort;
+        }
     }
 
     private async read(query: Query): Promise<void> {

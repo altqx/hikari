@@ -422,7 +422,8 @@ impl VideoPanelView {
             )
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _window, cx| {
                 cx.stop_propagation();
-                this.step_volume_wheel(wheel_notches(ev).1.round() as i32, cx);
+                let steps = whole_notches(&mut this.wheel_rest, wheel_notches(ev).1);
+                this.step_volume_wheel(steps, cx);
             }))
     }
 

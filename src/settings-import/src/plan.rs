@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_hotkeys::{
     AUDIO_COMMIT_ALT_ID, AUDIO_COMMIT_ID, AUDIO_NEXT_ID, FIRST_SCRIPT_HOTKEY_ID, Hotkey, HotkeyKey,
-    HotkeyMap, HotkeyWindow, alias_of_legacy_name, default_hotkey, hotkey_alias_of, hotkey_id_of,
-    hotkey_label_number, hotkey_lines, hotkey_symbol, hotkey_window_name, imported_action_id,
-    invalid_hotkey_key, load_default_hotkeys, portable_keys, qt_keys_of_accel, read_hotkey_file,
-    read_hotkey_lines_for_platform,
+    HotkeyMap, HotkeyWindow, MacroProblem, alias_of_legacy_name, default_hotkey, hotkey_alias_of,
+    hotkey_id_of, hotkey_label_number, hotkey_lines, hotkey_symbol, hotkey_window_name,
+    imported_action_id, invalid_hotkey_key, load_default_hotkeys, portable_keys, qt_keys_of_accel,
+    read_hotkey_file, read_hotkey_lines_for_platform,
 };
 use hikari_settings::migrations::{
     AUDIO_HOTKEYS_SETTING, AUTOMATION_HOTKEYS_SETTING, HOTKEYS_SETTING, grid_tags_mode_of_hide_tags,
@@ -24,6 +24,7 @@ use crate::decode::{
     CURRENT_READ_BY, Interpretation, MAX_SOURCE_FILE_BYTES, ReadBy, TextEvidence,
     decode_settings_text, is_safe_relative_path,
 };
+use crate::note::RowNote;
 use crate::tables::{
     audio_default_keys, config_alias_of, is_colour_key, is_retired_option, main_default_keys,
     retired_action_reason, retired_option_reason,
@@ -150,10 +151,20 @@ pub struct PlanRow {
     pub disposition: Disposition,
     pub selectable: bool,
     pub proposed_import: bool,
-    pub reason: String,
+    pub notes: Vec<RowNote>,
     pub unresolved_paths: Vec<String>,
     pub binding: Option<HotkeyKey>,
     pub files: Vec<String>,
+}
+
+impl PlanRow {
+    fn note_ftl(&mut self, ftl: &'static str) {
+        self.notes.push(RowNote::ftl(ftl));
+    }
+
+    fn note_ftl_with(&mut self, ftl: &'static str, arg: impl ToString) {
+        self.notes.push(RowNote::ftl_with(ftl, arg));
+    }
 }
 
 /// Existing collection file present in the destination settings folder.
@@ -166,8 +177,8 @@ pub struct DestinationFile {
 /// Host callback checking whether an imported path exists on this machine.
 pub type PathExistsFn = Box<dyn Fn(&str) -> bool>;
 
-/// Host callback reporting why a legacy macro alias cannot bind (empty if OK).
-pub type MacroProblemFn = Box<dyn Fn(&str) -> String>;
+/// Host callback reporting why a legacy macro alias cannot bind (`None` if OK).
+pub type MacroProblemFn = Box<dyn Fn(&str) -> Option<MacroProblem>>;
 
 /// Host callback checking whether a subtitle renderer is installed on this machine.
 pub type RendererInstalledFn = Box<dyn Fn(&str) -> bool>;
@@ -364,8 +375,15 @@ fn effective_value(def: &SettingDefinition, destination: &Destination) -> Settin
 
 struct OptionReading {
     value: SettingValue,
-    problem: String,
-    note: String,
+    problem: Option<RowNote>,
+}
+
+fn read_as(value: impl ToString) -> RowNote {
+    RowNote::ftl_with("settings-import-note-read-as", value)
+}
+
+fn bool_problem(raw: &str) -> Option<RowNote> {
+    (!matches!(raw, "" | "true" | "false")).then(|| read_as(false))
 }
 
 fn read_option(
@@ -376,23 +394,18 @@ fn read_option(
 ) -> OptionReading {
     let mut r = OptionReading {
         value: SettingValue::Bool(false),
-        problem: String::new(),
-        note: String::new(),
+        problem: None,
     };
     match def.setting_type {
         SettingType::Bool => {
             r.value = SettingValue::Bool(raw == "true");
-            if !raw.is_empty() && raw != "true" && raw != "false" {
-                r.problem =
-                    format!("legacy reads \"{raw}\" as false (GetBool, config.cpp:165-168)");
-            }
+            r.problem = bool_problem(raw);
         }
         SettingType::Int => {
             let n = i64::from(hotkey_label_number(raw, windows));
             r.value = SettingValue::Int(n);
             if !raw.is_empty() && !is_plain_integer(raw) {
-                r.problem =
-                    format!("not a whole number; legacy's wxAtoi reads {n} (config.cpp:186-191)");
+                r.problem = Some(read_as(n));
             }
         }
         SettingType::String => {
@@ -402,36 +415,22 @@ fn read_option(
             let entries = legacy_table(raw, table_mode_of(def.id));
             let is_table = raw.len() >= 4 && raw.starts_with("{\n") && raw.ends_with("\n}");
             if !raw.is_empty() && !is_table && raw != "{\n}" && raw != "{}" {
-                r.problem = format!(
-                    "not a brace table; legacy's GetTable reads {} entries from it (config.cpp:753-765)",
-                    entries.len()
-                );
+                r.problem = Some(read_as(entries.join(", ")));
             }
             r.value = SettingValue::List(entries);
         }
     }
     if def.legacy_key == "AUDIO_SPECTRUM_NON_LINEAR_ON" {
         r.value = SettingValue::Int(i64::from(raw == "true"));
-        r.problem = if raw.is_empty() || raw == "true" || raw == "false" {
-            String::new()
-        } else {
-            format!("legacy reads \"{raw}\" as false (GetBool, config.cpp:165-168)")
-        };
+        r.problem = bool_problem(raw);
     }
     if def.legacy_key == "GRID_HIDE_TAGS" {
         r.value =
             SettingValue::Int(grid_tags_mode_of_hide_tags(raw == "true", swap_character) as i64);
-        r.problem = if raw.is_empty() || raw == "true" || raw == "false" {
-            String::new()
-        } else {
-            format!("legacy reads \"{raw}\" as false (GetBool, config.cpp:165-168)")
-        };
+        r.problem = bool_problem(raw);
     }
     if def.legacy_key == "PROGRAM_LANGUAGE" && (raw == "0" || raw == "1") {
         r.value = SettingValue::Text(String::new());
-        r.note = format!(
-            "legacy reads the language \"{raw}\" as none at startup (hikarisubApp.cpp:331-336)"
-        );
     }
     r
 }
@@ -444,36 +443,28 @@ fn source_at(path: &str, line: usize) -> String {
     }
 }
 
-fn evidence_text(e: &TextEvidence) -> String {
-    if !e.decoded {
-        return if e.utf8_bom {
-            "a UTF-8 BOM before bytes that are not UTF-8".to_owned()
-        } else {
-            "not UTF-8: choose how to read it".to_owned()
-        };
-    }
-    let mut out = e.interpretation.clone();
-    if e.utf8_bom || e.utf16_bom {
-        out.push_str(" with a BOM");
-    }
-    out
+fn read_notes(evidence: &TextEvidence, records: usize) -> Vec<RowNote> {
+    vec![
+        RowNote::ftl_with(
+            "settings-import-note-file-encoding",
+            &evidence.interpretation,
+        ),
+        RowNote::ftl_with("settings-import-note-file-records", records),
+    ]
 }
 
-fn line_end_note(e: &TextEvidence, read_by: ReadBy) -> &'static str {
-    if !e.crlf || read_by != ReadBy::Linux {
-        return "";
-    }
-    "; CRLF read as LF on every platform (O3-linux-crlf-blocks): the Linux build kept each '\\r' and dropped the brace tables (config.cpp:129-145)"
+fn undecoded_file_row(s: &SourceFile, evidence: &TextEvidence) -> PlanRow {
+    let note = if evidence.utf8_bom {
+        RowNote::ftl("settings-import-note-file-not-text")
+    } else {
+        RowNote::ftl("settings-import-note-file-choose-encoding")
+    };
+    make_file_row(s, Disposition::Unresolved, String::new(), vec![note])
 }
 
-fn append_reason(reason: &mut String, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if !reason.is_empty() {
-        reason.push_str("; ");
-    }
-    reason.push_str(text);
+fn oversized_file_row(s: &SourceFile) -> PlanRow {
+    let note = RowNote::ftl("settings-import-note-file-too-large");
+    make_file_row(s, Disposition::Unresolved, String::new(), vec![note])
 }
 
 fn propose(
@@ -485,10 +476,7 @@ fn propose(
     row.selectable = true;
     row.proposed_import = !current_is_users;
     if current_is_users {
-        append_reason(
-            &mut row.reason,
-            "your current value is kept unless you choose to import",
-        );
+        row.note_ftl("settings-import-note-yours-kept");
     }
     let Some(previous) = options.previous else {
         return;
@@ -501,7 +489,7 @@ fn propose(
             row.proposed_import = true;
         } else {
             row.proposed_import = false;
-            append_reason(&mut row.reason, "changed since the last import; kept");
+            row.note_ftl("settings-import-note-changed-since");
         }
     } else if previous.kept.contains(&row.id) && previous.same_identity(identity) {
         row.proposed_import = false;
@@ -532,7 +520,12 @@ fn build_current_hotkey_map(destination: &Destination, windows: bool) -> HotkeyM
     map
 }
 
-fn make_file_row(s: &SourceFile, disposition: Disposition, raw: String, reason: String) -> PlanRow {
+fn make_file_row(
+    s: &SourceFile,
+    disposition: Disposition,
+    raw: String,
+    notes: Vec<RowNote>,
+) -> PlanRow {
     PlanRow {
         id: format!("file:{}", s.path),
         kind: RowKind::File,
@@ -541,7 +534,7 @@ fn make_file_row(s: &SourceFile, disposition: Disposition, raw: String, reason: 
         raw,
         destination: String::new(),
         disposition,
-        reason,
+        notes,
         ..PlanRow::default()
     }
 }
@@ -582,88 +575,59 @@ pub fn build_plan(
     let mut audio_read = false;
     let mut config_files: Vec<ConfigFile> = Vec::new();
 
-    let supersede =
-        |e: &Effective, files: &[ConfigFile], reason: String, out: &mut Vec<PlanRow>| {
-            let rec = &files[e.file_idx].records[e.rec_idx];
-            let src = source_at(&e.path, rec.line);
-            let dest = find_legacy_setting(&rec.label)
-                .map(|d| d.id.to_owned())
-                .unwrap_or_default();
-            out.push(PlanRow {
-                id: format!("superseded:{src}"),
-                kind: RowKind::Setting,
-                source: src,
-                source_key: rec.label.clone(),
-                raw: rec.value.clone(),
-                destination: dest,
-                disposition: Disposition::Superseded,
-                reason,
-                ..PlanRow::default()
-            });
-        };
+    let supersede = |e: &Effective, files: &[ConfigFile], note: RowNote, out: &mut Vec<PlanRow>| {
+        let rec = &files[e.file_idx].records[e.rec_idx];
+        let src = source_at(&e.path, rec.line);
+        let dest = find_legacy_setting(&rec.label)
+            .map(|d| d.id.to_owned())
+            .unwrap_or_default();
+        out.push(PlanRow {
+            id: format!("superseded:{src}"),
+            kind: RowKind::Setting,
+            source: src,
+            source_key: rec.label.clone(),
+            raw: rec.value.clone(),
+            destination: dest,
+            disposition: Disposition::Superseded,
+            notes: vec![note],
+            ..PlanRow::default()
+        });
+    };
 
     let mut read_config_source = |s: &SourceFile, audio: bool| {
         if s.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(make_file_row(
-                s,
-                Disposition::Unresolved,
-                String::new(),
-                "source file exceeds size limit; nothing is read from it".to_owned(),
-            ));
+            plan.rows.push(oversized_file_row(s));
             return;
         }
         let decoded = decode_settings_text(&s.bytes, options.read_by, options.interpretation);
         let Some(text) = decoded.text else {
             plan.ambiguous_encoding = plan.ambiguous_encoding || !decoded.evidence.utf8_bom;
-            plan.rows.push(make_file_row(
-                s,
-                Disposition::Unresolved,
-                String::new(),
-                format!(
-                    "{}; nothing is read from it until an interpretation is chosen",
-                    evidence_text(&decoded.evidence)
-                ),
-            ));
+            plan.rows.push(undecoded_file_row(s, &decoded.evidence));
             return;
         };
         let parsed = read_config_file(&text);
-        let mut reason = format!(
-            "{}{}; {} records",
-            evidence_text(&decoded.evidence),
-            line_end_note(&decoded.evidence, options.read_by),
-            parsed.count
-        );
+        let mut notes = read_notes(&decoded.evidence, parsed.count);
         if parsed.converted {
-            reason.push_str("; an old header: ConfigConverter's renames applied, the file left unchanged (config.cpp:561-564)");
-        }
-        if parsed.crashed {
-            reason.push_str("; ends with legacy's crash marker");
+            notes.push(RowNote::ftl("settings-import-note-old-names"));
         }
         if !parsed.unterminated_block.is_empty() {
-            reason.push_str("; a block without its closing \"}\" is dropped (SetRawOptions, config.cpp:129-145)");
+            notes.push(RowNote::ftl("settings-import-note-unclosed-block"));
         }
         let short_file = parsed.count <= 10;
         if !audio {
             config_read = true;
             config_header = parsed.header.clone();
             if short_file {
-                reason.push_str(if windows {
-                    "; legacy refused to start with 10 or fewer records (config.cpp:569-577, hikarisubApp.cpp:320): nothing from it was in effect"
-                } else {
-                    "; legacy loaded its defaults over a file of 10 or fewer records (config.cpp:569-574)"
-                });
+                notes.push(RowNote::ftl("settings-import-note-short-config"));
             }
         } else {
             audio_read = true;
-            if short_file {
-                reason.push_str("; legacy reported \"Cannot load audio configuration\" for 10 or fewer records but kept their values (config.cpp:883, HikariSubFrame.cpp:2172)");
-            }
         }
         plan.rows.push(make_file_row(
             s,
             Disposition::Read,
             parsed.header.clone(),
-            reason,
+            notes,
         ));
 
         let file_idx = config_files.len();
@@ -682,7 +646,7 @@ pub fn build_plan(
                     supersede(
                         &prev,
                         &config_files,
-                        "AudioConfig.txt's header differs, so legacy reset the audio options to their defaults (config.cpp:875)".to_owned(),
+                        RowNote::ftl("settings-import-note-audio-reset"),
                         &mut superseded_rows,
                     );
                 }
@@ -704,12 +668,7 @@ pub fn build_plan(
                     supersede(
                         &entry,
                         &config_files,
-                        if windows {
-                            "legacy refused to start with this file (10 or fewer records)"
-                                .to_owned()
-                        } else {
-                            "legacy loaded its default over it (10 or fewer records, config.cpp:569-574)".to_owned()
-                        },
+                        RowNote::ftl("settings-import-note-short-config"),
                         &mut superseded_rows,
                     );
                     continue;
@@ -719,10 +678,7 @@ pub fn build_plan(
                 supersede(
                     &prev,
                     &config_files,
-                    format!(
-                        "set again at {}; legacy keeps the last",
-                        source_at(&s.path, line)
-                    ),
+                    RowNote::ftl_with("settings-import-note-set-again", source_at(&s.path, line)),
                     &mut superseded_rows,
                 );
             }
@@ -746,8 +702,7 @@ pub fn build_plan(
                 supersede(
                     &prev,
                     &config_files,
-                    "without AudioConfig.txt legacy loads the audio defaults (config.cpp:868-870)"
-                        .to_owned(),
+                    RowNote::ftl("settings-import-note-audio-reset"),
                     &mut superseded_rows,
                 );
             }
@@ -785,14 +740,14 @@ pub fn build_plan(
             ..PlanRow::default()
         };
         if !record.renamed_from.is_empty() {
-            row.reason = format!("renamed from {} (ConfigConverter)", record.renamed_from);
+            row.note_ftl_with("settings-import-note-renamed", &record.renamed_from);
         }
         let def = find_legacy_setting(&record.label);
         if let Some(retired) = retired_option_reason(&record.label) {
             row.id = format!("setting:{}", record.label);
             row.destination = def.map(|d| d.id.to_owned()).unwrap_or_default();
             row.disposition = Disposition::Retired;
-            append_reason(&mut row.reason, retired);
+            row.note_ftl(retired);
             plan.rows.push(row);
             continue;
         }
@@ -802,10 +757,7 @@ pub fn build_plan(
             row.id = format!("setting:{}", record.label);
             row.destination = d.id.to_owned();
             row.disposition = Disposition::Excluded;
-            append_reason(
-                &mut row.reason,
-                "legacy themes are not imported; the theme layer owns appearance",
-            );
+            row.note_ftl("settings-import-note-themes");
             plan.rows.push(row);
             continue;
         }
@@ -813,22 +765,13 @@ pub fn build_plan(
             row.id = format!("unknown:{}", row.source);
             if is_colour_key(&record.label) {
                 row.disposition = Disposition::Excluded;
-                append_reason(
-                    &mut row.reason,
-                    "a theme colour: per-colour theme settings are gone, the theme layer owns appearance",
-                );
+                row.note_ftl("settings-import-note-themes");
             } else {
                 row.disposition = Disposition::Unresolved;
                 if config_alias_of(&record.label).is_some() {
-                    append_reason(
-                        &mut row.reason,
-                        "an old option name; legacy renames it only under an old header (ConfigConverter)",
-                    );
+                    row.note_ftl("settings-import-note-old-name");
                 } else {
-                    append_reason(
-                        &mut row.reason,
-                        "unknown option: legacy ignored it (GetCONFIGValue gives 0)",
-                    );
+                    row.note_ftl("settings-import-note-unknown-option");
                 }
             }
             plan.rows.push(row);
@@ -840,15 +783,12 @@ pub fn build_plan(
         row_settings.insert(def.id.to_owned());
 
         let reading = read_option(def, &record.value, windows, swap_character.as_deref());
-        if !reading.note.is_empty() {
-            append_reason(&mut row.reason, &reading.note);
-        }
         let current = effective_value(def, destination);
         row.current = Some(current.clone());
-        if !reading.problem.is_empty() {
+        if let Some(problem) = reading.problem {
             row.value = Some(reading.value);
             row.disposition = Disposition::Unresolved;
-            append_reason(&mut row.reason, &reading.problem);
+            row.notes.push(problem);
             plan.rows.push(row);
             continue;
         }
@@ -858,20 +798,14 @@ pub fn build_plan(
             .stored_value(def, convert(&reading.value, def.setting_type));
         row.value = Some(val.clone());
         if def.disposition == SettingDisposition::Unresolved {
-            append_reason(
-                &mut row.reason,
-                "kept for review: its use in HikariSub is not settled (the migration map's preserve-unresolved)",
-            );
+            row.note_ftl("settings-import-note-not-settled");
         }
         if is_path_setting(def.id) {
             if let SettingValue::Text(ref p) = val {
                 if is_foreign_path(p, destination.windows_host) {
                     row.disposition = Disposition::Unresolved;
                     row.unresolved_paths.push(p.clone());
-                    append_reason(
-                        &mut row.reason,
-                        "a path of the other platform; left unresolved",
-                    );
+                    row.note_ftl("settings-import-note-foreign-path");
                     plan.rows.push(row);
                     continue;
                 }
@@ -880,40 +814,25 @@ pub fn build_plan(
                     && !exists(p)
                 {
                     row.unresolved_paths.push(p.clone());
-                    append_reason(
-                        &mut row.reason,
-                        "the path does not exist here; kept as it is",
-                    );
                 }
             }
         } else if is_path_list_setting(def.id)
             && let SettingValue::List(ref list) = val
         {
-            let mut foreign = 0usize;
-            let mut missing = 0usize;
+            let mut any_foreign = false;
             for p in list {
                 if is_foreign_path(p, destination.windows_host) {
                     row.unresolved_paths.push(p.clone());
-                    foreign += 1;
+                    any_foreign = true;
                 } else if !p.is_empty()
                     && let Some(exists) = destination.path_exists.as_deref()
                     && !exists(p)
                 {
                     row.unresolved_paths.push(p.clone());
-                    missing += 1;
                 }
             }
-            if foreign > 0 {
-                append_reason(
-                    &mut row.reason,
-                    &format!("{foreign} of the other platform, kept unresolved in the list"),
-                );
-            }
-            if missing > 0 {
-                append_reason(
-                    &mut row.reason,
-                    &format!("{missing} missing here, kept in the list"),
-                );
+            if any_foreign {
+                row.note_ftl("settings-import-note-foreign-path");
             }
         }
         if def.id == "video.subtitleProvider"
@@ -923,12 +842,7 @@ pub fn build_plan(
             && !installed(name)
         {
             row.disposition = Disposition::Unresolved;
-            append_reason(
-                &mut row.reason,
-                &format!(
-                    "the subtitle renderer {name} is not installed here; left unresolved, libass draws"
-                ),
-            );
+            row.note_ftl_with("settings-import-note-no-renderer", name);
             plan.rows.push(row);
             continue;
         }
@@ -966,7 +880,7 @@ pub fn build_plan(
                 destination: def.id.to_owned(),
                 current: Some(effective_value(def, destination)),
                 disposition: Disposition::Missing,
-                reason: "not in the legacy files; the current value stays".to_owned(),
+                notes: vec![RowNote::ftl("settings-import-note-not-in-files")],
                 ..PlanRow::default()
             });
         }
@@ -1000,59 +914,37 @@ pub fn build_plan(
 
     let mut read_hotkey_source = |s: &SourceFile, audio: bool| {
         if s.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(make_file_row(
-                s,
-                Disposition::Unresolved,
-                String::new(),
-                "source file exceeds size limit; nothing is read from it".to_owned(),
-            ));
+            plan.rows.push(oversized_file_row(s));
             return;
         }
         let decoded = decode_settings_text(&s.bytes, options.read_by, options.interpretation);
         let Some(text) = decoded.text else {
             plan.ambiguous_encoding = plan.ambiguous_encoding || !decoded.evidence.utf8_bom;
-            plan.rows.push(make_file_row(
-                s,
-                Disposition::Unresolved,
-                String::new(),
-                format!(
-                    "{}; nothing is read from it until an interpretation is chosen",
-                    evidence_text(&decoded.evidence)
-                ),
-            ));
+            plan.rows.push(undecoded_file_row(s, &decoded.evidence));
             return;
         };
         let parsed = read_hotkey_file(&text, windows);
-        let mut reason = format!(
-            "{}{}; {} records",
-            evidence_text(&decoded.evidence),
-            line_end_note(&decoded.evidence, options.read_by),
-            parsed.count
-        );
+        let mut notes = read_notes(&decoded.evidence, parsed.count);
         if !parsed.accepted {
+            notes.push(RowNote::ftl("settings-import-note-hotkeys-outdated"));
             plan.rows.push(make_file_row(
                 s,
                 Disposition::Unresolved,
                 parsed.header.clone(),
-                format!(
-                    "{reason}; legacy found the header outdated and replaced the file with its defaults (Hotkeys.cpp:250-277): its records stay unresolved"
-                ),
+                notes,
             ));
         } else {
-            if parsed.semantic_version {
-                reason.push_str("; a semantic version header, read as current (O3-hotkeys-semver-header): legacy read its build number as 0 and replaced the file with its defaults (Hotkeys.cpp:257-276)");
-            }
             if parsed.converted {
-                reason.push_str("; an old header: ConvertHotkeys' renames applied, the file left unchanged (Hotkeys.cpp:263-268)");
+                notes.push(RowNote::ftl("settings-import-note-old-names"));
             }
-            if parsed.count <= 10 {
-                reason.push_str("; 10 or fewer records: legacy loaded its defaults over them, the importer reads them (C04-short-file, approved 2026-09-27)");
+            if parsed.semantic_version || parsed.count <= 10 {
+                notes.push(RowNote::ftl("settings-import-note-hotkeys-recovered"));
             }
             plan.rows.push(make_file_row(
                 s,
                 Disposition::Read,
                 parsed.header.clone(),
-                reason,
+                notes,
             ));
             if audio {
                 audio_accepted = true;
@@ -1109,7 +1001,7 @@ pub fn build_plan(
             ..PlanRow::default()
         };
         if !record.renamed_from.is_empty() {
-            row.reason = format!("renamed from {} (ConvertHotkeys)", record.renamed_from);
+            row.note_ftl_with("settings-import-note-renamed", &record.renamed_from);
         }
         let file_accepted = if path == "Config/AudioHotkeys.txt" {
             audio_accepted
@@ -1123,10 +1015,7 @@ pub fn build_plan(
                 RowKind::Shortcut
             };
             row.disposition = Disposition::Unresolved;
-            append_reason(
-                &mut row.reason,
-                "legacy replaced this file with its defaults (outdated header)",
-            );
+            row.note_ftl("settings-import-note-hotkeys-outdated");
             plan.rows.push(row);
             continue;
         }
@@ -1137,10 +1026,7 @@ pub fn build_plan(
                 RowKind::Shortcut
             };
             row.disposition = Disposition::Unresolved;
-            append_reason(
-                &mut row.reason,
-                "a blank binding: legacy skipped it, and it is no proof of unbinding (Hotkeys.cpp:282, 298)",
-            );
+            row.note_ftl("settings-import-note-blank-keys");
             plan.rows.push(row);
             continue;
         }
@@ -1151,22 +1037,13 @@ pub fn build_plan(
             {
                 let later_line = hotkey_files[lf].records[lr].line;
                 row.disposition = Disposition::Superseded;
-                append_reason(
-                    &mut row.reason,
-                    &format!(
-                        "bound again at {}; legacy keeps the last",
-                        source_at(lp, later_line)
-                    ),
-                );
+                row.note_ftl_with("settings-import-note-set-again", source_at(lp, later_line));
                 plan.rows.push(row);
                 continue;
             }
             let Some(alias) = alias_of_legacy_name(&record.label) else {
                 row.disposition = Disposition::Unresolved;
-                append_reason(
-                    &mut row.reason,
-                    "not a \"Script <file>-<ordinal>\" name the automation hotkeys can resolve",
-                );
+                row.note_ftl("settings-import-note-bad-macro-name");
                 plan.rows.push(row);
                 continue;
             };
@@ -1178,18 +1055,10 @@ pub fn build_plan(
             if let Some(ref cur) = current {
                 row.current = Some(SettingValue::Text(cur.clone()));
             }
-            append_reason(
-                &mut row.reason,
-                "resolved through the script file name and macro ordinal when scripts load (S44-macro-alias); the scripts are not run to import it",
-            );
-            if let Some(problem_fn) = destination.macro_problem.as_deref() {
-                let problem = problem_fn(&alias);
-                if !problem.is_empty() {
-                    append_reason(
-                        &mut row.reason,
-                        &format!("{problem}: it stays visibly unresolved until that is fixed"),
-                    );
-                }
+            row.note_ftl("settings-import-note-macro-later");
+            let macro_problem = destination.macro_problem.as_deref();
+            if let Some(problem) = macro_problem.and_then(|problem_of| problem_of(&alias)) {
+                row.note_ftl(problem.ftl_id());
             }
             if current.as_deref() == Some(portable.as_str()) {
                 row.disposition = Disposition::Unchanged;
@@ -1199,7 +1068,7 @@ pub fn build_plan(
                     .iter()
                     .any(|(name, keys)| name != &record.label && keys == &portable);
                 if taken {
-                    append_reason(&mut row.reason, "another macro already has these keys");
+                    row.note_ftl("settings-import-note-macro-taken");
                 }
                 propose(&mut row, current.is_some() || taken, options, &identity);
             }
@@ -1208,20 +1077,13 @@ pub fn build_plan(
         }
 
         row.kind = RowKind::Shortcut;
-        let is_num = is_number_label(&record.label);
         let id = imported_action_id(record, windows);
         if id != labelled_action(&record.label, windows) {
-            append_reason(
-                &mut row.reason,
-                "legacy's Exit on Alt-F4 closes only its window here, as Close window (MW6)",
-            );
+            row.note_ftl("settings-import-note-exit-closes");
         }
         let Some(win) = record.window else {
             row.disposition = Disposition::Unresolved;
-            append_reason(
-                &mut row.reason,
-                "no window letter G, S, E, V, A or N: legacy could not keep it (O2-window-letter)",
-            );
+            row.note_ftl("settings-import-note-no-panel-letter");
             plan.rows.push(row);
             continue;
         };
@@ -1230,28 +1092,10 @@ pub fn build_plan(
         let symbol = hotkey_symbol(id).unwrap_or("");
         if id == 0 || symbol.is_empty() || !(100..FIRST_SCRIPT_HOTKEY_ID).contains(&id) {
             row.disposition = Disposition::Unresolved;
-            if !record.renamed_from.is_empty() {
-                append_reason(
-                    &mut row.reason,
-                    &format!(
-                        "its converter target {} is no action (ConfigConverter.cpp:491-492)",
-                        record.label
-                    ),
-                );
-            } else if hotkey_alias_of(&record.label).is_some() {
-                append_reason(
-                    &mut row.reason,
-                    "an old action name; legacy renames it only under an old header (ConvertHotkeys)",
-                );
+            if record.renamed_from.is_empty() && hotkey_alias_of(&record.label).is_some() {
+                row.note_ftl("settings-import-note-old-name");
             } else {
-                append_reason(
-                    &mut row.reason,
-                    if is_num {
-                        "no action has this number"
-                    } else {
-                        "unknown action: legacy read it as id 0"
-                    },
-                );
+                row.note_ftl("settings-import-note-no-command");
             }
             plan.rows.push(row);
             continue;
@@ -1260,13 +1104,7 @@ pub fn build_plan(
             if lf != file_idx || lr != rec_idx {
                 let later_line = hotkey_files[lf].records[lr].line;
                 row.disposition = Disposition::Superseded;
-                append_reason(
-                    &mut row.reason,
-                    &format!(
-                        "bound again at {}; legacy keeps the last",
-                        source_at(lp, later_line)
-                    ),
-                );
+                row.note_ftl_with("settings-import-note-set-again", source_at(lp, later_line));
                 plan.rows.push(row);
                 continue;
             }
@@ -1280,16 +1118,13 @@ pub fn build_plan(
         row.destination = format!("{symbol} ({})", hotkey_window_name(win));
         if let Some(retired) = retired_action_reason(id) {
             row.disposition = Disposition::Retired;
-            append_reason(&mut row.reason, retired);
+            row.note_ftl(retired);
             plan.rows.push(row);
             continue;
         }
         if let Some(invalid) = invalid_hotkey_key(&record.accel) {
             row.disposition = Disposition::Unresolved;
-            append_reason(
-                &mut row.reason,
-                &format!("\"{invalid}\" is no key legacy could install (Hotkeys.cpp:372-374)"),
-            );
+            row.note_ftl_with("settings-import-note-no-such-key", invalid);
             plan.rows.push(row);
             continue;
         }
@@ -1300,10 +1135,7 @@ pub fn build_plan(
             .unwrap_or_default();
         row.current = Some(SettingValue::Text(current_accel.clone()));
         if qt_keys_of_accel(&record.accel).is_empty() {
-            append_reason(
-                &mut row.reason,
-                "legacy's key has no Qt sequence here; kept as legacy text",
-            );
+            row.note_ftl("settings-import-note-keys-as-text");
         }
         if current_accel == record.accel {
             row.disposition = Disposition::Unchanged;
@@ -1347,23 +1179,20 @@ pub fn build_plan(
             };
             if let Some(retired) = retired_action_reason(key.id) {
                 row.disposition = Disposition::Retired;
-                row.reason = retired.to_owned();
+                row.note_ftl(retired);
                 plan.rows.push(row);
                 continue;
             }
             if current_accel.is_empty() {
-                row.reason = "not in the legacy file and unbound here".to_owned();
+                row.note_ftl("settings-import-note-not-in-files");
                 plan.rows.push(row);
                 continue;
             }
-            row.reason = if short_file {
-                format!(
-                    "not in the legacy file (legacy added its default {} to a short file); choose it to unbind",
-                    hotkey.accel
-                )
+            if short_file {
+                row.note_ftl_with("settings-import-note-default-not-listed", &hotkey.accel);
             } else {
-                "not in the legacy file: legacy had it unbound (Hotkeys.cpp:298-309), which is no proof of a deliberate unbinding; choose it to unbind".to_owned()
-            };
+                row.note_ftl("settings-import-note-legacy-unbound");
+            }
             row.selectable = true;
             row.proposed_import = false;
             missing_rows.push(plan.rows.len());
@@ -1386,12 +1215,7 @@ pub fn build_plan(
 
     if let Some(aegisub) = find_source(SourceKind::AegisubHotkeys) {
         if aegisub.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(make_file_row(
-                aegisub,
-                Disposition::Unresolved,
-                String::new(),
-                "source file exceeds size limit; nothing is read from it".to_owned(),
-            ));
+            plan.rows.push(oversized_file_row(aegisub));
         } else {
             let decoded =
                 decode_settings_text(&aegisub.bytes, options.read_by, options.interpretation);
@@ -1401,35 +1225,27 @@ pub fn build_plan(
                         aegisub,
                         Disposition::Unresolved,
                         String::new(),
-                        format!(
-                            "{}; nothing is read from it",
-                            evidence_text(&decoded.evidence)
-                        ),
+                        vec![RowNote::ftl("settings-import-note-file-not-text")],
                     ));
                 }
                 Some(text) => {
                     let file = read_aegisub_hotkey_file(&text);
-                    if !file.error.is_empty() {
+                    if file.malformed {
                         plan.rows.push(make_file_row(
                             aegisub,
                             Disposition::Unresolved,
                             String::new(),
-                            format!("{}; nothing is read from it", file.error),
+                            vec![RowNote::ftl("settings-import-note-aegisub-invalid")],
                         ));
                     } else {
                         plan.rows.push(make_file_row(
                             aegisub,
                             Disposition::Read,
                             String::new(),
-                            format!(
-                                "{} Aegisub hotkeys{}",
+                            vec![RowNote::ftl_with(
+                                "settings-import-note-aegisub-hotkeys",
                                 file.hotkeys.len(),
-                                if file.old_form {
-                                    "; Aegisub 3.1's form, read as Aegisub 3.2 reads it"
-                                } else {
-                                    ""
-                                }
-                            ),
+                            )],
                         ));
                         const ORDER: &[&str] = &[
                             "Audio",
@@ -1463,27 +1279,27 @@ pub fn build_plan(
                                 aegisub_commands().iter().find(|c| c.command == h.command)
                             else {
                                 row.disposition = Disposition::Unresolved;
-                                row.reason = "not an Aegisub command HikariSub knows".to_owned();
+                                row.note_ftl("settings-import-note-no-command");
                                 plan.rows.push(row);
                                 continue;
                             };
                             if command.symbol.is_empty() {
                                 row.disposition = Disposition::Unresolved;
-                                row.reason = command.reason.to_owned();
+                                row.note_ftl(command.reason);
                                 plan.rows.push(row);
                                 continue;
                             }
                             let id = hotkey_id_of(command.symbol).unwrap_or(0);
                             let Some(window) = aegisub_window(&h.context, id) else {
                                 row.disposition = Disposition::Unresolved;
-                                row.reason = format!("HikariSub has no {}", h.context);
+                                row.note_ftl_with("settings-import-note-no-panel", &h.context);
                                 plan.rows.push(row);
                                 continue;
                             };
                             let accel = accel_of_aegisub_keys(&h.keys);
                             if accel.is_empty() {
                                 row.disposition = Disposition::Unresolved;
-                                row.reason = "HikariSub has no such key".to_owned();
+                                row.note_ftl_with("settings-import-note-no-such-key", &h.keys);
                                 plan.rows.push(row);
                                 continue;
                             }
@@ -1500,9 +1316,7 @@ pub fn build_plan(
                                     key = alternative;
                                 } else {
                                     row.disposition = Disposition::Superseded;
-                                    row.reason = format!(
-                                        "HikariSub keeps one key per command in each panel: {first} is imported"
-                                    );
+                                    row.note_ftl_with("settings-import-note-one-key", first);
                                     plan.rows.push(row);
                                     continue;
                                 }
@@ -1510,9 +1324,9 @@ pub fn build_plan(
                             let chord = qt_keys_of_accel(&accel);
                             if let Some(taken) = chords.get(&(key.window, chord.clone())) {
                                 row.disposition = Disposition::Superseded;
-                                row.reason = format!(
-                                    "these keys go to {} ({}), which comes first",
-                                    taken.command, taken.context
+                                row.note_ftl_with(
+                                    "settings-import-note-keys-taken",
+                                    format!("{} ({})", taken.command, taken.context),
                                 );
                                 plan.rows.push(row);
                                 continue;
@@ -1590,9 +1404,7 @@ pub fn build_plan(
                                 value: Some(SettingValue::Text(String::new())),
                                 current: Some(SettingValue::Text(current)),
                                 disposition: Disposition::Missing,
-                                reason:
-                                    "Aegisub has no key for it in this panel; choose it to unbind"
-                                        .to_owned(),
+                                notes: vec![RowNote::ftl("settings-import-note-aegisub-unbound")],
                                 selectable: true,
                                 proposed_import: false,
                                 ..PlanRow::default()
@@ -1636,36 +1448,25 @@ pub fn build_plan(
             let users = hotkey.accel != default_hotkey(key);
             if users {
                 plan.rows[i].proposed_import = false;
-                append_reason(
-                    &mut plan.rows[i].reason,
-                    &format!("your binding of {holder} has these keys: review before importing"),
-                );
+                plan.rows[i].note_ftl_with("settings-import-note-your-keys", holder);
                 continue;
             }
-            append_reason(
-                &mut plan.rows[i].reason,
-                &format!("the default binding of {holder} has these keys"),
-            );
-            let gave = if from_aegisub {
-                format!(
-                    "; Aegisub gave its keys to {}",
-                    aegisub_command_of
-                        .get(&row_binding)
-                        .map(String::as_str)
-                        .unwrap_or("")
-                )
+            plan.rows[i].note_ftl_with("settings-import-note-default-keys", holder);
+            let new_holder = if from_aegisub {
+                aegisub_command_of.get(&row_binding).map(String::as_str)
             } else {
-                format!(
-                    "; legacy gave its keys to {}",
-                    hotkey_symbol(row_binding.id).unwrap_or("")
-                )
+                hotkey_symbol(row_binding.id)
             };
+            let gave = RowNote::ftl_with(
+                "settings-import-note-keys-go-to",
+                new_holder.unwrap_or_default(),
+            );
             let mut found_missing = false;
             for &m in &missing_rows {
                 if plan.rows[m].binding == Some(key) {
                     found_missing = true;
                     plan.rows[m].proposed_import = true;
-                    plan.rows[m].reason.push_str(&gave);
+                    plan.rows[m].notes.push(gave.clone());
                 }
             }
             if from_aegisub && !found_missing {
@@ -1686,10 +1487,7 @@ pub fn build_plan(
                         disposition: Disposition::Change,
                         selectable: true,
                         proposed_import: row_proposed,
-                        reason: format!(
-                            "not in Aegisub: its default keys are taken; {}; choose it to unbind",
-                            &gave[2..]
-                        ),
+                        notes: vec![gave],
                         ..PlanRow::default()
                     });
                 }
@@ -1698,24 +1496,17 @@ pub fn build_plan(
     }
     plan.rows.extend(unbound_holders);
 
-    const BYTE_FOR_BYTE: &str =
-        "carried over byte for byte (R6-dictionary-location; nothing in it is rewritten or run)";
     if let Some(rules) = find_source(SourceKind::Rules) {
         plan.rows.push(make_file_row(
             rules,
             Disposition::Retired,
             String::new(),
-            "retired: Fix minor errors was removed, so its rules are not imported (owner decision, 2026-11-02)".to_owned(),
+            vec![RowNote::ftl("settings-import-note-fix-minor-errors")],
         ));
     }
     if let Some(dic) = find_source(SourceKind::UserDictionary) {
         if dic.bytes.len() > MAX_SOURCE_FILE_BYTES {
-            plan.rows.push(make_file_row(
-                dic,
-                Disposition::Unresolved,
-                String::new(),
-                "source file exceeds size limit; nothing is read from it".to_owned(),
-            ));
+            plan.rows.push(oversized_file_row(dic));
         } else {
             let dest_path = "Dictionary/UserDic.udic";
             plan.files.insert(dest_path.to_owned(), dic.bytes.clone());
@@ -1723,7 +1514,7 @@ pub fn build_plan(
                 dic,
                 Disposition::Read,
                 String::new(),
-                "the personal dictionary".to_owned(),
+                vec![RowNote::ftl("settings-import-note-personal-dictionary")],
             ));
             let mut row = PlanRow {
                 kind: RowKind::Collection,
@@ -1741,12 +1532,12 @@ pub fn build_plan(
                     row.disposition = Disposition::Unchanged;
                 } else {
                     row.disposition = Disposition::Change;
-                    row.reason = BYTE_FOR_BYTE.to_owned();
+                    row.note_ftl("settings-import-note-copied");
                     propose(&mut row, true, options, &identity);
                 }
             } else {
                 row.disposition = Disposition::Change;
-                row.reason = BYTE_FOR_BYTE.to_owned();
+                row.note_ftl("settings-import-note-copied");
                 propose(&mut row, false, options, &identity);
             }
             plan.rows.push(row);
@@ -1759,13 +1550,17 @@ pub fn build_plan(
         if s.kind != SourceKind::Dictionary {
             continue;
         }
-        if !is_safe_relative_path(&s.path) || s.bytes.len() > MAX_SOURCE_FILE_BYTES {
+        if !is_safe_relative_path(&s.path) {
             plan.rows.push(make_file_row(
                 s,
                 Disposition::Unresolved,
                 String::new(),
-                "dictionary path is invalid or exceeds size limit".to_owned(),
+                vec![RowNote::ftl_with("settings-import-cannot-read", &s.path)],
             ));
+            continue;
+        }
+        if s.bytes.len() > MAX_SOURCE_FILE_BYTES {
+            plan.rows.push(oversized_file_row(s));
             continue;
         }
         let name = s.path.rsplit('/').next().unwrap_or(&s.path);
@@ -1792,7 +1587,7 @@ pub fn build_plan(
                     source: any.path.clone(),
                     source_key: any.path.clone(),
                     disposition: Disposition::Unresolved,
-                    reason: "a dictionary needs both its .dic and .aff file".to_owned(),
+                    notes: vec![RowNote::ftl("settings-import-note-dictionary-pair")],
                     ..PlanRow::default()
                 });
             }
@@ -1824,11 +1619,9 @@ pub fn build_plan(
             row.disposition = Disposition::Unchanged;
         } else {
             row.disposition = Disposition::Change;
-            row.reason = "a Hunspell dictionary from the legacy Dictionary folder, carried over byte for byte (R6-dictionary-location)".to_owned();
+            row.note_ftl("settings-import-note-copied");
             if bundled {
-                row.reason.push_str(
-                    "; the program ships a dictionary of this name, which this copy would shadow",
-                );
+                row.note_ftl("settings-import-note-bundled");
             }
             propose(&mut row, present || bundled, options, &identity);
         }
@@ -1842,7 +1635,7 @@ pub fn build_plan(
             source: theme.clone(),
             source_key: theme.clone(),
             disposition: Disposition::Excluded,
-            reason: "legacy themes are not imported: the theme layer owns appearance and per-colour theme settings are gone".to_owned(),
+            notes: vec![RowNote::ftl("settings-import-note-themes")],
             ..PlanRow::default()
         });
     }

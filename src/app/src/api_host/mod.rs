@@ -56,6 +56,7 @@ use serde_json::Value;
 
 use crate::audio_wiring::shown_audio_peaks;
 use crate::automation_plugins::formats::file_format;
+use crate::media_commands::open_audio_path;
 use crate::video_source::LiveVideoFrameSource;
 use crate::video_wiring::live_video;
 use automation::{AutomationPort, watch_macros};
@@ -288,6 +289,7 @@ fn with_plugin_reach<R>(
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| services.0.clone());
     let video = live_video(cx).and_then(|live| OpenVideo::of(&live));
+    let video_resolution = video.as_ref().map(OpenVideo::resolution);
     let audio = shown_audio_peaks(cx);
     let shown = open.as_ref().and_then(|open| {
         let id = open.port.editing_target?;
@@ -308,7 +310,13 @@ fn with_plugin_reach<R>(
     let font_service = cx
         .try_global::<hikari_fonts_ui::FontServiceGlobal>()
         .map(|service| Arc::clone(&service.0));
-    let mut media_port = MediaPort::new(video.clone(), audio.clone(), shown, slow);
+    let mut media_port = MediaPort::new(
+        video.clone(),
+        audio.clone(),
+        open_audio_path(cx),
+        shown,
+        slow,
+    );
     let mut media_mux_port = MediaMuxPort {
         video: video.clone(),
         clips_dir,
@@ -343,7 +351,7 @@ fn with_plugin_reach<R>(
     let font_service = cx
         .try_global::<hikari_fonts_ui::FontServiceGlobal>()
         .map(|global| Arc::clone(&global.0));
-    let effects_port = EffectsPort::new(services, audio, fonts);
+    let effects_port = EffectsPort::new(services, audio, video_resolution, fonts);
     let has_settings = cx.has_global::<SettingsHandle>();
     let has_automation = cx.has_global::<AutomationRuntimeHandle>();
     let has_presence = crate::presence::is_installed(cx);

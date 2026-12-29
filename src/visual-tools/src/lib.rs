@@ -119,9 +119,9 @@ pub use visual_gradient::{
     GradientChange, GradientLineIn, GradientMaskShape, GradientMode, GradientProblem,
     GradientRefusal, GradientSource, GradientSpec, GradientTag, GradientTagStops, GradientTool,
     KeptGradient, gradient_change, gradient_changes, gradient_is_between_lines,
-    gradient_problem_id, gradient_problem_text, gradient_shares_a_block, gradient_tags,
+    gradient_problem_id, gradient_shares_a_block, gradient_tags,
 };
-pub use visual_text_on_path::{TextOnPathProblem, TextOnPathTool, text_on_path_problem_text};
+pub use visual_text_on_path::{TextOnPathProblem, TextOnPathTool, text_on_path_problem_id};
 
 /// Instantiates a visual tool for `family`, returning `None` for families not yet ported.
 pub fn make_visual_tool(family: Family) -> Option<Box<dyn VisualTool>> {

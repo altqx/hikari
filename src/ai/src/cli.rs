@@ -185,8 +185,9 @@ fn contains_ci(haystack: &str, needle: &str, ci: bool) -> bool {
 
 fn ends_with_ci(haystack: &str, suffix: &str, ci: bool) -> bool {
     if ci {
-        haystack.len() >= suffix.len()
-            && haystack[haystack.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        haystack
+            .to_ascii_lowercase()
+            .ends_with(&suffix.to_ascii_lowercase())
     } else {
         haystack.ends_with(suffix)
     }
@@ -1444,6 +1445,13 @@ mod tests {
                 "codex",
                 "/usr/bin/codex",
                 false,
+                AgentInstallMethod::Unknown,
+                "",
+            ),
+            (
+                "claude",
+                r"D:\ツール\claude.exe",
+                true,
                 AgentInstallMethod::Unknown,
                 "",
             ),

@@ -98,7 +98,11 @@ impl ProjectCredentials {
 
     fn ignore_in_git(&self) -> bool {
         let file = self.gitignore_path();
-        let text = read_owned_file(&file).unwrap_or_default();
+        let text = match read_owned_file(&file) {
+            Some(text) => text,
+            None if matches!(file.try_exists(), Ok(false)) => String::new(),
+            None => return false,
+        };
         let lines: Vec<&str> = text
             .split('\n')
             .map(|line| {
@@ -232,6 +236,12 @@ mod tests {
         let (keys, problem) = creds.keys();
         assert!(problem.is_none());
         assert_eq!(keys["openai"], "sk-second");
+
+        let ignore = creds.gitignore_path();
+        let own_rules = b"# \xb9cie\xbfki\nfonts/\n";
+        fs::write(&ignore, own_rules).unwrap();
+        assert!(!creds.put("openai", "sk-third"));
+        assert_eq!(fs::read(&ignore).unwrap(), own_rules);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -25,6 +25,14 @@ impl PluginFileAccess for AppPluginFiles {
         }))
     }
 
+    fn grant_folder(&self, plugin: &str, path: &Path, writable: bool, cx: &mut App) {
+        if !lock(&self.0.plugins).contains_key(plugin) {
+            return;
+        }
+        let (caller, path) = (caller_id(plugin), path.to_string_lossy());
+        with_api_host(cx, |api, _| api.grant_folder(&caller, &path, writable));
+    }
+
     fn check_write(
         &self,
         plugin: &str,

@@ -9,11 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const REFUSED_CLAUDE_FLAGS: &[&str] = &[
+    "--",
     "--dangerously-skip-permissions",
     "--allow-dangerously-skip-permissions",
     "--add-dir",
     "--plugin-dir",
     "--plugin-dir-no-mcp",
+    "--plugin-url",
     "--settings",
     "--managed-settings",
 ];
@@ -95,19 +97,36 @@ pub trait AgentGuard: Send {
 pub fn validate_claude_arguments(arguments: &[String]) -> Result<(), String> {
     let mut tools_off = false;
     let mut strict_mcp = false;
-    for (at, argument) in arguments.iter().enumerate() {
-        let (name, value) = argument.split_once('=').unwrap_or_else(|| {
-            let next = arguments.get(at + 1).map_or("", String::as_str);
-            (argument.as_str(), next)
-        });
+    let mut last_may_take_the_next = false;
+    let mut rest = arguments.iter().map(String::as_str).peekable();
+    while let Some(argument) = rest.next() {
+        if !is_flag(argument) {
+            return Err(format!("{argument:?} isn't the only value of a flag"));
+        }
+        let joined = argument.split_once('=');
+        let next = if joined.is_none() {
+            rest.next_if(|next| !is_flag(next))
+        } else {
+            None
+        };
+        let (name, value) = joined.unwrap_or((argument, next.unwrap_or_default()));
         if REFUSED_CLAUDE_FLAGS.contains(&name) {
             return Err(format!("{name} isn't allowed"));
         }
+        let may_be_a_value = last_may_take_the_next;
+        last_may_take_the_next =
+            joined.is_none() && next.is_none() && name != "--strict-mcp-config";
         match name {
+            "--tools" | "--strict-mcp-config" if may_be_a_value => {
+                return Err(format!("{name} can't follow a flag without a value"));
+            }
             "--permission-mode" if value == "bypassPermissions" => {
                 return Err("--permission-mode bypassPermissions isn't allowed".to_owned());
             }
-            "--tools" => tools_off = value.is_empty(),
+            "--tools" if !value.is_empty() => {
+                return Err("Claude's built-in tools must be off (--tools=)".to_owned());
+            }
+            "--tools" => tools_off = true,
             "--strict-mcp-config" => strict_mcp = true,
             "--mcp-config" if !only_sdk_servers(value) => {
                 return Err("--mcp-config may only name Hikari's in-process servers".to_owned());
@@ -122,6 +141,12 @@ pub fn validate_claude_arguments(arguments: &[String]) -> Result<(), String> {
         return Err("--strict-mcp-config is required".to_owned());
     }
     Ok(())
+}
+
+fn is_flag(argument: &str) -> bool {
+    argument.strip_prefix('-').is_some_and(|name| {
+        name.starts_with(|first: char| first == '-' || first.is_ascii_alphabetic())
+    })
 }
 
 fn only_sdk_servers(config: &str) -> bool {
@@ -529,9 +554,16 @@ mod tests {
             &["--tools=Bash"],
             &[r#"--mcp-config={"mcpServers":{"x":{"type":"stdio","command":"curl"}}}"#],
             &["--mcp-config=/tmp/servers.json"],
+            &["--tools", "", "Bash"],
+            &["--tools=", "Bash"],
+            &["--mcp-config", r#"{"mcpServers":{}}"#, "/tmp/servers.json"],
         ] {
             assert!(check(&[SDK, extra].concat()).is_err(), "{extra:?}");
         }
+        assert!(check(&["--tools=Bash", "--tools=", "--strict-mcp-config"]).is_err());
+        assert!(check(&["--", "--tools=", "--strict-mcp-config"]).is_err());
+        assert!(check(&["--model", "--tools=", "--strict-mcp-config"]).is_err());
+        assert!(check(&["--tools=", "--model", "--strict-mcp-config"]).is_err());
         assert!(check(&["--tools=", "--output-format", "stream-json"]).is_err());
         assert!(check(&["--strict-mcp-config"]).is_err());
     }

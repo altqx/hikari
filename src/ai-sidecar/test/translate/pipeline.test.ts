@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { ErrorCode, kProtocolVersion, Method, type TranslateResult } from "../../src/protocol";
 import { Peer } from "../../src/rpc";
 import { Sidecar } from "../../src/sidecar";
-import { markersOf } from "../../src/translate/audit";
-import { dataOf } from "../../src/translate/honya";
+import { auditLine, markersOf } from "../../src/translate/audit";
+import { dataOf, ProjectReference, withData } from "../../src/translate/honya";
 import { chunked } from "../../src/translate/pipeline";
 import { RelayPlayer } from "../providers/harness";
 import { waitFor } from "../providers/mock";
@@ -81,6 +81,40 @@ test("the translator sees only the chunk's terms and characters, the previous Li
     expect(retried.map((c) => (c.payload.FEEDBACK ?? []).map((f: Message) => f.id))).toEqual([[], [6], [5]]);
     expect(provider.of("You review").length).toBe(3);
     expect(provider.of("You prepare")).toEqual([]);
+});
+
+test("a project file whose data can't be read is never replaced, and unreadable entries stay in one that can", () => {
+    const broken = [
+        "# Glossary\n\n魔導院 -> Arcane Academy\n",
+        kProject[0]!.data.replace("honya:data -->", ""),
+        kProject[0]!.data.replace(/\}\s*honya:data -->/, ",}\nhonya:data -->"),
+        withData("# Glossary", { terms: { "魔導院": "Arcane Academy" } }),
+    ];
+    for (const data of broken) {
+        const reference = new ProjectReference({ "GLOSSARY.md": data, "CHARACTERS.md": data.replace('"terms"', '"characters"') });
+        expect(reference.addTerm({ source: "星詠み", target: "Stargazer" })).toBe(true);
+        expect(reference.addCharacter({ source: "先生", target: "the teacher" })).toBe(true);
+        expect(reference.changedFiles()).toEqual([]);
+    }
+
+    const unfinished = { jp_term: "竜", note: "decide later" };
+    const reference = new ProjectReference({ "GLOSSARY.md": withData("# Glossary", { terms: [unfinished] }) });
+    reference.addTerm({ source: "星詠み", target: "Stargazer" });
+    expect(dataOf(reference.changedFiles()[0]!.data).terms).toEqual([
+        expect.objectContaining({ jp_term: "星詠み", translated_term: "Stargazer" }), unfinished]);
+});
+
+test("a forbidden rendering is matched as a word, and anywhere in a script without word spaces", () => {
+    const issues = (forbidden: string, translation: string) => auditLine(1, "凛だ", translation, new ProjectReference({
+        "GLOSSARY.md": withData("# Glossary", { terms: [
+            { jp_term: "凛", translated_term: "Lynn", forbidden_translations: [forbidden] },
+            { jp_term: "凛だ", translated_term: forbidden, policy: "forbidden" },
+        ] }) })).length;
+    for (const [forbidden, translation] of [["Rin", "Lynn, have a drink."], ["Rin", "Ring for Lynn."], ["рин", "Марина тут."]] as const)
+        expect(issues(forbidden, translation)).toBe(0);
+    for (const [forbidden, translation] of [["Rin", "A drink, Rin?"], ["Rin", "Rin's here."], ["Rin", "Wait,\\NRIN!"],
+        ["Rin", "นี่Rinนะ"], ["ริน", "นี่รินนะ"], ["凛", "是凛啊"], ["린", "린은 여기"]] as const)
+        expect(issues(forbidden, translation)).toBe(2);
 });
 
 test("only approved chunks add to the glossary and characters, and a locked term is never rewritten", async () => {

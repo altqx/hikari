@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use hikari_ai::mcp_bridge::{McpBridgeConfig, relay_local, relay_local_with_config};
+use hikari_ai::mcp_bridge::{
+    McpBridgeConfig, relay_http_with_config, relay_local, relay_local_with_config,
+};
 use hikari_ai::mcp_server::*;
 #[cfg(unix)]
 use hikari_ai::sandbox::{AgentPipe, PipeConnection};
@@ -722,6 +724,24 @@ fn mcp_http_query_profile_groups_and_local_notify_roundtrip() {
                 && m["result"]["structuredContent"] == json!({ "tools": [] })),
         "expected search_tools reply in {lines:?}"
     );
+
+    let refused = McpBridgeConfig {
+        profile: None,
+        groups: vec!["g".repeat(65)],
+    };
+    let notification = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    let mut output = Vec::new();
+    relay_http_with_config(
+        &format!("http://127.0.0.1:{port}/mcp"),
+        &endpoint.token,
+        &refused,
+        Cursor::new(format!("{notification}\n{list_req}\n")),
+        &mut output,
+    )
+    .unwrap();
+    let answer: Value = serde_json::from_slice(&output).expect("one JSON-RPC answer");
+    assert_eq!(answer["id"], json!(1));
+    assert_eq!(answer["error"]["message"], json!("MCP group name too long"));
 
     host.shutdown();
     let _ = fs::remove_dir_all(&dir);

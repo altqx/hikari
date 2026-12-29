@@ -288,11 +288,11 @@ pub mod drawing_tags {
         result
     }
 
-    pub fn rotate(point: &mut VectorPoint, sin_angle: f32, cos_angle: f32, orgpivot: PointF) {
-        let x = point.x + orgpivot.x;
-        let y = point.y + orgpivot.y;
-        point.x = (x * cos_angle) - (y * sin_angle) - orgpivot.x;
-        point.y = (x * sin_angle) + (y * cos_angle) - orgpivot.y;
+    pub fn rotate(point: &mut VectorPoint, sin_angle: f32, cos_angle: f32, from_org: PointF) {
+        let x = point.x + from_org.x;
+        let y = point.y + from_org.y;
+        point.x = (x * cos_angle) - (y * sin_angle) - from_org.x;
+        point.y = (x * sin_angle) + (y * cos_angle) - from_org.y;
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -307,6 +307,14 @@ pub mod drawing_tags {
         pub org: Option<PointF>,
         pub start: i32,
         pub end: i32,
+    }
+
+    impl LineDrawing {
+        pub fn position_from_org(&self) -> PointF {
+            self.org.map_or(PointF::default(), |org| {
+                PointF::new(self.position.x - org.x, self.position.y - org.y)
+            })
+        }
     }
 
     impl Default for LineDrawing {
@@ -482,16 +490,15 @@ pub mod drawing_tags {
                 .unwrap_or(0.0) as f32;
         }
 
-        let (f, found) = find_tag_start(txt, TagPattern::OrgWithParen);
-        if found {
-            // MUST KILL: \org never parses, the finding keeps its "("
-            let (fval, sval) = match f.finding.find(',') {
-                Some(c) => (&f.finding[..c], &f.finding[c + 1..]),
-                None => (f.finding.as_str(), ""),
-            };
-            if let (Some(orx), Some(ory)) = (legacy::c_double(fval), legacy::c_double(sval)) {
-                out.org = Some(PointF::new(orx as f32, ory as f32));
-            }
+        let (f, found) = find_tag_start(txt, TagPattern::OrgOpen);
+        if found
+            && let Some((x, y)) = f.finding.split_once(',')
+            && let (Some(orx), Some(ory)) = (
+                legacy::c_double(x.trim_end()),
+                legacy::c_double(y.trim_end()),
+            )
+        {
+            out.org = Some(PointF::new(orx as f32, ory as f32));
         }
         out
     }
@@ -657,9 +664,6 @@ fn place_drawing(line: &drawing_tags::LineDrawing) -> Placed {
         line.position.x / line.scale.x,
         line.position.y / line.scale.y,
     );
-    let org = line.org.map_or(origin, |o| {
-        PointF::new(o.x / line.scale.x, o.y / line.scale.y)
-    });
     let mut points = parse_vector_points(&line.body);
     if points.is_empty() {
         return Placed {
@@ -669,7 +673,7 @@ fn place_drawing(line: &drawing_tags::LineDrawing) -> Placed {
         };
     }
     let offsetxy = drawing_tags::drawing_size(line.alignment, &points, false);
-    let orgpivot = PointF::new((org.x - origin.x).abs(), (org.y - origin.y).abs());
+    let from_org = line.position_from_org();
     let s = (-line.frz * DEG_TO_RAD).exact_sin();
     let c = (-line.frz * DEG_TO_RAD).exact_cos();
     for p in &mut points {
@@ -678,7 +682,7 @@ fn place_drawing(line: &drawing_tags::LineDrawing) -> Placed {
         if line.frz != 0.0 {
             p.x *= line.scale.x;
             p.y *= line.scale.y;
-            drawing_tags::rotate(p, s, c, orgpivot);
+            drawing_tags::rotate(p, s, c, from_org);
             p.x /= line.scale.x;
             p.y /= line.scale.y;
         }
@@ -723,6 +727,7 @@ struct DrawingState {
     y: Cell<f32>,
     frz: f32,
     org: PointF,
+    position_from_org: PointF,
     vector_scale: i32,
     move_vals: Cell<[f64; 7]>,
     start: i32,
@@ -759,6 +764,7 @@ impl Default for DrawingState {
             y: Cell::new(0.0),
             frz: 0.0,
             org: PointF::default(),
+            position_from_org: PointF::default(),
             vector_scale: 1,
             move_vals: Cell::new([0.0; 7]),
             start: 0,
@@ -821,16 +827,12 @@ impl DrawingState {
     fn drawing_body(&self, editor_points: &[VectorPoint]) -> String {
         let mut points = editor_points.to_vec();
         if self.frz != 0.0 {
-            let orgpivot = PointF::new(
-                (self.org.x - self.x.get()).abs(),
-                (self.org.y - self.y.get()).abs(),
-            );
             let s = (self.frz * DEG_TO_RAD).exact_sin();
             let c = (self.frz * DEG_TO_RAD).exact_cos();
             for p in &mut points {
                 p.x *= self.scale.x;
                 p.y *= self.scale.y;
-                drawing_tags::rotate(p, s, c, orgpivot);
+                drawing_tags::rotate(p, s, c, self.position_from_org);
                 p.x /= self.scale.x;
                 p.y /= self.scale.y;
             }
@@ -1413,6 +1415,7 @@ impl DrawingTool {
         self.state.org = line.org.map_or(PointF::new(mx, my), |o| {
             PointF::new(o.x / self.state.scale.x, o.y / self.state.scale.y)
         });
+        self.state.position_from_org = line.position_from_org();
         self.editor.points = place_drawing(&line).points;
     }
 

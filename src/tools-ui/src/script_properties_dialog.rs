@@ -10,8 +10,8 @@ use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, CheckBox, ComboBox, SpinBox, SpinBoxEvent, TextField};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DocumentSessionEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, MediaSessionHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle, program_direction, window_project,
+    LocaleDirectionExt as _, LogSeverity, MediaSessionHandle, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle, log_notice, program_direction, window_project,
 };
 use hikari_tools::reading_limits::{ReadingLimits, script_reading_limits};
 use hikari_tools::script_properties::{
@@ -22,7 +22,7 @@ use hikari_tools::script_properties::{
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
 use crate::file_data_form::{FileDataForm, NotChanged};
 use crate::qt_controls::{FormSection, form_row, form_row_no_label, label};
-use crate::with_app_i18n;
+use crate::{refused_edit_key, with_app_i18n};
 
 pub const SCRIPT_PROPERTIES_COMMAND_ID: &str = "GLOBAL_OPEN_ASS_PROPERTIES";
 const DIALOG_ID: &str = "scriptProperties";
@@ -625,7 +625,9 @@ impl ScriptPropertiesDialogView {
                 let Some(changes) = changes else {
                     return apply_script_properties(session, &merged, edits, link).is_ok();
                 };
-                session.begin_transaction(CHANGE_STEP);
+                if !session.begin_transaction(CHANGE_STEP) {
+                    return false;
+                }
                 not_changed = changes.apply(session, CHANGE_STEP).err();
                 let ok = not_changed.is_none()
                     && apply_script_properties(session, &merged, edits, link).is_ok();
@@ -637,9 +639,15 @@ impl ScriptPropertiesDialogView {
                 ok
             })
         });
-        if let Some(NotChanged(error)) = not_changed {
-            if let Some((form, error)) = self.file_data.as_ref().zip(error) {
+        if !ok {
+            let unread = not_changed.and_then(|NotChanged(error)| error);
+            if let Some((form, error)) = self.file_data.as_ref().zip(unread) {
                 form.update(cx, |form, cx| form.refuse(&error, cx));
+            } else {
+                let refused = refused_edit_key(session_entity.read(cx).session());
+                let title = t("script-properties-script-properties", cx);
+                let reason = t(refused.unwrap_or("script-properties-not-saved"), cx);
+                log_notice(cx, LogSeverity::Error, title, reason);
             }
             cx.notify();
             return false;
@@ -647,10 +655,10 @@ impl ScriptPropertiesDialogView {
         self.visible = false;
         cx.emit(ScriptPropertiesEvent::Accepted);
         cx.notify();
-        ok
+        true
     }
 
-    /// The window stays open while an included file can't be read.
+    /// The window stays open while the document refuses the changes.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.accept(cx);
         if !self.visible {

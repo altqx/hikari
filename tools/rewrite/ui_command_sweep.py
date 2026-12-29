@@ -154,7 +154,7 @@ def command_catalogue(menu_only: bool) -> list[CommandInfo]:
             if r.kind != "command" or r.command in seen:
                 continue
             path = [clean_label(ftl.get(title_ftl, title_ftl))]
-            path += [clean_label(ftl.get(p, p)) for p in r.path[1:]]
+            path += [clean_label(ftl.get(p, p)) for p in r.path]
             path.append(clean_label(ftl.get(r.ftl, r.ftl)))
             seen[r.command] = CommandInfo(r.command, " ▸ ".join(path), accel.get(r.command, ""), bool(UI_WORDS.search(r.command)))
     if not menu_only:

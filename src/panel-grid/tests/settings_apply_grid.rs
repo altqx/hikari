@@ -27,9 +27,9 @@ use hikari_panel_grid::{
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, GeneratedLinesStore, I18nEntity, LiteralMenuItem, MediaSessionEntity,
-    MediaSessionHandle, MenuItem, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    install_shell_globals, panel_menu_rows, show_line_in_grid,
+    CommandAvailability, CommandRegistry, GeneratedLinesStore, I18nEntity, LiteralMenuItem,
+    MediaSessionEntity, MediaSessionHandle, MenuItem, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle, install_shell_globals, panel_menu_rows, show_line_in_grid,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
@@ -461,6 +461,57 @@ fn grid_keyboard_navigation_extends_and_collapses_selection(cx: &mut TestAppCont
         let g = grid.read(cx);
         assert_eq!(g.model.selection().selected.len(), 1);
     });
+}
+
+#[gpui::test]
+fn assistive_clients_select_and_deselect_grid_rows(cx: &mut TestAppContext) {
+    let (grid, cx) = cx.add_window_view(|_, cx| {
+        let mut view = GridView::new(cx);
+        view.set_document(many_lines_doc(4), None, cx);
+        view.set_size(800.0, 300.0);
+        view
+    });
+    cx.simulate_accessibility_activation();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = cx
+        .update(|window, _| hikari_a11y::capture_tree_from_window(window))
+        .expect("active accessibility")
+        .expect("accessibility tree");
+    assert_eq!(tree.nodes_with_role("Grid").len(), 1);
+    let cells = tree.nodes_with_role("GridCell");
+    assert!(!cells.is_empty());
+    assert!(cells.iter().all(|cell| cell.supports_action("Click")));
+
+    let set_selected = |id: u64, selected: bool, cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            grid.update(cx, |grid, cx| {
+                grid.handle_a11y_action(
+                    TableA11yAction::SetRowSelected {
+                        line: hikari_a11y::core::A11yLineKey(id),
+                        selected,
+                    },
+                    window,
+                    cx,
+                );
+                let selection = grid.model.selection();
+                (1..=4)
+                    .filter(|id| selection.selected.contains(&LineId(*id)))
+                    .collect::<Vec<_>>()
+            })
+        })
+    };
+    assert_eq!(set_selected(2, true, cx), [2]);
+    assert_eq!(set_selected(2, true, cx), [2]);
+    assert_eq!(set_selected(3, true, cx), [3]);
+
+    cx.update(|window, cx| {
+        let handle = grid.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(set_selected(2, false, cx), [1, 3, 4]);
+    assert_eq!(set_selected(2, false, cx), [1, 3, 4]);
 }
 
 #[gpui::test]
@@ -1454,9 +1505,28 @@ fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
     assert_eq!(times(cx), [900, 1900], "one undo step");
     assert_eq!(saved_text(cx), "first", "one undo step");
 
+    let select_from_video = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let commands = cx.global::<CommandRegistry>();
+            commands.availability("GLOBAL_SELECT_FROM_VIDEO", cx)
+        })
+    };
+    assert_eq!(select_from_video(cx), CommandAvailability::Enabled);
     run("GLOBAL_SELECT_FROM_VIDEO", cx);
     let selected = cx.read(|cx| session.read(cx).selection().active);
     assert_ne!(selected, Some(first));
+
+    session.update(cx, |s, cx| s.set_selection(Selection::single(first), cx));
+    media.update(cx, |media, cx| {
+        media.update_timeline(|timeline| timeline.set_current_frame(Some(239)), cx);
+    });
+    run("GRID_INSERT_BEFORE_WITH_VIDEO_FRAME", cx);
+    assert_eq!(times(cx), [9950, 10_000], "the last frame has an end");
+
+    media.update(cx, |media, cx| {
+        media.update_timeline(|timeline| timeline.clear_video(), cx);
+    });
+    assert_ne!(select_from_video(cx), CommandAvailability::Enabled);
 }
 
 #[test]

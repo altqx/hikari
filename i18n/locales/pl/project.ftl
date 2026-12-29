@@ -135,3 +135,5 @@ project-show-name = Pokaż nazwę
 project-an-empty-line-uses-yours = Zostaw puste, aby użyć Twojego. Twoja własna aktywność będzie widoczna, dopóki nie zaufasz temu folderowi.
 
 project-what-shows-stays-yours-a = Ustawienia widoczności pozostają Twoje: projekt nie może ujawniać nazw plików ani projektów.
+
+project-keys-not-written = Nie udało się zapisać kluczy w { $arg1 }. Sprawdź, czy plik jest poprawny, a jego folder nie jest tylko do odczytu.

@@ -128,6 +128,8 @@ pub struct TagListController {
     provided: Vec<ProviderRow>,
     provided_selection: isize,
     asked: u64,
+    asked_caret: usize,
+    served_caret: usize,
     awaits_rows: bool,
     hover_asked: u64,
     hover: Option<ActiveHover>,
@@ -297,6 +299,7 @@ impl TagListController {
         let asks = has_provider && (provider_triggers.contains(&key) || !self.served.is_empty());
         let query = if asks {
             self.asked += 1;
+            self.asked_caret = caret_utf16;
             self.awaits_rows = true;
             Some(CompletionQuery {
                 request_id: self.asked,
@@ -367,6 +370,7 @@ impl TagListController {
         }
         let query = if has_provider {
             self.asked += 1;
+            self.asked_caret = at;
             self.awaits_rows = true;
             Some(CompletionQuery {
                 request_id: self.asked,
@@ -390,6 +394,7 @@ impl TagListController {
         }
         self.awaits_rows = false;
         self.served = rows;
+        self.served_caret = self.asked_caret;
         self.join_rows();
         self.generation += 1;
         true
@@ -475,7 +480,12 @@ impl TagListController {
 
     pub fn put(&mut self, text: &str, caret_utf16: usize) -> Option<TagListPut> {
         if self.provided_selection >= 0 {
-            let row = self.provided[self.provided_selection as usize].clone();
+            let at = self.provided_selection as usize;
+            let mut row = self.provided[at].clone();
+            let is_served = at >= self.matched_snippets.len();
+            if is_served && row.to >= self.served_caret {
+                row.to += caret_utf16.saturating_sub(self.served_caret);
+            }
             self.close();
             let units: Vec<u16> = text.encode_utf16().collect();
             if row.to > units.len() || row.from > row.to {

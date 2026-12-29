@@ -116,6 +116,8 @@ script-properties-copy-it-here = 複製到此處
 
 script-properties-not-copied = 無法複製 { $file }：{ $reason }
 
+script-properties-not-saved = 無法儲存指令碼屬性。
+
 script-properties-lines-in-file = { $count } 列
 
 script-properties-styles-in-file = { $count } 個樣式

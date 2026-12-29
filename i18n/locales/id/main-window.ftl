@@ -494,6 +494,12 @@ main-window-you-already-have-the-latest = Anda sudah menggunakan versi terbaru
 
 main-window-cannot-check-for-updates = Tidak dapat memeriksa pembaruan
 
+main-window-update-skipped-unread = { $arg1 } dilewati: manifes pembaruannya tidak dapat dibaca ({ $arg2 }).
+
+main-window-update-skipped-signature = { $arg1 } dilewati: manifes pembaruannya tidak dapat diverifikasi ({ $arg2 }).
+
+main-window-update-skipped-invalid = { $arg1 } dilewati: manifes pembaruannya tidak valid.
+
 main-window-a-new-version-is-available = Versi baru tersedia
 
 main-window-this-version-needs-windows-or = Versi ini memerlukan Windows { $arg1 } atau lebih baru.

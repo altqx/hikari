@@ -81,7 +81,9 @@ pub use shift_times::{
     ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name,
     shift_profile_text, shift_rule, shift_times,
 };
-pub use shift_times_store::{ShiftSettingsSource, ShiftTimesState, ShiftTool};
+pub use shift_times_store::{
+    ShiftSettingsSource, ShiftTimesState, ShiftTool, postprocessor_filter_ids,
+};
 pub use subtitle_boundary::{LineFrames, next_boundary_in_line, previous_boundary_in_line};
 pub use timebase::LegacyTimebase;
 pub use timecodes_file::{

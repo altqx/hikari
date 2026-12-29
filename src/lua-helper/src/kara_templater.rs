@@ -1,3 +1,4 @@
+use crate::dialog::value_as_string;
 use crate::karaskel_tables::{
     Head, HelperLayoutMeasurer, drop_added_furigana, lay_line, push_karaskel_head,
     push_karaskel_line, staged_layout,
@@ -14,7 +15,7 @@ use hikari_automation::karaoke_templates::{
     At, DEFAULT_LUA_TIMEOUT, Evaluated, EvaluatedKind, LUA_TIMEOUT_MS_KEY, MAX_LUA_TIMEOUT,
     MIN_LUA_TIMEOUT, MODE_KEY, Mode, Part, SubsEntry, Template, TemplateRef, Templates, Unit,
     Value as KtValue, Variables, Where, format_timeout_seconds, headtail, lower, mode_of,
-    number_text, parse_templates, run_text_template, template_random_seed, too_many_lines_error,
+    parse_templates, run_text_template, template_random_seed, too_many_lines_error,
 };
 use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_lua_protocol::{MacroDialogueLine, MadeAt};
@@ -63,15 +64,6 @@ fn value_as_number(v: &Value) -> Option<f64> {
         Value::Integer(i) => Some(*i as f64),
         Value::Number(f) => Some(*f),
         Value::String(s) => s.to_string_lossy().trim().parse::<f64>().ok(),
-        _ => None,
-    }
-}
-
-fn value_as_string(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.to_string_lossy()),
-        Value::Integer(i) => Some(i.to_string()),
-        Value::Number(f) => Some(number_text(*f)),
         _ => None,
     }
 }
@@ -1493,19 +1485,13 @@ impl<'a> Run<'a> {
                 });
             }
         };
+        if let Some(text) = value_as_string(&val) {
+            return Ok(Evaluated {
+                kind: EvaluatedKind::Text,
+                text,
+            });
+        }
         match val {
-            Value::String(s) => Ok(Evaluated {
-                kind: EvaluatedKind::Text,
-                text: s.to_string_lossy(),
-            }),
-            Value::Number(f) => Ok(Evaluated {
-                kind: EvaluatedKind::Text,
-                text: number_text(f),
-            }),
-            Value::Integer(i) => Ok(Evaluated {
-                kind: EvaluatedKind::Text,
-                text: i.to_string(),
-            }),
             Value::Nil | Value::Boolean(false) => Ok(Evaluated::default()),
             other => Err(Error::runtime(format!(
                 "invalid replacement value (a {})",

@@ -117,6 +117,30 @@ pub(crate) fn space_held(key: &ElementId, window: &mut Window, cx: &mut App) -> 
     window.use_keyed_state(ElementId::from((key.clone(), "space")), cx, |_, _| false)
 }
 
+#[derive(Default)]
+struct SpacePress {
+    _leave: Option<Subscription>,
+}
+
+impl Global for SpacePress {}
+
+fn release_on_focus_out(held: &Entity<bool>, window: &mut Window, cx: &mut App) {
+    let Some(focus) = window.focused(cx) else {
+        return;
+    };
+    let held = held.downgrade();
+    let leave = window.on_focus_out(&focus, cx, move |_, _, cx| {
+        let _ = held.update(cx, |held, cx| {
+            *held = false;
+            cx.notify();
+        });
+        cx.set_global(SpacePress::default());
+    });
+    cx.set_global(SpacePress {
+        _leave: Some(leave),
+    });
+}
+
 fn plain_space(key: &str, modifiers: &gpui::Modifiers) -> bool {
     key == "space" && !modifiers.modified()
 }
@@ -130,7 +154,7 @@ pub(crate) fn space_activates(
 ) -> Stateful<Div> {
     let down = held.clone();
     element
-        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if !plain_space(&event.keystroke.key, &event.keystroke.modifiers) {
                 return;
             }
@@ -139,6 +163,7 @@ pub(crate) fn space_activates(
                     *held = true;
                     cx.notify();
                 });
+                release_on_focus_out(&down, window, cx);
             }
             cx.stop_propagation();
         })

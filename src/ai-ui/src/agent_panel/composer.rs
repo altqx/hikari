@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ClipboardEntry, Context, Entity, Focusable as _,
-    FontWeight, ImageFormat, InteractiveElement as _, IntoElement, MouseDownEvent,
+    FontWeight, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseDownEvent,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     WeakEntity, Window, accesskit, anchored, canvas, deferred, div, point,
     prelude::FluentBuilder as _, px, relative, size,
@@ -15,8 +15,8 @@ use gpui_component::input::{Textarea, TextareaState};
 use hikari_ai::agent_controller::{AgentController, OpenThreadView};
 use hikari_ai::mentions::{
     BudgetLevel, ContextAttachment, ContextBudget, ContextPayload, MentionCandidate, MentionKind,
-    MentionTrigger, attachment_from_clipboard_image, compute_context_budget, mention_suggestions,
-    parse_mention_trigger, snap_char_boundary_down, strip_mention_trigger,
+    MentionTrigger, attachment_from_clipboard_image, compute_context_budget, encode_bgra_as_png,
+    mention_suggestions, parse_mention_trigger, snap_char_boundary_down, strip_mention_trigger,
 };
 use hikari_ai::thread::{QueuedMessage, QueuedMessageMode, WorkflowMode};
 use hikari_i18n::FluentArgs;
@@ -110,12 +110,19 @@ fn mention_kind_detail_id(kind: MentionKind) -> &'static str {
     }
 }
 
-fn image_media_type(format: ImageFormat) -> &'static str {
-    match format {
-        ImageFormat::Jpeg => "image/jpeg",
-        ImageFormat::Webp => "image/webp",
-        _ => "image/png",
+fn clipboard_image_attachment(id: u64, image: &Image, cx: &App) -> Option<ContextAttachment> {
+    let format = image.format();
+    if matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Webp
+    ) {
+        return attachment_from_clipboard_image(id, format.mime_type(), image.bytes(), 0, 0);
     }
+    let decoded = image.to_image_data(cx.svg_renderer()).ok()?;
+    let size = decoded.size(0);
+    let (width, height) = (u32::from(size.width), u32::from(size.height));
+    let png = encode_bgra_as_png(decoded.as_bytes(0)?, width, height)?;
+    attachment_from_clipboard_image(id, "image/png", &png, width, height)
 }
 
 pub struct ComposerView {
@@ -241,13 +248,7 @@ impl ComposerView {
             match entry {
                 ClipboardEntry::Image(image) if !image.bytes().is_empty() => {
                     let id = self.alloc_attachment_id();
-                    if let Some(att) = attachment_from_clipboard_image(
-                        id,
-                        image_media_type(image.format()),
-                        image.bytes(),
-                        0,
-                        0,
-                    ) {
+                    if let Some(att) = clipboard_image_attachment(id, image, cx) {
                         self.attachments.push(att);
                         added = true;
                     }

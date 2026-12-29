@@ -1276,11 +1276,10 @@ fn paint_flags(
         ),
         colour,
     ));
-    window.paint_quad(fill(
-        Bounds::new(
-            point(origin.x + px(left), origin.y + px(h - 10.5)),
-            size(px(w), px(1.0)),
-        ),
-        colour,
-    ));
+    let mut slanted_edge = PathBuilder::stroke(px(1.0));
+    slanted_edge.move_to(point(origin.x + px(x), origin.y + px(h - 10.0)));
+    slanted_edge.line_to(point(origin.x + px(x + dx), origin.y + px(h)));
+    if let Ok(path) = slanted_edge.build() {
+        window.paint_path(path, colour);
+    }
 }

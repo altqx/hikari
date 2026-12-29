@@ -144,7 +144,12 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     let encoded = serde_json::to_string(payload).expect("init payload serializes");
     format!(
         r#"(function() {{
-  const init = {encoded};
+  const keptState = '__hikariState';
+  const kept = {{}};
+  try {{
+    Object.assign(kept, JSON.parse(sessionStorage.getItem(keptState)));
+  }} catch (_) {{}}
+  const init = {{ ...{encoded}, ...kept }};
   const idsOfThisLoad = Date.now() * 1000;
   let nextId = idsOfThisLoad;
   const pending = new Map();
@@ -169,15 +174,30 @@ pub fn build_init_script(payload: &InitPayload) -> String {
   }}
 
   function post(envelope) {{
-    window.ipc.postMessage(JSON.stringify(envelope));
+    const message = JSON.stringify(envelope);
+    if (new TextEncoder().encode(message).length > {MAX_IPC_ENVELOPE_BYTES}) {{
+      const problem = 'the message is larger than {MAX_IPC_ENVELOPE_BYTES} bytes';
+      throw Object.assign(new Error(problem), {{ code: 'too_large' }});
+    }}
+    window.ipc.postMessage(message);
   }}
 
   function ask(request) {{
     return new Promise((resolve, reject) => {{
       const id = nextId++;
-      pending.set(id, {{ resolve, reject }});
       post({{ ...request, id }});
+      pending.set(id, {{ resolve, reject }});
     }});
+  }}
+
+  function takeOver(name, next) {{
+    if (JSON.stringify(api[name]) === JSON.stringify(next)) return false;
+    api[name] = next;
+    kept[name] = next;
+    try {{
+      sessionStorage.setItem(keptState, JSON.stringify(kept));
+    }} catch (_) {{}}
+    return true;
   }}
 
   const api = {{
@@ -230,7 +250,7 @@ pub fn build_init_script(payload: &InitPayload) -> String {
 
   Object.defineProperty(window, '__hikariTheme', {{
     value(nextTheme) {{
-      api.theme = Object.freeze({{ ...nextTheme }});
+      if (!takeOver('theme', Object.freeze({{ ...nextTheme }}))) return;
       applyCssVars(api.theme);
       for (const fn of themeListeners) {{
         try {{ fn(api.theme); }} catch (_) {{}}
@@ -242,7 +262,7 @@ pub fn build_init_script(payload: &InitPayload) -> String {
 
   Object.defineProperty(window, '__hikariLocale', {{
     value(nextLocale) {{
-      api.locale = String(nextLocale);
+      if (!takeOver('locale', String(nextLocale))) return;
       for (const fn of localeListeners) {{
         try {{ fn(api.locale); }} catch (_) {{}}
       }}
@@ -253,7 +273,7 @@ pub fn build_init_script(payload: &InitPayload) -> String {
 
   Object.defineProperty(window, '__hikariSettings', {{
     value(next) {{
-      api.settings = Object.freeze({{ ...next }});
+      if (!takeOver('settings', Object.freeze({{ ...next }}))) return;
       for (const fn of settingsListeners) {{
         try {{ fn(api.settings); }} catch (_) {{}}
       }}
@@ -292,6 +312,9 @@ pub fn build_init_script(payload: &InitPayload) -> String {
   document.addEventListener('DOMContentLoaded', () => {{
     applyCssVars(api.theme);
     post({{ kind: 'page_opened' }});
+  }});
+  window.addEventListener('pageshow', (ev) => {{
+    if (ev.persisted) post({{ kind: 'page_opened' }});
   }});
 
   window.addEventListener('error', (ev) => {{

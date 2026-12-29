@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = ディスクから再読み込み
 
 explorer-text-reload-confirm-message = 「{ $file }」の未保存の変更を破棄してディスクから再読み込みしますか？
 
+explorer-text-changed-on-disk-title = ディスク上のファイルが変更されました
+
+explorer-text-changed-on-disk-message = 「{ $file }」は、開いた後または保存した後にディスク上で変更されました。編集中の内容で上書きしますか？再読み込みすると編集内容は失われます。
+
+explorer-text-overwrite = 上書き
+
 explorer-text-cannot-open-title = ファイルを開けませんでした
 
 explorer-text-binary-file = 「{ $file }」はバイナリファイルのため、テキストとして編集できません。

@@ -868,7 +868,7 @@ pub struct ComboBox {
     label: SharedString,
     description: Option<SharedString>,
     min_width: f32,
-    height: f32,
+    height: Option<f32>,
     zoom: f32,
     disabled: bool,
     focus: Option<FocusHandle>,
@@ -941,7 +941,7 @@ impl ComboBox {
             label: SharedString::default(),
             description: None,
             min_width: Self::MIN_WIDTH,
-            height: CONTROL_HEIGHT,
+            height: None,
             zoom: 1.0,
             disabled: false,
             focus: None,
@@ -990,7 +990,7 @@ impl ComboBox {
     }
 
     pub fn height(mut self, height: f32) -> Self {
-        self.height = height;
+        self.height = Some(height);
         self
     }
 
@@ -1096,19 +1096,19 @@ impl RenderOnce for ComboBox {
         let recorder = popup.clone();
         let dir = program_direction(cx);
         let zoom = self.zoom;
+        let height = self.height.unwrap_or_else(|| combo_box_height(window, cx));
         let mut face = padded_for(
             field_frame(look, &c),
             dir,
             COMBO_TEXT_LEFT * zoom,
             COMBO_TEXT_RIGHT * zoom,
         )
-        .h(px(combo_box_height(window, cx)))
         .id(self.id.clone())
         .a11y_combobox(self.label.clone(), current_text.clone(), open)
         .when_some(self.description.clone(), |face, text| {
             face.aria_description(text)
         })
-        .h(px(self.height * zoom))
+        .h(px(height * zoom))
         .min_w(px(self.min_width * zoom))
         .bg(rgba(c.raised))
         .when(
@@ -1595,6 +1595,12 @@ impl RenderOnce for EditableComboBox {
             let rows = matching_editable_rows(&items, details, query);
             let chosen = popup.read(cx).highlighted;
             let highlighted = chosen
+                .or_else(|| {
+                    let canonical = self.normalize.and_then(|normalize| normalize(text.trim()));
+                    canonical
+                        .and_then(|tag| entry_index(&values, &tag))
+                        .or(current)
+                })
                 .filter(|index| contains_choice(&rows, *index))
                 .or_else(|| choice_after(&rows, None, false));
             let reveal = popup.update(cx, |p, _| std::mem::take(&mut p.reveal));
@@ -2605,8 +2611,8 @@ fn parse_value(text: &str, decimals: u32) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        EditableComboBox, FieldInput, TextArea, int_input, parse_value, shown_number,
-        stored_number, value_text,
+        ChoiceDetail, ChoiceSearch, EditableComboBox, FieldInput, TextArea, int_input, parse_value,
+        shown_number, stored_number, value_text,
     };
     use gpui::{
         Context, Entity, IntoElement, Modifiers, MouseButton, Render, TestAppContext, Window, div,
@@ -2686,6 +2692,52 @@ mod tests {
         assert_eq!(after("end"), ("narrator".to_owned(), 8..8));
         assert_eq!(after("backspace"), ("narrato".to_owned(), 7..7));
         assert_eq!(after("alt-down down down enter").0, "Nanami");
+    }
+
+    struct Languages(Entity<InputState>);
+
+    impl Render for Languages {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let labels = ["it \u{b7} Italian", "ta \u{b7} Tamil"]
+                .map(Into::into)
+                .to_vec();
+            let details = ["it", "ta"].map(|id| ChoiceDetail {
+                id: id.into(),
+                group: None,
+            });
+            let search = ChoiceSearch {
+                placeholder: "Search".into(),
+                no_matches: "None".into(),
+            };
+            div().size_full().child(
+                EditableComboBox::new("languages", &self.0, labels)
+                    .values(["it", "ta"].map(Into::into).to_vec())
+                    .searchable(details.into(), search)
+                    .normalize(|text| Some(text.to_lowercase())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn enter_keeps_an_exactly_typed_value_over_an_earlier_partial_match(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::install_shell_globals(cx);
+        });
+        let (view, cx) =
+            cx.add_window_view(|window, cx| Languages(cx.new(|cx| InputState::new(window, cx))));
+        let input = view.read_with(cx, |view, _| view.0.clone());
+        input.update_in(cx, |input, window, cx| input.focus(window, cx));
+        cx.run_until_parked();
+        for (typed, picked) in [("ta", "ta"), ("TA", "ta"), ("tal", "it")] {
+            cx.simulate_keystrokes("ctrl-a");
+            cx.simulate_input(typed);
+            cx.run_until_parked();
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            let value = input.read_with(cx, |input, _| input.value());
+            assert_eq!(value, picked, "{typed}");
+        }
     }
 
     #[test]

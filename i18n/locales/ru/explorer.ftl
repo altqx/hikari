@@ -133,6 +133,12 @@ explorer-text-reload-confirm-title = Перезагрузить с диска
 
 explorer-text-reload-confirm-message = Отбросить несохранённые изменения в «{ $file }» и перезагрузить с диска?
 
+explorer-text-changed-on-disk-title = Файл изменился на диске
+
+explorer-text-changed-on-disk-message = Файл «{ $file }» изменился на диске после открытия или сохранения. Перезаписать его вашей версией или перезагрузить, потеряв ваши правки?
+
+explorer-text-overwrite = Перезаписать
+
 explorer-text-cannot-open-title = Не удалось открыть файл
 
 explorer-text-binary-file = «{ $file }» — двоичный файл, его нельзя редактировать как текст.

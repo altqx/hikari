@@ -133,7 +133,7 @@ struct Telemetry {
 
 impl Global for Telemetry {}
 
-fn os_version() -> String {
+pub(super) fn os_version() -> String {
     #[cfg(windows)]
     {
         let version = hikari_os_hooks::windows_version().unwrap_or_default();
@@ -621,11 +621,13 @@ mod tests {
             (hikari_audio_panel::AUDIO_PANEL_ID, "audio"),
             (hikari_editor::EDITOR_PANEL_NAME, "editor"),
             (hikari_panel_grid::PANEL_GRID, "grid"),
+            (hikari_panel_reference::PANEL_REFERENCE, "reference"),
             (hikari_tools_ui::SHIFT_TIMES_PANEL_NAME, "timing"),
             (hikari_tools_ui::FIND_PANEL_NAME, "search"),
             (hikari_tools_ui::STYLE_MANAGER_PANEL_NAME, "styles"),
             (hikari_automation_ui::PANEL_AUTOMATION, "automation"),
             (hikari_automation_ui::PANEL_TEMPLATE_EDITOR, "template"),
+            (hikari_tools_ui::ORIGINAL_PANEL_NAME, "original"),
             (hikari_panel_workspace::PANEL_LOG, "log"),
             (hikari_spelling_ui::SPELLCHECKER_PANEL_NAME, "spellchecker"),
         ] {

@@ -6,7 +6,7 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, Subti
 use hikari_lua_protocol::{
     MacroDialogueLine, MacroInfoLine, MacroResult, MacroSnapshot, MacroStyleLine, MacroUndoStep,
 };
-use hikari_subtitle::{LineId, SharedLine};
+use hikari_subtitle::{LineId, SharedLine, decode_styles};
 use std::collections::BTreeSet;
 
 const SCRIPT: &str = "\
@@ -369,6 +369,46 @@ fn macro_style_and_info_edits_apply_with_the_lines_as_one_step() {
         session.document().script_info(b"PlayResX"),
         Some(b"640".as_slice())
     );
+}
+
+#[test]
+fn macro_values_stay_in_their_own_column_when_the_file_is_reopened() {
+    let mut session = new_session();
+    let s = snapshot_for_macro(&mut session).unwrap();
+    let steps = session.history_size();
+    let mut r = unchanged(&s);
+    r.info[0].value = "One\nPlayResX: 1".into();
+    r.styles[0].fields[1] = "Arial, Sans\nX".into();
+    r.dialogues[0].text = "Hello\r\nWorld".into();
+    r.dialogues[0].actor = "Smith, Ann\nB".into();
+    let mut added = r.dialogues[1].clone();
+    added.id = 0;
+    added.effect = "Banner,20".into();
+    added.text = "x\nDialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,forged".into();
+    r.dialogues.push(added);
+    r.undo_steps = vec![MacroUndoStep {
+        description: "First".into(),
+        info: r.info.clone(),
+        styles: r.styles.clone(),
+        dialogues: r.dialogues.clone(),
+    }];
+
+    apply_macro_result(&mut session, &s, &r, "Macro", "").unwrap();
+    assert_eq!(session.history_size(), steps + 1);
+    let reopened = load_doc(&save(&session));
+    let lines: Vec<_> = reopened.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0].text, b"Hello\\NWorld");
+    assert_eq!(lines[0].actor, b"Smith; Ann B");
+    assert_eq!(lines[3].effect, b"Banner;20");
+    assert_eq!(
+        reopened.script_info(b"Title"),
+        Some(b"One PlayResX: 1".as_slice())
+    );
+    let styles = decode_styles(&reopened);
+    assert_eq!(styles.len(), 1);
+    assert_eq!(styles[0].fontname, b"Arial; Sans X");
+    assert_eq!(styles[0].fontsize, b"20");
 }
 
 #[test]

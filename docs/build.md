@@ -12,25 +12,25 @@ The current workstation has VS2026/MSVC19.51 and official Qt6.11.2 kits at `C:/Q
 
 Use Ninja and CMake orchestration. Do not add project shell/PowerShell/Python bootstrap scripts, `.sln`/`.vcxproj` build paths or checked-in output. Dependency recipes may invoke their upstream build tools.
 
-## Check a configured tree before pushing
+## Check the tree before pushing
 
-From the repository root, incrementally build and test an existing configured preset in its native compiler environment.
+From the repository root, run the checks the pre-push hook runs.
 
 ```sh
-cmake -DPRESET=ubuntu-x64-release -P tools/local-check.cmake
-cmake -DPRESET=ubuntu-x64-release '-DTEST_REGEX=^(modules[.]|hikari_app_startup[.])' -P tools/local-check.cmake
+cargo fmt --all --check
+python3 tools/rust/check-unsafe.py
+python3 tools/rust/check-layers.py
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-Use the matching Fedora or Windows build/test preset on those hosts. Omit `TEST_REGEX` to run the full preset selection, including its existing filters. An explicit regex gives narrower local feedback and never replaces CI qualification. An explicitly empty regex fails.
-
-The command builds through `cmake --build --preset`, validates CTest discovery, then runs the same preset and regex through `ctest --preset`. Build, discovery, empty or unresolved selection, and test failures stop the check. It does not configure a missing tree or acquire a toolchain. Prepare the tree with the documented workflow first. A native build can still trigger CMake regeneration when configuration inputs change.
+For narrower local feedback, run `cargo test -p <crate>` on its own. It never replaces CI qualification.
 
 ### Opt in to the pre-push hook
 
-The tracked [pre-push hook](../.githooks/pre-push) refuses pushes without an explicit preset. Choose the preset in local Git config or set `HIKARI_LOCAL_CHECK_PRESET` in the push environment. The environment variable takes precedence. Set `HIKARI_LOCAL_CHECK_TEST_REGEX` only for focused feedback.
+The tracked [pre-push hook](../.githooks/pre-push) runs those checks and stops the push at the first failure. It always runs all of them.
 
 ```sh
-git config --local hikari.localCheckPreset ubuntu-x64-release
 git config --show-origin --get core.hooksPath
 git rev-parse --git-path hooks/pre-push
 ```
@@ -41,15 +41,9 @@ Inspect your active hook directory before installing. If you already use a hook 
 sh "$(git rev-parse --show-toplevel)/.githooks/pre-push" "$@" || exit $?
 ```
 
-If you have no existing hooks or hook manager, opt in with `git config --local core.hooksPath .githooks`. Do not replace an existing `core.hooksPath` value blindly. On Unix, the tracked hook is executable. Git for Windows runs it through `sh`; CMake, CTest, Ninja, and the native compiler must be available in the push environment.
+If you have no existing hooks or hook manager, opt in with `git config --local core.hooksPath .githooks`. Do not replace an existing `core.hooksPath` value blindly. On Unix, the tracked hook is executable. Git for Windows runs it through `sh`; Cargo, Python 3 and the native compiler must be available in the push environment.
 
-For an intentional one-push bypass, set `HIKARI_SKIP_LOCAL_CHECK=1` in that push's environment. The hook prints a warning. This bypass does not affect CI requirements. No hook is enabled by cloning or running the local check.
-
-Run the runner and hook regression fixtures without the Hikari SDK or dependencies.
-
-```sh
-cmake -DWORK=out/local-check-tests -P tests/tools/local_check_tests.cmake
-```
+For an intentional one-push bypass, set `HIKARI_SKIP_LOCAL_CHECK=1` in that push's environment. The hook prints a warning. This bypass does not affect CI requirements. No hook is enabled by cloning.
 
 ## Dependency ownership and provisioning
 
@@ -63,7 +57,7 @@ Before qualifying this path, verify public SDK availability, unattended account/
 
 ## Forks, outputs and CI
 
-Use the existing [patch ledger](../Thirdparty/PATCHES.md) as provenance input, not as a production recipe. FFMS2 starts from `45d5f72100d88c52acdd54bfedcc0315a44c735d`; its additional API implementation outside the fork also needs a pinned source identity. Build private headers and linked library from matching sources; avoid the old fork-header/distro-library ABI mismatch. Pin overlay patches and archive hashes. HikariSub does not build or ship xy-VSFilter (user decision 2026-10-14, [W2-no-xy-vsfilter](compatibility-decisions.md)); the only CSRI renderer it ships is VSFilterMod on Windows, a prebuilt release pinned by URL and SHA-256 in `cmake/HikariVsfilterMod.cmake`, staged into the Windows payload and never part of the default cross-platform graph.
+[Thirdparty/README.md](../Thirdparty/README.md) records the vendored sources and their local changes; the [ports](../ports/) record each fork's pinned commit and patches. FFMS2 starts from `45d5f72100d88c52acdd54bfedcc0315a44c735d`; its additional API implementation outside the fork also needs a pinned source identity. Build private headers and linked library from matching sources; avoid the old fork-header/distro-library ABI mismatch. Pin overlay patches and archive hashes. HikariSub does not build or ship xy-VSFilter (user decision 2026-10-14, [W2-no-xy-vsfilter](compatibility-decisions.md)); the only CSRI renderer it ships is VSFilterMod on Windows, a prebuilt release pinned by URL and SHA-256 in `cmake/HikariVsfilterMod.cmake`, staged into the Windows payload and never part of the default cross-platform graph.
 
 Commit manifests/locks, overlays and shared presets. Ignore machine-specific `CMakeUserPresets.json` and separate generated `out/build/<preset>`, SDK, download and binary-package directories. Generated state must be reconstructible. Native debug/release presets cover Windows x64, Ubuntu and Fedora; arm64 needs separate qualification.
 
@@ -187,8 +181,8 @@ A development-only Linux preset reloads QML from the source tree while the app r
 - **Host tools:** git, ninja, cl and Python 3.12 or later, checked up front. vcpkg downloads its own CMake, 7-Zip and MSYS2 tools.
 - **Local Windows VM:** [`winix.yaml`](../winix.yaml) runs the same presets through Winix (`provision`, `build`, `test`, `backends`). `tools/winix/msvc.ps1` loads the developer environment and falls back to Visual Studio's bundled Git. `out/` stays in the VM. Qt provisioning there uses a Qt Account login made once inside the VM; the CI secret is never copied into it. Winix sync never copies a folder named `bin` or `obj`, so no tracked file sits in one (`modules.winix-sync-names`).
 - **vcpkg binary cache:** `out/sdk/vcpkg-archives`, on every platform, so one directory makes a run warm.
-- **vcpkg source downloads** go through [`cmake/provision/AssetSources.cmake`](../cmake/provision/AssetSources.cmake), on every platform ([#1354](https://github.com/altqx/hikari/issues/1354)). It tries the port's own URL first; for gnu.org it then tries mirrors of the GNU tree. Last comes our copy on the [`vcpkg-assets`](https://github.com/altqx/hikari/releases/tag/vcpkg-assets) pre-release, an asset named by the file's SHA512. Every candidate is checked against the SHA512 vcpkg expects, so a mirror can't change what is built. The release holds only sources whose host has failed CI: so far `soundtouch-soundtouch-2.4.1.tar.gz` (Codeberg). The update checker and the AUR job skip it, since `vcpkg-assets` is not a version tag.
-  - **Adding a source** when its host fails: take the file from a vcpkg `downloads` folder that has it, and check it against the port's `SHA512`. Then run `cmake/provision/fill-asset-mirror.sh <file>...` with a `gh` login that can upload to the release. The script skips files the release already holds.
+- **vcpkg source downloads** go through [`tools/sdk/asset-source.py`](../tools/sdk/asset-source.py), on every platform ([#1354](https://github.com/altqx/hikari/issues/1354)). It tries the port's own URL first; for gnu.org it then tries mirrors of the GNU tree. Last comes our copy on the [`vcpkg-assets`](https://github.com/altqx/hikari/releases/tag/vcpkg-assets) pre-release, an asset named by the file's SHA512. Every candidate is checked against the SHA512 vcpkg expects, so a mirror can't change what is built. The release holds only sources whose host has failed CI: so far `soundtouch-soundtouch-2.4.1.tar.gz` (Codeberg). The update checker and the AUR job skip it, since `vcpkg-assets` is not a version tag.
+  - **Adding a source** when its host fails: take the file from a vcpkg `downloads` folder that has it, and check it against the port's `SHA512`. Then run `tools/sdk/fill-asset-mirror.sh <file>...` with a `gh` login that can upload to the release. The script skips files the release already holds.
 
 ## Phase 3 native inputs (B4, 2026-10-03)
 
@@ -222,7 +216,7 @@ The Lua helper preloads the legacy native modules. lpeg 0.10 (`HikariSub/Automat
 
 ## Grammar check (GR1, 2026-10-27)
 
-**harper-ls** 3.1.0, Automattic's Harper as a language server, is upstream's release build pinned in `packaging/language-data.lock`: the archive and Harper's `LICENSE` at the tag, each by SHA-256. Linux takes the static musl build, so it needs no host library and passes the packages' glibc ceiling; Windows takes the MSVC build, whose VCRUNTIME140 the package already ships. `packaging/language_data.py` fetches them with the dictionaries, and the payload staging scripts put `harper-ls` (`harper-ls.exe`) beside the application, with `licenses/harper/LICENSE` and `licenses/harper/THIRD-PARTY.txt`, the cargo-about list of the licences of the crates built into it. The application starts it only while Settings › Spelling & grammar has an English chosen, and talks LSP to it over stdio (`hikari::backends::HarperClient`). Its rule groups (`src/core/grammar_rules.inc`) are generated from the pinned tag; `tools/harper/README.md` lists what moves with the pin. The client opens every text it checks at once; 3.1.0 is the first harper-ls that doesn't deadlock on that (Automattic/harper#4711), so the pin must not go below it.
+**harper-ls** 3.1.0, Automattic's Harper as a language server, is upstream's release build pinned in `packaging/language-data.lock`: the archive and Harper's `LICENSE` at the tag, each by SHA-256. Linux takes the static musl build, so it needs no host library and passes the packages' glibc ceiling; Windows takes the MSVC build, whose VCRUNTIME140 the package already ships. `packaging/language_data.py` fetches them with the dictionaries, and the payload staging scripts put `harper-ls` (`harper-ls.exe`) beside the application, with `licenses/harper/LICENSE` and `licenses/harper/THIRD-PARTY.txt`, the cargo-about list of the licences of the crates built into it. The application starts it only while Settings › Spelling & grammar has an English chosen, and talks LSP to it over stdio (`hikari::backends::HarperClient`). Its rule groups (`src/grammar/src/rules_table.rs`) are generated from the pinned tag; `tools/harper/README.md` lists what moves with the pin. The client opens every text it checks at once; 3.1.0 is the first harper-ls that doesn't deadlock on that (Automattic/harper#4711), so the pin must not go below it.
 
 ## AI sidecar (SC1, 2026-11-02)
 

@@ -91,6 +91,10 @@ collectHeader = ( subtitles ) =>
 		WrapStyle:  true
 		ScriptType: true
 		ScaledBorderAndShadow: true
+		Kerning: true
+		Language: true
+		LayoutResX: true
+		LayoutResY: true
 	}
 
 	styles = { }

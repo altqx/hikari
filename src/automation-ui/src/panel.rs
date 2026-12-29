@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use hikari_automation::{
@@ -10,16 +9,10 @@ use hikari_i18n::I18n;
 use hikari_lua_protocol::{ScriptFilter, ScriptInfo, ScriptMacro, ScriptState, ScriptStatus};
 use hikari_theme::ThemeMetrics;
 
+use crate::script_dialog::{tr, tr_2};
+
 pub const PANEL_AUTOMATION: &str = "hikari.automation";
 pub const AUTOMATION_PANEL_MIN_WIDTH: f32 = 260.0;
-
-thread_local! {
-    static PANEL_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-fn tr(id: &str) -> String {
-    PANEL_I18N.with(|cell| cell.get_or_init(I18n::bundled).get(id).into_owned())
-}
 
 pub fn automation_panel_meta() -> DockPanelMeta {
     DockPanelMeta::new(PANEL_AUTOMATION, tr("automation-automation"))
@@ -401,21 +394,16 @@ impl AutomationMenuChecker {
                 MacroCheckOutcome::TooLarge {
                     needed_mb,
                     limit_mb,
-                } => {
-                    let note = PANEL_I18N.with(|cell| {
-                        let i18n = cell.get_or_init(I18n::bundled);
-                        let mut args = hikari_i18n::FluentArgs::new();
-                        args.set("arg1", needed_mb.to_string());
-                        args.set("arg2", limit_mb.to_string());
-                        i18n.format("automation-can-t-run-on-this-b614b0d4", &args)
-                    });
-                    MacroCheckResult {
-                        enabled: false,
-                        active: false,
-                        note,
-                        checking: false,
-                    }
-                }
+                } => MacroCheckResult {
+                    enabled: false,
+                    active: false,
+                    note: tr_2(
+                        "automation-can-t-run-on-this-b614b0d4",
+                        &needed_mb.to_string(),
+                        &limit_mb.to_string(),
+                    ),
+                    checking: false,
+                },
                 MacroCheckOutcome::TimedOut => MacroCheckResult {
                     enabled: true,
                     active: false,

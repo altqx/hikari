@@ -113,8 +113,8 @@ def summarize_samples(name: str, samples_ms: list[float], extra: dict[str, Any])
         "name": name,
         "unit": "ms",
         "runs": len(samples_ms),
-        "p50_ms": round(percentile(samples_ms, 50.0), 2),
-        "p95_ms": round(percentile(samples_ms, 95.0), 2),
+        "p50": round(percentile(samples_ms, 50.0), 2),
+        "p95": round(percentile(samples_ms, 95.0), 2),
         "samples_ms": [round(v, 2) for v in samples_ms],
         **extra,
     }
@@ -240,6 +240,11 @@ def run_karaoke_workload(
     )
 
 
+def write_report(path: Path, results: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"benchmarks": results}, indent=2) + "\n", encoding="utf-8")
+
+
 def self_test() -> None:
     ass = build_mixed_ass(12)
     assert ass.count("Dialogue:") == 12
@@ -264,8 +269,8 @@ def self_test() -> None:
         [r["elapsed_ns"] / 1_000_000.0 for r in rows],
         {"generated_fx_lines": 42},
     )
-    assert summary["p50_ms"] == 14.0
-    assert summary["p95_ms"] == 20.0
+    assert summary["p50"] == 14.0
+    assert summary["p95"] == 20.0
 
 
 def main() -> int:
@@ -330,14 +335,12 @@ def main() -> int:
                 )
             )
 
-    payload = {"workloads": results}
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        write_report(args.out, results)
     for item in results:
         print(
-            f"{item['name']}: p95 {item['p95_ms']:.2f} ms "
-            f"(p50 {item['p50_ms']:.2f} ms, runs={item['runs']})"
+            f"{item['name']}: p95 {item['p95']:.2f} ms "
+            f"(p50 {item['p50']:.2f} ms, runs={item['runs']})"
         )
     return 0
 

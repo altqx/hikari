@@ -339,6 +339,18 @@ fn a_guarded_script_loads_code_only_from_approved_files_and_free_folders() {
 }
 
 #[test]
+fn an_invalid_regex_raises_its_compile_message() {
+    let dir = common::TempDir::new("invalid-regex");
+    let script = dir.join("invalid-regex.lua");
+    std::fs::write(&script, "require('aegisub.re').compile('(')\n").expect("write script");
+
+    let h = Harness::load(script.to_string_lossy().into_owned());
+    assert_eq!(h.host.state(), ScriptHostState::LoadFailed);
+    let error = h.host.last_error();
+    assert!(error.contains("parenthes"), "{error}");
+}
+
+#[test]
 fn dialog_round_trip_preserves_coercions_false_and_nil() {
     let h = Harness::load(fixture("host-fixture.lua"));
     assert_eq!(

@@ -28,7 +28,9 @@ jobs:
           submodules: false
 
       - id: bump
-        run: python3 tools/release/bump-ai-sidecar.py . | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          python3 tools/release/bump-ai-sidecar.py . | tee -a "$GITHUB_OUTPUT"
 
       - name: Lock, regenerate the notices and open the PR
         if: steps.bump.outputs.changed == 'true'

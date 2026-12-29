@@ -174,7 +174,7 @@ conversion-value-s-could-not-be =
        *[other] { $count } மதிப்புகளை அளவிட முடியவில்லை.
     }
 
-conversion-line-was-only-scaled-it = வரி { $arg1 } அளவிடப்பட்டது மட்டுமே: அது நகர்கிறது, காலப்போக்கில் வடிவம் மாறுகிறது அல்லது அதை அளக்க முடியவில்லை.
+conversion-line-was-only-scaled-it = வரி { $arg1 } அளவிடப்பட்டது மட்டுமே: அது நகர்கிறது, மற்றொரு வரியுடன் அடுக்கப்படுகிறது, காலப்போக்கில் வடிவம் மாறுகிறது அல்லது அதை அளக்க முடியவில்லை.
 
 conversion-rotated-line-s-could-not =
     { $count ->

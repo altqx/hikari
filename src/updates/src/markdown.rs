@@ -399,11 +399,8 @@ fn is_table_separator(line: &str) -> bool {
 
 fn split_table_row(line: &str) -> Vec<String> {
     let trimmed = line.trim();
-    let inner = trimmed
-        .strip_prefix('|')
-        .unwrap_or(trimmed)
-        .strip_suffix('|')
-        .unwrap_or(trimmed);
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
     inner.split('|').map(|c| c.trim().to_owned()).collect()
 }
 
@@ -1036,7 +1033,7 @@ fn trim_bare_url(url: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::render_markdown;
+    use super::{render_markdown, split_table_row};
 
     #[test]
     fn deeply_nested_quotes_and_inline_markup_stay_bounded() {
@@ -1057,6 +1054,13 @@ mod tests {
         let bold = format!("{}inner{}", "**".repeat(200), "**".repeat(200));
         let rendered_bold = render_markdown(&bold, "#888", "#0af", "#222");
         assert!(rendered_bold.contains("inner"));
+    }
+
+    #[test]
+    fn a_table_row_may_leave_out_either_outer_pipe() {
+        for row in ["| 1 | 2 |", "| 1 | 2", "1 | 2 |", "1 | 2"] {
+            assert_eq!(split_table_row(row), ["1", "2"], "{row}");
+        }
     }
 
     #[test]

@@ -231,7 +231,7 @@ impl CloneFields {
                     Ok(list) => {
                         this.github_repos = list.repositories;
                         this.github_includes_private = list.includes_private;
-                        this.github_error = None;
+                        this.github_error = list.public_error.map(|err| err.to_string().into());
                     }
                     Err(err) => {
                         this.github_error = Some(err.to_string().into());

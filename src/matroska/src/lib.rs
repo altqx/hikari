@@ -12,8 +12,7 @@ pub mod timecodes;
 
 pub use attachments::{EbmlAttachmentReader, list_attachments};
 pub use codec::{
-    MatroskaCodec, encode_srt, load_srt, matroska_codec, matroska_document, matroska_line,
-    srt_time_text, utf8_or_empty,
+    MatroskaCodec, matroska_codec, matroska_document, matroska_line, srt_time_text, utf8_or_empty,
 };
 pub use ebml::{
     EbmlMatroskaPort, parse_attachments_bytes, parse_subtitles_bytes, parse_tracks_bytes,

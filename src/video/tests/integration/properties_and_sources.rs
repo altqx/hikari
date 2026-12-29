@@ -7,10 +7,33 @@ use hikari_video::properties::{
     ffms_colour, hdr_or_wide_gamut, names_convertible_matrix, recommended_matrix,
     set_layout_resolution, set_matrix, untagged_matrix,
 };
-use hikari_video::sources::{project_value, resolve_media_associations, saved_view};
+use hikari_video::sources::{
+    DUMMY_VIDEO_FRAME_LIMIT, parse_dummy_video, project_value, resolve_media_associations,
+    saved_view,
+};
+use hikari_video::view_model::next_snapshot_path;
 
 fn session_from_ass(script: &str) -> DocumentSession {
     DocumentSession::from_loaded(load_ass(script.as_bytes()))
+}
+
+#[test]
+fn a_dummy_video_from_a_script_has_a_bounded_number_of_frames() {
+    let video = parse_dummy_video("?dummy:24:2147483647:640:480:0:0:0:").expect("dummy");
+    assert_eq!(video.frames, DUMMY_VIDEO_FRAME_LIMIT);
+}
+
+#[test]
+fn snapshots_are_saved_beside_the_video() {
+    let taken = ["clip_1_00;00;00,000.png".to_owned()];
+    for (video, snapshot) in [
+        ("/m/My.Show/clip.mkv", "/m/My.Show/clip_2_00;00;01,500.png"),
+        ("/m/My.Show/clip", "/m/My.Show/clip_2_00;00;01,500.png"),
+        ("/m/clip", "/m/clip_2_00;00;01,500.png"),
+    ] {
+        let path = next_snapshot_path(video, &taken, 1_500, |_| false);
+        assert_eq!(path, snapshot);
+    }
 }
 
 #[test]

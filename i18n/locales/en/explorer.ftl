@@ -132,6 +132,12 @@ explorer-text-reload-confirm-title = Reload from disk
 
 explorer-text-reload-confirm-message = Discard unsaved changes to “{ $file }” and reload from disk?
 
+explorer-text-changed-on-disk-title = File changed on disk
+
+explorer-text-changed-on-disk-message = “{ $file }” changed on disk since you opened or saved it. Overwrite it with your version, or reload it and lose your edits?
+
+explorer-text-overwrite = Overwrite
+
 explorer-text-cannot-open-title = Couldn’t open file
 
 explorer-text-binary-file = “{ $file }” is a binary file and can’t be edited as text.

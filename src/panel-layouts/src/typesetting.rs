@@ -90,15 +90,14 @@ pub struct StyleRow {
 /// Strips `{...}` ASS override blocks from a preview sample string.
 pub fn strip_ass_override_tags(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut depth = 0usize;
-    for ch in input.chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(ch),
-            _ => {}
-        }
+    let mut rest = input;
+    while let Some((shown, block)) = rest.split_once('{')
+        && let Some((_, after)) = block.split_once('}')
+    {
+        out.push_str(shown);
+        rest = after;
     }
+    out.push_str(rest);
     out
 }
 

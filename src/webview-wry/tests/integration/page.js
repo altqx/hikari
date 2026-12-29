@@ -64,5 +64,7 @@
   await pressEscape();
 
   const answer = await hikari.call('lines.count', {});
-  hikari.postMessage({ before, microphone, lines: answer.count });
+  const text = 'あ'.repeat(400_000);
+  const oversized = await hikari.call('lines.edit', { text }).catch((problem) => problem.code);
+  hikari.postMessage({ before, microphone, lines: answer.count, oversized });
 })();

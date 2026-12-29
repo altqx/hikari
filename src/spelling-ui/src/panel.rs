@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent, PanelState,
     workspace_for_window,
 };
-use hikari_document::CommandRefusal;
+use hikari_document::{CommandRefusal, SubtitleDocument};
 use hikari_grammar::project;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{Tier, WindowId, ids};
@@ -29,17 +30,17 @@ use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, Need, PANEL_CONTENT_PADDING, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton,
-    ToastHandle, ToastLevel, WorkspaceHandle, active_theme, dictionary_tier, register_panel_menu,
-    remember_dictionary_tier, set_current_misspell, shell_window_of, show_line_in_grid,
-    type_role_size,
+    ToastHandle, ToastLevel, WorkspaceHandle, active_shell_window, active_theme, dictionary_tier,
+    register_panel_menu, remember_dictionary_tier, set_current_misspell, shell_window_of,
+    show_line_in_grid, type_role_size,
 };
-use hikari_spelling::WordTier;
+use hikari_spelling::{FoundMisspell, WordTier};
 use hikari_theme::{Colour, UiFont};
 use serde_json::json;
 
 use crate::controller::{
     SPELL_CHECK_COMMAND_ID, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
-    SpellingWalkViewState, WalkOp, dictionary_display_name,
+    SpellingWalkViewState, WalkOp, checked_text, dictionary_display_name,
 };
 use crate::grammar::{
     GrammarProblem, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
@@ -613,15 +614,17 @@ impl SpellCheckerPanel {
                 self.i18n.read(cx).runtime(),
             )
         };
-        let found = state.current.as_ref().and_then(|cur| {
-            let doc = session.read(cx).session().document();
-            let line = doc.line(cur.line)?;
-            let raw = String::from_utf8_lossy(&line.text).into_owned();
-            let before = raw.get(..cur.start).map(|t| project(t).text)?;
-            let after = raw.get(cur.end..).map(|t| project(t).text)?;
-            let mark = CurrentMisspell::from_utf8_range(cur.line, &raw, cur.start, cur.end);
-            Some(((before, after), mark))
-        });
+        if words_of.is_some()
+            && !changed
+            && !step.restarted
+            && let Some(current) = &state.current
+        {
+            self.post_problem(&GrammarProblem::WordNotAdded(current.word.clone()), cx);
+        }
+        let found = state
+            .current
+            .as_ref()
+            .and_then(|cur| found_in_line(session.read(cx).session().document(), cur));
         let (context, mark) = found.unwrap_or_default();
         self.context = context;
         set_current_misspell(mark, cx);
@@ -1440,6 +1443,17 @@ struct FoundView {
     word: bool,
 }
 
+pub(crate) fn found_in_line(
+    document: &SubtitleDocument,
+    found: &FoundMisspell,
+) -> Option<((String, String), Option<CurrentMisspell>)> {
+    let raw = checked_text(document, document.line(found.line)?);
+    let before = raw.get(..found.start).map(|t| project(t).text)?;
+    let after = raw.get(found.end..).map(|t| project(t).text)?;
+    let mark = CurrentMisspell::from_utf8_range(found.line, &raw, found.start, found.end);
+    Some(((before, after), mark))
+}
+
 fn refusal_text(refusal: CommandRefusal) -> &'static str {
     match refusal {
         CommandRefusal::Protected => "documents-the-reference-is-protected-read",
@@ -1539,20 +1553,19 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
         };
         let grammar = self.grammar.clone();
         let view = cx.new(|cx| SpellCheckerPanel::new(i18n_entity, spelling, grammar, cx));
-        cx.set_global(OpenSpellchecker {
-            panel: Some(view.downgrade()),
-        });
+        let shell = view.read(cx).window(cx);
+        cx.default_global::<OpenSpellcheckers>()
+            .0
+            .insert(shell, view.downgrade());
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         DockPanelEntry::new(meta, view)
     }
 }
 
 #[derive(Default)]
-struct OpenSpellchecker {
-    panel: Option<WeakEntity<SpellCheckerPanel>>,
-}
+struct OpenSpellcheckers(BTreeMap<WindowId, WeakEntity<SpellCheckerPanel>>);
 
-impl Global for OpenSpellchecker {}
+impl Global for OpenSpellcheckers {}
 
 /// Starts the check when the panel is shown, unless one is under way.
 pub fn check_shown_panel(panel: &Entity<SpellCheckerPanel>, cx: &mut App) {
@@ -1563,8 +1576,8 @@ pub fn check_shown_panel(panel: &Entity<SpellCheckerPanel>, cx: &mut App) {
     });
 }
 
-/// Shows the Spellchecker panel (`GLOBAL_OPEN_SPELLCHECKER`); a check already under way restarts
-/// from the active line.
+/// Shows the active window's Spellchecker panel (`GLOBAL_OPEN_SPELLCHECKER`); a check already under
+/// way restarts from the active line.
 pub fn open_spellchecker(cx: &mut App) {
     let checking = checking_panel(cx);
     hikari_shell::show_panel(SPELLCHECKER_PANEL_NAME, cx);
@@ -1574,12 +1587,12 @@ pub fn open_spellchecker(cx: &mut App) {
 }
 
 fn checking_panel(cx: &App) -> Option<Entity<SpellCheckerPanel>> {
-    cx.try_global::<OpenSpellchecker>()
-        .and_then(|open| open.panel.as_ref()?.upgrade())
+    cx.try_global::<OpenSpellcheckers>()
+        .and_then(|open| open.0.get(&active_shell_window(cx))?.upgrade())
         .filter(|panel| panel.read(cx).is_checking())
 }
 
-/// Whether the Spellchecker panel is in the middle of a check.
+/// Whether the active window's Spellchecker panel is in the middle of a check.
 pub fn spellchecker_is_checking(cx: &App) -> bool {
     checking_panel(cx).is_some()
 }

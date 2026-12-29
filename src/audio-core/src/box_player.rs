@@ -893,6 +893,7 @@ impl AudioBoxPlayer {
                 return;
             };
             if !s.open_output(&audio) {
+                s.halt(&self.inner.playing);
                 return;
             }
             s.clipping = clipping;
@@ -1544,6 +1545,24 @@ mod tests {
         held.pump();
         held.stop();
         assert!(watch.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_play_that_cannot_open_the_device_ends_the_one_before() {
+        let f = BoxFixture::new();
+        f.player.play(0, 48_000 * 5);
+        f.run(4);
+        *f.audio.lock().unwrap() = Some(stereo_ramp(44_100, 44_100 * 10));
+        f.device.lock().unwrap().refuse_open = true;
+        f.player.play(0, 44_100 * 5);
+        assert_eq!(
+            *f.failures.lock().unwrap(),
+            [AudioPlayerFailure::OpenFailed(OutputError::NoDevice)]
+        );
+        assert!(!f.player.playing());
+        f.device.lock().unwrap().refuse_open = false;
+        f.player.play(0, 44_100 * 5);
+        assert!(f.player.playing());
     }
 
     #[test]

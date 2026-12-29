@@ -8,9 +8,9 @@ use gpui::{
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, Keymap, SettingsChanged, SettingsEntity, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoWheelEvent, command_window,
-    text_field_owns_key,
+    CommandRegistry, HotkeyWindow, I18nHandle, Keymap, SettingsChanged, SettingsEntity,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    VideoWheelEvent, command_window, text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
@@ -134,6 +134,7 @@ pub struct VisualToolsController {
     tool_needs_reset: bool,
     tool_fonts: u64,
     tool_motion: PointF,
+    overlay_locale: u64,
     left_down: bool,
     right_down: bool,
     middle_down: bool,
@@ -164,6 +165,7 @@ impl VisualToolsController {
             tool_needs_reset: false,
             tool_fonts: 0,
             tool_motion: PointF::default(),
+            overlay_locale: 0,
             left_down: false,
             right_down: false,
             middle_down: false,
@@ -670,6 +672,10 @@ impl VisualToolsController {
             && self.family == Family::Perspective;
         let motion = self.host.motion;
         self.tool_needs_reset |= std::mem::replace(&mut self.tool_motion, motion) != motion;
+        let locale = cx
+            .try_global::<I18nHandle>()
+            .map_or(0, |i18n| i18n.0.read(cx).generation());
+        self.host.dirty_overlay |= std::mem::replace(&mut self.overlay_locale, locale) != locale;
 
         if self.tool_needs_reset && !self.gesture_active() {
             self.tool_needs_reset = false;

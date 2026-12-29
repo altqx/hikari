@@ -173,6 +173,15 @@ function chatMessages(request: Request, markCache: boolean): Json[] {
     return out;
 }
 
+/** OpenAI's own Chat Completions refuses an effort beside tools; Responses takes both. */
+function chatEffort(config: ProviderConfig, request: Request): Json {
+    if (!request.reasoningEffort)
+        return {};
+    if (config.preset === "openrouter")
+        return { reasoning: { effort: request.reasoningEffort } };
+    return config.preset === "openai" && request.tools?.length ? {} : { reasoning_effort: request.reasoningEffort };
+}
+
 const kChatStops: Record<string, StopReason> = {
     stop: "end", tool_calls: "toolUse", function_call: "toolUse", length: "maxTokens", content_filter: "refused",
 };
@@ -187,6 +196,7 @@ function chatClient(options: ClientOptions): Client {
                 messages: chatMessages(request, marksCache(request) && takesCacheMarks(options.config, request.model)),
                 stream: true,
                 stream_options: { include_usage: true },
+                ...chatEffort(options.config, request),
             };
             if (options.config.preset === "openrouter") {
                 body.usage = { include: true };
@@ -438,6 +448,12 @@ async function responsesInput(
     return { input, videoReadExecution };
 }
 
+function responsesError(error: Json, fallback = ""): ProviderError {
+    const code = String(error.code ?? "");
+    const limited = code.includes("rate_limit") || code.includes("usage_limit");
+    return new ProviderError(limited ? "rateLimited" : "server", typeof error.message === "string" ? error.message : fallback);
+}
+
 function responsesClient(options: ClientOptions): Client {
     const client = sdk(options);
     return {
@@ -449,6 +465,8 @@ function responsesClient(options: ClientOptions): Client {
             };
             if (request.system)
                 body.instructions = request.system;
+            if (request.reasoningEffort)
+                body.reasoning = { effort: request.reasoningEffort };
             if (options.config.preset === "openai" && request.cacheKey)
                 body.prompt_cache_key = request.cacheKey;
             if (request.maxOutputTokens !== undefined)
@@ -534,20 +552,13 @@ function responsesClient(options: ClientOptions): Client {
                             return "refused";
                         return hasCalls ? "toolUse" : "end";
                     }
-                    case "response.failed": {
-                        const e = ((event.response as Json | undefined)?.error ?? {}) as Json;
-                        throw new ProviderError("server", String(e.message ?? ""));
-                    }
+                    case "response.failed":
+                        throw responsesError(((event.response as Json | undefined)?.error ?? {}) as Json);
                     }
                 }
             } catch (error) {
-                if (error instanceof loadSdk("openai").APIError && error.status === undefined && !wrapsProviderError(error)) {
-                    const e = (error.error ?? {}) as Json;
-                    const code = String(e.code ?? "");
-                    const limited = code.includes("rate_limit") || code.includes("usage_limit");
-                    throw new ProviderError(limited ? "rateLimited" : "server",
-                        typeof e.message === "string" ? e.message : messageInside(error.message));
-                }
+                if (error instanceof loadSdk("openai").APIError && error.status === undefined && !wrapsProviderError(error))
+                    throw responsesError((error.error ?? {}) as Json, messageInside(error.message));
                 throw error;
             }
             throw new ProviderError("malformed", "the stream ended before the response finished");

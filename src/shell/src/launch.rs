@@ -111,7 +111,7 @@ pub fn parse_file_url(arg: &str) -> Option<PathBuf> {
     if !prefix.eq_ignore_ascii_case("file:") {
         return None;
     }
-    let rest = &arg[5..];
+    let rest = arg[5..].split(['?', '#']).next()?;
     let path_part = if let Some(after) = rest.strip_prefix("///") {
         format!("/{after}")
     } else if let Some(after) = rest.strip_prefix("//") {

@@ -15,6 +15,10 @@ on:
       - triplets/arm64-hikari-windows-release.cmake
       - assets/windows/**
       - Automation/automation/**
+      - packaging/*
+      - packaging/dictionaries/**
+      - packaging/licenses/**
+      - packaging/rust-notices/**
       - packaging/windows/**
       - tools/ci/apt-install.sh
       - tools/crash/**
@@ -22,6 +26,7 @@ on:
       - tools/sdk/**
       - tests/packaging/check-helpers.py
       - tests/packaging/windows/**
+      - tests/tools/packaging_windows_tests.py
       - .github/workflows/package-windows.yml
   schedule:
     - cron: '0 19 * * *'
@@ -150,15 +155,14 @@ jobs:
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja --no-progress -y | Out-Null }
 
       - name: Restore vcpkg tool cache
+        id: vcpkg-tool
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-v2-Windows-${{ matrix.arch }}-
-            vcpkg-tool-Windows-${{ matrix.arch }}-
 
       - name: Restore vcpkg binary cache (${{ matrix.runner }})
+        id: vcpkg-archives
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
@@ -171,6 +175,20 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$env:GITHUB_ENV"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save vcpkg tool cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: ${{ steps.vcpkg-tool.outputs.cache-primary-key }}
+
+      - name: Save vcpkg binary cache (${{ matrix.runner }})
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
 
       - name: Restore Cargo registry cache
         id: cargo-cache
@@ -341,9 +359,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-v2-Windows-${{ matrix.arch }}-
-            vcpkg-tool-Windows-${{ matrix.arch }}-
 
       - name: Restore vcpkg binary cache (${{ matrix.runner }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -516,9 +531,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Windows-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-v2-Windows-${{ matrix.arch }}-
-            vcpkg-tool-Windows-${{ matrix.arch }}-
 
       - name: Restore vcpkg binary cache (${{ matrix.runner }})
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

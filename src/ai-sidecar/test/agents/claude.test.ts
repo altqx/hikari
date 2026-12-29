@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import { ClaudeSession } from "../../src/agents/claude";
+import { type ClaudeDeps, ClaudeSession } from "../../src/agents/claude";
 import { AgentRelay } from "../../src/agents/relay";
 import { McpServer } from "../../src/mcp/server";
 import { ErrorCode, Method, type SessionUpdate } from "../../src/protocol";
@@ -100,6 +100,70 @@ function modelFlag(log: string): string | undefined {
     const at = args.indexOf("--model");
     return at >= 0 ? args[at + 1] : args.find((a) => a.startsWith("--model="))?.slice("--model=".length);
 }
+
+describe("Claude while its SDK still loads", () => {
+    function loading() {
+        const updates: SessionUpdate[] = [];
+        const queries: { delivered: unknown[] }[] = [];
+        const sdk = Promise.withResolvers<Awaited<ReturnType<ClaudeDeps["sdk"]>>>();
+        const session = tracked(new ClaudeSession("t1", { sessionId: "t1", agent: "claude", model: { providerId: "", model: "" } }, {
+            sdk: () => sdk.promise,
+            spawn: () => { throw new Error("not started here"); },
+            mcp: new McpServer(() => ({ call: () => Promise.reject(new Error("unused")) }), { name: "h", title: "H", version: "t" }),
+            kindOf: () => "read",
+            send: (update) => updates.push(update),
+        }));
+        const loaded = () => sdk.resolve({
+            query: ({ prompt }: { prompt: AsyncIterable<unknown> }) => {
+                const query = { delivered: [] as unknown[] };
+                queries.push(query);
+                return {
+                    async *[Symbol.asyncIterator]() {
+                        for await (const message of prompt) {
+                            query.delivered.push(message);
+                            yield { type: "result", subtype: "success", is_error: false, result: "", usage: {} };
+                        }
+                    },
+                    interrupt: () => Promise.resolve(),
+                    supportedModels: () => Promise.resolve([]),
+                    close: () => {},
+                };
+            },
+        } as never);
+        const prompt = () => session.prompt({ sessionId: "t1", prompt: [{ type: "text", text: "Go" }] });
+        return { session, updates, queries, loaded, prompt };
+    }
+
+    test("a turn stopped then never reaches Claude", async () => {
+        const h = loading();
+        const turn = h.prompt();
+        h.session.cancel();
+        h.loaded();
+        expect((await turn).stopReason).toBe("cancelled");
+        await Bun.sleep(0);
+        expect(h.queries.flatMap((q) => q.delivered)).toEqual([]);
+        expect(h.updates).toEqual([]);
+        expect(h.session.running).toBe(false);
+    });
+
+    test("a session closed then starts no Claude", async () => {
+        const h = loading();
+        const turn = h.prompt();
+        h.session.close();
+        h.loaded();
+        expect((await turn).stopReason).toBe("cancelled");
+        expect(h.queries).toHaveLength(0);
+    });
+
+    test("listing the models beside the first turn starts one Claude", async () => {
+        const h = loading();
+        const models = h.session.models();
+        const turn = h.prompt();
+        h.loaded();
+        await Promise.all([models, turn]);
+        expect(h.queries).toHaveLength(1);
+    });
+});
 
 describe("Claude through the Agent SDK", () => {
     test("it lists the models Claude offers without a turn", async () => {

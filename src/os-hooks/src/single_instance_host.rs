@@ -1229,7 +1229,7 @@ mod platform {
     use std::io::{self, Read, Write};
     use std::os::fd::{AsRawFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -1469,7 +1469,13 @@ mod platform {
     fn private_folder(path: &Path, create: bool) -> bool {
         if create {
             let _ = fs::create_dir(path);
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+            let folder = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(path);
+            if let Ok(folder) = folder {
+                let _ = folder.set_permissions(fs::Permissions::from_mode(0o700));
+            }
         }
         let Ok(meta) = fs::symlink_metadata(path) else {
             return false;
@@ -1578,6 +1584,28 @@ mod platform {
 
     pub fn trusts_user_files() -> bool {
         true
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_link_in_place_of_the_private_folder_leaves_its_target_alone() {
+            let dir = std::env::temp_dir().join(format!("hk-private-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let (shared, link) = (dir.join("shared"), dir.join("link"));
+            fs::create_dir_all(&shared).unwrap();
+            fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::symlink(&shared, &link).unwrap();
+            let mode = || fs::metadata(&shared).unwrap().mode() & 0o777;
+
+            assert!(!private_folder(&link, true));
+            assert_eq!(mode(), 0o755);
+            assert!(private_folder(&shared, true));
+            assert_eq!(mode(), 0o700);
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
 

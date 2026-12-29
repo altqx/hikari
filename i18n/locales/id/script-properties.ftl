@@ -116,6 +116,8 @@ script-properties-copy-it-here = Salin ke sini
 
 script-properties-not-copied = Tidak dapat menyalin { $file }: { $reason }
 
+script-properties-not-saved = Properti skrip tidak dapat disimpan.
+
 script-properties-lines-in-file = { $count } baris
 
 script-properties-styles-in-file = { $count } gaya

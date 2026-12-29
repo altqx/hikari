@@ -1,5 +1,7 @@
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine, SubtitleFormat, TimeField};
+use hikari_subtitle::{
+    DocumentTime, FrameRate, Line, LineId, Rounding, SharedLine, SubtitleFormat, TimeField, mul_div,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -163,23 +165,30 @@ struct Retime {
     end_ms: Option<i32>,
 }
 
-fn microdvd_fps(doc: &SubtitleDocument) -> Option<f64> {
-    if doc.parts().format != SubtitleFormat::MicroDvd {
-        return None;
-    }
-    let Some(rate) = doc.parts().frame_rate else {
-        return Some(0.0);
-    };
-    Some(rate.numerator as f64 / rate.denominator as f64)
+fn microdvd_rate(doc: &SubtitleDocument) -> Option<FrameRate> {
+    doc.parts()
+        .frame_rate
+        .filter(|rate| doc.parts().format == SubtitleFormat::MicroDvd && rate.numerator > 0)
 }
 
-fn set_time_field(field: &mut TimeField, frame: &mut Option<i64>, ms: i32, microdvd: Option<f64>) {
-    let clamped = ms.max(0);
-    field.value = DocumentTime::from_microseconds(i64::from(clamped) * US_PER_MS);
-    if let Some(fps) = microdvd
-        && fps > 0.0
+fn set_time_field(
+    field: &mut TimeField,
+    frame: &mut Option<i64>,
+    ms: i32,
+    microdvd: Option<FrameRate>,
+) {
+    let clamped = i64::from(ms.max(0));
+    field.value = DocumentTime::from_microseconds(clamped * US_PER_MS);
+    if let Some(rate) = microdvd
+        && let Ok(at) = mul_div(
+            clamped,
+            rate.numerator,
+            rate.denominator,
+            1000,
+            Rounding::Ceil,
+        )
     {
-        *frame = Some(((clamped as f32) * ((fps as f32) / 1000.0)).ceil() as i64);
+        *frame = Some(at);
     }
 }
 
@@ -189,7 +198,7 @@ fn retime_lines(
     times: BTreeMap<LineId, Retime>,
 ) -> Result<(), CommandRefusal> {
     let touches: BTreeSet<LineId> = times.keys().copied().collect();
-    let fps = microdvd_fps(session.document());
+    let rate = microdvd_rate(session.document());
     let selection = session.selection().clone();
     let rev = session.revision();
     let mut any_changed = false;
@@ -208,12 +217,12 @@ fn retime_lines(
             );
             if let Some(s) = t.start_ms {
                 let mut frame = updated.start_frame();
-                set_time_field(&mut updated.start, &mut frame, s, fps);
+                set_time_field(&mut updated.start, &mut frame, s, rate);
                 updated.set_start_frame(frame);
             }
             if let Some(e) = t.end_ms {
                 let mut frame = updated.end_frame();
-                set_time_field(&mut updated.end, &mut frame, e, fps);
+                set_time_field(&mut updated.end, &mut frame, e, rate);
                 updated.set_end_frame(frame);
             }
             if before

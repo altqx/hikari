@@ -242,6 +242,7 @@ pub struct TagListPopup {
     placed_at: Option<Pixels>,
     button_bounds: Rc<Cell<Bounds<Pixels>>>,
     tag_column: Option<TagColumn>,
+    wheel_rest: f32,
 }
 
 impl EventEmitter<TagListPopupEvent> for TagListPopup {}
@@ -255,6 +256,7 @@ impl TagListPopup {
             placed_at: None,
             button_bounds: Rc::default(),
             tag_column: None,
+            wheel_rest: 0.0,
         }
     }
 
@@ -428,12 +430,16 @@ impl Render for TagListPopup {
                     });
                 }),
             )
-            .on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
-                let lines = match event.delta {
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                this.wheel_rest += match event.delta {
                     ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH,
                     ScrollDelta::Pixels(delta) => f32::from(delta.y) / (3.0 * row_height),
                 };
-                cx.emit(TagListPopupEvent::Wheel(lines.round() as isize));
+                let notches = this.wheel_rest.trunc();
+                this.wheel_rest -= notches;
+                if notches != 0.0 {
+                    cx.emit(TagListPopupEvent::Wheel(notches as isize));
+                }
                 cx.stop_propagation();
             }));
 

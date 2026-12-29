@@ -219,20 +219,6 @@ pub const fn gradient_problem_id(problem: Problem) -> &'static str {
     }
 }
 
-pub fn gradient_problem_text(problem: Problem) -> &'static str {
-    match problem {
-        Problem::NoTags => "Choose a tag for the gradient",
-        Problem::TooFewStops => "Pick two or more lines as stops",
-        Problem::StopsDiffer => "The picked lines must have the same text and tag blocks",
-        Problem::NothingDiffers => "No tag differs between the picked lines",
-        Problem::NoLength => "Drag from where the gradient starts to where it ends",
-        Problem::NoArea => "The line has no text or clip to cover",
-        Problem::NeedsClip => "Strips along the clip need a clip on the line",
-        Problem::InverseClip => "Gradients do not work on an inverse clip",
-        Problem::NoText => "No characters on the line",
-    }
-}
-
 fn strip_mode(m: Mode) -> bool {
     matches!(m, Mode::Rect | Mode::Rotated | Mode::Skew | Mode::ClipEdge)
 }
@@ -1075,7 +1061,7 @@ impl VisualTool for GradientTool {
             });
         }
         if let Some(problem) = self.problem {
-            let text = gradient_problem_text(problem).to_owned();
+            let text = host.message(gradient_problem_id(problem));
             let (w, h) = host.measure_label(&text);
             let x = v.video_rect().left + (8.0 * out.unit) as i32;
             let y = v.video_rect().top + (8.0 * out.unit) as i32;

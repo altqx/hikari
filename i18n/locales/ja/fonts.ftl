@@ -152,7 +152,7 @@ fonts-move-to-project = プロジェクトへ移動
 
 fonts-choose-font-catalogue-file = フォントカタログファイルを選択
 
-fonts-text-files-txt = テキストファイル (*.txt)
+fonts-font-catalogue-files = フォントカタログファイル (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = コピー先フォルダーを選択
 

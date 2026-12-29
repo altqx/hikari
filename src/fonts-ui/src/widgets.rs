@@ -1,7 +1,11 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Div, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, anchored, canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, MouseDownEvent, ParentElement as _, PathBuilder, Pixels, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Sizable as _, Size};
@@ -139,6 +143,34 @@ pub(crate) fn below(anchor: AnyElement, popup: Option<AnyElement>) -> Div {
         .when_some(popup, |el, popup| {
             el.child(deferred(anchored().snap_to_window().child(popup)).with_priority(1))
         })
+}
+
+pub(crate) fn popup_below(
+    anchor: AnyElement,
+    popup: Option<Stateful<Div>>,
+    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let anchor_bounds = Rc::new(Cell::new(Bounds::default()));
+    let pressed_bounds = anchor_bounds.clone();
+    let popup = popup.map(|popup| {
+        popup
+            .on_mouse_down_out(move |event, window, cx| {
+                if !pressed_bounds.get().contains(&event.position) {
+                    on_dismiss(event, window, cx);
+                }
+            })
+            .into_any_element()
+    });
+    measured(&anchor_bounds, below(anchor, popup))
+}
+
+pub(crate) fn measured(first_child_bounds: &Rc<Cell<Bounds<Pixels>>>, parent: Div) -> Div {
+    let bounds = first_child_bounds.clone();
+    parent.on_children_prepainted(move |children, _, _| {
+        if let Some(first) = children.first() {
+            bounds.set(*first);
+        }
+    })
 }
 
 pub(crate) fn tr_pair(cx: &App, id: &str, resolution: &PickerResolution) -> String {

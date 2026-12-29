@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::channel::oneshot;
 use hikari_ai::StillWaiting;
@@ -11,9 +11,9 @@ use hikari_api::{
     AlignRequest, AlignResult, AlignedWord, ApiError, ApiResult, AskedGit, BurnClipRequest,
     BurnModeChoice, ClipStore, CollectedMuxFonts, ExtractAudioRequest, GrammarFinding,
     HssTemplateEvalOutcome, HssTemplatePreviewOutcome, LuaRun, LuaScript, LuaStart, MacroRequest,
-    MacroStart, MediaInspectRequest, MuxJobSpec, OverlayFrame, PixelRect, ReloadDocumentOutcome,
-    SmallFrames, TemplatePreviewOutcome, VcsFailure, VideoFrameData, VideoFrameRequest,
-    composite_overlay, errors as api_errors,
+    MacroStart, MediaInspectRequest, MediaStreamInfo, MuxJobSpec, OverlayFrame, PixelRect,
+    ReloadDocumentOutcome, SmallFrames, TemplatePreviewOutcome, VcsFailure, VideoFrameData,
+    VideoFrameRequest, composite_overlay, errors as api_errors,
     media_mux_ops::{
         check_mux_output_conflict, execute_burn_clip_exact, execute_burn_clip_fast,
         execute_extract_audio, execute_media_inspect, execute_mux_plan, execute_mux_run,
@@ -151,6 +151,7 @@ pub(super) enum Wanted {
     },
     Script(LuaScript),
     Git(Box<AskedGit>),
+    VideoStreams(PathBuf),
     MediaInspect {
         request: Box<MediaInspectRequest>,
         keyframes: Option<Vec<i64>>,
@@ -202,6 +203,7 @@ impl Wanted {
         match (self, other) {
             (Self::Video(work), Self::Video(other)) => work == other,
             (Self::Onsets(audio), Self::Onsets(other)) => Arc::ptr_eq(audio, other),
+            (Self::VideoStreams(path), Self::VideoStreams(other)) => path == other,
             (
                 Self::Grammar {
                     texts: a,
@@ -271,6 +273,7 @@ pub(super) enum Done {
     Macro(Result<LuaRun, MacroStart>),
     Script(Result<LuaRun, LuaStart>),
     Git(Result<Value, VcsFailure>),
+    VideoStreams(Vec<MediaStreamInfo>),
     MuxFonts(CollectedMuxFonts),
     MediaMux(ApiResult),
     Grammar(Result<Vec<Vec<GrammarFinding>>, String>),
@@ -335,6 +338,7 @@ pub(super) struct Studio {
     decoders: Arc<dyn VideoDecoderFactory>,
     video: mpsc::Sender<VideoJob>,
     onsets: Arc<Mutex<Option<FoundOnsets>>>,
+    streams: Arc<Mutex<Option<FoundStreams>>>,
     aligners: Mutex<Vec<JoinHandle<()>>>,
     quitting: Arc<AtomicBool>,
 }
@@ -358,6 +362,69 @@ fn onsets_of(audio: &Arc<DisplayAudio>, found: &Mutex<Option<FoundOnsets>>) -> O
         onsets: onsets.clone(),
     });
     Some(onsets)
+}
+
+const STREAMS_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct FoundStreams {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    streams: Vec<MediaStreamInfo>,
+}
+
+fn streams_of(
+    path: PathBuf,
+    cancel: &AtomicBool,
+    found: &Mutex<Option<FoundStreams>>,
+) -> Vec<MediaStreamInfo> {
+    let modified = std::fs::metadata(&path)
+        .and_then(|file| file.modified())
+        .ok();
+    let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+    let same = found
+        .as_ref()
+        .filter(|found| found.path == path && found.modified == modified);
+    if let Some(found) = same {
+        return found.streams.clone();
+    }
+    let request = MediaInspectRequest {
+        display_name: path.to_string_lossy().into_owned(),
+        source: path,
+        include_keyframes: false,
+        include_chapters: false,
+        is_active_video: true,
+    };
+    let mkv = find_mkvtoolnix(None, None).ok();
+    let ff = find_ffmpeg(None, None).ok();
+    let inspected = execute_media_inspect(&request, mkv.as_ref(), ff.as_ref(), None, Some(cancel));
+    let streams = inspected.map_or_else(|_| Vec::new(), |media| inspected_streams(&media));
+    if !streams.is_empty() {
+        *found = Some(FoundStreams {
+            path: request.source,
+            modified,
+            streams: streams.clone(),
+        });
+    }
+    streams
+}
+
+fn inspected_streams(media: &Value) -> Vec<MediaStreamInfo> {
+    let tracks = media["tracks"].as_array().into_iter().flatten();
+    tracks
+        .filter_map(|track| {
+            let text = |key: &str| {
+                let text = track[key].as_str().filter(|text| !text.is_empty());
+                text.map(str::to_owned)
+            };
+            Some(MediaStreamInfo {
+                index: u32::try_from(track["id"].as_u64()?).ok()?,
+                kind: text("type")?,
+                codec: text("codec"),
+                language: text("language"),
+                title: text("name"),
+            })
+        })
+        .collect()
 }
 
 impl Studio {
@@ -387,6 +454,7 @@ impl Studio {
             decoders,
             video,
             onsets: Arc::default(),
+            streams: Arc::default(),
             aligners: Mutex::default(),
             quitting: Arc::default(),
         })
@@ -420,6 +488,18 @@ impl Studio {
                 let mut aligners = self.aligners.lock().unwrap_or_else(PoisonError::into_inner);
                 aligners.retain(|aligner| !aligner.is_finished());
                 aligners.extend(started);
+            }
+            Wanted::VideoStreams(path) => {
+                let quitting = Arc::clone(&self.quitting);
+                let waiting = Arc::clone(waiting);
+                let found = Arc::clone(&self.streams);
+                self.spawn_cancellable_with_timeout(
+                    reply,
+                    quitting,
+                    waiting,
+                    Some(STREAMS_TIMEOUT),
+                    move |cancel| Done::VideoStreams(streams_of(path, &cancel, &found)),
+                );
             }
             Wanted::MediaInspect { request, keyframes } => {
                 let quitting = Arc::clone(&self.quitting);

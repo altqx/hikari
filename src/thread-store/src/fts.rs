@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::{ThreadIndexRow, ThreadKind, WorkflowMode, is_valid_thread_id};
 
 pub const FTS_FILE: &str = "fts.json";
-const FTS_VERSION: u32 = 2;
+const FTS_VERSION: u32 = 3;
 const MAX_TURN_TEXT_CHARS: usize = 2_000;
 const MAX_INDEXED_TURNS_PER_THREAD: usize = 256;
 const MAX_BODY_TOKENS_PER_THREAD: usize = 4_096;
@@ -477,7 +477,7 @@ fn build_doc(id: &str, value: &Value, stamp: (u64, i64, u32), has_journal: bool)
 
     let mut body_seen = HashSet::new();
     let mut body_tokens = Vec::new();
-    for turn in &turns {
+    for turn in turns.iter().rev() {
         for tok in tokenize(&turn.text) {
             if body_tokens.len() >= MAX_BODY_TOKENS_PER_THREAD {
                 break;
@@ -581,12 +581,13 @@ impl FtsIndex {
         let Ok(bytes) = std::fs::read(folder.join(FTS_FILE)) else {
             return index;
         };
-        let Ok(parsed) = serde_json::from_slice::<FtsCacheFile>(&bytes) else {
+        let Some(parsed) = serde_json::from_slice::<FtsCacheFile>(&bytes)
+            .ok()
+            .filter(|parsed| parsed.version == FTS_VERSION)
+        else {
+            index.dirty = true;
             return index;
         };
-        if parsed.version != FTS_VERSION {
-            return index;
-        }
         for doc in parsed.docs {
             if is_valid_thread_id(&doc.id) {
                 index.insert_postings(&doc);

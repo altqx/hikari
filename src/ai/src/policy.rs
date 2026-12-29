@@ -332,6 +332,11 @@ fn clean_path(path: &str) -> String {
     out
 }
 
+fn starts_with_ignoring_case(path: &str, folder: &str) -> bool {
+    path.get(..folder.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(folder))
+}
+
 pub fn under(path: &str, folder: &str) -> bool {
     if folder.is_empty() {
         return false;
@@ -342,7 +347,7 @@ pub fn under(path: &str, folder: &str) -> bool {
         clean_f.push('/');
     }
     if cfg!(windows) {
-        clean_p.len() >= clean_f.len() && clean_p[..clean_f.len()].eq_ignore_ascii_case(&clean_f)
+        starts_with_ignoring_case(&clean_p, &clean_f)
     } else {
         clean_p.starts_with(&clean_f)
     }
@@ -998,5 +1003,20 @@ mod tests {
         );
         assert_eq!(setting_risk("video.zoom", json!(1)), Risk::None);
         assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
+    }
+
+    #[test]
+    fn a_folder_that_ends_inside_a_character_of_the_path_does_not_hold_it() {
+        for (path, inside) in [
+            ("c:/SUBS/ep01.ass", true),
+            ("C:/sub日本/ep01.ass", false),
+            ("C:/sub", false),
+        ] {
+            assert_eq!(
+                starts_with_ignoring_case(path, "C:/subs/"),
+                inside,
+                "{path}"
+            );
+        }
     }
 }

@@ -226,8 +226,10 @@ impl AccountClient {
         }
         write()
     }
-    /// Exchanges a loopback OAuth authorization code and PKCE verifier for a session, saving it locally.
+    /// Exchanges a loopback OAuth authorization code and PKCE verifier for a session, saving it locally
+    /// unless the sign-in is cancelled before the exchange completes.
     pub fn exchange_code(&self, callback: &AuthCallback) -> Result<SessionTokens, AccountError> {
+        callback.ensure_not_cancelled()?;
         let body = serde_json::to_vec(&ExchangeRequest {
             code: callback.code(),
             code_verifier: callback.code_verifier(),
@@ -258,12 +260,17 @@ impl AccountClient {
             resp.expires_in,
             resp.account,
         );
+        callback.ensure_not_cancelled()?;
         self.session_epoch.fetch_add(1, Ordering::AcqRel);
         let _guard = self
             .refresh_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         self.store.save_session(&session)?;
+        if let Err(cancelled) = callback.ensure_not_cancelled() {
+            self.store.clear_session()?;
+            return Err(cancelled);
+        }
         Ok(session)
     }
 
@@ -273,10 +280,13 @@ impl AccountClient {
         self.rotate_token_locked(current.access_token())
     }
 
-    /// Revokes the active session on the server (`POST /v1/auth/sign-out`) and clears local tokens.
+    /// Revokes the active session on the server (`POST /v1/auth/sign-out`) and clears local tokens,
+    /// keeping a session signed in while the request was pending.
     pub fn sign_out(&self) -> Result<(), AccountError> {
-        self.session_epoch.fetch_add(1, Ordering::AcqRel);
-        let remote_result = match self.store.load_session()? {
+        let sign_out_epoch = self.session_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        let session = self.store.load_session()?;
+        let cleared_now = self.store.clear_session();
+        let remote_result = match session {
             Some(session) => self
                 .send_with_bearer(
                     "POST",
@@ -305,8 +315,12 @@ impl AccountClient {
                 .refresh_lock
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            self.session_epoch.fetch_add(1, Ordering::AcqRel);
-            self.store.clear_session().map(|_| ())
+            if self.session_epoch() == sign_out_epoch {
+                self.session_epoch.fetch_add(1, Ordering::AcqRel);
+                self.store.clear_session()
+            } else {
+                cleared_now
+            }
         };
         local_result?;
         match remote_result {

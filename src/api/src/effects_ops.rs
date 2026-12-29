@@ -17,7 +17,7 @@ use crate::host::ApiHost;
 use crate::nodes::problems_json;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
-use crate::write_ops::locked_lines_error;
+use crate::write_ops::{column_text, locked_lines_error};
 
 fn format_ass_line(line: &Line) -> String {
     let mut out = Vec::new();
@@ -551,7 +551,8 @@ pub(crate) fn op_effects_save(
             } else {
                 format!("{}: New graph", caller.label)
             };
-            let added = match add_graph(session, name, style, &graph, Some(&label)) {
+            let style = column_text(style);
+            let added = match add_graph(session, name, &style, &graph, Some(&label)) {
                 Ok(lid) => lid,
                 Err(refusal) => return refusal_error(refusal, session),
             };

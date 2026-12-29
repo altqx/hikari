@@ -243,6 +243,7 @@ impl NextFileWalker {
 
 pub const DUMMY_VIDEO_PREFIX: &str = "?dummy";
 pub const DUMMY_VIDEO_DRAWN_LIMIT: i32 = 8192;
+pub const DUMMY_VIDEO_FRAME_LIMIT: i32 = 10_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DummyFrameRate {
@@ -307,12 +308,13 @@ pub fn dummy_video_frames(fps_text: &str, duration_ms: i32) -> Result<i32, Dummy
     if !(15.0..=120.0).contains(&rate.fps) {
         return Err(DummyVideoError::InvalidFps);
     }
-    if rate.exact() {
-        Ok((i64::from(duration_ms) * rate.numerator / (1000 * rate.denominator)) as i32)
+    let frames = if rate.exact() {
+        (i64::from(duration_ms) * rate.numerator / (1000 * rate.denominator)) as i32
     } else {
         let frametime = (1000.0_f64 / rate.fps) as f32;
-        Ok((duration_ms as f32 / frametime) as i32)
-    }
+        (duration_ms as f32 / frametime) as i32
+    };
+    Ok(frames.min(DUMMY_VIDEO_FRAME_LIMIT))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -364,7 +366,7 @@ pub fn parse_dummy_video(text: &str) -> Option<DummyVideo> {
         return None;
     }
     let rate = parse_dummy_frame_rate(tokens[1])?;
-    let frames = c_atoi(tokens[2]);
+    let frames = c_atoi(tokens[2]).min(DUMMY_VIDEO_FRAME_LIMIT);
     let width = c_atoi(tokens[3]);
     let height = c_atoi(tokens[4]);
     if frames < 1 || width <= 0 || height <= 0 {
@@ -895,7 +897,7 @@ impl MediaAssociations {
 
 fn is_abs_path(path: &str, windows: bool) -> bool {
     if windows {
-        path.as_bytes().get(1) == Some(&b':')
+        path.as_bytes().get(1) == Some(&b':') || path.starts_with("//") || path.starts_with(r"\\")
     } else {
         path.starts_with('/')
     }

@@ -178,6 +178,12 @@ inline-ai-line-failed =
        *[other] { $arg1 }번 줄 실패: { $arg2 }.
     }
 
+inline-ai-answer-not-written =
+    { $count ->
+        [0] 쓰지 못한 줄 없음.
+       *[other] { $arg1 }번 줄에 응답을 쓸 수 없습니다.
+    }
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
         [0] 미승인 줄 없음.

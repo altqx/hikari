@@ -102,6 +102,17 @@ export function focusHintFromToolCall(
     result: unknown,
     worker?: string,
 ): UiFocusHint | undefined {
+    const hint = hintOnTarget(operation, params, result, worker);
+    const document = safeNonNegativeInt(params.document);
+    return hint && document !== undefined ? { ...hint, document } : hint;
+}
+
+function hintOnTarget(
+    operation: OperationName,
+    params: Record<string, unknown>,
+    result: unknown,
+    worker?: string,
+): UiFocusHint | undefined {
     switch (operation) {
     case "video.frame_at_time": {
         const timeMs = safeTimeMs(params.time);
@@ -306,7 +317,7 @@ export function focusHintFromToolCall(
 }
 
 export function focusHintsEqual(a: UiFocusHint, b: UiFocusHint): boolean {
-    if (a.kind !== b.kind || a.label !== b.label || a.worker !== b.worker)
+    if (a.kind !== b.kind || a.label !== b.label || a.worker !== b.worker || a.document !== b.document)
         return false;
     switch (a.kind) {
     case "seekVideo":

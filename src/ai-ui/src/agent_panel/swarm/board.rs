@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 
+use futures::channel::oneshot;
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, SharedString,
@@ -23,6 +24,7 @@ use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use super::{keyboard_button, request_command, tell_unsent};
 use crate::agent_panel::markdown::{InlineSpan, parse_inlines};
 use crate::agent_panel::threads::chip;
 use crate::agent_panel::{TimelineAction, TimelineActionCb};
@@ -41,7 +43,7 @@ pub struct SwarmBoardView {
     steer_target: Option<String>,
     shown_messages: Vec<BoardMessage>,
     list: ListState,
-    composer: Entity<InputState>,
+    pub(in crate::agent_panel) composer: Entity<InputState>,
     last_placeholder: SharedString,
     timeline_action: Option<TimelineActionCb>,
     render_count: Cell<usize>,
@@ -88,6 +90,14 @@ impl SwarmBoardView {
     pub fn sync_from_controller(&mut self, cx: &mut Context<Self>) {
         let next = self.controller.active_swarm_snapshot();
         if next != self.snapshot {
+            let swarm_id = |snapshot: &Option<SwarmSnapshot>| {
+                snapshot.as_ref().map(|snapshot| snapshot.swarm_id.clone())
+            };
+            if swarm_id(&next) != swarm_id(&self.snapshot) {
+                self.worker_filter = None;
+                self.channel_filter = None;
+                self.steer_target = None;
+            }
             self.snapshot = next;
             self.rebuild_rows();
             cx.notify();
@@ -157,21 +167,46 @@ impl SwarmBoardView {
             return;
         }
         let target = self.steer_target.clone();
-        if self.post_steer(target.as_deref(), &raw, cx) {
-            self.composer.update(cx, |input, cx| {
-                input.set_value("", window, cx);
-            });
-            cx.notify();
-        }
+        let Some(accepted) = self.post_steer(target.as_deref(), &raw, cx) else {
+            return;
+        };
+        self.composer.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            if !accepted.await.unwrap_or(false) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.put_back_unsent(&raw, window, cx);
+                });
+            }
+        })
+        .detach();
     }
 
-    pub fn post_steer(&mut self, target: Option<&str>, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(snapshot) = &self.snapshot else {
-            return false;
-        };
+    fn put_back_unsent(&mut self, unsent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |input, cx| {
+            let typed_since = input.value().trim().to_owned();
+            let restored = if typed_since.is_empty() {
+                unsent.to_owned()
+            } else {
+                format!("{unsent} {typed_since}")
+            };
+            input.set_value(restored, window, cx);
+        });
+        tell_unsent(cx);
+    }
+
+    pub fn post_steer(
+        &mut self,
+        target: Option<&str>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<oneshot::Receiver<bool>> {
+        let snapshot = self.snapshot.as_ref()?;
         let trimmed = text.trim();
         if trimmed.is_empty() {
-            return false;
+            return None;
         }
         let (to, body) = match target {
             Some(worker) if !worker.is_empty() && worker != "all" => {
@@ -185,7 +220,8 @@ impl SwarmBoardView {
             }
             _ => (None, trimmed.to_owned()),
         };
-        let _ = self.controller.send_swarm_command(
+        let accepted = request_command(
+            &self.controller,
             &snapshot.swarm_id,
             SwarmCommand::PostMessage {
                 from: Some("user".to_owned()),
@@ -195,7 +231,7 @@ impl SwarmBoardView {
             },
         );
         cx.notify();
-        true
+        Some(accepted)
     }
 
     pub(crate) fn refresh_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -375,10 +411,12 @@ impl SwarmBoardView {
                 InlineSpan::TimestampPill { label, ms } => {
                     row = flush_text(&mut text_buf, row);
                     let cb = self.timeline_action.clone();
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", label.clone());
+                    let spoken = tr_fmt_cx(cx, "agent-seek-timestamp", &args);
+                    let pill = div().id(("swarmBoardTs", row_ix * 32 + span_ix));
                     row = row.child(
-                        div()
-                            .id(("swarmBoardTs", row_ix * 32 + span_ix))
-                            .role(accesskit::Role::Button)
+                        keyboard_button(pill, spoken, cx)
                             .px(px(4.0))
                             .py(px(1.0))
                             .rounded(px(3.0))
@@ -399,10 +437,12 @@ impl SwarmBoardView {
                 InlineSpan::LinePill { label, line_number } => {
                     row = flush_text(&mut text_buf, row);
                     let cb = self.timeline_action.clone();
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", line_number.to_string());
+                    let spoken = tr_fmt_cx(cx, "agent-select-line", &args);
+                    let pill = div().id(("swarmBoardLine", row_ix * 32 + span_ix));
                     row = row.child(
-                        div()
-                            .id(("swarmBoardLine", row_ix * 32 + span_ix))
-                            .role(accesskit::Role::Button)
+                        keyboard_button(pill, spoken, cx)
                             .px(px(4.0))
                             .py(px(1.0))
                             .rounded(px(3.0))
@@ -445,8 +485,9 @@ fn short_time_ms(ms: i64) -> String {
 }
 
 impl Render for SwarmBoardView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_count.set(self.render_count.get() + 1);
+        self.refresh_placeholder(window, cx);
         let theme = active_theme(cx);
         let roles = theme.roles;
         let Some(snapshot) = self.snapshot.clone() else {
@@ -484,10 +525,7 @@ impl Render for SwarmBoardView {
             let all_active = self.worker_filter.is_none();
             let all_label = tr_cx(cx, "agent-swarm-board-filter-all");
             row = row.child(
-                div()
-                    .id("swarmBoardFilterAll")
-                    .role(accesskit::Role::Button)
-                    .aria_label(all_label.clone())
+                keyboard_button(div().id("swarmBoardFilterAll"), all_label.clone(), cx)
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(ThemeMetrics::RADIUS))
@@ -514,31 +552,32 @@ impl Render for SwarmBoardView {
                 let active = self.worker_filter.as_deref() == Some(name.as_str());
                 let target = name.clone();
                 row = row.child(
-                    div()
-                        .id(("swarmBoardFilterWorker", ix))
-                        .role(accesskit::Role::Button)
-                        .aria_label(SharedString::from(name.clone()))
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(if active {
-                            theme.tint_fill(roles.accent(), 0.16)
-                        } else {
-                            roles.raised()
-                        }))
-                        .border_1()
-                        .border_color(colour_to_rgba(if active {
-                            roles.accent()
-                        } else {
-                            roles.line()
-                        }))
-                        .font_family(UiFont::mono_family(cx))
-                        .type_role(TypeRole::SMALL, cx)
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_worker_filter(Some(target.clone()), cx);
-                        }))
-                        .child(SharedString::from(name.clone())),
+                    keyboard_button(
+                        div().id(("swarmBoardFilterWorker", ix)),
+                        name.clone().into(),
+                        cx,
+                    )
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .bg(colour_to_rgba(if active {
+                        theme.tint_fill(roles.accent(), 0.16)
+                    } else {
+                        roles.raised()
+                    }))
+                    .border_1()
+                    .border_color(colour_to_rgba(if active {
+                        roles.accent()
+                    } else {
+                        roles.line()
+                    }))
+                    .font_family(UiFont::mono_family(cx))
+                    .type_role(TypeRole::SMALL, cx)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_worker_filter(Some(target.clone()), cx);
+                    }))
+                    .child(SharedString::from(name.clone())),
                 );
             }
             row
@@ -556,9 +595,7 @@ impl Render for SwarmBoardView {
             let all_active = self.channel_filter.is_none();
             let all_label = tr_cx(cx, "agent-swarm-board-channel-all");
             row = row.child(
-                div()
-                    .id("swarmBoardChannelAll")
-                    .role(accesskit::Role::Button)
+                keyboard_button(div().id("swarmBoardChannelAll"), all_label.clone(), cx)
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(ThemeMetrics::RADIUS))
@@ -584,9 +621,7 @@ impl Render for SwarmBoardView {
                 let active = self.channel_filter.as_deref() == Some(ch.as_str());
                 let ch_target = ch.clone();
                 row = row.child(
-                    div()
-                        .id(("swarmBoardChannel", ix))
-                        .role(accesskit::Role::Button)
+                    keyboard_button(div().id(("swarmBoardChannel", ix)), ch.clone().into(), cx)
                         .px(px(6.0))
                         .py(px(2.0))
                         .rounded(px(ThemeMetrics::RADIUS))
@@ -655,10 +690,9 @@ impl Render for SwarmBoardView {
                 .items_center()
                 .gap(px(4.0));
             let all_selected = self.steer_target.is_none();
+            let all_label = tr_cx(cx, "agent-swarm-board-target-all");
             row = row.child(
-                div()
-                    .id("swarmBoardTargetAll")
-                    .role(accesskit::Role::Button)
+                keyboard_button(div().id("swarmBoardTargetAll"), all_label.clone(), cx)
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(ThemeMetrics::RADIUS))
@@ -678,15 +712,14 @@ impl Render for SwarmBoardView {
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.set_steer_target(None, window, cx);
                     }))
-                    .child(tr_cx(cx, "agent-swarm-board-target-all")),
+                    .child(all_label),
             );
             for (ix, name) in worker_names.iter().enumerate() {
                 let active = self.steer_target.as_deref() == Some(name.as_str());
                 let target = name.clone();
+                let mention = SharedString::from(format!("@{name}"));
                 row = row.child(
-                    div()
-                        .id(("swarmBoardTarget", ix))
-                        .role(accesskit::Role::Button)
+                    keyboard_button(div().id(("swarmBoardTarget", ix)), mention.clone(), cx)
                         .px(px(6.0))
                         .py(px(2.0))
                         .rounded(px(ThemeMetrics::RADIUS))
@@ -707,7 +740,7 @@ impl Render for SwarmBoardView {
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.set_steer_target(Some(target.clone()), window, cx);
                         }))
-                        .child(SharedString::from(format!("@{name}"))),
+                        .child(mention),
                 );
             }
             row

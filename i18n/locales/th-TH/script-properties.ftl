@@ -116,6 +116,8 @@ script-properties-copy-it-here = คัดลอกมาที่นี่
 
 script-properties-not-copied = คัดลอก { $file } ไม่ได้: { $reason }
 
+script-properties-not-saved = บันทึกคุณสมบัติสคริปต์ไม่ได้
+
 script-properties-lines-in-file =
     { $count ->
         [1] 1 บรรทัด

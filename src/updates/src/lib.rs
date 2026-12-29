@@ -32,7 +32,9 @@ pub use check::{
     parse_startup_arguments, read_manifest, sums_url, update_candidates, update_copy_key,
     whats_new_copy_key, whats_new_releases, whats_new_shown, whats_new_since,
 };
-pub use checker::{BoxedStorage, CheckEvent, OfferInfo, UpdateChecker, UpdateFeed};
+pub use checker::{
+    BoxedStorage, CheckEvent, OfferInfo, SkipReason, SkippedRelease, UpdateChecker, UpdateFeed,
+};
 pub use installer::{
     DownloadOutcome, ExitAction, FetchError, InstallerState, LocalFileTransport, OpenUrlCallback,
     RevealCallback, ShellRun, UpdateEnvironment, UpdateInstaller, UpdateProblem, UpdateTransport,

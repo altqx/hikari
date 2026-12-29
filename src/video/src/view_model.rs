@@ -124,12 +124,15 @@ pub fn subtitles_image(overlay: &OverlayFrame) -> SubtitlesImage {
     }
 }
 
-fn before_last(text: &str, ch: char) -> &str {
-    text.rfind(ch).map_or("", |i| &text[..i])
-}
-
 fn file_name(path: &str) -> &str {
     path.rfind(['/', '\\']).map_or(path, |i| &path[i + 1..])
+}
+
+fn without_extension(path: &str) -> &str {
+    match file_name(path).rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => &path[..path.len() - extension.len() - 1],
+        _ => path,
+    }
 }
 
 fn snapshot_number_of(name: &str, stem: &str) -> i32 {
@@ -151,7 +154,7 @@ fn snapshot_number_of(name: &str, stem: &str) -> i32 {
 }
 
 pub fn next_snapshot_number(video_path: &str, paths: &[String]) -> i32 {
-    let stem = before_last(file_name(video_path), '.');
+    let stem = without_extension(file_name(video_path));
     let mut nums: Vec<i32> = paths
         .iter()
         .filter_map(|p| {
@@ -175,7 +178,7 @@ pub fn snapshot_path(video_path: &str, number: i32, ms: i32) -> String {
     let sec = ms / 1000;
     let min = ms / 60_000;
     let hours = ms / 3_600_000;
-    let base = before_last(video_path, '.');
+    let base = without_extension(video_path);
     format!(
         "{base}_{number}_{hours:02};{:02};{:02},{:03}.png",
         min % 60,
@@ -185,7 +188,7 @@ pub fn snapshot_path(video_path: &str, number: i32, ms: i32) -> String {
 }
 
 pub fn snapshot_pattern(video_path: &str) -> String {
-    format!("{}_*_*.png", before_last(file_name(video_path), '.'))
+    format!("{}_*_*.png", without_extension(file_name(video_path)))
 }
 
 pub fn next_snapshot_path(

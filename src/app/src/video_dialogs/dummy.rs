@@ -172,6 +172,11 @@ impl DummyVideoWindow {
         dummy_video_frames(&self.fps.read(cx).value(), duration).ok()
     }
 
+    fn duration_to_open(&self, cx: &App) -> Option<i32> {
+        self.frames(cx).filter(|&frames| frames >= 1)?;
+        self.duration_ms(cx)
+    }
+
     fn rgb(&self, cx: &App) -> (u8, u8, u8) {
         ass_rgb(&self.colour.read(cx).value())
             .or_else(|| ass_rgb(DEFAULT_COLOUR))
@@ -182,14 +187,14 @@ impl DummyVideoWindow {
         for size in [&self.width, &self.height] {
             size.update(cx, |size, cx| size.commit(window, cx));
         }
-        let Some(duration) = self.duration_ms(cx).filter(|_| self.frames(cx).is_some()) else {
+        let Some(duration) = self.duration_to_open(cx) else {
             return;
         };
         let (r, g, b) = self.rgb(cx);
         let pixels = |size: &Entity<SpinBox>| size.read(cx).value() as i32;
         let text = dummy_video_text(
             &self.fps.read(cx).value(),
-            duration.max(0),
+            duration,
             pixels(&self.width),
             pixels(&self.height),
             r,
@@ -441,7 +446,7 @@ impl Render for DummyVideoWindow {
 
 impl DialogContent for DummyVideoWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let can_open = self.frames(cx).is_some() && self.duration_ms(cx).is_some();
+        let can_open = self.duration_to_open(cx).is_some();
         let open = push_button("dummy-video-open", tr(cx, "video-open"), true, can_open)
             .track_focus(&self.open_focus)
             .on_click(cx.listener(|this, _, window, cx| this.open_video(window, cx)));

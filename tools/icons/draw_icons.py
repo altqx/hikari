@@ -2143,13 +2143,26 @@ def write(path, text):
         f.write(text)
 
 
-def remove_stale(folder, keep):
-    for name in os.listdir(folder):
-        if name not in keep and os.path.isfile(os.path.join(folder, name)):
-            os.remove(os.path.join(folder, name))
+def listed_files(icons):
+    return {icon[key] for icon in icons for key in ("file", "size32") if key in icon}
+
+
+def previously_drawn(out):
+    try:
+        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as f:
+            return listed_files(json.load(f)["icons"])
+    except FileNotFoundError:
+        return set()
+
+
+def remove_stale(out, stale):
+    for name in stale:
+        if os.path.isfile(os.path.join(out, name)):
+            os.remove(os.path.join(out, name))
 
 
 def main(out):
+    before = previously_drawn(out)
     out32 = os.path.join(out, "32")
     os.makedirs(out32, exist_ok=True)
     unknown = set(ICONS_32) - {item["role"] for item in ICONS}
@@ -2157,13 +2170,11 @@ def main(out):
         sys.exit("32 px drawings for roles not in the set: " + ", ".join(sorted(unknown)))
     roles = set()
     manifest = []
-    keep = {"manifest.json"}
     for item in ICONS:
         if item["role"] in roles:
             sys.exit("duplicate role " + item["role"])
         roles.add(item["role"])
         name = item["role"] + ".svg"
-        keep.add(name)
         write(os.path.join(out, name), render(item["role"], item["body"]))
         entry = {"role": item["role"], "file": name}
         has_accent = 'id="accent"' in item["body"]
@@ -2185,8 +2196,7 @@ def main(out):
             manifest[-1]["pending"] = PENDING.pop(item["role"])
     if PENDING:
         sys.exit("pending roles not in the set: " + ", ".join(PENDING))
-    remove_stale(out, keep)
-    remove_stale(out32, {item + ".svg" for item in ICONS_32})
+    remove_stale(out, before - listed_files(manifest))
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"grid": 16, "strokeWidth": 1, "icons": manifest, "notReplaced": NOT_REPLACED}, f, indent=1,
                   ensure_ascii=False)

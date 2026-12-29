@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use hikari_settings::SettingValue;
 
 use crate::decode::Interpretation;
+use crate::note::RowNote;
 use crate::plan::{
     Disposition, Plan, PlanOptions, Receipt, RowKind, apply_plan, build_plan, disposition_name,
     proposed_rows,
@@ -32,7 +33,7 @@ pub struct RowView {
     pub value: String,
     pub current: String,
     pub disposition: String,
-    pub reason: String,
+    pub notes: Vec<RowNote>,
     pub selectable: bool,
     pub paths: Vec<String>,
 }
@@ -179,6 +180,7 @@ pub struct SettingsImportController<B: SettingsBackend> {
     store: Option<SettingsImportStore<B>>,
     roots: Vec<Root>,
     default_folders: Vec<PathBuf>,
+    root: Option<PathBuf>,
     snapshot: Option<Snapshot>,
     plan: Option<Plan>,
     previous: Option<Receipt>,
@@ -196,6 +198,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
             store,
             roots: Vec::new(),
             default_folders,
+            root: None,
             snapshot: None,
             plan: None,
             previous: None,
@@ -231,7 +234,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
     }
 
     pub fn root(&self) -> Option<&Path> {
-        self.snapshot.as_ref().map(|s| s.root.as_path())
+        self.root.as_deref()
     }
 
     pub fn rows(&self) -> Vec<RowView> {
@@ -250,7 +253,7 @@ impl<B: SettingsBackend> SettingsImportController<B> {
                 value: value_text(r.value.as_ref()),
                 current: value_text(r.current.as_ref()),
                 disposition: disposition_name(r.disposition).to_owned(),
-                reason: r.reason.clone(),
+                notes: r.notes.clone(),
                 selectable: r.selectable,
                 paths: r.unresolved_paths.clone(),
             })
@@ -372,28 +375,28 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         true
     }
 
-    /// Snapshots `root_path` and builds the proposed import plan.
+    /// Snapshots `root_path` and builds the proposed import plan; a root that can't be read
+    /// leaves no plan.
     pub fn choose(&mut self, root_path: &str) -> bool {
         let Some(store) = &self.store else {
             return false;
         };
         let path = parse_folder_input(root_path);
-        let Some(root) = SettingsImportStore::<B>::inspect_root(&path) else {
-            return false;
+        let read = SettingsImportStore::<B>::inspect_root(&path)
+            .ok_or_else(|| ImportStatus::NoSettingsIn(to_native_path_string(&path)))
+            .and_then(|root| store.snapshot(&root).map_err(ImportStatus::Unreadable));
+        self.root = Some(path);
+        self.interpretation = 0;
+        self.plan = None;
+        self.chosen.clear();
+        let (snapshot, status) = match read {
+            Ok(snapshot) => (Some(snapshot), ImportStatus::Clear),
+            Err(status) => (None, status),
         };
-        match store.snapshot(&root) {
-            Ok(snap) => {
-                self.snapshot = Some(snap);
-                self.interpretation = 0;
-                self.propose();
-                self.set_status(ImportStatus::Clear);
-                true
-            }
-            Err(err) => {
-                self.set_status(ImportStatus::Unreadable(err));
-                false
-            }
-        }
+        self.snapshot = snapshot;
+        self.propose();
+        self.set_status(status);
+        self.snapshot.is_some()
     }
 
     /// Toggles selection of a single selectable row ID.
@@ -537,8 +540,13 @@ impl<B: SettingsBackend> SettingsImportController<B> {
         let Some(store) = &self.store else {
             return false;
         };
-        if store.rollback() != StoreResult::Activated {
-            self.set_status(ImportStatus::NothingToRollBack);
+        let refusal = match store.rollback() {
+            StoreResult::Activated => None,
+            StoreResult::StagingFailed => Some(ImportStatus::StagingFailed),
+            _ => Some(ImportStatus::NothingToRollBack),
+        };
+        if let Some(refusal) = refusal {
+            self.set_status(refusal);
             return false;
         }
         self.set_status(ImportStatus::RolledBack);

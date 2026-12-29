@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -13,15 +14,19 @@ use hikari_ai::swarm::{
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, ToolButton};
 use hikari_shell::{
-    LocaleDirectionExt as _, active_theme, colour_to_rgba, panel_padding_px, program_direction,
+    LocaleDirectionExt as _, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
+    panel_padding_px, program_direction,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
+use super::keyboard_button;
 use super::overview::SwarmOverviewView;
 use crate::agent_panel::threads::chip;
 use crate::direction::flow_row;
 use crate::widgets::hairline;
 use crate::{tr_cx, tr_fmt_cx};
+
+const LOCK_TOAST_TTL: Duration = Duration::from_secs(6);
 
 pub type HonyaLockCb = Arc<dyn Fn(&HonyaBibleEntry, &mut App) + Send + Sync>;
 
@@ -120,6 +125,11 @@ impl HonyaBibleDrawerState {
         );
         if controller.persist_honya_locked_term(&locked).is_ok() {
             self.refresh_project_bible(controller);
+        } else if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+            let message = tr_cx(cx, "agent-swarm-bible-lock-failed");
+            toasts.update(cx, |host, cx| {
+                host.push(ToastLevel::Warning, message, Some(LOCK_TOAST_TTL), cx);
+            });
         }
         if let Some(cb) = &self.lock_cb {
             cb(&locked, cx);
@@ -261,10 +271,7 @@ impl HonyaBibleDrawerState {
                 };
                 let border = if active { roles.accent() } else { roles.line() };
                 row = row.child(
-                    div()
-                        .id(id)
-                        .role(accesskit::Role::Button)
-                        .aria_label(label.clone())
+                    keyboard_button(div().id(id), label.clone(), cx)
                         .px(px(6.0))
                         .py(px(2.0))
                         .rounded(px(ThemeMetrics::RADIUS))

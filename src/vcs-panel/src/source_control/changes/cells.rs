@@ -104,7 +104,7 @@ pub(in super::super) fn columns_of(lines: &[&AssLineSnapshot]) -> Vec<Column> {
 }
 
 fn time(us: i64) -> String {
-    let hundredths = (us.max(0) + 5_000) / 10_000;
+    let hundredths = us.max(0) / 10_000;
     let (seconds, minutes) = (hundredths / 100, hundredths / 6_000);
     format!(
         "{}:{:02}:{:02}.{:02}",

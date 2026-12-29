@@ -135,3 +135,5 @@ project-show-name = 顯示名稱
 project-an-empty-line-uses-yours = 留空則沿用個人設定。在信任此資料夾前，仍會顯示您自己的活動狀態。
 
 project-what-shows-stays-yours-a = 可見性設定始終由個人控制：專案無法揭露檔案名稱或專案名稱。
+
+project-keys-not-written = 無法將金鑰儲存至 { $arg1 }。請檢查檔案內容是否有效，以及所在資料夾是否為唯讀。

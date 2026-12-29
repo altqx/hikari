@@ -31,8 +31,9 @@ pub mod win_update;
 pub use agent_pipe::{AgentPipe, AgentPipeStream, connect_agent_pipe};
 pub use console::print_to_callers_terminal;
 pub use crash::{
-    CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard, discover_pending_dumps,
-    install_panic_record_hook, run_crash_monitor_server, write_panic_record,
+    CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard, PanicRecord,
+    discover_pending_dumps, install_panic_record_hook, run_crash_monitor_server,
+    write_panic_record,
 };
 pub use credentials::{
     APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,

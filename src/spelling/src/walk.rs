@@ -50,11 +50,13 @@ pub fn replace_in_editor(
     } else {
         &record.text
     };
+    let format = session.document().parts().format;
     let mut text = String::from_utf8_lossy(raw_bytes).into_owned();
     let caret = replace_misspell(
         &misspell.word,
         replacement,
         misspell.range.clone(),
+        format,
         &mut text,
     );
     let mut change = DraftChange::default();
@@ -316,6 +318,7 @@ impl SpellCheckWalk {
             &misspell.word,
             replacement,
             misspell.range.clone(),
+            session.document().parts().format,
             &mut text,
         );
         let value = text.into_bytes();
@@ -341,10 +344,11 @@ impl SpellCheckWalk {
         );
         session.run(command)?;
         self.tally.replaced += 1;
+        let old_line = self.last_line;
         let old_pos = misspell.range.start;
         self.next(checker, session, options);
-        // MUST KILL: skips by offset only, so the next line's word at the same offset is skipped too
         if self.current.is_some()
+            && self.last_line == old_line
             && self.last_misspell < self.errors.len()
             && self.errors[self.last_misspell].range.start == old_pos
         {
@@ -367,8 +371,7 @@ impl SpellCheckWalk {
             return Ok(WalkResult::Unchanged);
         }
         let cases = self.spelling.cases;
-        let lower = |s: &str| -> String { s.chars().map(|c| cases.to_lower(c)).collect() };
-        let find = lower(misspell);
+        let find: String = misspell.chars().map(|c| cases.to_lower(c)).collect();
         let document = session.document();
         let format = document.parts().format;
         let translation_mode = spells_translation(document);
@@ -380,17 +383,13 @@ impl SpellCheckWalk {
             if line.comment && options.ignore_comments {
                 continue;
             }
-            let raw = if translation_mode && !line.translation().is_empty() {
+            let raw = if translation_mode {
                 line.translation()
             } else {
                 &line.text
             };
             let mut text = String::from_utf8_lossy(raw).into_owned();
-            if use_reconciled_sea {
-                if !contains_sea_script(&text) {
-                    continue;
-                }
-            } else if !lower(&text).contains(&find) {
+            if use_reconciled_sea && !contains_sea_script(&text) {
                 continue;
             }
             let found = if use_reconciled_sea {
@@ -411,7 +410,7 @@ impl SpellCheckWalk {
             }
             for item in found.iter().rev() {
                 let cased = right_case(replacement, &item.word, cases);
-                replace_misspell(&item.word, &cased, item.range.clone(), &mut text);
+                replace_misspell(&item.word, &cased, item.range.clone(), format, &mut text);
             }
             replaced_count += found.len();
             changes.push((line.id, text.into_bytes()));
@@ -420,7 +419,6 @@ impl SpellCheckWalk {
         let had_changes = !changes.is_empty();
         if had_changes {
             let touches: BTreeSet<LineId> = changes.iter().map(|(id, _)| *id).collect();
-            // MUST KILL: in translation mode an untranslated line's corrected text goes into its translation
             let command = Command::new(
                 b"Correcting spelling errors".to_vec(),
                 session.revision(),

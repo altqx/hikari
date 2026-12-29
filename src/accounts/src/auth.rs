@@ -78,11 +78,12 @@ impl Drop for PkceChallenge {
 }
 
 /// Verified callback payload received on the local loopback OAuth listener.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct AuthCallback {
     code: String,
     code_verifier: String,
     redirect_port: u16,
+    cancel: Arc<AtomicBool>,
 }
 
 impl AuthCallback {
@@ -91,7 +92,20 @@ impl AuthCallback {
             code,
             code_verifier,
             redirect_port,
+            cancel: Arc::default(),
         }
+    }
+
+    fn with_cancel_handle(mut self, cancel: Arc<AtomicBool>) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    pub(crate) fn ensure_not_cancelled(&self) -> Result<(), AccountError> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(AccountError::Cancelled);
+        }
+        Ok(())
     }
 
     pub fn code(&self) -> &str {
@@ -226,7 +240,8 @@ impl LoopbackAuthSession {
                                 code,
                                 self.pkce.verifier().to_owned(),
                                 self.port,
-                            ));
+                            )
+                            .with_cancel_handle(self.cancel));
                         }
                         ConnectionOutcome::Rejected(err) => return Err(err),
                     }

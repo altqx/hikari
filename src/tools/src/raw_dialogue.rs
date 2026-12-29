@@ -252,7 +252,7 @@ fn parse_actor_markers(mut raw: &[u8], out: &mut Dialogue) -> Vec<u8> {
         out.visibility = LineVisibility::Hidden;
         raw = rest;
     } else if let Some(rest) = raw.strip_prefix(b"[visible]") {
-        out.visibility = LineVisibility::Visible;
+        out.visibility = LineVisibility::VisibleBlock;
         raw = rest;
     }
     loop {

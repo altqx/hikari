@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::error::VcsFailure;
+use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::client::{RestHostClient, encode_segment};
 use crate::hosts::overview::{
     FORGEJO_PAGES, GITHUB_ROW, GITLAB_ROW, PAGE, PAID_FIELD, PullRequestRow, ReviewState,
@@ -11,7 +11,7 @@ use crate::hosts::overview::{
 };
 use crate::hosts::read::{missing, text, unix_time};
 use crate::hosts::{
-    CheckStatus, HostKind, HttpTransport, MergeMethod, PullRequestState, RemoteRepoRef,
+    CheckStatus, HostKind, HttpTransport, MergeMethod, PullRequestState, RemoteRepoRef, ReviewEvent,
 };
 
 const MOST_PAGES: usize = 10;
@@ -148,6 +148,14 @@ impl Discussion {
         } else {
             is_pushed && self.request.is_open()
         }
+    }
+
+    pub fn require_can_submit(&self, event: ReviewEvent) -> Result<(), VcsFailure> {
+        if event == ReviewEvent::RequestChanges && !self.can_request_changes {
+            let message = "The site has no reviews that request changes.";
+            return Err(VcsFailure::new(VcsProblem::Failed, message));
+        }
+        Ok(())
     }
 
     /// What people said and did since, on the commits and lines of `shown`. A new thread is left

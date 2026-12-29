@@ -21,7 +21,6 @@ mod imp {
     const FLAG_UNICODE: u32 = 1 << 3;
     const FLAG_EXTENDED: u32 = 1 << 4;
     const FLAG_NO_AUTO_CAPTURE: u32 = 1 << 5;
-    const FLAG_ALT_BSUX: u32 = 1 << 6;
 
     const MATCH_ANCHORED_WHOLE: c_int = 1 << 0;
     const MATCH_NOTBOL: c_int = 1 << 1;
@@ -171,24 +170,6 @@ mod imp {
             flags: RegexFlags,
             extra: Pcre2ExtraOptions,
         ) -> Result<Self, RegexCompileError> {
-            Self::compile_raw(pattern, flags, extra, false)
-        }
-
-        /// Compiles with `PCRE2_ALT_BSUX` enabled (wxRegEx `\uXXXX` handling without ECMAScript mode).
-        pub fn compile_with_alt_bsux(
-            pattern: &str,
-            flags: RegexFlags,
-            extra: Pcre2ExtraOptions,
-        ) -> Result<Self, RegexCompileError> {
-            Self::compile_raw(pattern, flags, extra, true)
-        }
-
-        fn compile_raw(
-            pattern: &str,
-            flags: RegexFlags,
-            extra: Pcre2ExtraOptions,
-            alt_bsux: bool,
-        ) -> Result<Self, RegexCompileError> {
             let syntax = match flags.syntax {
                 RegexSyntax::Pcre => SYNTAX_PCRE,
                 RegexSyntax::EcmaScript => SYNTAX_ECMASCRIPT,
@@ -211,9 +192,6 @@ mod imp {
             }
             if extra.no_auto_capture {
                 mask |= FLAG_NO_AUTO_CAPTURE;
-            }
-            if alt_bsux {
-                mask |= FLAG_ALT_BSUX;
             }
 
             let mut err_buf = [0 as c_char; 256];
@@ -406,16 +384,6 @@ mod imp {
             from: usize,
         ) -> Result<Option<RegexMatch>, RegexMatchError> {
             self.search_bytes(subject.as_bytes(), from)
-        }
-
-        /// Searches `subject` starting at byte offset `from` with boundary match flags.
-        pub fn search_str_with_options(
-            &self,
-            subject: &str,
-            from: usize,
-            options: Pcre2MatchOptions,
-        ) -> Result<Option<RegexMatch>, RegexMatchError> {
-            self.search_bytes_with_options(subject.as_bytes(), from, options)
         }
 
         /// Replaces only the first match in `subject` with literal `replacement`.

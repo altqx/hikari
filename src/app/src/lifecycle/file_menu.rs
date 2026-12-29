@@ -32,11 +32,12 @@ use super::saving::{
     save_then, tab_title,
 };
 use super::still_saving::offer_to_close_anyway;
-use super::view_close;
+use super::{RestartOnXWayland, view_close};
 use crate::background_save::{Awaited, after_saves, are_over, is_left_to_its_autosave};
 use crate::document_commands::{
     SaveFailure, close_document, document_to_save, mixes_encodings, save_and_then,
 };
+use crate::launch_handover::started_program;
 use crate::tab_media::carry_tab_media;
 
 const QUESTION: &str = "closeQuestion";
@@ -573,6 +574,9 @@ pub(super) fn cancel_close(cx: &mut App) {
     }
     if cx.has_global::<PendingStep>() {
         cx.remove_global::<PendingStep>();
+    }
+    if cx.has_global::<RestartOnXWayland>() {
+        cx.remove_global::<RestartOnXWayland>();
     }
     run_waiting(cx);
     if let Some(ui) = super::updates_ui::updates(cx) {
@@ -1424,6 +1428,12 @@ pub(crate) fn register(cx: &mut App) {
         reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
             Ok(request_close(CloseKind::Quit, cx))
         });
+        reg.register_handler("app.restart_on_xwayland", |_, _, cx| {
+            let program = started_program(cx)
+                .ok_or_else(|| CommandError::Execution("the running program is unknown".into()))?;
+            cx.set_global(RestartOnXWayland(program));
+            Ok(request_close(CloseKind::Quit, cx))
+        });
         reg.register_handler("GLOBAL_CLOSE_PAGE", |_, window, cx| {
             let shown = shown_tab(window.as_deref(), cx);
             if let Some(TabId::View(_)) = shown {
@@ -1672,6 +1682,12 @@ mod tests {
                 session.read(cx).draft_line().is_some(),
                 "the line stays unfinished until the answer"
             );
+
+            cancel_close(cx);
+            assert_eq!(run("app.restart_on_xwayland", cx)["unsaved"], 3);
+            assert!(cx.has_global::<RestartOnXWayland>());
+            cancel_close(cx);
+            assert!(!cx.has_global::<RestartOnXWayland>());
         });
         std::fs::remove_dir_all(&folder).expect("clean up");
     }

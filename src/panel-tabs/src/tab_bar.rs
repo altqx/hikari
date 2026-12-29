@@ -63,7 +63,7 @@ pub fn to_native_path(path: &Path) -> String {
     }
     #[cfg(not(windows))]
     {
-        raw.replace('\\', "/")
+        raw.into_owned()
     }
 }
 

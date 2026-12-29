@@ -11,6 +11,7 @@ use hikari_hss_compile::{
     CompileFailure, ProblemKind, compile_source_with_resolver, document_for_export,
 };
 use hikari_hss_session::HssBinding;
+use hikari_override_tags::{TagName, TokenKind, tokenize_bytes};
 use hikari_subtitle::{
     AttachmentKind, LineId, SharedLine, SubtitleFormat, attachments, decode_styles,
     style_raw_fields,
@@ -1179,6 +1180,33 @@ fn strip_override_blocks(input: &[u8]) -> Vec<u8> {
     out
 }
 
+fn starts_drawing(scale: &[u8]) -> bool {
+    scale
+        .iter()
+        .find(|b| !matches!(b, b' ' | b'\t' | b'+' | b'0'))
+        .is_some_and(u8::is_ascii_digit)
+}
+
+fn strip_tags_and_drawings(text: &[u8]) -> (Vec<u8>, bool) {
+    let mut out = Vec::with_capacity(text.len());
+    let (mut drawing, mut had_drawing) = (false, false);
+    for token in tokenize_bytes(text) {
+        match token.kind {
+            TokenKind::Tag {
+                name: TagName::P,
+                value_span,
+                ..
+            } => {
+                drawing = starts_drawing(value_span.as_bytes(text));
+                had_drawing |= drawing;
+            }
+            TokenKind::PlainText if !drawing => out.extend_from_slice(token.span.as_bytes(text)),
+            _ => {}
+        }
+    }
+    (out, had_drawing)
+}
+
 fn is_blank_bytes(bytes: &[u8]) -> bool {
     bytes.iter().all(|b| b.is_ascii_whitespace())
 }
@@ -1480,9 +1508,17 @@ pub(crate) fn op_document_export(
         working_doc.remove_lines_if(|line| line.comment);
         filter_comments_removed = before_count.saturating_sub(working_doc.lines().count());
     }
+    let mut drawings_removed = 0usize;
     if strip_tags {
+        let exported_lines = export_opts.lines.as_ref();
         working_doc.update_lines(|line| {
-            let stripped = strip_override_blocks(&line.text);
+            let (stripped, had_drawing) = strip_tags_and_drawings(&line.text);
+            if had_drawing
+                && !line.comment
+                && exported_lines.is_none_or(|lines| lines.contains(&line.id))
+            {
+                drawings_removed += 1;
+            }
             if stripped == line.text {
                 return None;
             }
@@ -1520,7 +1556,10 @@ pub(crate) fn op_document_export(
         );
     }
 
-    let loss_bits = exported.notes.iter().fold(0u32, |acc, n| acc | n.losses);
+    let mut loss_bits = exported.notes.iter().fold(0u32, |acc, n| acc | n.losses);
+    if drawings_removed > 0 {
+        loss_bits |= ExportLoss::Drawing.bit();
+    }
     let losses = loss_names(loss_bits);
     let comments_skipped = exported.comments_skipped + filter_comments_removed;
     let empty_skipped = exported.empty_skipped + filter_empty_removed;
@@ -1564,7 +1603,7 @@ pub(crate) fn op_document_export(
         "linesWritten": exported.lines_written,
         "commentsSkipped": comments_skipped,
         "emptySkipped": empty_skipped,
-        "lossCount": exported.notes.len(),
+        "lossCount": exported.notes.len() + drawings_removed,
         "losses": losses,
         "warnings": warnings,
         "exists": exists,

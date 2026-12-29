@@ -19,7 +19,7 @@ use hikari_shell::{TapTimingOn, active_theme, shown_session};
 use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
 use super::tap_calibration::TapCalibrationWindow;
-use super::{AudioPanelView, PlayedBy, TIMELINE_HEIGHT};
+use super::{AudioPanelView, PlayedBy, TIMELINE_HEIGHT, karaoke_source};
 use crate::buttons;
 
 const TAP_BAR_HEIGHT: f32 = 30.0;
@@ -126,8 +126,9 @@ fn darker(colour: Colour, factor: f32) -> Rgba {
 fn visible_text_str(text: &str) -> String {
     let mut stripped = String::with_capacity(text.len());
     let mut in_block = false;
-    for ch in text.chars() {
-        if ch == '{' {
+    let last_close = text.rfind('}');
+    for (at, ch) in text.char_indices() {
+        if ch == '{' && last_close.is_some_and(|close| at < close) {
             in_block = true;
         } else if ch == '}' && in_block {
             in_block = false;
@@ -765,7 +766,7 @@ impl AudioPanelView {
                 .document()
                 .lines()
                 .nth(next_idx)
-                .map(|line| visible_text_utf8(&line.text))
+                .map(|line| visible_text_utf8(karaoke_source(line)))
                 .unwrap_or_default();
         }
         let Some(entity) = shown_session(self.shell, cx) else {
@@ -777,7 +778,7 @@ impl AudioPanelView {
             .document()
             .lines()
             .nth(next_idx)
-            .map(|line| visible_text_utf8(&line.text))
+            .map(|line| visible_text_utf8(karaoke_source(line)))
             .unwrap_or_default()
     }
 
@@ -1290,7 +1291,7 @@ mod tests {
             ("{\\k5}", ""),
             ("a{outer{inner}kept", "akept"),
             ("unmatched } stays", "unmatched } stays"),
-            ("unclosed {hidden", "unclosed"),
+            ("unclosed {hidden", "unclosed {hidden"),
             ("{\\k25}\u{3000}君\u{3000}の{\\pos(1,2)}名 ", "君 の名"),
         ];
         for (input, expected) in cases {

@@ -245,7 +245,7 @@ pub fn karaoke_syllables(raw: &str, start_ms: i64, end_ms: i64) -> Vec<KaraokeSy
             Vec::new()
         };
         let start = ktime;
-        ktime += kdur;
+        ktime = ktime.saturating_add(kdur);
         out.push(KaraokeSyllable {
             duration: kdur,
             start,

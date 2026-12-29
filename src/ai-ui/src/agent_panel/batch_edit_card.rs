@@ -8,7 +8,7 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, theme_icon};
 use hikari_shell::{LayoutDirection, active_theme, colour_to_rgba, program_direction};
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::TimelineAction;
 use super::diff_card::render_word_diff_rows;
@@ -61,6 +61,10 @@ impl BatchEditSpec {
             && self.changed
             && self.change_id.is_some()
     }
+
+    fn not_applied(&self) -> bool {
+        !self.applied && !self.dry_run && !self.stale && !self.running && !self.failed
+    }
 }
 
 fn parse_output_json(item: &Value) -> Option<Value> {
@@ -81,11 +85,66 @@ fn usize_field(obj: &Value, keys: &[&str]) -> usize {
     0
 }
 
+fn script_edit_row(edit: &Map<String, Value>) -> Option<Value> {
+    let op = edit.get("op")?.as_str()?;
+    let written = |key: &str| edit.get(key).and_then(Value::as_object);
+    let text_of = |fields: Option<&Map<String, Value>>| {
+        fields
+            .and_then(|f| f.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let (change, before, after, fields) = match op {
+        "set_line" => (
+            "edited",
+            text_of(written("before")),
+            text_of(written("after")),
+            written("after"),
+        ),
+        "insert_line" => (
+            "inserted",
+            String::new(),
+            text_of(written("fields")),
+            written("fields"),
+        ),
+        "delete_line" => ("deleted", text_of(written("before")), String::new(), None),
+        "move_line" => ("moved", String::new(), String::new(), None),
+        "set_style" | "delete_style" | "set_info" => {
+            let target = edit.get("name").or_else(|| edit.get("key"));
+            let target = target.and_then(Value::as_str).unwrap_or("");
+            return Some(json!({ "change": "other", "what": format!("{op} {target}") }));
+        }
+        _ => return None,
+    };
+    let mut row = json!({ "change": change, "before": before, "after": after });
+    for key in ["row", "line"] {
+        if let Some(number) = edit.get(key) {
+            row[key] = number.clone();
+        }
+    }
+    if let Some(fields) = fields {
+        let names: Vec<&str> = fields
+            .keys()
+            .map(String::as_str)
+            .filter(|name| *name != "text")
+            .collect();
+        row["fields"] = json!(names.join(", "));
+    }
+    Some(row)
+}
+
 fn normalize_sample_rows(values: &[Value]) -> Vec<Value> {
     values
         .iter()
         .filter_map(|entry| {
             let obj = entry.as_object()?;
+            let holds_plain_text = ["before", "after"]
+                .iter()
+                .any(|key| obj.get(*key).is_some_and(Value::is_string));
+            if !holds_plain_text && let Some(row) = script_edit_row(obj) {
+                return Some(row);
+            }
             if obj.contains_key("before") || obj.contains_key("after") {
                 return Some(entry.clone());
             }
@@ -189,7 +248,7 @@ pub fn parse_batch_edit_item(item: &Value) -> Option<BatchEditSpec> {
             + usize_field(sum, &["moved"]);
         let styles = usize_field(sum, &["styles", "stylesUpdated", "stylesChanged"]);
         let lines = if lines == 0 {
-            usize_field(sum, &["lines", "affectedLines", "totalEdits"])
+            usize_field(sum, &["lines", "affectedLines"])
         } else {
             lines
         };
@@ -243,7 +302,7 @@ pub fn parse_batch_edit_item(item: &Value) -> Option<BatchEditSpec> {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     let sample_rows = normalize_sample_rows(raw_sample);
-    let affected_lines = if affected_lines == 0 && !sample_rows.is_empty() {
+    let affected_lines = if affected_lines == 0 && summary_obj.is_none() {
         sample_rows.len()
     } else {
         affected_lines
@@ -393,7 +452,7 @@ impl TimelineView {
 
         let edge = if spec.failed {
             roles.danger()
-        } else if spec.stale || spec.dry_run {
+        } else if spec.stale || spec.dry_run || spec.not_applied() {
             roles.warning()
         } else if undone {
             roles.muted()
@@ -425,6 +484,8 @@ impl TimelineView {
                     "notice-error"
                 } else if spec.running {
                     "run-busy"
+                } else if spec.not_applied() {
+                    "notice-warning"
                 } else {
                     "run-script"
                 },
@@ -446,6 +507,9 @@ impl TimelineView {
 
         if spec.dry_run {
             header = header.child(chip(tr_cx(cx, "agent-batch-dry-run"), roles.warning()));
+        }
+        if spec.not_applied() {
+            header = header.child(chip(tr_cx(cx, "agent-batch-not-applied"), roles.warning()));
         }
         if spec.stale {
             header = header.child(chip(tr_cx(cx, "agent-out-of-date"), roles.warning()));
@@ -515,12 +579,16 @@ impl TimelineView {
                     .hover(move |s| s.bg(raised))
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.toggle_batch_script_expanded(index, cx);
+                            if !event.is_held {
+                                this.toggle_batch_script_expanded(index, cx);
+                            }
                             cx.stop_propagation();
                         }
                     }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.toggle_batch_script_expanded(index, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if !matches!(event, ClickEvent::Keyboard(_)) {
+                            this.toggle_batch_script_expanded(index, cx);
+                        }
                     }))
                     .child(theme_icon(chevron, 12.0, true, window, cx))
                     .child(
@@ -563,12 +631,16 @@ impl TimelineView {
                     .hover(move |s| s.bg(raised))
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.toggle_batch_diff_expanded(index, cx);
+                            if !event.is_held {
+                                this.toggle_batch_diff_expanded(index, cx);
+                            }
                             cx.stop_propagation();
                         }
                     }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.toggle_batch_diff_expanded(index, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if !matches!(event, ClickEvent::Keyboard(_)) {
+                            this.toggle_batch_diff_expanded(index, cx);
+                        }
                     }))
                     .child(theme_icon(chevron, 12.0, true, window, cx))
                     .child(
@@ -735,5 +807,76 @@ mod tests {
         assert_eq!(hss.block_count, Some(3));
         assert!(hss.script_preview.is_some());
         assert!(!hss.can_atomic_undo(false));
+        assert!(!hss.not_applied());
+
+        let rejected = parse_batch_edit_item(&json!({
+            "kind": "tool",
+            "tool": "hss_patch",
+            "status": "done",
+            "output": json!({ "changed": false, "applied": false, "valid": false }).to_string()
+        }))
+        .expect("rejected hss.patch parsed");
+        assert!(rejected.not_applied());
+    }
+
+    #[test]
+    fn reads_the_samples_a_document_script_writes() {
+        let parse = |summary: Value, sample: Value| {
+            parse_batch_edit_item(&json!({
+                "kind": "tool",
+                "tool": "document_script",
+                "status": "done",
+                "output": json!({
+                    "dry_run": false,
+                    "applied": true,
+                    "changed": true,
+                    "summary": summary,
+                    "sample": sample
+                }).to_string()
+            }))
+            .expect("document_script parsed")
+        };
+
+        let lines = parse(
+            json!({ "updated": 2, "inserted": 1, "deleted": 1, "moved": 1, "styles": 0 }),
+            json!([
+                { "op": "set_line", "line": 101, "row": 14,
+                  "before": { "text": "Old" }, "after": { "text": "New" } },
+                { "op": "set_line", "line": 102, "row": 15,
+                  "before": { "start": 0 }, "after": { "start": 120 } },
+                { "op": "insert_line", "after": 102, "fields": { "text": "Added" } },
+                { "op": "delete_line", "line": 103, "row": 16,
+                  "before": { "start": 0, "end": 10, "style": "Default", "text": "Gone" } },
+                { "op": "move_line", "line": 104, "row": 17, "before": null }
+            ]),
+        );
+        assert_eq!(lines.affected_lines, 5);
+        assert_eq!(
+            lines.sample_rows,
+            [
+                json!({ "change": "edited", "before": "Old", "after": "New",
+                        "row": 14, "line": 101, "fields": "" }),
+                json!({ "change": "edited", "before": "", "after": "",
+                        "row": 15, "line": 102, "fields": "start" }),
+                json!({ "change": "inserted", "before": "", "after": "Added", "fields": "" }),
+                json!({ "change": "deleted", "before": "Gone", "after": "",
+                        "row": 16, "line": 103 }),
+                json!({ "change": "moved", "before": "", "after": "", "row": 17, "line": 104 }),
+            ]
+        );
+
+        let styles = parse(
+            json!({ "updated": 0, "inserted": 0, "deleted": 0, "moved": 0,
+                    "styles": 2, "info": 0, "totalEdits": 2 }),
+            json!([
+                { "op": "set_style", "name": "Sign", "fields": { "bold": true } },
+                { "op": "delete_style", "name": "Old" }
+            ]),
+        );
+        assert_eq!((styles.affected_lines, styles.affected_styles), (0, 2));
+        assert_eq!(
+            styles.sample_rows[0],
+            json!({ "change": "other", "what": "set_style Sign" })
+        );
     }
 }

@@ -155,12 +155,12 @@ class Connection {
         return this.connecting ??= this.connect().finally(() => (this.connecting = undefined));
     }
 
-    async call(sessionId: string, name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+    async call(sessionId: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
         const found = this.tools.find((t) => t.tool.name === name);
         if (!found || !this.client)
             return { content: [{ type: "text", text: `${name} isn't available: its MCP server isn't connected.` }], isError: true };
         await this.connector.admit({ sessionId, server: this.config.id, tool: found.original, arguments: args });
-        const result = await this.client.callTool({ name: found.original, arguments: args });
+        const result = await this.client.callTool({ name: found.original, arguments: args }, undefined, { signal });
         return { content: content(result.content as McpContent[] | undefined, result.structuredContent),
             ...(result.isError ? { isError: true } : {}) };
     }
@@ -273,7 +273,7 @@ export class McpClients {
             group: connection.group,
             description: serverGroupDescription(connection.config.name),
             tools: () => connection.list(),
-            call: (name, args) => connection.call(sessionId, name, args),
+            call: (name, args, context) => connection.call(sessionId, name, args, context?.signal),
         }));
     }
 

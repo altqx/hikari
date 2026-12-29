@@ -318,6 +318,8 @@ options-glossary = Bảng thuật ngữ
 
 options-change-the-active-line-when = Đổi dòng hiện tại khi mở rộng vùng chọn
 
+options-do-not-centre-the-active = Không căn giữa dòng hiện tại khi chuyển đến dòng đó
+
 options-keep-the-selection-when-duplicating = Giữ vùng chọn khi nhân bản dòng
 
 options-find-the-visible-line-after = Tìm dòng đang hiển thị sau khi thoát toàn màn hình

@@ -59,6 +59,10 @@ fn globs_match_names_and_paths() {
     assert!(!glob_matches("ep0?.ass", "ep010.ass"));
     assert!(glob_matches("ep0[1-3].ass", "ep02.ass"));
     assert!(!glob_matches("ep0[!1-3].ass", "ep02.ass"));
+    assert!(glob_matches("ep?.ass", "epあ.ass"));
+    assert!(!glob_matches("ep??.ass", "epé.ass"));
+    assert!(glob_matches("ep[あé].ass", "epé.ass"));
+    assert!(!glob_matches("ep[!あ].ass", "epあ.ass"));
     assert!(glob_matches("raws/*", "raws/ep01.mkv"));
     assert!(!glob_matches("raws/*", "raws/old/ep01.mkv"));
     assert!(glob_matches("raws/**", "raws/old/ep01.mkv"));

@@ -390,7 +390,13 @@ impl WebViewPanelSession {
         self.parked = false;
         self.state = PanelLifecycleState::Ready;
         bridge.notify_panel_ready(&self.spec.plugin_id, &self.spec.panel_id);
-        ledger.and_then(|l| l.mark_loaded(&self.spec.plugin_id).err())
+        let spec = &self.spec;
+        ledger.and_then(|l| l.mark_loaded(&spec.plugin_id, &spec.panel_id).err())
+    }
+
+    fn note_unloaded(&self, ledger: Option<&mut LoadedPanelsLedger>) -> Option<String> {
+        let spec = &self.spec;
+        ledger.and_then(|l| l.mark_unloaded(&spec.plugin_id, &spec.panel_id).err())
     }
 
     /// Opens the plugin's page in the web view that just passed the limits check.
@@ -433,7 +439,18 @@ impl WebViewPanelSession {
     }
 
     fn page_has_opened(&mut self) -> Option<SessionEvent> {
-        let handle = self.handle.as_ref().filter(|_| !self.page_opened)?;
+        let handle = self.handle.as_ref()?;
+        if self.page_opened {
+            let current = [
+                theme_push_script(&self.theme),
+                locale_push_script(&self.locale),
+                settings_push_script(&self.settings),
+            ];
+            for script in current {
+                let _ = handle.evaluate_script(&script);
+            }
+            return None;
+        }
         for script in self.scripts_for_page.drain(..) {
             let _ = handle.evaluate_script(&script);
         }
@@ -489,7 +506,7 @@ impl WebViewPanelSession {
     ) -> Option<String> {
         self.close_handle(bridge);
         self.fail_load(reason.to_owned(), bridge);
-        ledger.and_then(|l| l.mark_unloaded(&self.spec.plugin_id).err())
+        self.note_unloaded(ledger)
     }
 
     fn fail_load(&mut self, reason: String, bridge: &dyn PluginApiBridge) {
@@ -718,12 +735,12 @@ impl WebViewPanelSession {
             PluginLifecycleEvent::Stopped => {
                 self.close_handle(bridge);
                 self.state = PanelLifecycleState::Stopped;
-                ledger.and_then(|l| l.mark_unloaded(&self.spec.plugin_id).err())
+                self.note_unloaded(ledger)
             }
             PluginLifecycleEvent::Disabled => {
                 self.close_handle(bridge);
                 self.state = PanelLifecycleState::Disabled;
-                ledger.and_then(|l| l.mark_unloaded(&self.spec.plugin_id).err())
+                self.note_unloaded(ledger)
             }
             PluginLifecycleEvent::Ready => {
                 if matches!(
@@ -756,7 +773,7 @@ impl WebViewPanelSession {
         ledger: Option<&mut LoadedPanelsLedger>,
     ) -> Option<String> {
         self.close_handle(bridge);
-        ledger.and_then(|l| l.mark_unloaded(&self.spec.plugin_id).err())
+        self.note_unloaded(ledger)
     }
 
     fn close_handle(&mut self, bridge: &dyn PluginApiBridge) {
@@ -1017,6 +1034,15 @@ mod tests {
         assert!(!places().contains(&place));
         session.restore_from_overlay().unwrap();
         assert_eq!(places().last(), Some(&place));
+
+        session.push_theme(ThemeTokens::light_default());
+        session.push_locale("ja-JP");
+        session.push_settings(json!({ "size": 3 }));
+        let told = record.lock().unwrap().scripts.split_off(2);
+        assert_eq!(told.len(), 3);
+        let reloaded = session.handle_ipc_raw(page_opened, Instant::now(), &bridge);
+        assert_eq!(reloaded, None);
+        assert_eq!(record.lock().unwrap().scripts[2..], told);
         let _ = std::fs::remove_dir_all(&base);
     }
 

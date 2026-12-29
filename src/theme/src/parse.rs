@@ -224,7 +224,7 @@ pub fn parse(json: &str) -> Result<ThemeFile, ThemeProblem> {
             let title = obj
                 .get("title")
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty() && s.len() <= 64)
+                .filter(|s| !s.is_empty() && s.chars().count() <= 64)
                 .ok_or_else(|| problem(format!("{item_path}/title"), "invalid accent title"))?;
             let accent = require_colour(obj, &item_path, "accent", false)?;
             let on_accent = optional_colour(obj, &item_path, "onAccent", false)?;
@@ -1002,5 +1002,42 @@ mod tests {
             content.port(PortKind::Drawing)
         );
         assert!(!write(&file).contains("\"texture\""));
+    }
+
+    #[test]
+    fn an_accent_title_is_measured_in_characters() {
+        let titled = |length| {
+            let mut theme: Value =
+                serde_json::from_str(builtin_json(BuiltinTheme::Dark)).expect("built-in theme");
+            theme["accents"][0]["title"] = Value::String("ก".repeat(length));
+            load(&theme.to_string())
+        };
+        assert!(titled(64).is_ok());
+        assert_eq!(titled(65).unwrap_err().path, "/accents/0/title");
+    }
+
+    #[test]
+    fn the_contrast_rule_agrees_with_the_vectors_shared_with_the_registry() {
+        let shared: Value =
+            serde_json::from_str(include_str!("../../../tests/themes/contrast-vectors.json"))
+                .expect("vectors");
+        let vectors = shared["vectors"].as_array().expect("a list");
+        assert!(!vectors.is_empty());
+        for vector in vectors {
+            let name = &vector["name"];
+            let parsed = parse(&vector["theme"].to_string());
+            let expected = &vector["problem"];
+            if expected["stage"] == "schema" {
+                assert!(parsed.is_err(), "{name}");
+                continue;
+            }
+            let found = check_contrast(&parsed.expect("a theme that fits the schema"));
+            let found = found.map(|problem| (problem.path, problem.message));
+            let expected = expected.as_object().map(|problem| {
+                let text = |key: &str| problem[key].as_str().expect("text").to_owned();
+                (text("path"), text("message"))
+            });
+            assert_eq!(found, expected, "{name}");
+        }
     }
 }

@@ -11,7 +11,6 @@ publish.workspace = true
 layer = "L3"
 
 [dependencies]
-encoding_rs.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 hikari-a11y.workspace = true

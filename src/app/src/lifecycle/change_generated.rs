@@ -555,6 +555,12 @@ pub(super) fn register(registry: &mut CommandRegistry) {
     });
     registry.register_handler(UNDO_CHANGE, |args, window, cx| {
         let open = open_in(window.as_deref(), cx)?;
+        if let Some(change) = args.get("change").and_then(Value::as_str) {
+            let change = HssId::parse(change)
+                .map_err(|_| CommandError::Execution("no such change".into()))?;
+            undo_change(&open, &change, cx);
+            return Ok(Value::Null);
+        }
         let place = place_in(args, &open, cx)?;
         let undo: Act = |open, _, line, cx| {
             if let Some(change) = line.change {

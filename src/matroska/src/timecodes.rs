@@ -502,10 +502,8 @@ fn parse_v1(lines: &[RawLine<'_>], rules: TimecodesRules) -> Result<Timecodes, T
             ));
         }
         trimmed(&t[6..])
-    } else if assume.text.len() < 7 {
-        ""
     } else {
-        trimmed(&assume.text[7..])
+        trimmed(assume.text.get(7..).unwrap_or_default())
     };
     let Some(assumed_fps) = whole_f64(fps_text) else {
         return Err(TimecodesError::new(
@@ -513,7 +511,8 @@ fn parse_v1(lines: &[RawLine<'_>], rules: TimecodesRules) -> Result<Timecodes, T
             assume.number,
         ));
     };
-    if !assumed_fps.is_finite() || assumed_fps <= 0.0 {
+    let numerator = (assumed_fps * (TIMECODES_DENOMINATOR as f64)) as i64;
+    if !assumed_fps.is_finite() || numerator <= 0 {
         return Err(TimecodesError::new(
             TimecodesProblem::FpsNotPositive,
             assume.number,
@@ -566,7 +565,7 @@ fn parse_v1(lines: &[RawLine<'_>], rules: TimecodesRules) -> Result<Timecodes, T
     Ok(Timecodes {
         format: TimecodesFormat::V1,
         starts_ms,
-        numerator: (assumed_fps * (TIMECODES_DENOMINATOR as f64)) as i64,
+        numerator,
         last: last as i64,
     })
 }

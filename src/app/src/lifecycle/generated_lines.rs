@@ -1,6 +1,6 @@
 //! Bake, Reroll and Remove for the generated Lines of an open `.hss`, and the Bake bar.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use gpui::{
@@ -101,6 +101,21 @@ fn find_sources(
     most: usize,
     wanted: Option<fn(&HssBlock) -> bool>,
 ) -> Vec<LineId> {
+    let selection = open.session.read(cx).session().selection();
+    let active = selection
+        .active
+        .filter(|line| !selection.selected.contains(line));
+    let lines = selection.selected.iter().copied().chain(active);
+    sources_among(lines, open, cx, most, wanted)
+}
+
+fn sources_among(
+    lines: impl Iterator<Item = LineId>,
+    open: &Open,
+    cx: &App,
+    most: usize,
+    wanted: Option<fn(&HssBlock) -> bool>,
+) -> Vec<LineId> {
     let session = open.session.read(cx);
     let binding = HssBinding::of(session.document()).filter(|binding| binding.makes_lines());
     let Some(binding) = binding else {
@@ -115,11 +130,6 @@ fn find_sources(
             id.is_some_and(|id| view.sources.contains_key(&id)) || !makers.of(*line).is_empty()
         }
     };
-    let selection = session.selection();
-    let active = selection
-        .active
-        .filter(|line| !selection.selected.contains(line));
-    let lines = selection.selected.iter().copied().chain(active);
     lines.filter(is_source).take(most).collect()
 }
 
@@ -251,14 +261,17 @@ fn view_to_bake(open: &Open, cx: &App) -> GeneratedView {
 
 type Bake = Box<dyn FnOnce(&Open, &mut App) -> usize>;
 
-/// A bake that was asked for while the Lines of the last edit were still being made.
-#[derive(Default)]
-struct WaitingBake {
-    bake: Option<Bake>,
-    _until_made: Vec<Subscription>,
+/// The bakes that were asked for while the Lines of a document's last edit were still being made.
+struct WaitingBakes {
+    revision: u64,
+    bakes: VecDeque<Bake>,
+    _until_made: [Subscription; 2],
 }
 
-impl Global for WaitingBake {}
+#[derive(Default)]
+struct WaitingByDocument(HashMap<DocumentId, WaitingBakes>);
+
+impl Global for WaitingByDocument {}
 
 /// Bakes once the generated Lines are those of the document as it is now.
 fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
@@ -267,57 +280,86 @@ fn bake_when_made(open: &Open, bake: Bake, cx: &mut App) -> Value {
         session.commit_draft(cx);
     });
     if is_being_made(open.id, cx) {
-        wait_to_bake(open, bake, cx);
+        wait_to_bake(open, VecDeque::from([bake]), cx);
     } else if current_generated_lines(open.id, cx).is_some() {
         return json!({ "baked": bake(open, cx) });
     } else {
-        let open = open.clone();
-        cx.defer(move |cx| {
-            if is_being_made(open.id, cx) {
-                wait_to_bake(&open, bake, cx);
-            } else {
-                bake(&open, cx);
-            }
-        });
+        bake_after_changes(open.clone(), VecDeque::from([bake]), cx);
     }
     json!({ "waiting": true })
 }
 
-fn wait_to_bake(open: &Open, bake: Bake, cx: &mut App) {
+fn bake_after_changes(open: Open, bakes: VecDeque<Bake>, cx: &mut App) {
+    cx.defer(move |cx| {
+        if is_being_made(open.id, cx) {
+            wait_to_bake(&open, bakes, cx);
+        } else {
+            bake_in_turn(open, bakes, cx);
+        }
+    });
+}
+
+fn bake_in_turn(open: Open, mut bakes: VecDeque<Bake>, cx: &mut App) {
+    if let Some(bake) = bakes.pop_front() {
+        bake(&open, cx);
+    }
+    if !bakes.is_empty() {
+        bake_after_changes(open, bakes, cx);
+    }
+}
+
+fn wait_to_bake(open: &Open, bakes: VecDeque<Bake>, cx: &mut App) {
     let (document, revision) = (open.id, revision_of(open, cx));
+    let waiting = &mut cx.default_global::<WaitingByDocument>().0;
+    if let Some(waiting) = waiting.get_mut(&document)
+        && waiting.revision == revision
+    {
+        waiting.bakes.extend(bakes);
+        return;
+    }
     let store = GeneratedLinesStore::global(cx);
     let ready = cx.subscribe(&store, move |_, event: &GeneratedLinesReady, cx| {
         if event.document == document {
-            stop_waiting(document, revision, cx);
+            stop_waiting(document, cx);
         }
     });
     let changed = cx.subscribe(&store, move |_, event: &GeneratedLinesChanged, cx| {
         if event.document == document && !is_being_made(document, cx) {
-            stop_waiting(document, revision, cx);
+            stop_waiting(document, cx);
         }
     });
-    cx.set_global(WaitingBake {
-        bake: Some(bake),
-        _until_made: vec![ready, changed],
-    });
+    let waiting = WaitingBakes {
+        revision,
+        bakes,
+        _until_made: [ready, changed],
+    };
+    let all = &mut cx.default_global::<WaitingByDocument>().0;
+    if all.insert(document, waiting).is_some() {
+        tell(open, tr(cx, "hss-generated-not-ready"), cx);
+    }
 }
 
-fn stop_waiting(document: DocumentId, revision: u64, cx: &mut App) {
-    let waiting = std::mem::take(cx.default_global::<WaitingBake>());
-    let (Some(bake), Some(open)) = (waiting.bake, Open::of(document, cx)) else {
+fn stop_waiting(document: DocumentId, cx: &mut App) {
+    let all = &mut cx.default_global::<WaitingByDocument>().0;
+    let waiting = all.remove(&document);
+    let (Some(waiting), Some(open)) = (waiting, Open::of(document, cx)) else {
         return;
     };
-    if revision_of(&open, cx) == revision {
-        bake(&open, cx);
+    if revision_of(&open, cx) == waiting.revision {
+        bake_in_turn(open, waiting.bakes, cx);
     } else {
         tell(&open, tr(cx, "hss-generated-not-ready"), cx);
     }
 }
 
 fn bake_lines(open: &Open, sources: &[LineId], cx: &mut App) -> Option<Baked> {
+    let not_baked = sources_among(sources.iter().copied(), open, cx, usize::MAX, None);
+    if not_baked.is_empty() && !sources.is_empty() {
+        return None;
+    }
     let view = view_to_bake(open, cx);
     change(open, "hss-generated-bake", cx, |doc| {
-        bake(doc, &view, sources)
+        bake(doc, &view, &not_baked)
     })
 }
 
@@ -859,6 +901,59 @@ mod tests {
             assert_eq!(texts[0], (true, "new".to_owned()));
             assert!(texts.len() > 2, "{texts:?}");
             assert!(texts.iter().all(|(_, text)| !text.contains("old")));
+        });
+    }
+
+    #[gpui::test]
+    fn each_bake_asked_for_while_lines_are_made_is_done(cx: &mut TestAppContext) {
+        const TWO: &str = "HikariSub Source 1\n\n[style Sign]\nfont: 50 Arial\n\n\
+            @aaaaaaaa 0:01.000 0:02.000\nstyle: Sign\n> first\n\n\
+            @cccccccc 0:03.000 0:04.000\nstyle: Sign\n> second\n\n\
+            [effect bbbbbbbb] gradient\nsource: aaaaaaaa\nmode: by-char\n\
+            tag: 1c &H000000FF &H00FF0000\n\n\
+            [effect dddddddd] gradient\nsource: cccccccc\nmode: by-char\n\
+            tag: 1c &H000000FF &H00FF0000\n";
+        let settle = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        };
+        let (_desk, open) = cx.update(|cx| {
+            let desk = Desk::new("bake-queue", cx);
+            crate::generated_lines::install(cx);
+            let open = open_file(&desk, "ep.hss", TWO, cx);
+            (desk, open)
+        });
+        settle(cx);
+        let sources = cx.update(|cx| {
+            let document = open.session.read(cx).document();
+            let sources: Vec<LineId> = document.lines().map(|line| line.id).collect();
+            open.session.update(cx, |session, cx| {
+                session.edit_draft_text(sources[0], b"new".to_vec(), cx);
+            });
+            for source in [sources[0], sources[1], sources[0]] {
+                open.session.update(cx, |session, cx| {
+                    session.set_selection(Selection::single(source), cx);
+                });
+                assert_eq!(run(BAKE, Value::Null, cx), json!({ "waiting": true }));
+            }
+            sources
+        });
+        for _ in 0..sources.len() {
+            settle(cx);
+        }
+        cx.update(|cx| {
+            let document = open.session.read(cx).document();
+            let lines: Vec<_> = document
+                .lines()
+                .map(|line| (line.id, line.comment))
+                .collect();
+            let [source_a, (_, false), source_b, (_, false)] = lines[..] else {
+                panic!("one generated Line after each source: {lines:?}");
+            };
+            assert_eq!(
+                [source_a, source_b],
+                [(sources[0], true), (sources[1], true)]
+            );
         });
     }
 

@@ -875,6 +875,7 @@ A change of an included file's Line is made in that file, as any other edit of i
   - the video's size, if that Lua can ask for it, or the file has templates or graphs and the video isn't the shape of `playres:`;
   - the sound, if a graph reads it. So a file that reads none of these has the same stamp from the app with a video open and from `hikarisub compile`;
   - each font it uses, by content;
+  - each image a graph reads, by content;
   - the seed;
   - the file's `engine:` level and `requires:` features;
   - the app version and LuaJIT's version.

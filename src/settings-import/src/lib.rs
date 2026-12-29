@@ -4,6 +4,7 @@ pub mod aegisub;
 pub mod config;
 pub mod controller;
 pub mod decode;
+pub mod note;
 pub mod plan;
 pub mod store;
 pub mod tables;
@@ -24,6 +25,7 @@ pub use decode::{
     decode_settings_text, is_safe_relative_path, sha256_hex,
 };
 pub use hikari_hotkeys::{HotkeyFile, HotkeyRecord, read_hotkey_file};
+pub use note::RowNote;
 pub use plan::{
     Destination, DestinationFile, Disposition, KnownSource, MAPPING_VERSION, MacroProblemFn,
     PathExistsFn, Plan, PlanOptions, PlanRow, Profile, Receipt, RendererInstalledFn, RowKind,

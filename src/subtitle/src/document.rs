@@ -706,6 +706,32 @@ impl<L: LinePayload> Document<L> {
         Some(self.insert_at(s, r, line, offset))
     }
 
+    pub fn put_back_line(&mut self, before: Option<LineId>, line: &L) -> bool {
+        let id = line.id();
+        if self.position(id).is_some() {
+            return false;
+        }
+        let place = match before {
+            Some(before) => self
+                .position(before)
+                .zip(self.line(before).map(|next| next.span().offset)),
+            None => self.last_events().map(|s| {
+                let section = &self.parts.sections[s];
+                ((s, section.records.len()), end_of_section(section))
+            }),
+        };
+        let Some(((s, r), offset)) = place else {
+            return false;
+        };
+        self.reserve_line_ids(id.0 + 1);
+        self.parts.sections[s]
+            .records
+            .insert(r, Record::Line(line.inserted_as(id, offset)));
+        self.touched.lines.insert(id);
+        self.moved();
+        true
+    }
+
     /// Like [`Self::append_line`] for each of `lines` in order, but looks the end up once. `None` without an Events
     /// section.
     pub fn append_lines(&mut self, lines: &[L]) -> Option<Vec<LineId>> {

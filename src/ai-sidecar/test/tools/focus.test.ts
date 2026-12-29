@@ -34,6 +34,14 @@ describe("UiFocusHint extraction and throttling", () => {
             worker: "typesetter-1",
         });
 
+        expect(focusHintFromToolCall("lines.get", { document: 3, ids: [5] }, { revision: 1, lines: [] })).toEqual({
+            kind: "highlightLines",
+            lineIds: [5],
+            scrollTo: 5,
+            label: "lines.get",
+            document: 3,
+        });
+
         expect(focusHintFromToolCall("typeset.shift", { lines: [21, 22], dx: 5, dy: -3 }, {})).toEqual({
             kind: "highlightLines",
             lineIds: [21, 22],

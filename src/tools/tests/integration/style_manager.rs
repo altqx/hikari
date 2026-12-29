@@ -750,6 +750,32 @@ fn saving_a_catalogue_replaces_its_file_and_a_failed_move_keeps_the_original() {
 }
 
 #[test]
+fn a_catalogue_that_could_not_be_read_is_never_overwritten() {
+    let dirs = TierDirs::new("unreadable");
+    dirs.write(&dirs.mine, "Default", &[named_arial("Default")]);
+    dirs.write(&dirs.mine, "Show", &[named_arial("Show")]);
+    let file = dirs.mine.join("Show.sty");
+    let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(catalogs.choose(b"Show"));
+    assert!(catalogs.unreadable() && catalogs.read_only());
+
+    fs::remove_dir(&file).unwrap();
+    dirs.write(&dirs.mine, "Show", &[named_arial("Show")]);
+    catalogs.styles_mut().push(named_arial("New"));
+    catalogs.mark_changed();
+    catalogs.save();
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        write_catalog(&[named_arial("Show")])
+    );
+    assert!(catalogs.choose(b"Show"));
+    assert!(!catalogs.read_only());
+    assert_eq!(catalogs.styles()[0].name, b"Show");
+}
+
+#[test]
 fn an_unsaved_catalogue_stays_shown_and_project_catalogues_stay_in_the_project() {
     let dirs = TierDirs::new("refused-writes");
     dirs.write(&dirs.mine, "Default", &[named_arial("Default")]);

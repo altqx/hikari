@@ -33,6 +33,13 @@ fn file_in(folder: &Path, name: &str) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+fn decoded(bytes: Vec<u8>) -> Option<String> {
+    if bytes.len() > MAX_PROJECT_FILE_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 pub(crate) fn op_translation_project(
     host: &ApiHost<'_>,
     caller: &Caller,
@@ -43,12 +50,11 @@ pub(crate) fn op_translation_project(
     };
     let read = |name: &str| {
         let path = file_in(&folder, name)?;
-        let bytes = host
-            .files
-            .as_deref()?
-            .read(&path, MAX_PROJECT_FILE_BYTES + 1)
-            .filter(|bytes| bytes.len() <= MAX_PROJECT_FILE_BYTES)?;
-        String::from_utf8(bytes).ok()
+        decoded(
+            host.files
+                .as_deref()?
+                .read(&path, MAX_PROJECT_FILE_BYTES + 1)?,
+        )
     };
     let files: Vec<Value> = PROJECT_FILES
         .into_iter()
@@ -85,6 +91,18 @@ pub(crate) fn op_translation_project_write(
             json!({ "reason": "not_written" }),
         );
     };
+    let unreadable = host
+        .files
+        .as_deref()
+        .and_then(|files| files.read(&path, MAX_PROJECT_FILE_BYTES + 1))
+        .is_some_and(|bytes| decoded(bytes).is_none());
+    if unreadable {
+        return fail_with(
+            errors::REFUSED,
+            format!("\"{name}\" is larger than 16 MiB or isn't UTF-8, so it was left as it is."),
+            json!({ "reason": "not_written" }),
+        );
+    }
     write_or_stage(host, caller, &path, name, data.as_bytes())?;
     Ok(json!({ "file": name, "size": data.len() }))
 }

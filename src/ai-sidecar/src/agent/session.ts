@@ -8,6 +8,7 @@ import {
     ErrorCode,
     Method,
     type PlanStatus,
+    promptEffort,
     type SessionCompactParams,
     type SessionCompactResult,
     type SessionModel,
@@ -23,7 +24,7 @@ import {
 } from "../protocol";
 import { ProviderError } from "../providers/errors";
 import { adaptMessagesForCapabilities } from "../providers/fallback";
-import type { Capabilities, CompleteParams, Finished, Message, Part, StopReason, ToolCall, ToolDefinition, Update, VideoReadCall } from "../providers/types";
+import type { Capabilities, CompleteParams, Finished, Message, Part, ReasoningEffort, StopReason, ToolCall, ToolDefinition, Update, VideoReadCall } from "../providers/types";
 import { RpcError } from "../rpc";
 import { kReadSkillTool, Skills, withSkills } from "../skills/skills";
 import type { Tool } from "../tools/catalogue";
@@ -128,6 +129,7 @@ export class AgentSession {
     readonly history: Message[];
     private model: SessionModel;
     private webSearch: boolean;
+    private effort?: ReasoningEffort;
     private readonly tools: ToolSet;
     private turn?: Turn;
     private pendingText = "";
@@ -162,6 +164,7 @@ export class AgentSession {
         this.historyChars = messageChars(this.history);
         this.model = params.model;
         this.webSearch = params.webSearch === true;
+        this.effort = params.reasoningEffort;
         this.contextTokens = params.contextTokens || kDefaultContextTokens;
         this.autoCompact = params.autoCompact === true;
         this.tools = tools(() => this.webSearch);
@@ -176,6 +179,7 @@ export class AgentSession {
             throw new RpcError(ErrorCode.busy, "A turn is already running in this session");
         if (params.model)
             this.model = params.model;
+        this.effort = promptEffort(params, this.effort);
         if (params.webSearch !== undefined)
             this.webSearch = params.webSearch;
         if (params.contextTokens)
@@ -268,6 +272,8 @@ export class AgentSession {
             const videoReadCalls = finished.videoReadCalls ?? [];
             const parts: Part[] = finished.text ? [{ type: "text", text: finished.text }] : [];
             parts.push(...finished.toolCalls, ...videoReadCalls);
+            if (parts.length > 0 && finished.providerState)
+                parts.push(finished.providerState);
             if (parts.length > 0)
                 this.keep({ author: "assistant", parts });
             if (finished.toolCalls.length === 0 && videoReadCalls.length === 0)
@@ -538,6 +544,7 @@ export class AgentSession {
                 ...(caching === undefined ? {} : { caching }),
                 ...(this.params.maxOutputTokens ? { maxOutputTokens: this.params.maxOutputTokens } : {}),
                 ...(this.webSearch ? { webSearch: true } : {}),
+                ...(this.effort ? { reasoningEffort: this.effort } : {}),
             },
         };
     }

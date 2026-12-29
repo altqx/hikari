@@ -196,6 +196,8 @@ styles-hidden-by-the-project-s-3e498633 = 已被项目副本覆盖隐藏。复�
 
 styles-this-catalogue-comes-with-a = 由插件提供且为只读。
 
+styles-this-catalogue-could-not-be-read = 无法读取此样式库的文件，因此无法更改。请重新选择该样式库以重试。
+
 styles-copy-to-my-catalogues = 复制到我的样式库
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = 将所选样式库中的样式复制到此文件
@@ -244,7 +246,7 @@ styles-130-johab = 130 - 朝鲜文（Johab）
 
 styles-134-chinese-gb2312 = 134 - 简体中文（GB2312）
 
-styles-135-chinese-big5 = 135 - 繁体中文（BIG5）
+styles-136-chinese-big5 = 136 - 繁体中文（BIG5）
 
 styles-161-greek = 161 - 希腊语
 

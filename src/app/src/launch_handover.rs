@@ -152,6 +152,13 @@ impl Handover {
     }
 }
 
+pub fn started_program(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<Handover>()
+        .map_or_else(running_program, |handover| {
+            handover.program_at_start.clone()
+        })
+}
+
 /// Linux gives a path ending in " (deleted)" once an update has replaced the program.
 fn running_program() -> Option<PathBuf> {
     std::env::var_os("APPIMAGE")

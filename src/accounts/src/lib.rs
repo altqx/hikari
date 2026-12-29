@@ -31,6 +31,7 @@ mod tests {
     use std::collections::HashMap;
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
@@ -262,6 +263,73 @@ mod tests {
             store.load_session().unwrap().unwrap().refresh_token(),
             "hkr_refresh_initial"
         );
+        server.finish();
+    }
+
+    #[test]
+    fn cancelling_during_in_flight_exchange_stores_no_credentials() {
+        let accept_callback = || {
+            let session =
+                LoopbackAuthSession::bind_sign_in("https://accounts.hikarisub.org").unwrap();
+            let cancel = session.cancel_handle();
+            let target = format!("/callback?code=code-1&state={}", session.pkce().state());
+            let port = session.port();
+            let browser = thread::spawn(move || send_loopback_http(port, &target));
+            let callback = session.wait_for_callback(Duration::from_secs(5)).unwrap();
+            browser.join().unwrap();
+            (callback, cancel)
+        };
+        let (sign_in_callback, cancel_sign_in) = accept_callback();
+        let (install_callback, cancel_install) = accept_callback();
+        let account = json!({ "id": "acc-1", "github_login": "octocat", "created_at": 1 });
+        let profile: AccountProfile = serde_json::from_value(account.clone()).unwrap();
+
+        let server = LoopbackServer::spawn(2, move |req| {
+            match req.path.as_str() {
+                "/v1/auth/exchange" => cancel_sign_in.store(true, Ordering::SeqCst),
+                github_clone::GITHUB_APP_EXCHANGE_PATH => {
+                    cancel_install.store(true, Ordering::SeqCst);
+                }
+                other => panic!("unexpected request: {other}"),
+            }
+            let body = json!({
+                "access_token": "access",
+                "refresh_token": "refresh",
+                "expires_in": 3600,
+                "account": account
+            });
+            (200, vec![], serde_json::to_vec(&body).unwrap())
+        });
+        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        let client = Arc::new(
+            AccountClient::new(
+                AccountClientConfig::with_base_url(&server.base_url, "0.1.0"),
+                Arc::clone(&store),
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(
+            client.exchange_code(&sign_in_callback),
+            Err(AccountError::Cancelled)
+        );
+        assert_eq!(store.load_session().unwrap(), None);
+
+        store
+            .save_session(&SessionTokens::new(
+                "hka_live".to_owned(),
+                "hkr_live".to_owned(),
+                3600,
+                profile,
+            ))
+            .unwrap();
+        let clone_client = github_clone::GitHubCloneClient::new(client);
+        assert!(matches!(
+            clone_client.exchange_install_code(&install_callback),
+            Err(AccountError::Cancelled)
+        ));
+        assert!(!clone_client.is_connected().unwrap());
+        assert!(store.load_session().unwrap().is_some());
         server.finish();
     }
 
@@ -549,6 +617,91 @@ mod tests {
         );
         signout_handle.join().unwrap().unwrap();
         assert_eq!(store.load_session().unwrap(), None);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn slow_sign_out_keeps_a_session_signed_in_meanwhile() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sign_out_entered_tx, sign_out_entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_sign_out_tx, release_sign_out_rx) = std::sync::mpsc::channel::<()>();
+        let account = json!({ "id": "acc-1", "github_login": "octocat", "created_at": 1 });
+        let profile: AccountProfile = serde_json::from_value(account.clone()).unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut sign_out_stream, _) = listener.accept().unwrap();
+            let sign_out = read_request(&mut sign_out_stream);
+            assert_eq!(sign_out.path, "/v1/auth/sign-out");
+            assert_eq!(
+                sign_out.headers.get("authorization").map(String::as_str),
+                Some("Bearer hka_old")
+            );
+            sign_out_entered_tx.send(()).unwrap();
+
+            let (mut exchange_stream, _) = listener.accept().unwrap();
+            assert_eq!(read_request(&mut exchange_stream).path, "/v1/auth/exchange");
+            let body = serde_json::to_vec(&json!({
+                "access_token": "hka_new",
+                "refresh_token": "hkr_new",
+                "expires_in": 3600,
+                "account": account
+            }))
+            .unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            exchange_stream.write_all(head.as_bytes()).unwrap();
+            exchange_stream.write_all(&body).unwrap();
+            exchange_stream.flush().unwrap();
+
+            release_sign_out_rx.recv().unwrap();
+            sign_out_stream
+                .write_all(
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            sign_out_stream.flush().unwrap();
+        });
+
+        let store = Arc::new(LocalAccountStore::new(Arc::new(LocalKeyring::default())));
+        store
+            .save_session(&SessionTokens::new(
+                "hka_old".to_owned(),
+                "hkr_old".to_owned(),
+                3600,
+                profile,
+            ))
+            .unwrap();
+        store
+            .write_secret(GITHUB_APP_CREDENTIAL_ACCOUNT, "old-grant")
+            .unwrap();
+        let client = Arc::new(
+            AccountClient::new(
+                AccountClientConfig::with_base_url(format!("http://{addr}"), "0.1.0"),
+                Arc::clone(&store),
+            )
+            .unwrap(),
+        );
+
+        let sign_out_client = Arc::clone(&client);
+        let sign_out = thread::spawn(move || sign_out_client.sign_out());
+        sign_out_entered_rx.recv().unwrap();
+        client
+            .exchange_code(&AuthCallback::new("code".to_owned(), "v".repeat(43), 50000))
+            .unwrap();
+        release_sign_out_tx.send(()).unwrap();
+        sign_out.join().unwrap().unwrap();
+
+        assert_eq!(
+            store.load_session().unwrap().unwrap().access_token(),
+            "hka_new"
+        );
+        assert_eq!(
+            store.read_secret(GITHUB_APP_CREDENTIAL_ACCOUNT).unwrap(),
+            None
+        );
         server.join().unwrap();
     }
 

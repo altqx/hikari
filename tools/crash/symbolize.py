@@ -19,6 +19,13 @@ RECORD_FRAME = re.compile(r"^(frame|render-frame) ([A-Za-z0-9_.+-]{1,80}) 0x([0-
 REPORT_FRAME = re.compile(r"^\s*#\s*(\d+)\s+([A-Za-z0-9_.+-]{1,80})\s+\+0x([0-9a-f]{1,16})\s*$")
 VERSION = r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?)"
 MAIN, RENDER = "main thread", "render thread"
+SYMBOLS = {
+    ("windows", "x86_64"): "HikariSub-{}-windows-x64-symbols.zip",
+    ("windows", "arm64"): "HikariSub-{}-windows-arm64-symbols.zip",
+    ("linux", "x86_64"): "hikarisub-symbols-{}-linux-x86_64.tar.xz",
+    ("linux", "arm64"): "hikarisub-symbols-{}-linux-aarch64.tar.xz",
+}
+ARCHES = ("x86_64", "arm64")
 
 
 def parse(text):
@@ -58,16 +65,27 @@ def parse(text):
     return dict(sorted(stacks.items(), key=lambda s: s[0] != MAIN)), version
 
 
+def architecture(text):
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        arch = data.get("properties", data).get("arch")
+        return arch if arch in ARCHES else None
+    m = re.search(r"^\s*HikariSub " + VERSION + r" \(.*\n.* · (x86_64|arm64) · ", text, re.MULTILINE)
+    return m.group(2) if m else None
+
+
 def windows(frames):
     return any(m.lower().endswith((".exe", ".dll")) for m, _ in frames)
 
 
-def download(version, platform, repo):
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hikari-symbols" / version / platform
+def download(version, platform, arch, repo):
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hikari-symbols" / version / f"{platform}-{arch}"
     if cache.is_dir():
         return cache
-    name = (f"HikariSub-{version}-windows-x64-symbols.zip" if platform == "windows"
-            else f"hikarisub-symbols-{version}-linux-x86_64.tar.xz")
+    name = SYMBOLS[platform, arch].format(version)
     cache.parent.mkdir(parents=True, exist_ok=True)
     partial = Path(tempfile.mkdtemp(prefix=f".{platform}-", dir=cache.parent))
     try:
@@ -171,9 +189,11 @@ def main():
     ap.add_argument("report")
     ap.add_argument("--symbols", help="folder with the symbols (default: download the release's)")
     ap.add_argument("--version", help="the version that crashed (default: read from the report)")
+    ap.add_argument("--arch", choices=ARCHES, help="the processor of the build that crashed (default: read from the report)")
     ap.add_argument("--repo", default=REPO_DEFAULT)
     a = ap.parse_args()
-    stacks, version = parse(Path(a.report).read_text(encoding="utf-8", errors="replace"))
+    text = Path(a.report).read_text(encoding="utf-8", errors="replace")
+    stacks, version = parse(text)
     version = a.version or version
     frames = [f for stack in stacks.values() for f in stack]
     if not frames:
@@ -182,7 +202,10 @@ def main():
     if not symbols:
         if not version:
             sys.exit("no version in the report; give --version")
-        symbols = download(version, "windows" if windows(frames) else "linux", a.repo)
+        arch = a.arch or architecture(text)
+        if not arch:
+            sys.exit("no processor architecture in the report; give --arch")
+        symbols = download(version, "windows" if windows(frames) else "linux", arch, a.repo)
     print(f"HikariSub {version or '(version unknown)'}, {len(frames)} frames")
     resolved = 0
     for thread, stack in stacks.items():

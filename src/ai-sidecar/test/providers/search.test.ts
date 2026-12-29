@@ -32,6 +32,27 @@ function toolTypes(wire: Wire, body: any): string[] {
     return (body.tools ?? []).map((t: { type: string }) => t.type);
 }
 
+describe("reasoning effort", () => {
+    test.each([
+        ["chat-completions", undefined, "openai/gpt-5.4", { reasoning: { effort: "low" } }],
+        ["chat-completions", "custom", "local", { reasoning_effort: "low" }],
+        ["chat-completions", "openai", "gpt-5.4", {}],
+        ["responses", undefined, "gpt-5.4", { reasoning: { effort: "low" } }],
+        ["anthropic-messages", undefined, "claude-opus-5-6", { output_config: { effort: "low" } }],
+        ["anthropic-messages", undefined, "claude-sonnet-4-5-20250929", {}],
+        ["anthropic-messages", undefined, "claude-opus-4-20250514", {}],
+        ["gemini", undefined, "gemini-3.5-flash", { thinkingConfig: { thinkingLevel: "LOW" } }],
+        ["gemini", undefined, "gemini-2.5-flash", { thinkingConfig: { thinkingBudget: 1024 } }],
+        ["gemini", undefined, "gemini-2.0-flash", {}],
+    ] as const)("%s (%s) sends %s its own setting, or none where the model refuses one", async (wire, preset, model, expected) => {
+        h.mock.replies.push({ chunks: kEnd[wire]() });
+        await h.turn(h.service(wire, h.mock.base, preset), { ...asking(false), model, reasoningEffort: "low" });
+        const body = h.mock.received[0]!.json() as any;
+        const { reasoning, reasoning_effort, output_config, thinkingConfig } = { ...body, ...body.generationConfig };
+        expect(JSON.parse(JSON.stringify({ reasoning, reasoning_effort, output_config, thinkingConfig }))).toEqual(expected);
+    });
+});
+
 describe("native web search", () => {
     test.each(kWires)("%s sends its search tools only while web search is on", async (wire) => {
         for (const webSearch of [undefined, false, true]) {
@@ -104,6 +125,10 @@ describe("citations", () => {
         h.mock.replies.push({
             chunks: [
                 sse("message_start", { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } }),
+                sse("content_block_start", { type: "content_block_start", index: 3, content_block: { type: "thinking", thinking: "", signature: "" } }),
+                sse("content_block_delta", { type: "content_block_delta", index: 3, delta: { type: "signature_delta", signature: "sig" } }),
+                sse("content_block_stop", { type: "content_block_stop", index: 3 }),
+                sse("content_block_start", { type: "content_block_start", index: 4, content_block: { type: "server_tool_use", id: "srvtoolu_2", name: "web_search", input: {} } }),
                 sse("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} } }),
                 sse("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"query":"aimer"}' } }),
                 sse("content_block_stop", { type: "content_block_stop", index: 0 }),
@@ -137,13 +162,15 @@ describe("citations", () => {
         expect(blocks[2].text).toBe("Aimer.");
         expect(blocks[2].citations).toHaveLength(3);
 
-        h.mock.replies.push({ chunks: kEnd["anthropic-messages"]() });
-        await h.stream("anthropic-messages", asking(true, [
-            { author: "assistant", parts: [{ type: "text", text: "Aimer." }, state] },
-            { author: "user", parts: [{ type: "text", text: "Thanks" }] },
-        ]));
-        const replay = (h.mock.received[1]!.json() as any).messages[1];
-        expect(replay).toEqual({ role: "assistant", content: blocks });
+        for (const [webSearch, content] of [[true, blocks], [false, [{ type: "text", text: "Aimer." }]]] as const) {
+            h.mock.replies.push({ chunks: kEnd["anthropic-messages"]() });
+            await h.stream("anthropic-messages", asking(webSearch, [
+                { author: "assistant", parts: [{ type: "text", text: "Aimer." }, state] },
+                { author: "user", parts: [{ type: "text", text: "Thanks" }] },
+            ]));
+            const replay = (h.mock.received.at(-1)!.json() as any).messages[1];
+            expect(replay).toEqual({ role: "assistant", content });
+        }
     });
 
     test("a turn without a server search keeps no provider state", async () => {

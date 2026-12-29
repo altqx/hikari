@@ -13,8 +13,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{MemoryStorage, Settings};
 use hikari_settings_import::{
-    ImportStatus, RowView, SettingsImportController, SettingsImportStore, SharedMacroProblemFn,
-    program_folder,
+    ImportStatus, RowNote, RowView, SettingsImportController, SettingsImportStore,
+    SharedMacroProblemFn, program_folder,
 };
 use hikari_shell::controls::{CheckBox, LinkButton, Segment, SegmentedButtons, TextField};
 use hikari_shell::{
@@ -202,6 +202,14 @@ fn status_of(row: &RowView, cx: &App) -> String {
     tr(id, cx)
 }
 
+fn note_text(note: &RowNote, cx: &App) -> String {
+    let args: Vec<_> = ["arg1", "arg2"]
+        .into_iter()
+        .zip(note.args.iter().cloned())
+        .collect();
+    tr_args(note.ftl, &args, cx)
+}
+
 fn details(row: Option<&RowView>, cx: &App) -> String {
     let Some(row) = row else {
         return tr("settings-import-choose-a-row-to-see", cx);
@@ -213,6 +221,7 @@ fn details(row: Option<&RowView>, cx: &App) -> String {
     if !row.destination.is_empty() {
         first.push_str(&format!("  →  {}", row.destination));
     }
+    let notes: Vec<String> = row.notes.iter().map(|note| note_text(note, cx)).collect();
     let paths = (!row.paths.is_empty()).then(|| {
         tr_args(
             "settings-import-paths-not-found-kept-as",
@@ -220,7 +229,7 @@ fn details(row: Option<&RowView>, cx: &App) -> String {
             cx,
         )
     });
-    [Some(first), Some(row.reason.clone()), paths]
+    [Some(first), Some(notes.join(" · ")), paths]
         .into_iter()
         .flatten()
         .filter(|t| !t.is_empty())

@@ -2436,9 +2436,8 @@ pub(crate) fn resize_panel_to(
         if !slot.open || slot.active.as_deref() != Some(name) {
             return false;
         }
-        let delta = width as f32 - slot.width;
         dock.update(cx, |d, cx| {
-            d.resize_sidebar_by(edge, delta, window, cx);
+            d.resize_sidebar_to(edge, width as f32, window, cx);
             cx.emit(DockWorkspaceEvent::SideBarsChanged);
         });
         schedule_save_of(window, cx);

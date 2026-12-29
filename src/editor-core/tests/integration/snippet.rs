@@ -133,3 +133,12 @@ fn a_press_outside_the_snippet_is_not_covered() {
     assert!(!walk.covers(1));
     assert!(!walk.covers(6));
 }
+
+#[test]
+fn unclosed_defaults_stay_as_text_without_repeated_parsing() {
+    let open = "${1:".repeat(64);
+    let e = expand(&format!("{open}a ${{2:b}} $3"));
+    assert_eq!(e.text, format!("{open}a b "));
+    let numbers: Vec<i32> = e.stops.iter().map(|stop| stop.number).collect();
+    assert_eq!(numbers, [2, 3, 0]);
+}

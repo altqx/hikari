@@ -8,7 +8,7 @@ use hikari_hss::{
 };
 use hikari_hss_compile::{CheckDiagnostic, CheckReport, CheckSeverity, check_source_with_resolver};
 use hikari_hss_session::{
-    ConvertError, FsIncludeResolver, HeadlessConversion, HeadlessConvertError,
+    AddedFile, ConvertError, FsIncludeResolver, HeadlessConversion, HeadlessConvertError,
     HeadlessConvertOptions, HssBinding, IncludeSource, NotCarried, convert_ass_bytes_headless,
     convert_ass_document_headless, open_hss,
 };
@@ -118,6 +118,18 @@ impl ConfinedIncludeResolver {
         file: &Path,
         project: Option<&Path>,
     ) -> Self {
+        Self::build_with_added(api, host, caller, source, file, project, &[])
+    }
+
+    pub(crate) fn build_with_added(
+        api: &Api,
+        host: &ApiHost<'_>,
+        caller: &Caller,
+        source: &[u8],
+        file: &Path,
+        project: Option<&Path>,
+        added: &[AddedFile],
+    ) -> Self {
         let mut files = HashMap::new();
         let Some(folder) = file.parent().filter(|p| !p.as_os_str().is_empty()) else {
             return Self { files };
@@ -150,6 +162,10 @@ impl ConfinedIncludeResolver {
             }
             let target = resolve_relative_include(&current_path, &raw_rel);
             if files.contains_key(&target) {
+                continue;
+            }
+            if let Some(unsaved) = added.iter().find(|file| file.path == target) {
+                files.insert(target, Ok(unsaved.bytes.clone()));
                 continue;
             }
             let candidate = folder.join(&target);

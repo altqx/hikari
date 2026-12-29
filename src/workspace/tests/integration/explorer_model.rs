@@ -351,6 +351,15 @@ fn rename_keeps_the_selection_and_open_folders() {
     assert_eq!(renamed_file, fx.at("ep03.ass"));
     assert!(row_named(&model, "ep03.ass").is_some());
     assert!(row_named(&model, "ep02.ass").is_none());
+
+    model
+        .rename(&fx.at("ep03.ass"), "EP03.ass")
+        .expect("change only the case");
+    assert!(row_named(&model, "EP03.ass").is_some());
+    if cfg!(target_os = "linux") {
+        std::fs::write(fx.at("ep03.ass"), "another file").unwrap();
+        assert!(model.rename(&fx.at("EP03.ass"), "ep03.ass").is_err());
+    }
 }
 
 #[test]

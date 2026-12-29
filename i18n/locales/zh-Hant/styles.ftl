@@ -196,6 +196,8 @@ styles-hidden-by-the-project-s-3e498633 = 已被專案副本隱藏。請先複�
 
 styles-this-catalogue-comes-with-a = 由外掛程式提供，為唯讀狀態。
 
+styles-this-catalogue-could-not-be-read = 無法讀取此目錄的檔案，因此無法變更。請重新選擇該目錄以重試。
+
 styles-copy-to-my-catalogues = 複製至個人目錄
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = 將選取的目錄樣式複製到此檔案
@@ -244,7 +246,7 @@ styles-130-johab = 130 - 韓文（Johab）
 
 styles-134-chinese-gb2312 = 134 - 簡體中文（GB2312）
 
-styles-135-chinese-big5 = 135 - 繁體中文（BIG5）
+styles-136-chinese-big5 = 136 - 繁體中文（BIG5）
 
 styles-161-greek = 161 - 希臘文
 

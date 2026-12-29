@@ -19,11 +19,13 @@ use hikari_hss_session::HssBinding;
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Map, Value, json};
 
+use crate::effects_ops::check_writable;
 use crate::host::{AlignRequest, ApiHost, HssTemplatePreviewOutcome};
 use crate::hss_patch_ops::{ConfinedIncludeResolver, DenyIncludeResolver};
 use crate::media_ops::no_line;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
+use crate::timing_ops::strip_ass_text;
 
 const MIN_SYLLABLE_MS: i32 = 10;
 
@@ -198,8 +200,9 @@ fn lines_of(document: &SubtitleDocument, ids: &Value) -> Result<Vec<Line>, Box<A
 fn without_blocks(text: &[u16]) -> Vec<u16> {
     let mut out = Vec::with_capacity(text.len());
     let mut inside = false;
-    for &c in text {
-        if c == u16::from(b'{') {
+    let last_close = text.iter().rposition(|&c| c == u16::from(b'}'));
+    for (at, &c) in text.iter().enumerate() {
+        if c == u16::from(b'{') && last_close.is_some_and(|close| at < close) {
             inside = true;
         } else if c == u16::from(b'}') && inside {
             inside = false;
@@ -735,7 +738,7 @@ pub(crate) fn op_karaoke_apply_template(
         let Some(docs) = host.documents.as_deref() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
-        let doc_id = resolve_document(docs, caller, params)?;
+        let doc_id = check_writable(host, caller, params)?;
         let Some(session) = docs.session(doc_id) else {
             return fail_with(
                 errors::NOT_FOUND,
@@ -743,9 +746,6 @@ pub(crate) fn op_karaoke_apply_template(
                 json!({ "document": doc_id.0 }),
             );
         };
-        if session.is_protected() || session.is_read_only() || docs.reference() == Some(doc_id) {
-            return fail(errors::READ_ONLY, "The Document cannot be changed now.");
-        }
         let revision = params["revision"].as_u64().unwrap_or(0);
         if revision != session.revision() {
             return fail_with(
@@ -885,11 +885,11 @@ pub(crate) fn op_karaoke_align(
     for line in &lines {
         request.start_ms = request.start_ms.min(ms_of(&line.start));
         request.end_ms = request.end_ms.max(ms_of(&line.end));
-        let words = from_u16(&without_blocks(&to_u16(&line.text)));
+        let words = strip_ass_text(&line.text);
         if !request.text.is_empty() {
             request.text.push('\n');
         }
-        request.text.push_str(&words);
+        request.text.push_str(words.trim());
     }
     if request.end_ms <= request.start_ms {
         return bad_param("/lines", "the Lines last no time");

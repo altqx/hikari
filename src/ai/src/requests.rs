@@ -454,14 +454,6 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
             if let Some(p) = st.pending.get_mut(&id) {
                 p.request_id = req_id;
             }
-        } else {
-            self.core.end_completion(
-                id,
-                StreamEvent::Failed(AiError::with_detail(
-                    ErrorKind::Network,
-                    "the AI sidecar is not installed",
-                )),
-            );
         }
         id
     }

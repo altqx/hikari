@@ -462,8 +462,8 @@ impl SelectLinesDialogView {
                 continue;
             };
             result.count += one.count;
-            if one.clipboard.is_some() {
-                result.clipboard = one.clipboard;
+            if let Some(rows) = one.clipboard {
+                result.clipboard.get_or_insert_default().extend(rows);
             }
             if result.invalid_expression.is_none() {
                 result.invalid_expression = one.invalid_expression;

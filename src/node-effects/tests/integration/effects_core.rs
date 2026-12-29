@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -417,6 +418,110 @@ fn a_stopped_run_leaves_nothing_for_the_next_one_to_reuse() {
         trace.values["echo"].get("out"),
         Some(NodeValue::Number(_))
     ));
+}
+
+fn wired_graph(nodes: &[&str], wires: &[(&str, &str)]) -> String {
+    let wires: Vec<_> = wires
+        .iter()
+        .map(|(from, to)| json!({"from": from, "to": to}))
+        .collect();
+    format!(
+        r#"{{"format": 1, "nodes": [{{"id": "syl", "type": "units.for_each"}}, {}], "wires": {}}}"#,
+        nodes.join(", "),
+        json!(wires)
+    )
+}
+
+#[test]
+fn a_cached_run_after_a_graph_edit_matches_a_fresh_one() {
+    let emit = r#"{"id": "a", "type": "output.emit"}"#;
+    let info = r#"{"id": "info", "type": "units.info"}"#;
+    let moved_wire = |to| {
+        wired_graph(
+            &[info, emit],
+            &[("syl.units", "a.units"), ("info.start", to)],
+        )
+    };
+
+    let twice = r#"{"id": "twice", "type": "units.repeat", "fields": {"count": 2}}"#;
+    let first = r#"{"id": "a", "type": "output.emit", "fields": {"order": 0, "layer": 1}}"#;
+    let ordered = |order: i32| {
+        let second = format!(
+            r#"{{"id": "b", "type": "output.emit", "fields": {{"order": {order}, "layer": 2}}}}"#
+        );
+        wired_graph(
+            &[twice, first, &second],
+            &[
+                ("syl.units", "twice.units"),
+                ("twice.units", "a.units"),
+                ("twice.units", "b.units"),
+            ],
+        )
+    };
+
+    let other = r#"{"id": "b", "type": "output.emit"}"#;
+    let root =
+        r#"{"id": "root", "type": "math.calculate", "fields": {"op": "square_root", "a": -1}}"#;
+    let shape_a = r#"{"id": "shape_a", "type": "drawings.text"}"#;
+    let shape_b = r#"{"id": "shape_b", "type": "drawings.text"}"#;
+    let (units_a, units_b) = (("syl.units", "a.units"), ("syl.units", "b.units"));
+
+    let edits: [(String, String, &[&str]); 4] = [
+        (moved_wire("a.start"), moved_wire("a.end"), &[]),
+        (ordered(1), ordered(-1), &[]),
+        (
+            wired_graph(
+                &[root, emit, other],
+                &[
+                    units_a,
+                    units_b,
+                    ("root.result", "a.layer"),
+                    ("root.result", "b.layer"),
+                ],
+            ),
+            wired_graph(&[root, other], &[units_b, ("root.result", "b.layer")]),
+            &["root"],
+        ),
+        (
+            wired_graph(
+                &[shape_a, shape_b, emit, other],
+                &[
+                    units_a,
+                    units_b,
+                    ("shape_a.drawing", "a.drawing"),
+                    ("shape_b.drawing", "b.drawing"),
+                ],
+            ),
+            wired_graph(
+                &[shape_b, other],
+                &[units_b, ("shape_b.drawing", "b.drawing")],
+            ),
+            &["shape_b"],
+        ),
+    ];
+    for (before, after, failing_nodes) in edits {
+        let cache = NodeEffectCache::new();
+        let run = |graph: &str, cache| {
+            let doc = fixture_with(&comment_line("graph x", &graph_text(&graph_of(graph))));
+            let options = NodeEffectOptions {
+                measure: Some(&DEFAULT_MEASURE),
+                wants_places: true,
+                cache,
+                ..NodeEffectOptions::default()
+            };
+            run_document_graph(&doc, graph_line_of(&doc, "x"), options).unwrap()
+        };
+        run(&before, Some(&cache));
+        let cached = run(&after, Some(&cache));
+        let fresh = run(&after, None);
+
+        assert!(!fresh.lines.is_empty(), "{after}");
+        assert_eq!(lines_of(&cached), lines_of(&fresh), "{after}");
+        assert_eq!(cached.places, fresh.places, "{after}");
+        assert_eq!(cached.problems, fresh.problems, "{after}");
+        let failing: BTreeSet<&str> = fresh.problems.iter().map(|p| p.node.as_str()).collect();
+        assert!(failing.iter().eq(failing_nodes), "{after}: {failing:?}");
+    }
 }
 
 const RANDOM_GRAPH: &str = r#"{"format": 1, "seed": 7, "nodes": [

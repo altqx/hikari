@@ -690,6 +690,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
+        setting: "grid.dontCenterActiveLine",
+        section: "grid.activeLine",
+        label_ftl: "options-do-not-centre-the-active",
+        description_ftl: None,
+    },
+    CatalogueRow {
         setting: "grid.duplicationDontChangeSelection",
         section: "grid.activeLine",
         label_ftl: "options-keep-the-selection-when-duplicating",

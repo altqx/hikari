@@ -527,6 +527,7 @@ impl AudioTiming {
                 karaoke.set_character(-1);
             }
             if self.hold == 0 {
+                self.grabbed = -1;
                 if self.has_mark && (x - self.sel_mark).abs() < 6 {
                     result.size_cursor = Some(true);
                     self.def_cursor = false;
@@ -1452,6 +1453,8 @@ mod tests {
 
     use super::*;
 
+    use crate::audio_karaoke::{AudioKaraoke, KaraokeLine};
+    use crate::karaoke_split::to_u16;
     use crate::timebase::{LegacyTimebase, audio_video_frame};
 
     fn minute_view() -> AudioView {
@@ -1553,6 +1556,65 @@ mod tests {
                 video_frame: self.video_frame,
             }
         }
+    }
+
+    #[test]
+    fn a_line_start_drag_leaves_the_syllable_hovered_before_it() {
+        let mut view = minute_view();
+        let mut karaoke = AudioKaraoke::new();
+        karaoke.split_tags(
+            &KaraokeLine {
+                text: to_u16("{\\k100}ka{\\k100}ze{\\k100}no"),
+                start_ms: 3000,
+                end_ms: 6000,
+            },
+            None,
+        );
+        let before = karaoke.times().to_vec();
+        let mut selection = AudioTimingSelection {
+            start_ms: 3000,
+            end_ms: 6000,
+            modified: false,
+        };
+        let mut timing = AudioTiming::new();
+        timing.drawn(&view, &selection);
+        let boundary = view.x_at_ms(i64::from(before[0])) as i32;
+        let start = view.x_at_ms(3000) as i32;
+        let below_row = KARAOKE_ROW_HEIGHT + 30;
+        let mut send = |kind, button, x, y| {
+            timing.mouse(
+                &AudioMouse {
+                    kind,
+                    button,
+                    x,
+                    y,
+                    alt: true,
+                    ..AudioMouse::default()
+                },
+                &mut view,
+                &mut selection,
+                &AudioSnapContext::default(),
+                &AudioTimingOptions::default(),
+                16,
+                AudioKaraokeMouse {
+                    karaoke: Some(&mut karaoke),
+                    ..AudioKaraokeMouse::default()
+                },
+            )
+        };
+        let hovered = send(
+            AudioMouseType::Move,
+            AudioMouseButton::None,
+            boundary,
+            below_row,
+        );
+        assert_eq!(hovered.size_cursor, Some(true));
+        send(AudioMouseType::Move, AudioMouseButton::None, boundary, 10);
+        send(AudioMouseType::Press, AudioMouseButton::Left, start, 10);
+        let released = send(AudioMouseType::Release, AudioMouseButton::Left, start, 10);
+        assert_eq!(released.commit, Some(false));
+        assert_eq!(released.adjacent, AudioAdjacent::Previous);
+        assert_eq!(karaoke.times(), before);
     }
 
     #[test]

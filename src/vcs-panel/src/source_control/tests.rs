@@ -30,10 +30,10 @@ use super::{
     SourceControlHandle, SourceControlPanelView, Tab, Trash, do_thread_work,
 };
 
-const SHELL: WindowId = WindowId(0);
+pub(super) const SHELL: WindowId = WindowId(0);
 const LONGEST_WAIT: Duration = Duration::from_secs(120);
 
-struct TestApp;
+pub(super) struct TestApp;
 
 impl SourceControlApp for TestApp {
     fn is_trusted(&self, _: &Path, _: &App) -> bool {
@@ -87,10 +87,10 @@ impl SourceControlApp for TestApp {
     fn choose_git(&self, _: &mut Window, _: &mut App) {}
 }
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub PathBuf);
 
 impl Folder {
-    fn new() -> Self {
+    pub fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("hikari-source-control-{}-{id}", process::id());
@@ -140,7 +140,7 @@ async fn wait_for(
     .await;
 }
 
-fn new_repository(root: &Path) -> GitEngine {
+pub(super) fn new_repository(root: &Path) -> GitEngine {
     let mut git = GitEngine::new();
     git.set_trust(TrustMode::Trusted);
     git.init(root, "main").unwrap();

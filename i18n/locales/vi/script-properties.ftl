@@ -116,6 +116,8 @@ script-properties-copy-it-here = Sao chép vào đây
 
 script-properties-not-copied = Không thể sao chép { $file }: { $reason }
 
+script-properties-not-saved = Không thể lưu thuộc tính kịch bản.
+
 script-properties-lines-in-file = { $count } dòng
 
 script-properties-styles-in-file = { $count } kiểu chữ

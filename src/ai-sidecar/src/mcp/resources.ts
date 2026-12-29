@@ -607,6 +607,13 @@ export class Resources {
             ...(endMs !== undefined ? { to: endMs } : {}),
             limit: Math.min(offset + limit, kPageSize),
         });
+        if (offset + limit > kPageSize && (found.total ?? 0) > kPageSize) {
+            const all = await this.lines(document);
+            const matches = all.lines.filter((line) => (style === undefined || line.style === style)
+                && (startMs === undefined || line.end! > startMs) && (endMs === undefined || line.start! < endMs));
+            return { document, revision: all.revision, total: matches.length, offset, limit,
+                lines: matches.slice(offset, offset + Math.min(limit, kPageSize)) };
+        }
         return {
             document,
             revision: found.revision,

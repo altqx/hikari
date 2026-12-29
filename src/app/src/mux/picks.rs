@@ -134,6 +134,7 @@ impl FilePicks {
     /// The choices that `project` keeps for a saved file that isn't a `.hss`.
     pub(super) fn of_saved_file(file: &Path, project: &OpenProject) -> Result<Self, String> {
         let name = relative_file_path(&project.root, file).unwrap_or_default();
+        let name = name_in_project(&project.root, name);
         let own = table_of(&project.root, &name).try_into();
         let own = own.map_err(|error: toml::de::Error| error.to_string())?;
         Ok(Self::new(

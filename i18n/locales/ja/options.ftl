@@ -314,6 +314,8 @@ options-glossary = 用語集
 
 options-change-the-active-line-when = 選択範囲を広げたときに現在の行も移す
 
+options-do-not-centre-the-active = 現在の行へ移動するときに中央へ表示しない
+
 options-keep-the-selection-when-duplicating = 行を複製しても元の選択を維持する
 
 options-find-the-visible-line-after = フルスクリーン終了後に表示中の行へ移動する

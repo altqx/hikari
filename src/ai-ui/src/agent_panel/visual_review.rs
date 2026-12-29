@@ -548,7 +548,6 @@ impl TimelineView {
         drop_images(images, window, cx);
         self.visual_compare_states.clear();
         self.clip_meta_cache.clear();
-        self.playing_clips.clear();
     }
 
     pub fn visual_cache_len(&self) -> usize {
@@ -615,10 +614,6 @@ impl TimelineView {
             entry.viewport_width_px = width_px;
             cx.notify();
         }
-    }
-
-    pub fn is_clip_playing(&self, clip_id: &str) -> bool {
-        self.playing_clips.contains(clip_id)
     }
 
     fn resolve_frame_image(
@@ -1038,8 +1033,6 @@ impl TimelineView {
             }
         }
 
-        let playing = self.playing_clips.contains(&spec.clip_id);
-        let clip_id_play = spec.clip_id.clone();
         let clip_id_open = spec.clip_id.clone();
         let start_ms = spec.start_ms;
         let end_ms = spec.end_ms;
@@ -1096,36 +1089,8 @@ impl TimelineView {
             .items_center()
             .gap(px(6.0))
             .child(
-                Button::new(
-                    ("agentClipPlayToggle", index),
-                    tr_cx(
-                        cx,
-                        if playing {
-                            "agent-clip-pause"
-                        } else {
-                            "agent-clip-play"
-                        },
-                    ),
-                )
-                .kind(ButtonKind::Highlighted)
-                .disabled(!clip_available)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if !this.playing_clips.remove(&clip_id_play) {
-                        this.playing_clips.insert(clip_id_play.clone());
-                        this.dispatch_timeline_action(
-                            TimelineAction::OpenClip {
-                                clip_id: clip_id_play.clone(),
-                                start_ms,
-                                end_ms,
-                            },
-                            cx,
-                        );
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
                 Button::new(("agentClipOpen", index), tr_cx(cx, "agent-clip-open"))
+                    .kind(ButtonKind::Highlighted)
                     .disabled(!clip_available)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.dispatch_timeline_action(

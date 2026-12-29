@@ -9,7 +9,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass};
@@ -43,12 +44,13 @@ struct GeneratedFixtures {
     has_ffmpeg_subs: bool,
 }
 
-fn generated_fixtures() -> &'static GeneratedFixtures {
-    static FIXTURES: OnceLock<GeneratedFixtures> = OnceLock::new();
-    FIXTURES.get_or_init(|| {
+impl GeneratedFixtures {
+    fn new() -> Self {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let dir = env::temp_dir().join(format!(
-            "hikari-ffms2-matroska-tests-{}",
-            std::process::id()
+            "hikari-ffms2-matroska-tests-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create fixture temp dir");
@@ -74,13 +76,28 @@ fn generated_fixtures() -> &'static GeneratedFixtures {
             let _ = fs::remove_dir_all(&scratch);
             has_ffmpeg_subs = true;
         } else if require_ffmpeg {
-            panic!("ffmpeg binary required by HIKARI_REQUIRE_PINNED_FFMPEG / HIKARI_REQUIRE_BITEXACT_FIXTURES");
+            panic!(
+                "ffmpeg binary required by HIKARI_REQUIRE_PINNED_FFMPEG / HIKARI_REQUIRE_BITEXACT_FIXTURES"
+            );
         }
-        GeneratedFixtures {
+        Self {
             dir,
             has_ffmpeg_subs,
         }
-    })
+    }
+}
+
+impl Drop for GeneratedFixtures {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn generated_fixtures() -> Rc<GeneratedFixtures> {
+    thread_local! {
+        static FIXTURES: Rc<GeneratedFixtures> = Rc::new(GeneratedFixtures::new());
+    }
+    FIXTURES.with(Rc::clone)
 }
 
 fn fixture(kind: &str) -> String {

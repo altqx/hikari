@@ -196,6 +196,8 @@ styles-hidden-by-the-project-s-3e498633 = Đang bị ẩn bởi bản của dự
 
 styles-this-catalogue-comes-with-a = Do plugin cung cấp và chỉ đọc.
 
+styles-this-catalogue-could-not-be-read = Không thể đọc tệp của danh mục này nên không thể thay đổi. Chọn lại danh mục để thử lại.
+
 styles-copy-to-my-catalogues = Sao chép vào danh mục của tôi
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = Sao chép các kiểu chữ đã chọn từ danh mục vào tệp này
@@ -244,7 +246,7 @@ styles-130-johab = 130 - Johab
 
 styles-134-chinese-gb2312 = 134 - Tiếng Trung GB2312
 
-styles-135-chinese-big5 = 135 - Tiếng Trung BIG5
+styles-136-chinese-big5 = 136 - Tiếng Trung BIG5
 
 styles-161-greek = 161 - Tiếng Hy Lạp
 

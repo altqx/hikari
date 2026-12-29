@@ -243,6 +243,20 @@ fn bad_v1_files() {
             line: 2,
         }
     );
+    for (assume, rules) in [
+        ("Assume 1e-10", TimecodesRules::default()),
+        ("Assume éé", TimecodesRules::default()),
+        ("Assum日", TimecodesRules::AEGISUB),
+    ] {
+        assert_eq!(
+            error_of(&format!("# timecode format v1\n{assume}\n"), rules),
+            TimecodesError {
+                problem: TimecodesProblem::FpsNotPositive,
+                line: 2,
+            },
+            "{assume}"
+        );
+    }
     assert_eq!(
         error_of("# timecode format v1\n1,2,30\n", TimecodesRules::default()),
         TimecodesError {
@@ -304,6 +318,16 @@ fn bad_v2_files() {
             line: 1,
         }
     );
+    for line in ["日本語", "éé", "-éé"] {
+        assert_eq!(
+            error_of(&format!("# timecode format v2\n0\n40\n{line}\n"), rules),
+            TimecodesError {
+                problem: TimecodesProblem::MalformedLine,
+                line: 4,
+            },
+            "{line}"
+        );
+    }
 }
 
 #[test]

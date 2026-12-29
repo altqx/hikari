@@ -5,7 +5,9 @@ use std::sync::Arc;
 use crate::common::{TempDir, TestSigner};
 use hikari_minisign::Refusal;
 use hikari_plugin_protocol::registry::FolderGrantRecord;
-use hikari_plugin_runtime::installer::{Change, InstallRefusalKind, Installer, PluginFolders};
+use hikari_plugin_runtime::installer::{
+    Change, InstallRefusalKind, Installer, PluginFolders, keeps_its_key,
+};
 use hikari_plugin_runtime::package::{PackageFile, PackageProblemKind};
 use hikari_plugin_runtime::program_clean_up::ProgramCleanUp;
 use serde_json::json;
@@ -133,6 +135,37 @@ fn a_signed_package_pins_its_key() {
         reg.get("com.example.hello").unwrap().key.as_deref(),
         Some(author.public.text().as_str())
     );
+}
+
+#[test]
+fn rolling_back_and_undoing_it_restore_the_key_each_version_was_installed_with() {
+    let id = "com.example.hello";
+    let signers = [1, 2].map(TestSigner::numbered);
+    let key = |signer: Option<&TestSigner>| signer.map(|signer| signer.public.text());
+    let (a, b) = (Some(&signers[0]), Some(&signers[1]));
+    for (label, first, second) in [
+        ("inst-back-unsigned", None, b),
+        ("inst-back-other", a, b),
+        ("inst-back-same", a, a),
+    ] {
+        let dir = TempDir::new(label);
+        let inst = make_installer(&dir);
+        for (version, signer) in [("1.0.0", first), ("2.0.0", second)] {
+            let bytes = package_bytes(id, version);
+            let extra = key(signer).map(|key| format!(r#", "publicKey": "{key}""#));
+            let files = package_files(id, version, &extra.unwrap_or_default());
+            let signature = signer.map(|signer| signer.sign(&bytes, "file:hello.hikariplugin"));
+            let review = inst.review(&bytes, files, signature.as_deref()).unwrap();
+            inst.install(&review, true).unwrap();
+        }
+        for expected in [first, second] {
+            inst.roll_back(id, false).unwrap();
+            let pinned = inst.registry().unwrap()[id].key.clone();
+            assert_eq!(pinned, key(expected), "{label}");
+            let manifest = inst.installed_manifest(id).unwrap();
+            assert!(keeps_its_key(pinned.as_deref(), &manifest), "{label}");
+        }
+    }
 }
 
 #[test]

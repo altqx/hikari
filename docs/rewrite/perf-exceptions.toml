@@ -8,7 +8,7 @@ reason = "1.73× vs qt-final (owner approved)"
 workload = "subtitles.heavy.screen_4k.video_1080p"
 kind = "exception"
 decision = "Q1161"
-reason = "1.93× vs qt-final after parallel libass dispatch (#2043); owner approved near practical limit"
+reason = "1.93× vs qt-final after parallel libass dispatch (#2043); owner approved near practical limit; measure again (the earlier number timed a render path the app does not use)"
 
 [[entry]]
 workload = "spelling.load.ko_TEST"

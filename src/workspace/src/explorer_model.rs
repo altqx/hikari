@@ -134,6 +134,13 @@ fn clean_path(path: &Path) -> PathBuf {
     out
 }
 
+fn is_same_name_in_other_case(renaming: &Path, name: &str, folder: &Path) -> bool {
+    let old = renaming.file_name().unwrap_or_default().to_string_lossy();
+    old.to_lowercase() == name.to_lowercase()
+        && std::fs::read_dir(folder)
+            .is_ok_and(|mut entries| !entries.any(|e| e.is_ok_and(|e| e.file_name() == name)))
+}
+
 fn absolute_clean(path: &Path) -> PathBuf {
     if path.as_os_str().is_empty() {
         return PathBuf::new();
@@ -274,6 +281,39 @@ fn cross_device_move(
         return Err(ExplorerOpError::MoveFailed);
     }
     Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct EntryTransfer {
+    source: PathBuf,
+    folder: PathBuf,
+    target: PathBuf,
+    file_type: std::fs::FileType,
+    moves: bool,
+}
+
+impl EntryTransfer {
+    pub fn run(&self) -> Result<(), ExplorerOpError> {
+        let (source, target) = (&self.source, &self.target);
+        if !self.moves {
+            let copied = if self.file_type.is_dir() {
+                copy_dir_recursive(source, target, 0, false)
+            } else {
+                std::fs::copy(source, target).map(|_| ())
+            };
+            return copied.map_err(|_| ExplorerOpError::CopyFailed);
+        }
+        if source == target {
+            return Ok(());
+        }
+        match std::fs::rename(source, target) {
+            Ok(()) => Ok(()),
+            Err(err) if is_cross_device_error(&err) => {
+                cross_device_move(source, target, self.file_type)
+            }
+            Err(_) => Err(ExplorerOpError::MoveFailed),
+        }
+    }
 }
 
 fn is_cross_device_error(err: &std::io::Error) -> bool {
@@ -645,8 +685,9 @@ impl ExplorerModel {
             return Some(NameProblem::InvalidCharacters);
         }
         let target = clean_path(&folder.join(trimmed));
-        let same_file = renaming.is_some_and(|r| clean_path(r) == target);
-        if !same_file && target.exists() {
+        let same_file =
+            |r| clean_path(r) == target || is_same_name_in_other_case(r, trimmed, folder);
+        if target.exists() && !renaming.is_some_and(same_file) {
             return Some(NameProblem::AlreadyExists);
         }
         None
@@ -828,6 +869,16 @@ impl ExplorerModel {
         src: &Path,
         dst_folder: &Path,
     ) -> Result<PathBuf, ExplorerOpError> {
+        let transfer = self.plan_copy(src, dst_folder)?;
+        transfer.run()?;
+        Ok(self.finish_transfer(&transfer))
+    }
+
+    pub fn plan_copy(
+        &self,
+        src: &Path,
+        dst_folder: &Path,
+    ) -> Result<EntryTransfer, ExplorerOpError> {
         let clean_src = absolute_clean(src);
         let clean_dst = absolute_clean(dst_folder);
         let meta = std::fs::symlink_metadata(&clean_src).map_err(|_| ExplorerOpError::NotFound)?;
@@ -848,20 +899,13 @@ impl ExplorerModel {
             .ok_or(ExplorerOpError::CopyFailed)?;
         let target = disambiguated_copy_target(&clean_dst, name, is_dir)
             .ok_or(ExplorerOpError::CopyFailed)?;
-        let copy_res = if is_dir {
-            copy_dir_recursive(&clean_src, &target, 0, false)
-        } else {
-            std::fs::copy(&clean_src, &target).map(|_| ())
-        };
-        if copy_res.is_err() {
-            return Err(ExplorerOpError::CopyFailed);
-        }
-        self.expand_folder_ancestors(&clean_dst);
-        self.load_path(&clean_dst);
-        self.current_path = Some(target.clone());
-        self.current_project_settings = false;
-        self.rebuild();
-        Ok(target)
+        Ok(EntryTransfer {
+            source: clean_src,
+            folder: clean_dst,
+            target,
+            file_type,
+            moves: false,
+        })
     }
 
     /// Moves a file or folder into `dst_folder`, rejecting moves into self/descendant or over an existing target.
@@ -870,6 +914,16 @@ impl ExplorerModel {
         src: &Path,
         dst_folder: &Path,
     ) -> Result<PathBuf, ExplorerOpError> {
+        let transfer = self.plan_move(src, dst_folder)?;
+        transfer.run()?;
+        Ok(self.finish_transfer(&transfer))
+    }
+
+    pub fn plan_move(
+        &self,
+        src: &Path,
+        dst_folder: &Path,
+    ) -> Result<EntryTransfer, ExplorerOpError> {
         let clean_src = absolute_clean(src);
         let clean_dst = absolute_clean(dst_folder);
         let meta = std::fs::symlink_metadata(&clean_src).map_err(|_| ExplorerOpError::NotFound)?;
@@ -883,28 +937,37 @@ impl ExplorerModel {
         }
         let name = clean_src.file_name().ok_or(ExplorerOpError::MoveFailed)?;
         let target = clean_path(&clean_dst.join(name));
-        if target == clean_src {
-            return Ok(clean_src);
-        }
-        if std::fs::symlink_metadata(&target).is_ok() {
+        if target != clean_src && std::fs::symlink_metadata(&target).is_ok() {
             return Err(ExplorerOpError::AlreadyExists);
         }
-        if let Err(err) = std::fs::rename(&clean_src, &target) {
-            if !is_cross_device_error(&err) {
-                return Err(ExplorerOpError::MoveFailed);
+        Ok(EntryTransfer {
+            source: clean_src,
+            folder: clean_dst,
+            target,
+            file_type,
+            moves: true,
+        })
+    }
+
+    pub fn finish_transfer(&mut self, transfer: &EntryTransfer) -> PathBuf {
+        let target = transfer.target.clone();
+        if transfer.source == target {
+            return target;
+        }
+        if transfer.moves {
+            self.remap_paths(&transfer.source, &target);
+            if let Some(src_parent) = transfer.source.parent() {
+                self.load_path(src_parent);
             }
-            cross_device_move(&clean_src, &target, file_type)?;
         }
-        self.remap_paths(&clean_src, &target);
-        if let Some(src_parent) = clean_src.parent().map(Path::to_path_buf) {
-            self.load_path(&src_parent);
+        if target.starts_with(&self.root) {
+            self.expand_folder_ancestors(&transfer.folder);
+            self.load_path(&transfer.folder);
+            self.current_path = Some(target.clone());
+            self.current_project_settings = false;
         }
-        self.expand_folder_ancestors(&clean_dst);
-        self.load_path(&clean_dst);
-        self.current_path = Some(target.clone());
-        self.current_project_settings = false;
         self.rebuild();
-        Ok(target)
+        target
     }
 
     /// Reloads every loaded folder node from disk and rebuilds visible rows.

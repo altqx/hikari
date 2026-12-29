@@ -28,6 +28,39 @@ pub fn call(operation: &str, params: Value) -> Result<Value, ApiError> {
     })
 }
 
+pub struct DocumentLines {
+    pub revision: u64,
+    pub lines: Vec<Value>,
+}
+
+pub fn document_lines() -> Result<DocumentLines, ApiError> {
+    const LINES_A_PAGE: usize = 5_000;
+    let mut read = DocumentLines {
+        revision: 0,
+        lines: Vec::new(),
+    };
+    loop {
+        let mut page = call(
+            "lines.list",
+            json!({ "offset": read.lines.len(), "limit": LINES_A_PAGE }),
+        )?;
+        let revision = page["revision"].as_u64().unwrap_or_default();
+        if !read.lines.is_empty() && revision != read.revision {
+            read.lines.clear();
+            continue;
+        }
+        read.revision = revision;
+        let Value::Array(lines) = page["lines"].take() else {
+            return Ok(read);
+        };
+        let last = lines.len() < LINES_A_PAGE;
+        read.lines.extend(lines);
+        if last {
+            return Ok(read);
+        }
+    }
+}
+
 pub fn notify_info(toast: bool, text: &str) {
     raw_notify::notify(LogLevel::Info, toast, text);
 }

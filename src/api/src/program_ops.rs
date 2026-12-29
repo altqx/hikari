@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use hikari_base64::decode as b64_decode;
 use serde_json::{Value, json};
 
-use crate::host::{ApiHost, ProgramCall, ProgramFile, ProgramHost};
+use crate::guarded_places::{AppPlaces, holds_guarded_place};
+use crate::host::{ApiHost, FileHost, ProgramCall, ProgramFile, ProgramHost};
 use crate::registry::{Api, ApiError, ApiResult, Caller, err, errors};
 
 const DEFAULT_TIMEOUT_MS: i32 = 60_000;
@@ -26,6 +29,7 @@ fn granted_files(
     api: &Api,
     caller: &Caller,
     params: &Value,
+    places: &AppPlaces,
 ) -> Result<Vec<ProgramFile>, Box<ApiError>> {
     let grants = api.caller_grants(&caller.id);
     let handles = params["files"].as_array().into_iter().flatten();
@@ -39,7 +43,11 @@ fn granted_files(
             let folder = || {
                 grants
                     .and_then(|held| held.find_folder(handle))
-                    .map(|folder| (&folder.path, folder.writable))
+                    .map(|folder| {
+                        let path = Path::new(&folder.path);
+                        let writable = folder.writable && !holds_guarded_place(path, places);
+                        (&folder.path, writable)
+                    })
             };
             file.or_else(folder)
                 .map(|(path, writable)| ProgramFile {
@@ -57,7 +65,19 @@ fn granted_files(
         .collect()
 }
 
-fn program_call(api: &Api, caller: &Caller, params: &Value) -> Result<ProgramCall, Box<ApiError>> {
+fn app_places(host: &ApiHost<'_>) -> AppPlaces {
+    host.files
+        .as_deref()
+        .map(FileHost::app_places)
+        .unwrap_or_default()
+}
+
+fn program_call(
+    api: &Api,
+    caller: &Caller,
+    params: &Value,
+    places: &AppPlaces,
+) -> Result<ProgramCall, Box<ApiError>> {
     Ok(ProgramCall {
         program: params["program"].as_str().unwrap_or("").to_owned(),
         args: params["args"]
@@ -67,7 +87,7 @@ fn program_call(api: &Api, caller: &Caller, params: &Value) -> Result<ProgramCal
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect(),
-        files: granted_files(api, caller, params)?,
+        files: granted_files(api, caller, params, places)?,
         input: Vec::new(),
         base64: params["encoding"] == "base64",
         timeout_ms: params["timeout"]
@@ -96,8 +116,9 @@ pub(crate) fn op_programs_run(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
+    let places = app_places(host);
     let programs = programs_for(host, caller)?;
-    let mut call = program_call(api, caller, params)?;
+    let mut call = program_call(api, caller, params, &places)?;
     call.input = stdin_bytes(params, call.base64)?;
     programs.run(caller, call)
 }
@@ -108,8 +129,9 @@ pub(crate) fn op_programs_start(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
+    let places = app_places(host);
     let programs = programs_for(host, caller)?;
-    programs.start(caller, program_call(api, caller, params)?)
+    programs.start(caller, program_call(api, caller, params, &places)?)
 }
 
 pub(crate) fn op_programs_send(

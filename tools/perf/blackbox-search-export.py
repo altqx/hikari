@@ -34,6 +34,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "tools" / "rewrite"))
+
+import generate_perf  # noqa: E402
+
+QT_CELLS, _ = generate_perf.load_existing(REPO_ROOT / "docs" / "rewrite" / "perf.md")
+
+
+def recorded_qt_p95_ms(workload: str) -> float:
+    parsed = generate_perf.parse_numeric_value(QT_CELLS[workload].qt_baseline)
+    if parsed is None:
+        raise ValueError(f"no numeric Qt baseline for {workload} in docs/rewrite/perf.md")
+    return generate_perf.to_base_unit(*parsed)[0]
+
 
 @dataclass(frozen=True)
 class WorkloadSpec:
@@ -54,31 +68,31 @@ class WorkloadSpec:
 WORKLOADS: dict[str, WorkloadSpec] = {
     "blackbox.search.plain.50k": WorkloadSpec(
         name="blackbox.search.plain.50k",
-        qt_p95_ms=23.00,
+        qt_p95_ms=recorded_qt_p95_ms("blackbox.search.plain.50k"),
         default_samples=50,
         description="Plain substring lines.find matching 5,000 of 50,000 ASS lines",
     ),
     "blackbox.search.regex.50k": WorkloadSpec(
         name="blackbox.search.regex.50k",
-        qt_p95_ms=35.16,
+        qt_p95_ms=recorded_qt_p95_ms("blackbox.search.regex.50k"),
         default_samples=50,
         description="Regex lines.find matching 5,000 tagged ASS lines",
     ),
     "blackbox.replace.all.50k": WorkloadSpec(
         name="blackbox.replace.all.50k",
-        qt_p95_ms=2881.28,
+        qt_p95_ms=recorded_qt_p95_ms("blackbox.replace.all.50k"),
         default_samples=10,
         description="Single-group replace across 5,000 of 50,000 lines with undo between runs",
     ),
     "blackbox.export.ass_filters.50k": WorkloadSpec(
         name="blackbox.export.ass_filters.50k",
-        qt_p95_ms=350.98,
+        qt_p95_ms=recorded_qt_p95_ms("blackbox.export.ass_filters.50k"),
         default_samples=10,
         description="Export 50k ASS script with Clean Tags + Fix Styles to scratch ASS",
     ),
     "blackbox.export.srt.50k": WorkloadSpec(
         name="blackbox.export.srt.50k",
-        qt_p95_ms=46.31,
+        qt_p95_ms=recorded_qt_p95_ms("blackbox.export.srt.50k"),
         default_samples=10,
         description="Export 50k ASS script to plain SRT in scratch dir",
     ),

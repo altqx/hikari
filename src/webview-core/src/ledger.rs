@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ struct LedgerFile {
 #[derive(Debug, Clone)]
 pub struct LoadedPanelsLedger {
     path: PathBuf,
-    loaded: BTreeSet<String>,
+    loaded: BTreeMap<String, BTreeSet<String>>,
     held: BTreeSet<String>,
 }
 
@@ -28,7 +28,7 @@ impl LoadedPanelsLedger {
     pub fn open(path: PathBuf) -> (Self, Option<String>) {
         let mut ledger = Self {
             path,
-            loaded: BTreeSet::new(),
+            loaded: BTreeMap::new(),
             held: BTreeSet::new(),
         };
         let mut needs_save = false;
@@ -62,29 +62,31 @@ impl LoadedPanelsLedger {
     }
 
     pub fn is_loaded(&self, plugin_id: &str) -> bool {
-        self.loaded.contains(plugin_id)
+        self.loaded.contains_key(plugin_id)
     }
 
     pub fn is_held(&self, plugin_id: &str) -> bool {
         self.held.contains(plugin_id)
     }
 
-    pub fn loaded_plugins(&self) -> &BTreeSet<String> {
-        &self.loaded
-    }
-
     pub fn held_plugins(&self) -> &BTreeSet<String> {
         &self.held
     }
 
-    pub fn mark_loaded(&mut self, plugin_id: &str) -> Result<(), String> {
+    pub fn mark_loaded(&mut self, plugin_id: &str, panel_id: &str) -> Result<(), String> {
         self.held.remove(plugin_id);
-        self.loaded.insert(plugin_id.to_string());
+        let panels = self.loaded.entry(plugin_id.to_owned()).or_default();
+        panels.insert(panel_id.to_owned());
         self.save()
     }
 
-    pub fn mark_unloaded(&mut self, plugin_id: &str) -> Result<(), String> {
-        self.loaded.remove(plugin_id);
+    pub fn mark_unloaded(&mut self, plugin_id: &str, panel_id: &str) -> Result<(), String> {
+        if let Some(panels) = self.loaded.get_mut(plugin_id) {
+            panels.remove(panel_id);
+            if panels.is_empty() {
+                self.loaded.remove(plugin_id);
+            }
+        }
         self.save_or_remove()
     }
 
@@ -118,7 +120,7 @@ impl LoadedPanelsLedger {
             return Err(format!("Couldn't save {}: {e}", self.path.display()));
         }
         let body = serde_json::to_vec_pretty(&LedgerFile {
-            loaded: self.loaded.clone(),
+            loaded: self.loaded.keys().cloned().collect(),
             held: self.held.clone(),
         })
         .map_err(|e| format!("Couldn't save {}: {e}", self.path.display()))?;
@@ -159,8 +161,16 @@ mod tests {
         assert!(ledger.is_held("com.example.board"));
         assert!(!ledger.is_loaded("com.example.board"));
 
-        ledger.mark_loaded("com.example.board").unwrap();
+        ledger.mark_loaded("com.example.board", "board").unwrap();
+        ledger.mark_loaded("com.example.board", "notes").unwrap();
         assert!(!ledger.is_held("com.example.board"));
+        ledger.mark_unloaded("com.example.board", "board").unwrap();
+        let (after_crash, _) = LoadedPanelsLedger::open(file.clone());
+        assert!(after_crash.is_held("com.example.board"));
+        ledger.mark_unloaded("com.example.board", "notes").unwrap();
+        assert!(!file.exists());
+
+        ledger.mark_loaded("com.example.board", "board").unwrap();
         assert!(ledger.is_loaded("com.example.board"));
         assert!(file.exists());
 
@@ -211,7 +221,7 @@ mod tests {
             let bad_path = dir.join("nonexistent\0bad").join("plugin-panels.json");
             let (mut ledger, _) = LoadedPanelsLedger::open(bad_path);
             let msg = ledger
-                .mark_loaded("com.example.board")
+                .mark_loaded("com.example.board", "board")
                 .expect_err("expected save failure warning");
             assert!(
                 msg.starts_with("Couldn't save ") && msg.contains("plugin-panels.json"),

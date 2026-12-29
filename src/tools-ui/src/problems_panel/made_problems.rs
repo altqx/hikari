@@ -1,30 +1,38 @@
 //! The blocks of a `.hss` that make no Lines, and what the panel offers for a problem of the file.
 
-use hikari_hss::{EffectKind, HssBlock, HssId};
-use hikari_hss_session::{FileProblemCause, SourceState, SplitGroup, split_groups};
-use hikari_shell::generated_lines;
+use hikari_hss::{
+    BlockMeta, ChangeBlock, ChangePlace, EffectKind, HssBlock, HssDiagnosticKind, HssId,
+    encode_block,
+};
+use hikari_hss_session::{FileProblemCause, GeneratedView, SourceState, SplitGroup, split_groups};
+use hikari_shell::{current_generated_lines, generated_lines};
 
 use super::*;
-use crate::generator_text;
+use crate::{diagnostic_text, generator_text};
 
 const FIND_INCLUDE: &str = "app.hss.find_include";
 const REMOVE_INCLUDE: &str = "app.hss.remove_include";
 const MOVE_TOGETHER: &str = "app.hss.move_together";
+const UNDO_CHANGE: &str = "hss.generated.undo_change";
 const EDIT_LINE_EFFECT: &str = "GRID_EDIT_LINE_EFFECT";
 
 pub(super) fn include_repairs(found: &FileProblem) -> Vec<Repair> {
     let FileProblemCause::Include(include) = &found.cause else {
         return Vec::new();
     };
-    let repair = |label, command| Repair {
+    let args = json!({ "include": include.path });
+    vec![
+        repair("hss-bar-find-file", FIND_INCLUDE, args.clone()),
+        repair("hss-bar-remove-include", REMOVE_INCLUDE, args),
+    ]
+}
+
+fn repair(label: &'static str, command: &'static str, args: Value) -> Repair {
+    Repair {
         label,
         command,
-        args: json!({ "include": include.path }),
-    };
-    vec![
-        repair("hss-bar-find-file", FIND_INCLUDE),
-        repair("hss-bar-remove-include", REMOVE_INCLUDE),
-    ]
+        args,
+    }
 }
 
 fn edit_label(block: &HssBlock) -> Option<&'static str> {
@@ -49,7 +57,7 @@ fn line_place(row: usize, i18n: &I18n) -> String {
 
 fn line_entry(
     key: String,
-    line: LineId,
+    line: impl Into<Option<LineId>>,
     message: String,
     place: String,
     source_name: &str,
@@ -58,7 +66,7 @@ fn line_entry(
         id: key.clone(),
         key,
         kind: ProblemEntryKind::File,
-        line_id: Some(line),
+        line_id: line.into(),
         line_index: None,
         row: 0,
         severity: ProblemSeverity::Warning,
@@ -106,6 +114,72 @@ pub(super) fn split_entries(
     };
     let split = split_groups(document).into_iter();
     split.filter_map(entry).collect()
+}
+
+fn what_changed(change: &ChangeBlock) -> String {
+    const NOT_WHAT_CHANGED: [&str; 4] = ["[change", "source:", "by:", "was-"];
+    let without_place = ChangeBlock {
+        place: ChangePlace::default(),
+        meta: BlockMeta::edited_default(),
+        ..change.clone()
+    };
+    let block = encode_block(&HssBlock::Change(without_place));
+    let block = String::from_utf8_lossy(&block);
+    let is_changed = |line: &&str| {
+        let mut keys = NOT_WHAT_CHANGED.iter();
+        !line.trim().is_empty() && !keys.any(|key| line.starts_with(key))
+    };
+    Vec::from_iter(block.lines().filter(is_changed)).join(" · ")
+}
+
+pub(super) fn lost_change_entries(
+    id: DocumentId,
+    document: &SubtitleDocument,
+    source_name: &str,
+    cx: &App,
+) -> Vec<ProblemListEntry> {
+    let Some(binding) = HssBinding::of(document).filter(|it| it.read_only().is_empty()) else {
+        return Vec::new();
+    };
+    let view = match binding.makes_lines() {
+        true => current_generated_lines(id, cx),
+        false => Some(GeneratedView::default()),
+    };
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    let lost = Vec::from_iter(binding.changes_without_line(&view));
+    if lost.is_empty() {
+        return Vec::new();
+    }
+    let lines = binding.lines_with_ids(lost.iter().map(|change| &change.source));
+    let entry = |change: &ChangeBlock| {
+        let line = lines.get(&change.source).copied();
+        let row = line.and_then(|line| document.row(line));
+        let place = crate::with_app_i18n(cx, |i18n| match row {
+            Some(row) => line_place(row + 1, i18n),
+            None => i18n.get("qc-notes-whole-file").into_owned(),
+        });
+        let kind = HssDiagnosticKind::ChangeWithoutLine {
+            change: change.id.clone(),
+            source: change.source.clone(),
+        };
+        ProblemListEntry {
+            repairs: vec![repair(
+                "hss-bar-remove-include",
+                UNDO_CHANGE,
+                json!({ "change": change.id.as_str() }),
+            )],
+            ..line_entry(
+                format!("{FILE_SOURCE}:change:{}", change.id),
+                line,
+                diagnostic_text(&kind, cx).to_string(),
+                format!("{place} · {}", what_changed(change)),
+                source_name,
+            )
+        }
+    };
+    lost.into_iter().map(entry).collect()
 }
 
 /// What the keys of a block's rows start with.

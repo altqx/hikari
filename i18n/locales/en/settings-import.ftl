@@ -139,3 +139,137 @@ settings-import-the-import-could-not-be = Couldn’t prepare the import. Your cu
 settings-import-there-is-no-earlier-generation = No earlier settings backup is available to restore.
 
 settings-import-the-settings-before-the-import = Your previous settings will take effect on the next restart.
+
+settings-import-note-file-encoding = Read as { $arg1 }
+
+settings-import-note-file-records = Records read: { $arg1 }
+
+settings-import-note-file-not-text = This isn’t valid text, so nothing is read from it
+
+settings-import-note-file-choose-encoding = This isn’t UTF-8. Nothing is read from it until you choose an encoding
+
+settings-import-note-file-too-large = Larger than 16 MB, so nothing is read from it
+
+settings-import-note-old-names = From an older version: old names are read as their new ones
+
+settings-import-note-unclosed-block = A block without its closing “{ "}" }” is skipped
+
+settings-import-note-short-config = The legacy version didn’t use a file with 10 or fewer records
+
+settings-import-note-hotkeys-outdated = The legacy version treated this file as outdated and used its default shortcuts instead
+
+settings-import-note-hotkeys-recovered = The legacy version used its default shortcuts instead of this file; the file’s own shortcuts are read here
+
+settings-import-note-personal-dictionary = Your personal dictionary
+
+settings-import-note-fix-minor-errors = HikariSub no longer has Fix minor errors
+
+settings-import-note-themes = Legacy themes and theme colours aren’t imported
+
+settings-import-note-renamed = Renamed from { $arg1 }
+
+settings-import-note-no-toolbar = HikariSub has no main toolbar
+
+settings-import-note-updater = HikariSub’s own default is used instead
+
+settings-import-note-editor-always = The editor is always shown; layouts replace its switch
+
+settings-import-note-layouts = Layout presets and saved layouts replace the View arrangements
+
+settings-import-note-old-name = An old name that the legacy version no longer read
+
+settings-import-note-unknown-option = HikariSub doesn’t know this setting
+
+settings-import-note-read-as = Not a valid value; the legacy version read it as “{ $arg1 }”
+
+settings-import-note-not-settled = Kept for review: HikariSub may not use it
+
+settings-import-note-foreign-path = Includes a path from another operating system
+
+settings-import-note-no-renderer = { $arg1 } isn’t installed here, so libass is used
+
+settings-import-note-yours-kept = Your current value is kept unless you choose to import
+
+settings-import-note-changed-since = Changed since the last import, so your value is kept
+
+settings-import-note-set-again = Set again at { $arg1 }; the last one counts
+
+settings-import-note-audio-reset = The legacy version used its audio defaults, because AudioConfig.txt was missing or from another version
+
+settings-import-note-not-in-files = Not in the legacy files; your current value stays
+
+settings-import-note-blank-keys = No keys are set, which doesn’t prove it was unbound on purpose
+
+settings-import-note-bad-macro-name = This name doesn’t say which script and macro it belongs to
+
+settings-import-note-macro-later = Matched to its script when scripts load
+
+settings-import-note-macro-taken = Another macro already has these keys
+
+settings-import-note-exit-closes = Exit on Alt+F4 only closes its window here, like Close window
+
+settings-import-note-no-panel-letter = It doesn’t say which panel the shortcut is for
+
+settings-import-note-no-such-key = HikariSub has no key named “{ $arg1 }”
+
+settings-import-note-keys-as-text = These keys have no match here and are kept as text
+
+settings-import-note-default-not-listed = Not in the legacy file, which then used { $arg1 }; choose it to unbind
+
+settings-import-note-legacy-unbound = Not in the legacy file, so it had no keys there; choose it to unbind
+
+settings-import-note-your-keys = Your shortcut for { $arg1 } uses these keys; review it before importing
+
+settings-import-note-default-keys = These keys are the default shortcut for { $arg1 }
+
+settings-import-note-keys-go-to = Its keys go to { $arg1 }
+
+settings-import-note-aegisub-unbound = Aegisub has no keys for it in this panel; choose it to unbind
+
+settings-import-note-indexing = Indexing runs automatically
+
+settings-import-note-macros-panel = Macros and their shortcuts are in the Automation panel
+
+settings-import-note-dummy-audio = A dummy video has its own silent audio
+
+settings-import-note-save-as = Save as converts to ASS
+
+settings-import-note-export-as = Export as writes a copy in that format
+
+settings-import-note-aegisub-hotkeys = Aegisub shortcuts read: { $arg1 }
+
+settings-import-note-aegisub-invalid = This isn’t a valid Aegisub hotkey file, so nothing is read from it
+
+settings-import-note-no-command = HikariSub has no such command
+
+settings-import-note-recent-menu = A menu of recent files, not a command
+
+settings-import-note-mac-window = A macOS window command; the system’s own shortcut does it
+
+settings-import-note-audio-setting = Set in Settings › Audio instead
+
+settings-import-note-language = Set the language in Settings › General
+
+settings-import-note-new-window = Move a tab out to open a new window
+
+settings-import-note-karaoke = Use the karaoke switch in the audio panel
+
+settings-import-note-charset = HikariSub detects a file’s encoding itself
+
+settings-import-note-select-all = Select all in the Grid always uses Ctrl+A
+
+settings-import-note-aspect = Use Change aspect ratio… instead
+
+settings-import-note-detach = Change the layout to move the video panel
+
+settings-import-note-no-panel = HikariSub has no panel for “{ $arg1 }”
+
+settings-import-note-one-key = Each panel keeps one shortcut per command; { $arg1 } is imported
+
+settings-import-note-keys-taken = These keys go to { $arg1 }, which comes first
+
+settings-import-note-copied = Copied unchanged
+
+settings-import-note-dictionary-pair = A dictionary needs both its .dic and .aff files
+
+settings-import-note-bundled = It would replace the dictionary of the same name that comes with HikariSub

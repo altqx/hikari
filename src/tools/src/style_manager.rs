@@ -931,10 +931,8 @@ fn scan_catalogs(dir: &Path) -> Vec<Vec<u8>> {
     names
 }
 
-fn read_catalog_file(path: &Path) -> StyleList {
-    fs::read(path)
-        .map(|bytes| read_catalog(&bytes))
-        .unwrap_or_default()
+fn read_catalog_file(path: &Path) -> std::io::Result<StyleList> {
+    fs::read(path).map(|bytes| read_catalog(&bytes))
 }
 
 fn write_own_file(path: &Path, bytes: &[u8]) -> bool {
@@ -968,6 +966,7 @@ pub struct StyleCatalogs {
     current_tier: Tier,
     styles: StyleList,
     changed: bool,
+    unreadable: bool,
     plugin_catalogs: Vec<PluginCatalog>,
     from_plugin: bool,
     cloud_enabled: bool,
@@ -983,7 +982,10 @@ impl StyleCatalogs {
         let mut names = scan_catalogs(&directory);
         if names.is_empty() {
             let default_bytes = b"\xEF\xBB\xBFStyle: Default,Garamond,30,&H00FFFFFF,&H000000FF,&H00FF0000,&H00000000,0,0,0,0,100,100,0,0,0,2,2,2,10,10,10,1";
-            write_own_file(&directory.join("Default.sty"), default_bytes);
+            let default_file = directory.join("Default.sty");
+            if matches!(default_file.try_exists(), Ok(false)) {
+                write_own_file(&default_file, default_bytes);
+            }
             names.push(b"Default".to_vec());
         }
         let mut catalogs = Self {
@@ -996,6 +998,7 @@ impl StyleCatalogs {
             current_tier: Tier::Mine,
             styles: Vec::new(),
             changed: false,
+            unreadable: false,
             plugin_catalogs: Vec::new(),
             from_plugin: false,
             cloud_enabled: false,
@@ -1159,11 +1162,16 @@ impl StyleCatalogs {
         true
     }
 
+    pub const fn unreadable(&self) -> bool {
+        self.unreadable && !self.in_cloud
+    }
+
     pub fn read_only(&self) -> bool {
         if self.in_cloud {
             return self.cloud_offline;
         }
         self.from_plugin
+            || self.unreadable
             || (self.current_tier == Tier::Mine && listed(&self.project_names, &self.current))
     }
 
@@ -1192,7 +1200,7 @@ impl StyleCatalogs {
         let known = &self.plugin_catalogs;
         if let Some(shown) = shown.and_then(|old| known.iter().find(|c| c.file == old.file)) {
             self.current.clone_from(&shown.name);
-            self.styles = read_catalog_file(&shown.file);
+            self.styles = read_catalog_file(&shown.file).unwrap_or_default();
         } else {
             self.load_default();
         }
@@ -1213,8 +1221,9 @@ impl StyleCatalogs {
         self.current = chosen.name;
         self.from_plugin = true;
         self.in_cloud = false;
-        self.styles = read_catalog_file(&chosen.file);
+        self.styles = read_catalog_file(&chosen.file).unwrap_or_default();
         self.changed = false;
+        self.unreadable = false;
         true
     }
 
@@ -1283,6 +1292,7 @@ impl StyleCatalogs {
         self.in_cloud = false;
         self.styles.clear();
         self.changed = false;
+        self.unreadable = false;
         true
     }
 
@@ -1407,7 +1417,7 @@ impl StyleCatalogs {
         if !listed(self.names_in_tier(tier), catalog) {
             return None;
         }
-        Some(read_catalog_file(&self.file(catalog, tier)))
+        Some(read_catalog_file(&self.file(catalog, tier)).unwrap_or_default())
     }
 
     pub fn find(&self, catalog: &[u8], style: &[u8]) -> Option<StyleValues> {
@@ -1486,7 +1496,11 @@ impl StyleCatalogs {
         self.current_tier = tier;
         self.from_plugin = false;
         self.in_cloud = false;
-        self.styles = read_catalog_file(&self.file(name, tier));
+        let read = read_catalog_file(&self.file(name, tier));
+        self.unreadable = read
+            .as_ref()
+            .is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound);
+        self.styles = read.unwrap_or_default();
         self.changed = false;
     }
 

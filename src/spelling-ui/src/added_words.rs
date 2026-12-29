@@ -86,10 +86,10 @@ impl AddedWordsView {
     }
 
     fn remove(&mut self, cx: &mut Context<Self>) {
-        let words = std::mem::take(&mut self.checked);
-        self.spelling
-            .update(cx, |spelling, cx| spelling.remove_words(&words, cx));
-        if let Some(handle) = dialog_window_handle(DIALOG_ID, cx) {
+        let removed = self
+            .spelling
+            .update(cx, |spelling, cx| spelling.remove_words(&self.checked, cx));
+        if removed && let Some(handle) = dialog_window_handle(DIALOG_ID, cx) {
             handle.accept(cx);
         }
     }

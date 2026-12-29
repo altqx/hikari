@@ -1,7 +1,7 @@
 /**
  * Honya's project files: a Markdown view over a `<!-- honya:data … honya:data -->` JSON block, which is the truth.
- * Reads are tolerant like Honya's: a missing block or bad JSON reads as empty. Writes keep every field this code
- * doesn't know, so a file Honya wrote survives a round trip.
+ * Reads are tolerant like Honya's: a missing block or bad JSON reads as empty. Writes keep every field and entry this
+ * code doesn't know, so a file Honya wrote survives a round trip, and never replace a file whose block can't be read.
  */
 
 const kOpen = "<!-- honya:data";
@@ -46,22 +46,31 @@ export interface StyleExample {
     note?: string | null;
 }
 
-export function dataOf(text: string | undefined): Record<string, unknown> {
-    if (!text)
-        return {};
+function parsedData(text: string): Record<string, unknown> | undefined {
     const open = text.indexOf(kOpen);
     if (open < 0)
-        return {};
+        return undefined;
     const rest = text.slice(open + kOpen.length);
     const close = rest.indexOf(kClose);
     if (close < 0)
-        return {};
+        return undefined;
     try {
         const value: unknown = JSON.parse(rest.slice(0, close).trim());
-        return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+        return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
     } catch {
-        return {};
+        return undefined;
     }
+}
+
+export function dataOf(text: string | undefined): Record<string, unknown> {
+    return parsedData(text ?? "") ?? {};
+}
+
+function canRewrite(text: string | undefined, key: string): boolean {
+    if (!text?.trim())
+        return true;
+    const data = parsedData(text);
+    return data !== undefined && (data[key] === undefined || Array.isArray(data[key]));
 }
 
 export function bodyOf(text: string | undefined): string {
@@ -98,6 +107,10 @@ function isCharacter(value: unknown): value is Character {
 function listOf<T>(data: Record<string, unknown>, key: string, keep: (value: unknown) => value is T): T[] {
     const list = data[key];
     return Array.isArray(list) ? list.filter(keep) : [];
+}
+
+function unreadOf(data: Record<string, unknown>, key: string, read: (value: unknown) => boolean): unknown[] {
+    return listOf(data, key, (value): value is unknown => !read(value));
 }
 
 export const normalized = (text: string) => text.normalize("NFKC").trim().toLowerCase();
@@ -203,18 +216,20 @@ export class ProjectReference {
         return true;
     }
 
-    /** The files the run's additions change, in Honya's format. */
+    /** The files the run's additions change, in Honya's format; a file whose data can't be read stays as it is. */
     changedFiles(): { name: ProjectFileName; data: string }[] {
         const changed: { name: ProjectFileName; data: string }[] = [];
-        if (this.addedTerms > 0) {
+        if (this.addedTerms > 0 && canRewrite(this.files["GLOSSARY.md"], "terms")) {
             const terms = [...this.terms].sort((a, b) => (a.category ?? "").localeCompare(b.category ?? "") ||
                 a.jp_term.localeCompare(b.jp_term));
-            changed.push({ name: "GLOSSARY.md", data: withData(glossaryTable(terms), { ...this.glossaryData, terms }) });
+            changed.push({ name: "GLOSSARY.md", data: withData(glossaryTable(terms),
+                { ...this.glossaryData, terms: [...terms, ...unreadOf(this.glossaryData, "terms", isTerm)] }) });
         }
-        if (this.addedCharacters > 0) {
+        if (this.addedCharacters > 0 && canRewrite(this.files["CHARACTERS.md"], "characters")) {
             const characters = [...this.characters].sort((a, b) => a.id.localeCompare(b.id));
             changed.push({ name: "CHARACTERS.md",
-                data: withData(charactersTable(characters), { ...this.characterData, characters }) });
+                data: withData(charactersTable(characters), { ...this.characterData,
+                    characters: [...characters, ...unreadOf(this.characterData, "characters", isCharacter)] }) });
         }
         return changed;
     }

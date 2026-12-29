@@ -728,7 +728,9 @@ pub(crate) fn op_media_active(host: &ApiHost<'_>) -> ApiResult {
                 .collect()
         } else {
             let mut synthesized = vec![json!({ "index": 0, "kind": "video" })];
-            if media.audio_open() {
+            let audio_path = media.audio_path();
+            let audio_is_the_videos = audio_path.is_none() || audio_path == media.video_path();
+            if media.audio_open() && audio_is_the_videos {
                 synthesized.push(json!({ "index": 1, "kind": "audio" }));
             }
             synthesized
@@ -1378,6 +1380,15 @@ mod tests {
             fn video_duration_ms(&self) -> Option<i64> {
                 Some(-5)
             }
+            fn video_path(&self) -> Option<String> {
+                Some("ep04.mkv".to_owned())
+            }
+            fn audio_open(&self) -> bool {
+                true
+            }
+            fn audio_path(&self) -> Option<String> {
+                Some("commentary.flac".to_owned())
+            }
             fn frame_bgra(&mut self, _frame: u64, _with_subtitles: bool) -> Option<VideoFrameData> {
                 None
             }
@@ -1389,5 +1400,10 @@ mod tests {
         };
         let neg_out = op_media_active(&neg_host).expect("negative duration omitted");
         assert!(neg_out["video"].get("duration").is_none());
+        assert_eq!(
+            neg_out["video"]["streams"],
+            json!([{ "index": 0, "kind": "video" }])
+        );
+        assert_eq!(neg_out["audio"]["path"], "commentary.flac");
     }
 }

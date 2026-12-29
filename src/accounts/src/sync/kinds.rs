@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_settings::{
     AutomationHotkey, Defaults, FileStorage, NEVER_SYNC, SETTING_DEFINITIONS, SettingType,
-    SettingValue, SettingsStorage as _, find_setting, write_file_atomically,
+    SettingValue, SettingsFile, SettingsStorage as _, find_setting, write_file_atomically,
 };
 use hikari_subtitle::{Colour, StyleValues, decode_style, style_raw_fields};
 use serde::{Deserialize, Serialize};
@@ -24,6 +26,7 @@ const SNIPPETS_FILE: &str = "snippets.toml";
 const NODE_EFFECTS_DIR: &str = "node-effects";
 const PRESETS_DIR: &str = "presets";
 const CATALOGS_DIR: &str = "catalogs";
+const MAX_LAYOUT_NAME_CHARS: usize = 64;
 const VALID_HOTKEY_WINDOWS: [&str; 6] = ["global", "grid", "editor", "video", "audio", "nodeGraph"];
 
 /// Constructs all 6 Stream (c) sync adapters rooted at `user_root` (`UserFolder::root()`).
@@ -55,7 +58,7 @@ impl SyncKind for SettingsSyncKind {
     }
 
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
-        let storage = FileStorage::read_only(&self.user_root, Defaults::default());
+        let storage = read_settings_files(&self.user_root)?;
         let mut out = BTreeMap::new();
         for def in SETTING_DEFINITIONS {
             if !def.syncable() {
@@ -92,6 +95,7 @@ impl SyncKind for SettingsSyncKind {
 
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError> {
         fs::create_dir_all(&self.user_root).map_err(io_err)?;
+        read_settings_files(&self.user_root)?;
         let mut storage = FileStorage::open(&self.user_root);
         let sanitized = self.sanitize_remote(payload);
 
@@ -115,7 +119,7 @@ impl SyncKind for SettingsSyncKind {
             }
         }
         if storage.is_dirty() && !storage.flush() {
-            return Err(AccountError::Network(
+            return Err(AccountError::LocalStorage(
                 "failed to flush settings.toml".to_owned(),
             ));
         }
@@ -140,7 +144,7 @@ impl SyncKind for ShortcutsSyncKind {
     }
 
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
-        let storage = FileStorage::read_only(&self.user_root, Defaults::default());
+        let storage = read_settings_files(&self.user_root)?;
         let mut out = BTreeMap::new();
         for ov in storage.hotkey_overrides() {
             let key = format!("{}:{}", ov.window, ov.action);
@@ -197,6 +201,7 @@ impl SyncKind for ShortcutsSyncKind {
 
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError> {
         fs::create_dir_all(&self.user_root).map_err(io_err)?;
+        read_settings_files(&self.user_root)?;
         let mut storage = FileStorage::open(&self.user_root);
         let sanitized = self.sanitize_remote(payload);
 
@@ -254,7 +259,7 @@ impl SyncKind for ShortcutsSyncKind {
         storage.set_automation_hotkeys(&desired_automation);
 
         if storage.is_dirty() && !storage.flush() {
-            return Err(AccountError::Network(
+            return Err(AccountError::LocalStorage(
                 "failed to flush hotkeys.toml".to_owned(),
             ));
         }
@@ -287,9 +292,8 @@ impl SyncKind for LayoutsSyncKind {
         if !is_regular_file(&path) {
             return Ok(BTreeMap::new());
         }
-        let bytes = fs::read(&path).map_err(io_err)?;
-        let doc: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| AccountError::InvalidResponse(format!("invalid layouts.json: {e}")))?;
+        let bytes = fs::read(&path).map_err(|e| unreadable(&path, e))?;
+        let doc: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(&path, e))?;
         let mut out = BTreeMap::new();
         if let Some(list) = doc.get("layouts").and_then(Value::as_array) {
             for item in list {
@@ -311,7 +315,7 @@ impl SyncKind for LayoutsSyncKind {
         let mut entries = BTreeMap::new();
         for (key, entry) in &payload.entries {
             let trimmed = key.trim();
-            if trimmed.is_empty() || trimmed.len() > 64 {
+            if trimmed.is_empty() || trimmed.chars().count() > MAX_LAYOUT_NAME_CHARS {
                 continue;
             }
             if entry.deleted || entry.value.is_object() {
@@ -373,39 +377,37 @@ impl SyncKind for SnippetsAndNodesSyncKind {
         let mut out = BTreeMap::new();
         let snippets_path = self.snippets_path();
         if is_regular_file(&snippets_path) {
-            let text = fs::read_to_string(&snippets_path).map_err(io_err)?;
-            if let Ok(table) = text.parse::<toml::Table>() {
-                for (name, val) in table {
-                    if name == "version" || !is_safe_name(&name) {
-                        continue;
-                    }
-                    out.insert(format!("snippet:{name}"), toml_to_json(&val));
+            let text =
+                fs::read_to_string(&snippets_path).map_err(|e| unreadable(&snippets_path, e))?;
+            let table = text
+                .parse::<toml::Table>()
+                .map_err(|e| unreadable(&snippets_path, e.message()))?;
+            for (name, val) in table {
+                if name == "version" || !is_safe_name(&name) {
+                    continue;
                 }
+                out.insert(format!("snippet:{name}"), toml_to_json(&val));
             }
         }
 
-        let dir = self.node_effects_dir();
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !is_regular_file(&path)
-                    || path.extension().and_then(|e| e.to_str()) != Some("json")
-                {
-                    continue;
-                }
-                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                if !is_safe_name(stem) {
-                    continue;
-                }
-                if let Ok(bytes) = fs::read(&path)
-                    && let Ok(mut parsed) = serde_json::from_slice::<Value>(&bytes)
-                {
-                    strip_lua_trust_fields(&mut parsed);
-                    out.insert(format!("node:{stem}"), parsed);
-                }
+        for path in files_in(&self.node_effects_dir())? {
+            if !is_regular_file(&path) || path.extension().and_then(|e| e.to_str()) != Some("json")
+            {
+                continue;
             }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !is_safe_name(stem) {
+                continue;
+            }
+            let Some(bytes) = existing(&path, fs::read(&path))? else {
+                continue;
+            };
+            let mut parsed =
+                serde_json::from_slice::<Value>(&bytes).map_err(|e| unreadable(&path, e))?;
+            strip_lua_trust_fields(&mut parsed);
+            out.insert(format!("node:{stem}"), parsed);
         }
         Ok(out)
     }
@@ -537,11 +539,7 @@ impl SyncKind for PresetsSyncKind {
         if is_symlink(&root) {
             return Ok(out);
         }
-        let Ok(entries) = fs::read_dir(&root) else {
-            return Ok(out);
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        for path in files_in(&root)? {
             if is_symlink(&path) {
                 continue;
             }
@@ -552,10 +550,7 @@ impl SyncKind for PresetsSyncKind {
                 if !is_safe_name(category) {
                     continue;
                 }
-                let Ok(files) = fs::read_dir(&path) else {
-                    continue;
-                };
-                let mut file_paths: Vec<PathBuf> = files.flatten().map(|f| f.path()).collect();
+                let mut file_paths = files_in(&path)?;
                 if category == AI_WORKFLOWS_PRESET_CATEGORY {
                     file_paths.sort();
                 }
@@ -569,7 +564,7 @@ impl SyncKind for PresetsSyncKind {
                     if !is_regular_file(&file_path) {
                         continue;
                     }
-                    if let Some((key, val)) = read_preset_file(category, &file_path) {
+                    if let Some((key, val)) = read_preset_file(category, &file_path)? {
                         if category == AI_WORKFLOWS_PRESET_CATEGORY {
                             wf_count += 1;
                         }
@@ -645,6 +640,17 @@ impl SyncKind for PresetsSyncKind {
         SyncPayload::new(entries)
     }
 
+    fn preserves_unknown_base_key(&self, key: &str) -> bool {
+        key.split_once(':').is_some_and(|(category, name)| {
+            let dir = self.presets_dir().join(category);
+            is_safe_name(category)
+                && is_safe_name(name)
+                && !is_symlink(&self.presets_dir())
+                && !is_symlink(&dir)
+                && is_unsyncable_preset_file(category, &dir.join(name))
+        })
+    }
+
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError> {
         let sanitized = self.sanitize_remote(payload);
         let root = self.presets_dir();
@@ -675,7 +681,7 @@ impl SyncKind for PresetsSyncKind {
             }
             fs::create_dir_all(&dir).map_err(io_err)?;
             let path = dir.join(&file_name);
-            if is_symlink(&path) {
+            if is_symlink(&path) || is_unsyncable_preset_file(category, &path) {
                 continue;
             }
             write_file_atomically(&path, &bytes, None).map_err(io_err)?;
@@ -857,13 +863,8 @@ impl SyncKind for StyleCataloguesSyncKind {
     }
 
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
-        let dir = self.catalogs_dir();
         let mut out = BTreeMap::new();
-        let Ok(entries) = fs::read_dir(&dir) else {
-            return Ok(out);
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        for path in files_in(&self.catalogs_dir())? {
             if !is_regular_file(&path) || path.extension().and_then(|e| e.to_str()) != Some("sty") {
                 continue;
             }
@@ -873,7 +874,7 @@ impl SyncKind for StyleCataloguesSyncKind {
             if !is_safe_name(stem) {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else {
+            let Some(bytes) = existing(&path, fs::read(&path))? else {
                 continue;
             };
             let styles: Vec<StyleJson> = read_sty_catalog(&bytes)
@@ -968,11 +969,11 @@ fn write_sty_catalog(styles: &[StyleValues]) -> Vec<u8> {
     out
 }
 
-fn read_preset_file_bounded(path: &Path, limit: usize) -> Option<String> {
+fn read_preset_file_bounded(path: &Path, limit: usize) -> io::Result<Option<String>> {
     use std::io::Read as _;
-    let sym = fs::symlink_metadata(path).ok()?;
+    let sym = fs::symlink_metadata(path)?;
     if sym.file_type().is_symlink() || !sym.file_type().is_file() || sym.len() as usize > limit {
-        return None;
+        return Ok(None);
     }
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
@@ -990,7 +991,7 @@ fn read_preset_file_bounded(path: &Path, limit: usize) -> Option<String> {
         ))]
         const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
         #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x10000 | 0x800;
+        const NOFOLLOW_NONBLOCK: i32 = 0x8000 | 0x800;
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
         const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
         #[cfg(not(any(
@@ -1014,46 +1015,55 @@ fn read_preset_file_bounded(path: &Path, limit: usize) -> Option<String> {
             opts.custom_flags(NOFOLLOW_NONBLOCK);
         }
     }
-    let file = opts.open(path).ok()?;
-    let meta = file.metadata().ok()?;
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
     if !meta.file_type().is_file() {
-        return None;
+        return Ok(None);
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
         if (meta.dev(), meta.ino()) != (sym.dev(), sym.ino()) {
-            return None;
+            return Ok(None);
         }
     }
     let mut buf = Vec::new();
-    file.take((limit as u64) + 1).read_to_end(&mut buf).ok()?;
+    file.take((limit as u64) + 1).read_to_end(&mut buf)?;
     if buf.len() > limit {
-        return None;
+        return Ok(None);
     }
-    String::from_utf8(buf).ok()
+    Ok(String::from_utf8(buf).ok())
 }
 
-fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
+fn read_preset_file(category: &str, path: &Path) -> Result<Option<(String, Value)>, AccountError> {
     let limit = if category == AI_WORKFLOWS_PRESET_CATEGORY {
         MAX_WORKFLOW_SYNC_BYTES
     } else {
         MAX_PRESET_BYTES
     };
-    let file_name = path.file_name()?.to_str()?;
-    if !is_safe_preset_file_name(file_name) {
-        return None;
-    }
+    let Some(file_name) = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| is_safe_preset_file_name(n))
+    else {
+        return Ok(None);
+    };
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_owned();
-    let text = read_preset_file_bounded(path, limit)?;
+    let Some(text) = existing(path, read_preset_file_bounded(path, limit))?.flatten() else {
+        return Ok(None);
+    };
     let blob = if category == AI_WORKFLOWS_PRESET_CATEGORY {
-        let stem = workflow_slug_from_sync_name(file_name)?;
-        let parsed = serde_json::from_str::<Value>(&text).ok()?;
-        let clean = sanitize_workflow_template_value(stem, &parsed)?;
+        let Some(stem) = workflow_slug_from_sync_name(file_name) else {
+            return Ok(None);
+        };
+        let parsed = serde_json::from_str::<Value>(&text).map_err(|e| unreadable(path, e))?;
+        let Some(clean) = sanitize_workflow_template_value(stem, &parsed) else {
+            return Ok(None);
+        };
         PresetBlob {
             format: "json".to_owned(),
             ext,
@@ -1074,13 +1084,14 @@ fn read_preset_file(category: &str, path: &Path) -> Option<(String, Value)> {
             body: Value::String(text),
         }
     };
-    let encoded = serde_json::to_value(blob).ok()?;
-    Some((format!("{category}:{file_name}"), encoded))
+    let encoded =
+        serde_json::to_value(blob).map_err(|e| AccountError::InvalidResponse(e.to_string()))?;
+    Ok(Some((format!("{category}:{file_name}"), encoded)))
 }
 
 fn is_syncable_preset_file(category: &str, path: &Path) -> bool {
     if category == AI_WORKFLOWS_PRESET_CATEGORY {
-        return read_preset_file(category, path).is_some();
+        return matches!(read_preset_file(category, path), Ok(Some(_)));
     }
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
@@ -1095,6 +1106,10 @@ fn is_syncable_preset_file(category: &str, path: &Path) -> bool {
         return false;
     }
     fs::read_to_string(path).is_ok()
+}
+
+fn is_unsyncable_preset_file(category: &str, path: &Path) -> bool {
+    is_regular_file(path) && !is_syncable_preset_file(category, path)
 }
 
 fn resolve_preset_file_name(name: &str, ext: &str) -> Option<String> {
@@ -1405,6 +1420,37 @@ fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 
-fn io_err(err: std::io::Error) -> AccountError {
-    AccountError::Network(err.to_string())
+fn io_err(err: io::Error) -> AccountError {
+    AccountError::LocalStorage(err.to_string())
+}
+
+fn unreadable(path: &Path, reason: impl Display) -> AccountError {
+    AccountError::LocalStorage(format!("{}: {reason}", path.display()))
+}
+
+fn existing<T>(path: &Path, result: io::Result<T>) -> Result<Option<T>, AccountError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(unreadable(path, err)),
+    }
+}
+
+fn files_in(dir: &Path) -> Result<Vec<PathBuf>, AccountError> {
+    let Some(entries) = existing(dir, fs::read_dir(dir))? else {
+        return Ok(Vec::new());
+    };
+    entries
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|e| unreadable(dir, e))
+}
+
+fn read_settings_files(user_root: &Path) -> Result<FileStorage, AccountError> {
+    let storage = FileStorage::read_only(user_root, Defaults::default());
+    let state_file = storage.path(SettingsFile::State);
+    if let Some(problem) = storage.problems().iter().find(|p| p.file != state_file) {
+        return Err(unreadable(&problem.file, &problem.failure.message));
+    }
+    Ok(storage)
 }

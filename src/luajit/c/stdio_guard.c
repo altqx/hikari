@@ -23,11 +23,12 @@ void *hk_lua_protect_stdout_handle(void) {
     return dup_h;
 }
 #else
+#include <fcntl.h>
 #include <unistd.h>
 
 int32_t hk_lua_protect_stdout(void) {
     fflush(stdout);
-    int fd = dup(1);
+    int fd = fcntl(1, F_DUPFD_CLOEXEC, 3);
     if (fd >= 0) {
         (void)dup2(2, 1);
     }

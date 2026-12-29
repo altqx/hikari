@@ -47,12 +47,25 @@ fn role_exit_code(role: SingleInstanceRole) -> i32 {
     }
 }
 
+fn catch_a_panic() {
+    let caught: thread::Result<()> = std::panic::catch_unwind(|| panic!("intentional panic"));
+    assert!(caught.is_err());
+}
+
+struct AbortsWhenDropped;
+
+impl Drop for AbortsWhenDropped {
+    fn drop(&mut self) {
+        c_abort_for_test()
+    }
+}
+
 /// Runs as an app with a crash monitor and a child of its own, then ends the way `how` says.
 fn run_monitored(how: &str, dir: &Path) -> ! {
     disable_core_dumps();
     let exe = std::env::current_exe().expect("own path");
     let dumps = dir.join("dumps");
-    install_panic_record_hook(dumps.join(CRASH_RECORD_FILE), VERSION.to_owned());
+    let panic_record = install_panic_record_hook(dumps.join(CRASH_RECORD_FILE), VERSION.to_owned());
     let socket = dir.join(match how {
         "quit-while-connecting" => NEVER_LISTENING_SOCKET,
         "monitor-ends-early" => "a-file/crash.sock",
@@ -103,6 +116,19 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
         "exit" => process::exit(0),
         "abort" => c_abort_for_test(),
         "panic" => panic!("intentional panic"),
+        "abort-while-panicking" => {
+            let _aborts = AbortsWhenDropped;
+            panic!("intentional panic")
+        }
+        "fault-after-a-caught-panic" => {
+            catch_a_panic();
+            fault_for_test()
+        }
+        "exit-after-a-caught-panic" => {
+            catch_a_panic();
+            drop(panic_record);
+            process::exit(0)
+        }
         _ => fault_for_test(),
     }
 }

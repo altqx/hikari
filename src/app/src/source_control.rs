@@ -39,7 +39,6 @@ use hikari_vcs_panel::{
     last_change_of_line, status_actions,
 };
 use hikari_workspace::explorer::{FileKind, classify};
-use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
 use crate::api_host::tell_repository_changed;
@@ -53,12 +52,12 @@ pub(crate) struct AppAround;
 
 impl SourceControlApp for AppAround {
     fn is_trusted(&self, folder: &Path, cx: &App) -> bool {
-        let Some(settings) = cx.try_global::<SettingsHandle>() else {
-            return false;
-        };
-        let folders = settings.0.read(cx).list(ids::TRUST_FOLDERS, ANY_WINDOW);
-        let is_trusted = |folder: &str| folder_trusted(folder, &folders, cfg!(windows));
-        is_trusted(&folder.to_string_lossy()) || is_trusted(&verbatim(folder))
+        let open = cx.try_global::<ProjectsHandle>().and_then(|open| {
+            let mut projects = open.0.read(cx).open_projects();
+            let (_, project) = projects.find(|(_, project)| project.root == folder)?;
+            Some(project.trusted)
+        });
+        open.unwrap_or_else(|| projects::trusted(folder, cx))
     }
 
     fn ask_to_trust(&self, folder: &Path, cx: &mut App) {
@@ -242,15 +241,6 @@ impl SourceControlApp for AppAround {
 
     fn ask_ai(&self, question: AiQuestion, cx: &mut App) -> Task<Result<String, String>> {
         ai_questions::ask(question, cx)
-    }
-}
-
-/// `folder`, which is a real path, the way `fs::canonicalize` writes it on Windows.
-fn verbatim(folder: &Path) -> String {
-    let folder = folder.to_string_lossy();
-    match folder.strip_prefix(r"\\") {
-        Some(share) => format!(r"\\?\UNC\{share}"),
-        None => format!(r"\\?\{folder}"),
     }
 }
 

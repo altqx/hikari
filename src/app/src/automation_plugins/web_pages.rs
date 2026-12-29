@@ -122,16 +122,17 @@ pub(crate) fn panel_log(cx: &mut App) -> Arc<dyn PluginApiBridge> {
 }
 
 fn log_trouble(plugin: &str, trouble: PanelTrouble, cx: &mut App) {
-    let text = match trouble {
-        PanelTrouble::Warned(message) => message,
+    let (severity, text) = match trouble {
+        PanelTrouble::Warned(message) => (LogSeverity::Warning, message),
         PanelTrouble::Failed { title, reason } => {
             let mut args = FluentArgs::new();
             args.set("arg1", title);
             args.set("arg2", reason);
             let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
-            i18n.format("plugins-its-panel-couldn-t-load", &args)
+            let text = i18n.format("plugins-its-panel-couldn-t-load", &args);
+            (LogSeverity::Error, text)
         }
     };
     let name = plugin_name(plugin, cx);
-    log_line(cx, LogSeverity::Error, name, text);
+    log_line(cx, severity, name, text);
 }

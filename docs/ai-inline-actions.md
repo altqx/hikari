@@ -51,7 +51,7 @@ Inline runs don't show in the Agent panel.
 
 ## Running
 
-One run at a time. The bar over the Grid shows the progress, the cost so far and **Stop** (Esc). Stop writes the Lines that finished and drops the rest. Editing a Line drops it from the run. A run over 50 Lines asks first and shows what is left of the daily cap. Runs count toward the daily cap but not the thread cap; reaching the daily cap stops the run as Stop does. Failures show under the run with **Retry**, which runs the failed Lines again.
+One run at a time. The bar over the Grid shows the progress, the cost so far and **Stop** (Esc). Stop writes the Lines that finished and drops the rest. Editing a Line drops it from the run. A run over 50 Lines asks first and shows what is left of the daily cap. Runs count toward the daily cap but not the thread cap; reaching the daily cap stops the run as Stop does. Failures show under the run with **Retry**, which runs the failed Lines again; in Manual mode the other results keep waiting.
 
 ## Settings
 

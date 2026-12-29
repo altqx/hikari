@@ -487,6 +487,12 @@ describe("$swarm runtime", () => {
         expect(sent.some((e) => (e.params as SwarmEvent).event === "title_updated")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "board_posted")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "state_changed")).toBe(true);
+
+        await hostPeer.request(Method.sessionClose, { sessionId: "coord-1" });
+        expect(sidecar.swarms.forSession("coord-1")).toBe(runtime);
+        await hostPeer.request(Method.sessionClose, { sessionId: "coord-1", discard: true });
+        expect(sidecar.swarms.forSession("coord-1")).toBeUndefined();
+        expect(sidecar.swarms.listSnapshots()).toEqual([]);
     });
 
     test("worker posting while working does not skip unread mentions queued for pendingWake", async () => {
@@ -650,7 +656,7 @@ describe("$swarm runtime", () => {
         const enc = new TextEncoder();
         hostPeer = new Peer((line) => sidecarPeer.feed(enc.encode(line)), () => {});
         sidecarPeer = new Peer((line) => hostPeer.feed(enc.encode(line)), () => {});
-        const sidecar = new Sidecar(sidecarPeer, {
+        new Sidecar(sidecarPeer, {
             buildId: "test",
             hikariApiVersion: 1,
             version: "0.1.0",
@@ -663,15 +669,16 @@ describe("$swarm runtime", () => {
             delegate: true,
             mode: "manual",
         });
-        const manualRuntime = sidecar.swarms.forSession("manual-sess")
-            ?? sidecar.swarms.getOrCreate({
-                sessionId: "manual-sess",
-                coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
-                coordinatorMode: "manual",
-            });
-        expect(manualRuntime.snapshot().coordinatorMode).toBe("manual");
-        expect(() => manualRuntime.addWorkers({ name: "bad", brief: "escalate", mode: "auto" }))
-            .toThrow(/Mode escalation denied/);
+        const answer = await hostPeer.request(Method.mcpMessage, {
+            connection: "channel:manual-sess",
+            text: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+                name: "swarm_add",
+                arguments: { name: "bad", brief: "escalate", mode: "auto", wake: false },
+            } }),
+        }) as { reply: string };
+        const refused = JSON.parse(answer.reply).result;
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0].text).toContain("Mode escalation denied");
     });
 
     test("fails closed on malformed scopes, sharded writable self-overlap, @all echo, paused wakes, timestamps, and multi-artifact QA", async () => {
@@ -706,6 +713,16 @@ describe("$swarm runtime", () => {
             scope: { kind: "lineField", document: 1, lineRange: [1, 10], fields: ["text"] },
             wake: false,
         })).isError).toBe(true);
+
+        expect((await tools.call("swarm_add", { name: "bad-mode", brief: "unknown mode", mode: "root", wake: false })).isError)
+            .toBe(true);
+        for (const plan of [
+            { tasks: [{ id: "t1", title: "Act 1", status: "completed" }] },
+            { tasks: [{ id: "t1", status: "done" }] },
+            { groups: [{ id: "g1", title: "TL", status: "done" }] },
+        ])
+            expect((await tools.call("swarm_plan_update", plan)).isError).toBe(true);
+        expect(swarm.snapshot().plan).toBeUndefined();
 
         const disjointShards = await tools.call("swarm_add", {
             name: "tl",

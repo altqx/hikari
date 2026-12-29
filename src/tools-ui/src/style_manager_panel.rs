@@ -99,7 +99,7 @@ pub const STYLE_ENCODINGS: [StyleEncodingOption; 20] = [
     },
     StyleEncodingOption {
         code: "136",
-        ftl_id: "styles-135-chinese-big5",
+        ftl_id: "styles-136-chinese-big5",
     },
     StyleEncodingOption {
         code: "161",
@@ -142,6 +142,9 @@ pub const STYLE_ENCODINGS: [StyleEncodingOption; 20] = [
         ftl_id: "styles-255-oem",
     },
 ];
+
+const DEFAULT_ENCODING_INDEX: usize = 2;
+const BIG5_WRITTEN_BY_EARLIER_VERSIONS: &[u8] = b"135";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleColourSlot {
@@ -231,11 +234,14 @@ impl StyleEditorState {
     }
 
     pub fn encoding_index(&self) -> usize {
-        let code = String::from_utf8_lossy(&self.draft.encoding);
+        let code: &[u8] = match self.draft.encoding.as_slice() {
+            BIG5_WRITTEN_BY_EARLIER_VERSIONS => b"136",
+            code => code,
+        };
         STYLE_ENCODINGS
             .iter()
-            .position(|e| e.code == code.as_ref())
-            .unwrap_or(0)
+            .position(|e| e.code.as_bytes() == code)
+            .unwrap_or(DEFAULT_ENCODING_INDEX)
     }
 
     pub fn encoding_code(&self) -> &'static str {
@@ -898,11 +904,12 @@ impl StyleManagerView {
                 return self.commit_cloud_edit(values, edit, cx);
             }
             if self.catalogs.read_only() {
-                return Err(self
-                    .i18n
-                    .read(cx)
-                    .get("styles-this-catalogue-comes-with-a")
-                    .into_owned());
+                let reason = if self.catalogs.unreadable() {
+                    "styles-this-catalogue-could-not-be-read"
+                } else {
+                    "styles-this-catalogue-comes-with-a"
+                };
+                return Err(self.i18n.read(cx).get(reason).into_owned());
             }
             let styles = self.catalogs.styles_mut();
             let row = commit_style(styles, &edit).map_err(|dup| {
@@ -965,20 +972,25 @@ impl StyleManagerView {
                 .filter_map(|&row| Some(styles.get(row)?.name.clone()))
                 .collect(),
         };
+        let refused = crate::refused_edit_key(session_entity.read(cx).session())
+            .map(|key| self.i18n.read(cx).get(key).into_owned());
         session_entity.update(cx, |ent, cx| {
             ent.update_session(cx, |session| {
-                session.begin_transaction("Style editing");
+                let began = session.begin_transaction("Style editing");
+                if !began && direction.is_some() {
+                    return Err(refused.unwrap_or_default());
+                }
                 let set = set_document_styles(session, &styles, &origin, rename, copy)
-                    .map_err(|refusal| format!("{refusal:?}"))
+                    .map_err(|refusal| refused.unwrap_or_else(|| format!("{refusal:?}")))
                     .and_then(|()| match direction {
                         Some(chosen) if !choose_direction(session, &named, chosen) => {
                             Err("direction".to_owned())
                         }
                         _ => Ok(()),
                     });
-                if set.is_ok() {
+                if began && set.is_ok() {
                     session.commit_transaction();
-                } else {
+                } else if began {
                     session.rollback_transaction();
                 }
                 set

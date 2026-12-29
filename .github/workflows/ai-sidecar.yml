@@ -52,16 +52,17 @@ jobs:
 
       - id: pick
         env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
           WANTED: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish) }}
         run: |
           set -euo pipefail
           major=$(sed -n 's/^export const kProtocolVersion = \([0-9]*\);$/\1/p' src/ai-sidecar/src/protocol.ts)
           [[ -n "$major" ]] || { echo "::error::no kProtocolVersion in src/ai-sidecar/src/protocol.ts"; exit 1; }
           previous=$(git tag -l "ai-v$major.*.0" --sort=-v:refname | head -n 1)
-          n=0
-          if [[ -n "$previous" ]]; then
-            n=$(( $(echo "$previous" | sed -n "s/^ai-v$major\.\([0-9]*\)\.0$/\1/p") + 1 ))
-          fi
+          newest=$({ echo "$previous"; gh release view ai-channel --json assets --jq '.assets[].name' || true; } |
+            sed -nE "s/^(ai-v|hikari-ai-)$major\.([0-9]+)\.0(\.zip)?$/\2/p" | sort -n | tail -n 1)
+          n=$(( ${newest:--1} + 1 ))
           publish=false
           if [[ "$WANTED" == true ]]; then
             # shellcheck disable=SC2086
@@ -121,7 +122,7 @@ jobs:
           mkdir -p "$compat"
           apps=(--app "main=$GITHUB_WORKSPACE/src/ai-sidecar/src/tools/api.json")
           releases=0
-          for tag in $(git tag -l 'v*' --sort=-v:refname); do
+          for tag in $(git -c versionsort.suffix=- tag -l 'v*' --sort=-v:refname); do
             (( releases < 3 )) || break
             if git show "$tag:src/ai-sidecar/src/tools/api.json" > "$compat/$tag.json" 2> /dev/null; then
               apps+=(--app "$tag=$compat/$tag.json")
@@ -251,16 +252,31 @@ jobs:
             gh release create ai-channel --target "$GITHUB_SHA" --latest=false --title "HikariSub AI components" \
               --notes ""
           fi
+          assets=$(gh release view ai-channel --json assets --jq '.assets[].name')
+          if grep -qxF hikari-ai-update.json <<< "$assets"; then
+            mkdir published
+            gh release download ai-channel --dir published --pattern hikari-ai-update.json
+            published=$(jq -r .version published/hikari-ai-update.json)
+            newest=$(printf '%s\n%s\n' "$published" "$VERSION" | sort -V | tail -n 1)
+            if [[ "$newest" == "$published" ]] && ! cmp -s published/hikari-ai-update.json signing/hikari-ai-update.json; then
+              echo "::error::ai-v$VERSION is not newer than the published ai-v$published."
+              exit 1
+            fi
+          fi
+          reads_back() {
+            local got
+            got=$(gh release view ai-channel --json assets --jq ".assets[] | select(.name == \"$1\") | .digest")
+            [[ "$got" == "sha256:$(sha256sum < "$2" | cut -d' ' -f1)" ]]
+          }
           mapfile -t uploads < signing/uploads.txt
           for name in "${uploads[@]}"; do
-            gh release upload ai-channel "built/$name"
+            reads_back "$name" "built/$name" || gh release upload ai-channel "built/$name" --clobber
           done
           gh release upload ai-channel signing/hikari-ai-update.json signing/hikari-ai-update.json.minisig --clobber
           for name in "${uploads[@]}" hikari-ai-update.json hikari-ai-update.json.minisig; do
             file=built/$name
             [[ -f "$file" ]] || file=signing/$name
-            got=$(gh release view ai-channel --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
-            if [[ "$got" != "sha256:$(sha256sum < "$file" | cut -d' ' -f1)" ]]; then
+            if ! reads_back "$name" "$file"; then
               echo "::error::$name does not read back as uploaded."
               exit 1
             fi
@@ -269,7 +285,9 @@ jobs:
       - name: Tag ai-v${{ needs.version.outputs.version }} and add its notes
         run: |
           set -euo pipefail
-          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/ai-v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
+          if ! gh api "repos/$GH_REPO/git/ref/tags/ai-v$VERSION" > /dev/null 2>&1; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/ai-v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
+          fi
           range=$GITHUB_SHA
           [[ -n "$PREVIOUS" ]] && range="$PREVIOUS..$GITHUB_SHA"
           # shellcheck disable=SC2086

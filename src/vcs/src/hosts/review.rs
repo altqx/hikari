@@ -156,6 +156,7 @@ impl<T: HttpTransport> RestHostClient<T> {
         about: &Discussion,
         review: &NewReview,
     ) -> Result<Option<Unsent>, VcsFailure> {
+        about.require_can_submit(review.event)?;
         let at = self.request_url(repo, about.request.number)?;
         let kind = self.instance().kind;
         if kind == HostKind::GitLab {

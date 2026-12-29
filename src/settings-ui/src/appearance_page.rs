@@ -526,7 +526,7 @@ impl SettingsPanelView {
                     div().relative().child(choose).child(
                         canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                             .absolute()
-                            .size_full(),
+                            .inset_0(),
                     ),
                 );
             items.push(

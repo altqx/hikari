@@ -44,6 +44,7 @@ use crate::registry::{
     Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, err, err_with, errors,
     fail, fail_with,
 };
+use crate::write_ops::column_text;
 
 const MAX_SAMPLE_RECT_PIXELS: u64 = 4 * 1024 * 1024;
 const MAX_TRACE_IMAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -51,7 +52,7 @@ const DEFAULT_INSPECT_MAX_FRAMES: usize = 120;
 const MAX_INSPECT_FRAMES: usize = 1000;
 const DEFAULT_DRY_RUN_SAMPLE_LINES: usize = 20;
 const MAX_LEGACY_TIMEBASE_FRAMES: i64 = 1_000_000;
-const MAX_EXPLICIT_TIMEBASE_FRAMES: usize = 16_384;
+const MAX_VIDEO_FRAME_STARTS: u64 = 4_000_000;
 const AMO_KEY: &[u8] = b"a-mo";
 
 fn bad_param(pointer: impl Into<String>, why: &str) -> Box<ApiError> {
@@ -437,6 +438,16 @@ fn build_candidate_document(
     Ok((offscreen, line))
 }
 
+fn show_with(line: &mut Line, other: &Line) {
+    let us = |field: &TimeField| field.value.microseconds();
+    let start = us(&line.start).max(us(&other.start));
+    let end = us(&line.end).min(us(&other.end));
+    if start < end {
+        line.start.value = DocumentTime::from_microseconds(start);
+        line.end.value = DocumentTime::from_microseconds(end);
+    }
+}
+
 fn render_offscreen(
     host: &mut ApiHost<'_>,
     doc_id: DocumentId,
@@ -536,7 +547,7 @@ pub(crate) fn op_visual_measure_text_bbox(
         ));
     }
 
-    let (doc_id, offscreen_doc, candidate_line, play_res_x, play_res_y, against_doc) = {
+    let (doc_id, offscreen_doc, candidate_line, timing_line, play_res_x, play_res_y, against_doc) = {
         let Some(docs) = host.documents.as_deref() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
@@ -553,12 +564,14 @@ pub(crate) fn op_visual_measure_text_bbox(
         let play_res_x = res.width.max(1) as u32;
         let play_res_y = res.height.max(1) as u32;
         let (offscreen, candidate) = build_candidate_document(document, params)?;
+        let mut timing = candidate.clone();
         let against_doc =
             if let Some(raw_other) = params.get("againstLineId").and_then(Value::as_u64) {
                 let other_id = LineId(raw_other);
-                if document.line(other_id).is_none() {
+                let Some(other) = document.line(other_id) else {
                     return Err(no_line(other_id));
-                }
+                };
+                show_with(&mut timing, other);
                 Some(with_only_line(document, other_id))
             } else {
                 None
@@ -567,6 +580,7 @@ pub(crate) fn op_visual_measure_text_bbox(
             doc_id,
             offscreen,
             candidate,
+            timing,
             play_res_x,
             play_res_y,
             against_doc,
@@ -588,11 +602,11 @@ pub(crate) fn op_visual_measure_text_bbox(
                 .and_then(|m| m.ms_from_frame(f));
             (Some(f), ms)
         } else if let Some(m) = media.filter(|_| video_open) {
-            let f = frame_of(m, params, Some(&candidate_line));
+            let f = frame_of(m, params, Some(&timing_line));
             (Some(f), m.ms_from_frame(f))
         } else {
-            let start = candidate_line.start.value.microseconds() / 1000;
-            let end = candidate_line.end.value.microseconds() / 1000;
+            let start = timing_line.start.value.microseconds() / 1000;
+            let end = timing_line.end.value.microseconds() / 1000;
             let mid = if end > start {
                 start + (end - start) / 2
             } else {
@@ -1449,6 +1463,12 @@ pub(crate) fn op_motion_inspect(host: &ApiHost<'_>, caller: &Caller, params: &Va
     }))
 }
 
+fn video_frame_times(media: &dyn MediaHost) -> Option<FrameTimes> {
+    let count = media.video_frame_count()?.min(MAX_VIDEO_FRAME_STARTS);
+    let starts = (0..count).map(|frame| media.ms_from_frame(frame));
+    FrameTimes::from_frame_starts(starts.collect::<Option<_>>()?)
+}
+
 fn build_frame_times(
     host: &ApiHost<'_>,
     params: &Value,
@@ -1461,6 +1481,9 @@ fn build_frame_times(
         return FrameTimes::from_fps(fps).ok_or_else(|| bad_param("/fps", "invalid frame rate"));
     }
     if let Some(media) = host.media.as_deref().filter(|m| m.video_open()) {
+        if let Some(times) = video_frame_times(media) {
+            return Ok(times);
+        }
         if let Some(fps) = media.video_fps().filter(|f| f.is_finite() && *f > 0.0)
             && let Some(times) = FrameTimes::from_fps(fps)
         {
@@ -1503,15 +1526,10 @@ fn legacy_timebase_from_times(
             json!({ "reason": "frame_range_exceeded", "frames": last_frame }),
         ));
     }
-    let last_usize = last_frame as usize;
-    if last_usize + 4 <= MAX_EXPLICIT_TIMEBASE_FRAMES {
-        let starts: Vec<i32> = (0..=last_usize + 4)
-            .map(|f| times.start_of(f as i64) as i32)
-            .collect();
-        Ok(LegacyTimebase::new(starts, times.fps()))
-    } else {
-        Ok(LegacyTimebase::new(vec![0], times.fps()))
-    }
+    let starts = (0..=last_frame + 4)
+        .map(|frame| i32::try_from(times.start_of(frame)).unwrap_or(i32::MAX))
+        .collect();
+    Ok(LegacyTimebase::new(starts, times.fps()))
 }
 
 fn resolve_motion_payload(
@@ -2815,8 +2833,7 @@ pub(crate) fn op_node_trace_image(
     let style_name = params
         .get("style")
         .and_then(Value::as_str)
-        .unwrap_or(&default_style)
-        .to_owned();
+        .map_or(default_style, column_text);
 
     if output_mode == "graph" {
         let file_field = if is_hss {

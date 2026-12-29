@@ -7,7 +7,7 @@ Nothing leaves the machine until you press **Send report** or **Open GitHub issu
 ## What is recorded
 
 - **A crash.** The crash handler (a signal handler on Linux, an unhandled-exception filter on Windows) asks a second HikariSub process, the crash monitor, for a minidump, then sends it the crashed thread's stack. The monitor writes `crash-record.txt` from both. The minidump stays on the machine.
-- **A Rust panic.** The panic hook writes `crash-record.txt` with the stack at the panic, type `RUST_PANIC` and mechanism `panic`. The panic's message goes to stderr only, never into the record.
+- **A Rust panic.** The panic hook writes `crash-record.txt` with the stack at the panic, type `RUST_PANIC` and mechanism `panic`. The panic's message goes to stderr only, never into the record. A panic that is caught doesn't close the program: its record is removed when the program ends as usual, and a later crash replaces it.
 - **A freeze.** A watchdog thread checks every second that the window still answers. After 10 seconds without an answer it records the main thread's stack in `hang-record.txt` (Linux: a signal to the main thread; Windows: the thread suspended for a moment while its stack is copied). The record is rewritten every 5 seconds while the window stays stuck. If the window answers again, the record is removed and the freeze is offered as a notice. Each record also says what the machine did meanwhile: the CPU time the frozen thread used, and on Linux the load per CPU and the time tasks stalled on memory (where `/proc/pressure/memory` exists), on Windows the percent of memory in use. From these it is `busy` (the thread ran for half the freeze or more), `starved` (it ran under a fifth while the machine was short of CPU or memory) or `blocked`.
 - **The Log's last lines.** Every Log entry is scrubbed as it comes, and the last 200 lines (64 KB at most, each line cut at 1,000 characters) are kept in `reports/log-tail.txt`, so the next start has the Log of a run that crashed. The `reports` folder is readable by your account only. A freeze report on its way when the program closes is kept there (`crash-report-sending.json`) until an answer comes, and offered again at the next start.
 
@@ -62,8 +62,8 @@ Only release builds carry the PostHog key; without it the window has no Send rep
 
 Release packages carry no debug info. Package CI builds with the `dist` profile, which has line tables, and keeps the symbols as release assets of their own:
 
-- `hikarisub-symbols-<version>-linux-x86_64.tar.xz`: each ELF file's debug info, split out by `packaging/linux/make-packages.sh` (`<path>.debug`, and under `.build-id/`);
-- `HikariSub-<version>-windows-x64-symbols.zip`: each module the build has a PDB for, beside its PDB.
+- `hikarisub-symbols-<version>-linux-x86_64.tar.xz` and `-linux-aarch64.tar.xz`: each ELF file's debug info, split out by `packaging/linux/make-packages.sh` (`<path>.debug`, and under `.build-id/`);
+- `HikariSub-<version>-windows-x64-symbols.zip` and `-windows-arm64-symbols.zip`: each module the build has a PDB for, beside its PDB.
 
 The release workflow uploads both to PostHog's error tracking with `tools/crash/posthog_symbols.py` (secret `HIKARI_POSTHOG_SYMBOLS_KEY`), so a release's `$exception` shows functions and lines there. A failed upload is a warning; the release still goes out. The tool does what `posthog-cli` cannot: it takes PDBs, and fits `hikarisub.debug` and `HikariSub.pdb` under PostHog's 100 MB per symbol set and the 512 MiB its symbolicator unpacks. `tools/crash/dwarf_reduce` (Rust; the release and package jobs build it with `cargo`) keeps only what the symbolicator reads. Of the DWARF that is each unit, its functions and inlined calls with their names, ranges and call sites, and the line tables. Types, variables and parameters go, and so do location lists, macros and the address and name indexes. Functions and inlined calls whose code the linker dropped go too, unless code that is left takes its name from them. Their line tables go as well. `.debug_str` then holds only what is still used, and range lists take DWARF 5's shorter form. The symbolicator's lookup table from the reduced copy is byte for byte the one from the full file (`cargo test --manifest-path tools/crash/dwarf_reduce/Cargo.toml` checks this on small C++ and Rust programs and a small PDB). On 23 December 2026 the app's copy unpacked to 444 MB and packed to 72 MB with zstd -19. The build-id stays the same.
 
@@ -81,10 +81,10 @@ The libraries vcpkg builds (libass, ffms2…) are linked into `hikarisub` and th
 `tools/crash/symbolize.py` turns a report's frames into functions and lines:
 
 ```
-tools/crash/symbolize.py REPORT [--symbols DIR] [--version V]
+tools/crash/symbolize.py REPORT [--symbols DIR] [--version V] [--arch x86_64|arm64]
 ```
 
-REPORT is a crash record, a report as the window shows it or an issue carries it, or the `$exception` event from PostHog (JSON). Without `--symbols` it downloads the version's symbol asset with `gh` into `~/.cache/hikari-symbols/`. It uses `llvm-symbolizer` (both platforms; Windows modules need it), else `addr2line`.
+REPORT is a crash record, a report as the window shows it or an issue carries it, or the `$exception` event from PostHog (JSON). Without `--symbols` it downloads the symbol asset of the report's version and processor with `gh` into `~/.cache/hikari-symbols/`. A crash record alone names no processor, so give `--arch` with it. It uses `llvm-symbolizer` (both platforms; Windows modules need it), else `addr2line`.
 
 Each package CI run crashes the finished app on purpose with `tools/crash/check_crash_records.py`, once with a memory fault (`HIKARISUB_CRASH_TEST=segv`) and once with a Rust panic (`rust-panic`). It checks that each record symbolizes with the symbols the run made, down to the function that crashed (`crash_for_test`). The records and stacks are in the run's evidence artifact. `dwarf-reduce`'s tests check that a reduced Rust binary gives PostHog the same symcache as the full one.
 

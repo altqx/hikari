@@ -155,7 +155,6 @@ mod tests {
 
     struct TestHandle {
         callbacks: WebViewCallbacks,
-        closed: bool,
     }
 
     impl WebViewHandle for TestHandle {
@@ -253,7 +252,7 @@ mod tests {
         }
 
         fn close(&mut self) {
-            self.closed = true;
+            test_state().drop_order.lock().unwrap().push("close");
         }
     }
 
@@ -290,10 +289,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("create:{}", config.spec.plugin_id));
-            Ok(Box::new(TestHandle {
-                callbacks,
-                closed: false,
-            }))
+            Ok(Box::new(TestHandle { callbacks }))
         }
 
         fn pump_events(&self) {
@@ -388,6 +384,21 @@ mod tests {
             .unwrap();
         handle.focus().unwrap();
         handle.focus_parent().unwrap();
+        assert_eq!(
+            *state.events.lock().unwrap(),
+            [
+                "create:demo-plugin",
+                "bounds:400,300",
+                "visible:true",
+                "park",
+                "cut_out:[5.0, 7.0]",
+                "cut_out:[]",
+                "scale:1.5",
+                "url:hikari-plugin://demo-plugin/next.html",
+                "focus",
+                "focus_parent",
+            ]
+        );
         handle.evaluate_script("emit").unwrap();
         assert_eq!(handle.evaluate_script("fail").unwrap_err(), "eval-err:fail");
         let chosen = [
@@ -443,7 +454,7 @@ mod tests {
         assert_eq!(*got_menu.lock().unwrap(), vec![TEXT_MENU]);
         assert_eq!(
             *state.drop_order.lock().unwrap(),
-            vec!["handle_drop", "callbacks_drop"]
+            vec!["close", "handle_drop", "callbacks_drop"]
         );
     }
 }

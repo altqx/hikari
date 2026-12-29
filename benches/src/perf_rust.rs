@@ -637,12 +637,12 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
     }
 
     if selected(opts, "api.grants.5k.lookup_and_regrant") {
-        let mut store = hikari_plugin_protocol::GrantStore::new();
+        let mut api = hikari_api::Api::new();
         let mut paths = Vec::with_capacity(5_000);
         let mut handles = Vec::with_capacity(5_000);
         for i in 0..5_000 {
             let p = format!("/project/episode/file_{i}.txt");
-            let h = store.grant_file("bench.plugin", &p, false).to_owned();
+            let h = api.grant_file("bench.plugin", &p, false);
             paths.push(p);
             handles.push(h);
         }
@@ -651,9 +651,9 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
             || {
                 for i in 0..100 {
                     let idx = (i * 47) % paths.len();
-                    let h = store.grant_file("bench.plugin", &paths[idx], false);
+                    let h = api.grant_file("bench.plugin", &paths[idx], false);
                     assert_eq!(h, handles[idx]);
-                    assert!(store.granted_path("bench.plugin", &handles[idx]).is_some());
+                    assert!(api.granted_path("bench.plugin", &handles[idx]).is_some());
                 }
             },
         )

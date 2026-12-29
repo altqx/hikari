@@ -144,7 +144,7 @@ pub fn move_to_pos(text: &[u8], line_start_ms: i64, line_end_ms: i64, at_ms: i32
     let mut x = v[0] as f32;
     let mut y = v[1] as f32;
     let ms_f = at_ms as f32;
-    if ms_f < t1 {
+    if ms_f <= t1 {
     } else if ms_f > t2 {
         x = v[2] as f32;
         y = v[3] as f32;
@@ -556,19 +556,13 @@ pub fn legacy_split_by_char(txt: &[u16], add_spaces: bool) -> Vec<Vec<u16>> {
     out
 }
 
-fn split_words_chunk(
-    out: &mut Vec<Vec<u16>>,
-    words_text: &[u16],
-    offset: usize,
-    text: &[u16],
-    words: WordSegments<'_>,
-) {
+fn split_words_chunk(out: &mut Vec<Vec<u16>>, text: &[u16], words: WordSegments<'_>) {
     let mut cur_word_pos = 0usize;
-    let mut word_offset = offset;
+    let mut word_offset = 0usize;
     let mut start = 0usize;
     let mut block = false;
-    for (end, is_word) in words(words_text) {
-        let word = &words_text[start..end.min(words_text.len())];
+    for (end, is_word) in words(text) {
+        let word = &text[start..end.min(text.len())];
         start = end;
         let word_len = word.len();
         if word_len == 0 {
@@ -602,27 +596,31 @@ fn split_words_chunk(
 
 pub fn legacy_split_by_word(txt: &[u16], words: WordSegments<'_>) -> Vec<Vec<u16>> {
     let mut out = Vec::new();
-    let mut words_text = Vec::new();
+    let mut in_brackets = false;
+    let mut chunk_start = 0usize;
     let mut i = 0usize;
-    let offset = 0usize;
     while i < txt.len() {
         let ch = txt[i];
-        if i + 1 == txt.len() {
-            words_text.push(ch);
-            split_words_chunk(&mut out, &words_text, offset, txt, words);
-            break;
-        }
-        if ch == u16::from(b'\\')
+        if !in_brackets
+            && ch == u16::from(b'\\')
+            && i + 1 < txt.len()
             && (txt[i + 1] == u16::from(b'N') || txt[i + 1] == u16::from(b'n'))
         {
-            split_words_chunk(&mut out, &words_text, offset, txt, words);
-            words_text.clear();
+            split_words_chunk(&mut out, &txt[chunk_start..i], words);
             out.push(vec![u16::from(b'\\'), u16::from(b'N')]);
             i += 2;
+            chunk_start = i;
             continue;
         }
-        words_text.push(ch);
+        if ch == u16::from(b'{') {
+            in_brackets = true;
+        } else if ch == u16::from(b'}') {
+            in_brackets = false;
+        }
         i += 1;
+    }
+    if chunk_start < txt.len() {
+        split_words_chunk(&mut out, &txt[chunk_start..], words);
     }
     out
 }
@@ -908,6 +906,9 @@ fn stripped_u16(text: &[u16]) -> Vec<u16> {
 
 fn first_tags_block(text: &[u16]) -> Vec<u16> {
     let mut out = Vec::new();
+    if text.first() != Some(&u16::from(b'{')) {
+        return out;
+    }
     let mut block = false;
     for (i, &c) in text.iter().enumerate() {
         if c == u16::from(b'{') {
@@ -945,8 +946,9 @@ fn set_tag_in_first_block(block: &mut Vec<u16>, name: &str, tag_text: &str) {
     let ib = inner.as_bytes();
     while pos < ib.len() {
         if ib[pos] != b'\\' {
-            new_inner.push(ib[pos] as char);
-            pos += 1;
+            let end = memchr::memchr(b'\\', &ib[pos..]).map_or(ib.len(), |rel| pos + rel);
+            new_inner.push_str(&inner[pos..end]);
+            pos = end;
             continue;
         }
         let mut end = pos + 1;
@@ -954,23 +956,30 @@ fn set_tag_in_first_block(block: &mut Vec<u16>, name: &str, tag_text: &str) {
         while end < ib.len() {
             match ib[end] {
                 b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
+                b')' if depth <= 1 => {
+                    end += 1;
+                    break;
+                }
+                b')' => depth -= 1,
                 b'\\' if depth == 0 => break,
                 _ => {}
             }
             end += 1;
         }
         let tok = &inner[pos..end];
-        let matches_target = if name == "an" {
-            tok.starts_with("\\an") && !tok.starts_with("\\alpha")
+        let after_target = if name == "an" {
+            tok.strip_prefix("\\an")
+                .map(|value| value.trim_start_matches(|c: char| c.is_ascii_digit()))
         } else {
-            tok.starts_with(&format!("\\{name}("))
+            tok.starts_with(&format!("\\{name}(")).then_some("")
         };
-        if matches_target && !replaced {
-            new_inner.push_str(tag_text);
-            replaced = true;
-        } else {
-            new_inner.push_str(tok);
+        match after_target {
+            Some(rest) if !replaced => {
+                new_inner.push_str(tag_text);
+                new_inner.push_str(rest);
+                replaced = true;
+            }
+            _ => new_inner.push_str(tok),
         }
         pos = end;
     }
@@ -986,121 +995,6 @@ fn set_tag_in_first_block(block: &mut Vec<u16>, name: &str, tag_text: &str) {
         rebuilt.push('}');
     }
     *block = to_u16(rebuilt.as_bytes());
-}
-
-fn tag_name_u16(tag_with_value: &[u16]) -> Vec<u16> {
-    if tag_with_value.starts_with(&[u16::from(b'f'), u16::from(b'n')]) {
-        return to_u16(b"fn");
-    }
-    if tag_with_value.starts_with(&[u16::from(b'\\'), u16::from(b'f'), u16::from(b'n')]) {
-        return to_u16(b"\\fn");
-    }
-    if tag_with_value.is_empty() {
-        return Vec::new();
-    }
-    let mut name = vec![tag_with_value[0]];
-    for &c in &tag_with_value[1..] {
-        if c < 128 && b"0123456789-.(&".contains(&(c as u8)) {
-            break;
-        }
-        name.push(c);
-    }
-    name
-}
-
-fn starts_with_icase_u16(haystack: &[u16], at: usize, needle: &[u16]) -> bool {
-    if at + needle.len() > haystack.len() {
-        return false;
-    }
-    haystack[at..at + needle.len()]
-        .iter()
-        .zip(needle.iter())
-        .all(|(&a, &b)| {
-            let la = if a < 128 {
-                (a as u8).to_ascii_lowercase() as u16
-            } else {
-                a
-            };
-            let lb = if b < 128 {
-                (b as u8).to_ascii_lowercase() as u16
-            } else {
-                b
-            };
-            la == lb
-        })
-}
-
-fn merge_tag_blocks_u16(output: &mut Vec<u16>, merged: &[u16]) {
-    if merged.is_empty() {
-        return;
-    }
-    if output.len() < 3 {
-        *output = merged.to_vec();
-        return;
-    }
-    let inner = if merged.len() >= 2 {
-        &merged[1..merged.len() - 1]
-    } else {
-        &[]
-    };
-    let bs = u16::from(b'\\');
-    let rc = u16::from(b'}');
-    let tag_c = to_u16(b"c");
-    let tag_1c = to_u16(b"1c");
-    let tag_c_amp = to_u16(b"c&");
-    let tag_1c_amp = to_u16(b"1c&");
-    let tag_fr = to_u16(b"fr");
-    let tag_frz = to_u16(b"frz");
-
-    let mut p = 0usize;
-    while p < inner.len() {
-        let next = inner[p..].iter().position(|&c| c == bs).map(|r| p + r);
-        let token = match next {
-            Some(pos) => &inner[p..pos],
-            None => &inner[p..],
-        };
-        p = next.map_or(inner.len(), |pos| pos + 1);
-        if token.is_empty() {
-            continue;
-        }
-        let tag = tag_name_u16(token);
-        let mut at: Option<usize> = None;
-        for i in 0..output.len() {
-            if output[i] != bs {
-                continue;
-            }
-            let matched = if tag == tag_c || tag == tag_1c {
-                starts_with_icase_u16(output, i + 1, &tag_c_amp)
-                    || starts_with_icase_u16(output, i + 1, &tag_1c_amp)
-            } else if tag == tag_fr || tag == tag_frz {
-                starts_with_icase_u16(output, i + 1, &tag_fr)
-            } else {
-                starts_with_icase_u16(output, i + 1, &tag)
-            };
-            if matched {
-                at = Some(i);
-                break;
-            }
-        }
-        let mut prefixed = Vec::with_capacity(token.len() + 1);
-        prefixed.push(bs);
-        prefixed.extend_from_slice(token);
-        if let Some(pos) = at {
-            let mut end = pos + 1;
-            while end < output.len() && output[end] != bs && output[end] != rc {
-                end += 1;
-            }
-            let mut expected = Vec::with_capacity(tag.len() + 1);
-            expected.push(bs);
-            expected.extend_from_slice(&tag);
-            if tag_name_u16(&output[pos..end]) == expected {
-                output.splice(pos..end, prefixed);
-            }
-        } else {
-            let insert_at = output.len() - 1;
-            output.splice(insert_at..insert_at, prefixed);
-        }
-    }
 }
 
 fn karaoke_end_u16(body: &[u16], at: usize) -> Option<usize> {
@@ -1276,15 +1170,49 @@ fn trimmed_start_u16(mut text: &[u16]) -> &[u16] {
     text
 }
 
-fn absorb_block(effective: &mut Vec<u16>, karaoke: &mut Vec<u16>, block: &[u16]) {
-    let Some(first_tag) = block.iter().position(|&c| c == u16::from(b'\\')) else {
-        return;
-    };
+fn block_tags(block: &[u16]) -> Option<BlockTags> {
+    let first_tag = block.iter().position(|&c| c == u16::from(b'\\'))?;
     let mut wrapped = vec![u16::from(b'{')];
     wrapped.extend_from_slice(&block[first_tag..]);
-    let own = leading_tags(&wrapped);
+    Some(leading_tags(&wrapped))
+}
+
+fn absorb_block(effective: &mut Vec<u16>, karaoke: &mut Vec<u16>, block: &[u16]) {
+    let Some(own) = block_tags(block) else {
+        return;
+    };
     absorb_tags(effective, &own.tags);
     karaoke.extend_from_slice(&own.karaoke);
+}
+
+#[derive(Default)]
+struct CarriedTags {
+    effective: Vec<u16>,
+    karaoke_before: i64,
+    syllable: BlockTags,
+    differs_from_first_block: bool,
+}
+
+impl CarriedTags {
+    fn absorb(&mut self, text: &[u16]) {
+        let mut rest = text;
+        while let Some(open) = rest.iter().position(|&c| c == u16::from(b'{')) {
+            let block = &rest[open..];
+            let end = block
+                .iter()
+                .position(|&c| c == u16::from(b'}'))
+                .map_or(block.len(), |close| close + 1);
+            if let Some(own) = block_tags(&block[..end]) {
+                self.differs_from_first_block = true;
+                absorb_tags(&mut self.effective, &own.tags);
+                if !own.karaoke.is_empty() {
+                    self.karaoke_before += self.syllable.centiseconds;
+                    self.syllable = own;
+                }
+            }
+            rest = &block[end..];
+        }
+    }
 }
 
 struct VisibleCount {
@@ -1343,11 +1271,7 @@ fn count_visible_u16(text: &[u16]) -> VisibleCount {
 
 pub fn split_text_at(text: &[u16], cursor: usize) -> Option<CursorSplit> {
     let at = outside_blocks_and_escapes(text, cursor);
-    let leading = if text.first() == Some(&u16::from(b'{')) {
-        first_tags_block(text)
-    } else {
-        Vec::new()
-    };
+    let leading = first_tags_block(text);
     let mut effective = Vec::new();
     let mut karaoke = Vec::new();
     let mut search = leading.len();
@@ -1654,6 +1578,7 @@ pub fn split_by_text(
         let mut placement = placement_of(line, &text, first_tags_block(&text), &styles, resolution);
         let mut effective = Vec::new();
         let mut karaoke_before = 0i64;
+        let mut carried = CarriedTags::default();
         let wraps_table = legacy_split_by_wrap(&text);
         let wraps = wraps_table.len().saturating_sub(1);
         let mut y = placement.posy;
@@ -1714,13 +1639,12 @@ pub fn split_by_text(
                     raw_piece
                 };
                 let mut txt = after_first_block(raw_piece);
-                if k > 0 && !by_blocks {
-                    merge_tag_blocks_u16(&mut placement.first_block, &first_tags_block(piece));
-                }
                 let line_start = k == 0 && j == 0;
                 let own = leading_tags(raw_piece);
                 if by_blocks && !line_start {
                     absorb_tags(&mut effective, &own.tags);
+                } else if !by_blocks && !line_start {
+                    carried.absorb(&raw_piece[..raw_piece.len() - txt.len()]);
                 }
                 if j == 0 && k > 0 {
                     has_wrap = true;
@@ -1802,6 +1726,14 @@ pub fn split_by_text(
                             &own.karaoke,
                             &txt,
                         )
+                    } else if carried.differs_from_first_block {
+                        effective_text(
+                            &without_karaoke(&placement.first_block),
+                            &carried.effective,
+                            carried.karaoke_before,
+                            &carried.syllable.karaoke,
+                            &txt,
+                        )
                     } else {
                         from_u16(&current)
                     };
@@ -1810,7 +1742,13 @@ pub fn split_by_text(
                 if by_blocks {
                     karaoke_before += own.centiseconds;
                     x += w;
-                } else if !by_wraps {
+                    continue;
+                }
+                if line_start {
+                    carried.syllable = own;
+                }
+                carried.absorb(&txt);
+                if !by_wraps {
                     if placement.an % 3 == 2 {
                         x += w / 2.0;
                     } else if placement.an % 3 == 1 {
@@ -2045,11 +1983,7 @@ fn karaoke_places(
             let style_before = style.clone();
             let (width, _) = tagged_extents(measure, &mut style, portion).unwrap_or((0.0, 0.0));
             if places.len() == k {
-                let tags_only = if portion.first() == Some(&u16::from(b'{')) {
-                    first_tags_block(portion)
-                } else {
-                    Vec::new()
-                };
+                let tags_only = first_tags_block(portion);
                 let shown = stripped_u16(portion);
                 let lead = shown
                     .iter()
@@ -2106,11 +2040,7 @@ fn syllable_lines<'a>(
     if cuts.len() < 2 {
         return Vec::new();
     }
-    let leading = if text.first() == Some(&u16::from(b'{')) {
-        first_tags_block(text)
-    } else {
-        Vec::new()
-    };
+    let leading = first_tags_block(text);
     let (placement, places) = match layout {
         Some(port) => {
             let p = placement_of(line, text, leading.clone(), styles, resolution);

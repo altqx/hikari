@@ -158,6 +158,28 @@ describe("MCP client", () => {
         expect(h.spawned[0]!.calls).toEqual(["read_note"]);
     });
 
+    test("stopping the turn cancels the call the server is still working on", async () => {
+        const stop = new AbortController();
+        let started!: () => void;
+        let cancelled!: () => void;
+        const working = new Promise<void>((resolve) => { started = resolve; });
+        const told = new Promise<void>((resolve) => { cancelled = resolve; });
+        const h = harness((server) => {
+            server.registerTool("slow", { description: "Never answers", inputSchema: { id: z.string() } },
+                (_args, { signal }) => new Promise<never>(() => {
+                    signal.addEventListener("abort", () => cancelled(), { once: true });
+                    started();
+                }));
+        });
+        await h.clients.set([kNotes]);
+        await h.clients.ensure();
+        const call = h.clients.sources("s1")[0]!.call("notes__slow", { id: "7" }, { signal: stop.signal, reportProgress: () => {} });
+        await working;
+        stop.abort();
+        await expect(call).rejects.toThrow();
+        await told;
+    });
+
     test("search_tools finds a server's tools by its group", async () => {
         const h = harness();
         await h.clients.set([kNotes]);

@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::mux::picks::has_language;
 use crate::mux::recipes::{
@@ -196,10 +197,16 @@ fn leads_inside(file: &Path, folder: &Path, climbs: Climbs) -> bool {
     }
 }
 
-/// Windows gives the real path of a folder as `\\?\C:\…`, but the target of a link as `C:\…`.
-fn without_verbatim_prefix(path: &Path) -> &Path {
-    let plain = path.to_str().and_then(|path| path.strip_prefix(r"\\?\"));
-    plain.map_or(path, Path::new)
+/// Windows gives the real path of a folder as `\\?\C:\…` or `\\?\UNC\server\…`, but the target of a link as `C:\…` or
+/// `\\server\…`.
+fn without_verbatim_prefix(path: &Path) -> Cow<'_, Path> {
+    let Some(plain) = path.to_str().and_then(|path| path.strip_prefix(r"\\?\")) else {
+        return path.into();
+    };
+    match plain.strip_prefix(r"UNC\") {
+        Some(share) => PathBuf::from(format!(r"\\{share}")).into(),
+        None => Path::new(plain).into(),
+    }
 }
 
 pub(super) type Expand = fn(&str, &OutputTokens) -> Result<String, MuxError>;
@@ -373,6 +380,17 @@ impl MuxRule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_real_path_becomes_the_spelling_that_link_targets_have() {
+        for (real, plain) in [
+            (r"\\?\C:\subs", r"C:\subs"),
+            (r"\\?\UNC\nas\subs", r"\\nas\subs"),
+            (r"\\nas\subs", r"\\nas\subs"),
+        ] {
+            assert_eq!(without_verbatim_prefix(Path::new(real)), Path::new(plain));
+        }
+    }
 
     #[test]
     fn an_output_leaves_its_folder_by_no_way() {

@@ -502,6 +502,10 @@ impl VisualHost for VisualHostBridge<'_> {
         }
     }
 
+    fn message(&self, id: &'static str) -> String {
+        translate(self.cx, id).to_string()
+    }
+
     fn measure_label(&self, text: &str) -> (i32, i32) {
         let unit = self.state.view.device_pixel_ratio().max(1.0);
         let size = LabelFont::current(self.cx).measure(text, self.cx);

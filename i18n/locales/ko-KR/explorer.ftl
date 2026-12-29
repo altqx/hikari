@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = 디스크에서 다시 불러오기
 
 explorer-text-reload-confirm-message = “{ $file }”의 저장하지 않은 변경 사항을 버리고 디스크에서 다시 불러올까요?
 
+explorer-text-changed-on-disk-title = 디스크에서 파일이 변경됨
+
+explorer-text-changed-on-disk-message = “{ $file }” 파일을 열거나 저장한 뒤 디스크에서 변경되었습니다. 내 버전으로 덮어쓸까요? 다시 불러오면 편집한 내용이 사라집니다.
+
+explorer-text-overwrite = 덮어쓰기
+
 explorer-text-cannot-open-title = 파일을 열지 못했습니다
 
 explorer-text-binary-file = “{ $file }”은(는) 바이너리 파일이므로 텍스트로 편집할 수 없습니다.

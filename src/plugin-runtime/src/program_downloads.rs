@@ -7,17 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hikari_minisign::sha256_hex;
 use hikari_plugin_protocol::manifest::{Manifest, ProgramDownload, ProgramRun};
 
-use crate::archive::{UnpackClaims, UnpackLimits, UnpackProblem, unpack_tar_gz};
+use crate::archive::{
+    PROGRAM_DOWNLOAD_LIMITS, UnpackClaims, UnpackLimits, UnpackProblem, unpack_tar_gz,
+};
 use crate::net::{
     BodyEncoding, HttpRequest, HttpResponse, HttpTransport, MAX_REDIRECTS, resolve_redirect_url,
     transfer_timeout_ms,
 };
 use crate::package::this_platform;
 use crate::zip::zip_entries;
-
-const MAX_DOWNLOAD_BYTES: usize = 512 * 1024 * 1024;
-const MAX_ARCHIVE_FILES: usize = 4096;
-const MAX_ARCHIVE_UNPACKED_BYTES: usize = 512 * 1024 * 1024;
 
 pub(crate) const STAGE_PREFIX: &str = ".stage-";
 
@@ -185,7 +183,7 @@ impl PluginProgramDownloads {
         }
         let expected_size = usize::try_from(dl.size)
             .ok()
-            .filter(|&n| n > 0 && n <= MAX_DOWNLOAD_BYTES)
+            .filter(|&n| n > 0 && n as u64 <= PROGRAM_DOWNLOAD_LIMITS.bytes)
             .ok_or_else(|| format!("{prog_id}: invalid declared size"))?;
         let rel = entry_rel_path(dl).ok_or_else(|| format!("{prog_id}: unsafe entry path"))?;
 
@@ -229,28 +227,11 @@ impl PluginProgramDownloads {
                         .map_err(|e| format!("{prog_id}: write program: {e}"))?;
                 }
                 "tar.gz" => {
-                    let arc_path = stage.join(".archive.tar.gz");
-                    let out_dir = stage.join("out");
-                    fs::create_dir_all(&out_dir)
-                        .map_err(|e| format!("{prog_id}: create out dir: {e}"))?;
-                    fs::write(&arc_path, &resp.body)
-                        .map_err(|e| format!("{prog_id}: write archive: {e}"))?;
-                    let limits = UnpackLimits {
-                        files: MAX_ARCHIVE_FILES,
-                        bytes: MAX_ARCHIVE_UNPACKED_BYTES as u64,
-                    };
-                    let res = unpack_tar_gz(&arc_path, &out_dir, limits);
-                    let _ = fs::remove_file(&arc_path);
-                    res.map_err(|p| format!("{prog_id}: unpack failed ({:?})", p.kind))?;
-                    move_dir_contents(&out_dir, &stage)?;
-                    let _ = fs::remove_dir_all(&out_dir);
+                    unpack_tar_gz(resp.body.as_slice(), &stage, PROGRAM_DOWNLOAD_LIMITS)
+                        .map_err(|p| format!("{prog_id}: unpack failed ({:?})", p.kind))?;
                 }
                 "zip" => {
-                    let limits = UnpackLimits {
-                        files: MAX_ARCHIVE_FILES,
-                        bytes: MAX_ARCHIVE_UNPACKED_BYTES as u64,
-                    };
-                    unpack_zip(&resp.body, &stage, limits)
+                    unpack_zip(&resp.body, &stage, PROGRAM_DOWNLOAD_LIMITS)
                         .map_err(|e| format!("{prog_id}: {e}"))?;
                 }
                 other => return Err(format!("{prog_id}: unsupported archive kind {other}")),
@@ -376,17 +357,6 @@ pub(crate) fn mark_executable(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn move_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
-    let entries = fs::read_dir(src).map_err(|e| format!("read unpacked dir: {e}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("read unpacked entry: {e}"))?;
-        let target = dst.join(entry.file_name());
-        fs::rename(entry.path(), &target)
-            .map_err(|e| format!("move unpacked entry {}: {e}", target.display()))?;
-    }
-    Ok(())
-}
-
 fn unpack_zip(bytes: &[u8], dest: &Path, limits: UnpackLimits) -> Result<(), String> {
     let refused = |p: UnpackProblem| format!("unpack failed ({:?})", p.kind);
     let mut claims = UnpackClaims::new(limits);
@@ -415,6 +385,7 @@ mod tests {
     use hikari_plugin_protocol::manifest::{Confinement, Program};
 
     use super::*;
+    use crate::archive::tests::{TestEntry, build_tar, gzip_bytes};
     use crate::net::{HttpResponse, NetError};
 
     const BODY: &[u8] = b"#!/bin/sh\necho hi\n";
@@ -468,14 +439,49 @@ mod tests {
     }
 
     fn fetch(hops: Vec<HttpResponse>, root: &Path) -> (Result<(), String>, Vec<String>) {
+        fetch_for(&manifest(), hops, root)
+    }
+
+    fn fetch_for(
+        manifest: &Manifest,
+        hops: Vec<HttpResponse>,
+        root: &Path,
+    ) -> (Result<(), String>, Vec<String>) {
         let transport = Arc::new(Redirecting {
             hops: Mutex::new(hops),
             seen: Mutex::new(Vec::new()),
         });
         let mut downloads = PluginProgramDownloads::new(root.to_path_buf(), transport.clone());
-        let result = downloads.fetch("com.example.tool", &manifest(), true);
+        let result = downloads.fetch("com.example.tool", manifest, true);
         let seen = transport.seen.lock().unwrap().clone();
         (result, seen)
+    }
+
+    #[test]
+    fn a_tar_gz_unpacks_whatever_its_top_level_entries_are_called() {
+        let root = std::env::temp_dir().join(format!("hk-dl-tar-{}", std::process::id()));
+        for entry in ["out/tool", "out", ".archive.tar.gz"] {
+            let _ = fs::remove_dir_all(&root);
+            let archive = gzip_bytes(&build_tar(&[TestEntry::file(entry, BODY)], true));
+            let sha256 = sha256_hex(&archive);
+            let mut manifest = manifest();
+            let run = manifest.programs[0]
+                .platforms
+                .get_mut(this_platform())
+                .unwrap();
+            run.download = Some(ProgramDownload {
+                url: "https://example.com/tool.tar.gz".to_owned(),
+                sha256: sha256.clone(),
+                size: archive.len() as i64,
+                archive: "tar.gz".to_owned(),
+                entry: entry.to_owned(),
+            });
+            let (result, _) = fetch_for(&manifest, vec![hop(200, None, &archive)], &root);
+            assert_eq!(result, Ok(()), "{entry}");
+            let kept = root.join("com.example.tool").join(sha256).join(entry);
+            assert_eq!(fs::read(kept).unwrap(), BODY, "{entry}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

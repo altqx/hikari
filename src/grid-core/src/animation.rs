@@ -1,12 +1,13 @@
 use hikari_cmath_sys::ExactMaths;
 use std::collections::{BTreeMap, BTreeSet};
 
+use hikari_ass::legacy::atoi;
 use hikari_document::SubtitleDocument;
 use hikari_override_tags::{
     Colour, TagKind, TagName, TokenKind, arguments, format_alpha, format_colour, format_fixed,
     parse_colour, parse_hex, parse_number, parse_transform, tokenize, tokenize_block,
 };
-use hikari_subtitle::{Record, SubtitleFormat};
+use hikari_subtitle::{Record, SectionKind, SubtitleFormat};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Resolution {
@@ -129,16 +130,47 @@ fn parse_ass_colour(bytes: &[u8]) -> Colour {
         })
 }
 
+fn ssa_field_index(ass_index: usize) -> Option<usize> {
+    match ass_index {
+        0..=4 | 6..=8 => Some(ass_index),
+        5 => Some(6),
+        9..=14 => None,
+        15..=21 => Some(ass_index - 6),
+        _ => Some(17),
+    }
+}
+
+fn numpad_alignment(ssa: Vec<u8>) -> Vec<u8> {
+    match ssa.as_slice() {
+        b"5" => b"7".to_vec(),
+        b"6" => b"8".to_vec(),
+        b"7" => b"9".to_vec(),
+        b"9" => b"4".to_vec(),
+        b"10" => b"5".to_vec(),
+        b"11" => b"6".to_vec(),
+        _ => ssa,
+    }
+}
+
 pub fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
     let mut out = Vec::new();
+    let mut ssa = false;
     for section in doc.parts().sections.iter() {
+        ssa |= section.kind == SectionKind::SsaStyles;
         for record in section.records.iter() {
             let Record::Style(style) = record else {
                 continue;
             };
-            let f = &style.fields;
+            let field = |ass_index: usize| -> Option<&[u8]> {
+                let index = if ssa {
+                    ssa_field_index(ass_index)?
+                } else {
+                    ass_index
+                };
+                style.fields.get(index).map(Vec::as_slice)
+            };
             let get = |i: usize, fallback: &[u8]| -> Vec<u8> {
-                f.get(i)
+                field(i)
                     .map(|v| trim_field(v).to_vec())
                     .filter(|v| !v.is_empty())
                     .unwrap_or_else(|| fallback.to_vec())
@@ -147,31 +179,27 @@ pub fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
                 name: style.name.clone(),
                 fontname: get(1, b"Arial"),
                 fontsize: get(2, b"20"),
-                primary: f
-                    .get(3)
-                    .map(|b| parse_ass_colour(b))
+                primary: field(3)
+                    .map(parse_ass_colour)
                     .unwrap_or(StyleValues::default().primary),
-                secondary: f
-                    .get(4)
-                    .map(|b| parse_ass_colour(b))
+                secondary: field(4)
+                    .map(parse_ass_colour)
                     .unwrap_or(StyleValues::default().secondary),
-                outline: f
-                    .get(5)
-                    .map(|b| parse_ass_colour(b))
+                outline: field(5)
+                    .map(parse_ass_colour)
                     .unwrap_or(StyleValues::default().outline),
-                back: f
-                    .get(6)
-                    .map(|b| parse_ass_colour(b))
+                back: field(6)
+                    .map(parse_ass_colour)
                     .unwrap_or(StyleValues::default().back),
-                bold: f.get(7).is_some_and(|b| parse_bool_field(b)),
-                italic: f.get(8).is_some_and(|b| parse_bool_field(b)),
-                underline: f.get(9).is_some_and(|b| parse_bool_field(b)),
-                strike_out: f.get(10).is_some_and(|b| parse_bool_field(b)),
+                bold: field(7).is_some_and(parse_bool_field),
+                italic: field(8).is_some_and(parse_bool_field),
+                underline: field(9).is_some_and(parse_bool_field),
+                strike_out: field(10).is_some_and(parse_bool_field),
                 scale_x: get(11, b"100"),
                 scale_y: get(12, b"100"),
                 spacing: get(13, b"0"),
                 angle: get(14, b"0"),
-                border_style: f.get(15).map_or(1, |b| parse_i32_field(b, 1)),
+                border_style: field(15).map_or(1, |b| parse_i32_field(b, 1)),
                 outline_width: get(16, b"2"),
                 shadow: get(17, b"2"),
                 alignment: get(18, b"2"),
@@ -180,8 +208,13 @@ pub fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
                 margin_vertical: get(21, b"10"),
                 encoding: get(22, b"1"),
             };
-            if v.name.is_empty() && !f.is_empty() {
-                v.name = trim_field(&f[0]).to_vec();
+            if ssa {
+                v.alignment = numpad_alignment(v.alignment);
+            }
+            if v.name.is_empty()
+                && let Some(name) = field(0)
+            {
+                v.name = trim_field(name).to_vec();
             }
             out.push(v);
         }
@@ -190,12 +223,7 @@ pub fn decode_styles(doc: &SubtitleDocument) -> Vec<StyleValues> {
 }
 
 pub fn written_script_resolution(doc: &SubtitleDocument) -> Resolution {
-    let read = |key: &[u8]| {
-        doc.script_info(key)
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .and_then(|s| s.trim().parse::<i32>().ok())
-            .unwrap_or(0)
-    };
+    let read = |key: &[u8]| doc.script_info(key).map_or(0, |value| atoi(value) as i32);
     Resolution {
         width: read(b"PlayResX"),
         height: read(b"PlayResY"),
@@ -207,14 +235,22 @@ pub fn script_resolution(doc: &SubtitleDocument) -> Resolution {
     let (mut x, mut y) = (written.width, written.height);
     if x < 1 && y < 1 {
         return Resolution {
-            width: 1280,
-            height: 720,
+            width: 384,
+            height: 288,
         };
     }
     if x < 1 {
-        x = (y as f32 * (16.0 / 9.0)) as i32;
+        x = if y == 1024 {
+            1280
+        } else {
+            (i64::from(y) * 4 / 3).max(1) as i32
+        };
     } else if y < 1 {
-        y = (x as f32 * (9.0 / 16.0)) as i32;
+        y = if x == 1280 {
+            1024
+        } else {
+            (i64::from(x) * 3 / 4).max(1) as i32
+        };
     }
     Resolution {
         width: x,
@@ -497,6 +533,20 @@ fn style_state(s: &StyleValues) -> BTreeMap<String, Vec<f64>> {
     st
 }
 
+fn style_named<'a>(
+    name: &str,
+    fallback: &'a StyleValues,
+    styles: &'a [StyleValues],
+) -> &'a StyleValues {
+    if name.is_empty() {
+        return fallback;
+    }
+    styles
+        .iter()
+        .find(|s| s.name.as_slice() == name.as_bytes())
+        .unwrap_or(fallback)
+}
+
 fn apply_tag_to_state(
     state: &mut BTreeMap<String, Vec<f64>>,
     tag: &ParsedTag,
@@ -504,15 +554,7 @@ fn apply_tag_to_state(
     styles: &[StyleValues],
 ) {
     if tag.name == "r" {
-        let chosen = if tag.value.is_empty() {
-            style
-        } else {
-            styles
-                .iter()
-                .find(|s| s.name.as_slice() == tag.value.as_bytes())
-                .unwrap_or(style)
-        };
-        *state = style_state(chosen);
+        *state = style_state(style_named(&tag.value, style, styles));
         return;
     }
     let canon = canonical_tag_name(&tag.name);
@@ -784,7 +826,34 @@ fn fade_level(fade: &ParsedTag, frame: &BakeFrame) -> f64 {
     }
 }
 
-fn bake_fade(pieces: &mut Vec<Piece>, style: &StyleValues, frame: &BakeFrame) {
+fn style_alphas(style: &StyleValues, faded: impl Fn(f64) -> f64) -> Vec<BlockItem> {
+    let alphas = [
+        style.primary.a,
+        style.secondary.a,
+        style.outline.a,
+        style.back.a,
+    ];
+    let item = |name: String, a: u8| {
+        BlockItem::Tag(ParsedTag {
+            name,
+            value: format_tag_value(TagKind::Alpha, &[faded(f64::from(a))]),
+        })
+    };
+    if alphas.iter().all(|&a| a == alphas[0]) {
+        return vec![item("alpha".to_owned(), alphas[0])];
+    }
+    (1..)
+        .zip(alphas)
+        .map(|(n, a)| item(format!("{n}a"), a))
+        .collect()
+}
+
+fn bake_fade(
+    pieces: &mut Vec<Piece>,
+    style: &StyleValues,
+    styles: &[StyleValues],
+    frame: &BakeFrame,
+) {
     let mut fade: Option<ParsedTag> = None;
     for wanted in ["fad", "fade"] {
         if fade.is_some() {
@@ -821,33 +890,18 @@ fn bake_fade(pieces: &mut Vec<Piece>, style: &StyleValues, frame: &BakeFrame) {
     }
     let faded = |a: f64| (a - (a * level - 127.0) / 255.0 + level).clamp(0.0, 255.0);
     for p in pieces.iter_mut() {
-        for item in &mut p.items {
-            if let BlockItem::Tag(t) = item
-                && tag_kind(&t.name) == TagKind::Alpha
-            {
-                let cur = f64::from(parse_hex(&t.value).unwrap_or(0) & 0xFF);
-                t.value = format_tag_value(TagKind::Alpha, &[faded(cur)]);
+        for mut item in std::mem::take(&mut p.items) {
+            let mut reset_alphas = Vec::new();
+            if let BlockItem::Tag(t) = &mut item {
+                if t.name == "r" {
+                    reset_alphas = style_alphas(style_named(&t.value, style, styles), faded);
+                } else if tag_kind(&t.name) == TagKind::Alpha {
+                    let cur = f64::from(parse_hex(&t.value).unwrap_or(0) & 0xFF);
+                    t.value = format_tag_value(TagKind::Alpha, &[faded(cur)]);
+                }
             }
-        }
-    }
-    let alphas = [
-        style.primary.a,
-        style.secondary.a,
-        style.outline.a,
-        style.back.a,
-    ];
-    let mut defaults = Vec::new();
-    if alphas.iter().all(|&a| a == alphas[0]) {
-        defaults.push(BlockItem::Tag(ParsedTag {
-            name: "alpha".to_owned(),
-            value: format_tag_value(TagKind::Alpha, &[faded(f64::from(alphas[0]))]),
-        }));
-    } else {
-        for (n, &a) in alphas.iter().enumerate() {
-            defaults.push(BlockItem::Tag(ParsedTag {
-                name: format!("{}a", n + 1),
-                value: format_tag_value(TagKind::Alpha, &[faded(f64::from(a))]),
-            }));
+            p.items.push(item);
+            p.items.append(&mut reset_alphas);
         }
     }
     if pieces.first().is_none_or(|p| !p.is_block) {
@@ -862,7 +916,7 @@ fn bake_fade(pieces: &mut Vec<Piece>, style: &StyleValues, frame: &BakeFrame) {
             },
         );
     }
-    pieces[0].items.splice(0..0, defaults);
+    pieces[0].items.splice(0..0, style_alphas(style, faded));
     pieces[0].emptied = false;
 }
 
@@ -881,7 +935,7 @@ pub fn bake_animations(
     }
     bake_move(&mut pieces, &frame);
     bake_transforms(&mut pieces, style, styles, &frame);
-    bake_fade(&mut pieces, style, &frame);
+    bake_fade(&mut pieces, style, styles, &frame);
     serialize_pieces(&pieces).into_bytes()
 }
 

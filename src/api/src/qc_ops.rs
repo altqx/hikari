@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
+use std::iter::successors;
 
 use hikari_audio_core::{
     ReadingWord, hiragana, morae, run_syllables, suggest_readings, syllable_text,
@@ -2139,7 +2141,7 @@ fn load_confined_document(
     Ok((doc, title, file.display_path))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct LineKey {
     comment: bool,
     layer: i64,
@@ -2186,7 +2188,17 @@ enum DiffOp {
     Insert(usize),
 }
 
-fn myers_diff<T: PartialEq>(a: &[T], b: &[T]) -> Vec<DiffOp> {
+impl DiffOp {
+    fn shifted(self, a: usize, b: usize) -> Self {
+        match self {
+            Self::Equal(i, j) => Self::Equal(a + i, b + j),
+            Self::Delete(i) => Self::Delete(a + i),
+            Self::Insert(j) => Self::Insert(b + j),
+        }
+    }
+}
+
+fn myers_diff<T: Eq + Hash>(a: &[T], b: &[T]) -> Vec<DiffOp> {
     let n = a.len();
     let m = b.len();
     if n == 0 {
@@ -2213,14 +2225,9 @@ fn myers_diff<T: PartialEq>(a: &[T], b: &[T]) -> Vec<DiffOp> {
     let mid_a = &a[prefix..n - suffix];
     let mid_b = &b[prefix..m - suffix];
     if !mid_a.is_empty() || !mid_b.is_empty() {
-        let mid_ops = myers_core(mid_a, mid_b);
-        for op in mid_ops {
-            ops.push(match op {
-                DiffOp::Equal(i, j) => DiffOp::Equal(prefix + i, prefix + j),
-                DiffOp::Delete(i) => DiffOp::Delete(prefix + i),
-                DiffOp::Insert(j) => DiffOp::Insert(prefix + j),
-            });
-        }
+        let mid_ops =
+            myers_core(mid_a, mid_b).unwrap_or_else(|| diff_around_unique_matches(mid_a, mid_b));
+        ops.extend(mid_ops.into_iter().map(|op| op.shifted(prefix, prefix)));
     }
 
     for k in 0..suffix {
@@ -2229,7 +2236,65 @@ fn myers_diff<T: PartialEq>(a: &[T], b: &[T]) -> Vec<DiffOp> {
     ops
 }
 
-fn myers_core<T: PartialEq>(a: &[T], b: &[T]) -> Vec<DiffOp> {
+fn diff_around_unique_matches<T: Eq + Hash>(a: &[T], b: &[T]) -> Vec<DiffOp> {
+    let matches = longest_ordered_unique_matches(a, b);
+    let mut ops = Vec::with_capacity(a.len() + b.len());
+    if matches.is_empty() {
+        ops.extend((0..a.len()).map(DiffOp::Delete));
+        ops.extend((0..b.len()).map(DiffOp::Insert));
+        return ops;
+    }
+    let (mut next_a, mut next_b) = (0, 0);
+    for (i, j) in matches {
+        let gap = myers_diff(&a[next_a..i], &b[next_b..j]);
+        ops.extend(gap.into_iter().map(|op| op.shifted(next_a, next_b)));
+        ops.push(DiffOp::Equal(i, j));
+        (next_a, next_b) = (i + 1, j + 1);
+    }
+    let tail = myers_diff(&a[next_a..], &b[next_b..]);
+    ops.extend(tail.into_iter().map(|op| op.shifted(next_a, next_b)));
+    ops
+}
+
+fn longest_ordered_unique_matches<T: Eq + Hash>(a: &[T], b: &[T]) -> Vec<(usize, usize)> {
+    let in_a = unique_positions(a);
+    let in_b = unique_positions(b);
+    let pairs: Vec<(usize, usize)> = a
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| in_a[item].is_some())
+        .filter_map(|(i, item)| Some((i, (*in_b.get(item)?)?)))
+        .collect();
+    let mut tails: Vec<usize> = Vec::new();
+    let mut previous = Vec::with_capacity(pairs.len());
+    for (at, &(_, j)) in pairs.iter().enumerate() {
+        let length = tails.partition_point(|&tail| pairs[tail].1 < j);
+        previous.push(length.checked_sub(1).map(|shorter| tails[shorter]));
+        if length == tails.len() {
+            tails.push(at);
+        } else {
+            tails[length] = at;
+        }
+    }
+    let mut chain: Vec<_> = successors(tails.last().copied(), |&at| previous[at])
+        .map(|at| pairs[at])
+        .collect();
+    chain.reverse();
+    chain
+}
+
+fn unique_positions<T: Eq + Hash>(items: &[T]) -> HashMap<&T, Option<usize>> {
+    let mut positions = HashMap::with_capacity(items.len());
+    for (at, item) in items.iter().enumerate() {
+        positions
+            .entry(item)
+            .and_modify(|position| *position = None)
+            .or_insert(Some(at));
+    }
+    positions
+}
+
+fn myers_core<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<DiffOp>> {
     let n = a.len();
     let m = b.len();
     let max_d = (n + m).min(MAX_MYERS_D);
@@ -2255,20 +2320,13 @@ fn myers_core<T: PartialEq>(a: &[T], b: &[T]) -> Vec<DiffOp> {
             }
             v[idx] = x;
             if x >= n && y >= m {
-                return backtrack_myers(&trace, n, m, offset);
+                return Some(backtrack_myers(&trace, n, m, offset));
             }
             k += 2;
         }
     }
 
-    let mut fallback = Vec::with_capacity(n + m);
-    for i in 0..n {
-        fallback.push(DiffOp::Delete(i));
-    }
-    for j in 0..m {
-        fallback.push(DiffOp::Insert(j));
-    }
-    fallback
+    None
 }
 
 fn backtrack_myers(trace: &[Vec<usize>], mut x: usize, mut y: usize, offset: isize) -> Vec<DiffOp> {

@@ -1731,6 +1731,8 @@ fn drawing_render_points_are_drawn_where_libass_paints_the_drawing() {
         "\\an7\\pos(10,8)\\p2",
         "\\an7\\pos(10,8)\\fscx150\\fscy50\\p1",
         "\\an5\\pos(48,32)\\fscx75\\fscy200\\p1",
+        "\\an7\\pos(30,10)\\org(48,32)\\frz-30\\p1",
+        "\\an5\\pos(40,30)\\org(50,40)\\fscx75\\fscy120\\frz40\\p1",
     ];
     for tags in cases {
         let shape = if tags.contains("\\p2") {
@@ -1749,48 +1751,42 @@ fn drawing_render_points_are_drawn_where_libass_paints_the_drawing() {
 
 #[test]
 fn drawing_render_an_edited_point_is_painted_where_the_tool_moved_it() {
-    let initial = "{\\bord0\\shad0\\an5\\pos(48,32)\\p1}m 0 0 l 40 0 40 20 0 20";
-    let mut host = clip_host(initial);
-    let mut tool = DrawingTool::new();
-    tool.editor_mut().mode = 0;
-    tool.reset(&mut host);
-    let second = tool.frame(&host).to_view(tool.editor().points[1]);
-    let (x, y) = (second.x as i32, second.y as i32);
-    tool.pointer(
-        &Pointer {
-            kind: PointerKind::Press,
-            x,
-            y,
-            button: PointerButton::Left,
-            left_down: true,
-            ..Pointer::default()
-        },
-        &mut host,
-    );
-    tool.pointer(
-        &Pointer {
-            kind: PointerKind::Move,
-            x: x + 10,
-            y: y - 6,
-            left_down: true,
-            ..Pointer::default()
-        },
-        &mut host,
-    );
-    tool.pointer(
-        &Pointer {
-            kind: PointerKind::Release,
-            x: x + 10,
-            y: y - 6,
-            button: PointerButton::Left,
-            ..Pointer::default()
-        },
-        &mut host,
-    );
-    assert_ne!(host.text(), initial);
-    tool.reset(&mut host);
-    let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
-    expect_paint_follows_path(&clip_render(&drawing_dialogue(&host.text())), &path);
+    for (tags, dx, dy) in [
+        ("\\an5\\pos(48,32)\\p1", 10, -6),
+        ("\\an7\\pos(30,10)\\org(48,32)\\frz-30\\p1", -6, 4),
+    ] {
+        let initial = format!("{{\\bord0\\shad0{tags}}}m 0 0 l 40 0 40 20 0 20");
+        let mut host = clip_host(&initial);
+        let mut tool = DrawingTool::new();
+        tool.editor_mut().mode = 0;
+        tool.reset(&mut host);
+        let second = tool.frame(&host).to_view(tool.editor().points[1]);
+        let (x, y) = (second.x as i32, second.y as i32);
+        for (kind, x, y, button) in [
+            (PointerKind::Press, x, y, PointerButton::Left),
+            (PointerKind::Move, x + dx, y + dy, PointerButton::None),
+            (PointerKind::Release, x + dx, y + dy, PointerButton::Left),
+        ] {
+            tool.pointer(
+                &Pointer {
+                    kind,
+                    x,
+                    y,
+                    button,
+                    left_down: kind != PointerKind::Release,
+                    ..Pointer::default()
+                },
+                &mut host,
+            );
+        }
+        assert_ne!(host.text(), initial);
+        tool.reset(&mut host);
+        let landed = tool.frame(&host).to_view(tool.editor().points[1]);
+        assert!((landed.x - second.x - dx as f32).abs() <= 1.5, "{tags}");
+        assert!((landed.y - second.y - dy as f32).abs() <= 1.5, "{tags}");
+        let path = vector_path_of(&tool.editor().points, &tool.frame(&host));
+        expect_paint_follows_path(&clip_render(&drawing_dialogue(&host.text())), &path);
+    }
 }
 
 #[test]

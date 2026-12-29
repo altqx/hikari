@@ -90,7 +90,7 @@ struct SettingsImportWindow {
     review: Entity<ImportReview>,
     step: Step,
     root: Option<usize>,
-    root_problem: ImportStatus,
+    problem: ImportStatus,
     kept_edits: Vec<String>,
     imported: usize,
     rolled_back: bool,
@@ -111,7 +111,7 @@ impl SettingsImportWindow {
             review,
             step: Step::Source,
             root: None,
-            root_problem: ImportStatus::Clear,
+            problem: ImportStatus::Clear,
             kept_edits,
             imported: 0,
             rolled_back: false,
@@ -134,7 +134,7 @@ impl SettingsImportWindow {
         };
         self.root = Some(index);
         self.roots_scroll.scroll_to_item(index);
-        self.root_problem = self
+        self.problem = self
             .review
             .update(cx, |review, cx| review.choose(&root.path, cx));
         cx.notify();
@@ -149,7 +149,7 @@ impl SettingsImportWindow {
             let last = importer.roots().len() - 1;
             self.choose_root(last, cx);
         } else {
-            self.root_problem = importer.status().clone();
+            self.problem = importer.status().clone();
             cx.notify();
         }
     }
@@ -232,6 +232,9 @@ impl SettingsImportWindow {
     fn roll_back(&mut self, cx: &mut Context<Self>) {
         if self.review.update(cx, |review, cx| review.roll_back(cx)) {
             self.rolled_back = true;
+            self.problem = ImportStatus::Clear;
+        } else {
+            self.problem = self.review.read(cx).importer().status().clone();
         }
         cx.notify();
     }
@@ -253,6 +256,7 @@ impl SettingsImportWindow {
         match self.step {
             Step::Source => {
                 self.step = Step::Review;
+                self.problem = ImportStatus::Clear;
                 self.review.update(cx, |review, _| review.show_first());
             }
             Step::Review => {
@@ -261,6 +265,9 @@ impl SettingsImportWindow {
                     self.imported = chosen;
                     self.rolled_back = false;
                     self.step = Step::Result;
+                    self.problem = ImportStatus::Clear;
+                } else {
+                    self.problem = self.review.read(cx).importer().status().clone();
                 }
             }
             Step::Result => self.close(cx),
@@ -559,9 +566,12 @@ impl SettingsImportWindow {
         )
     }
 
+    fn render_problem(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        (self.problem != ImportStatus::Clear)
+            .then(|| problem_row(status_text(&self.problem, cx), 6.0, None, window, cx))
+    }
+
     fn render_source(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let problem = (self.root_problem != ImportStatus::Clear)
-            .then(|| problem_row(status_text(&self.root_problem, cx), 6.0, None, window, cx));
         let choose = Button::new(
             "settings-import-choose-folder",
             tr("settings-import-choose-folder", cx),
@@ -578,7 +588,7 @@ impl SettingsImportWindow {
                 .child(choose)
                 .into_any_element(),
         ];
-        page.extend(problem);
+        page.extend(self.render_problem(window, cx));
         page.extend(
             interpretation_row(&self.review, cx)
                 .map(|row| div().mt(px(8.0)).child(row).into_any_element()),
@@ -725,7 +735,11 @@ impl Render for SettingsImportWindow {
         };
         let page = match self.step {
             Step::Source => self.render_source(window, cx),
-            Step::Review => vec![self.review.clone().into_any_element()],
+            Step::Review => self
+                .render_problem(window, cx)
+                .into_iter()
+                .chain([self.review.clone().into_any_element()])
+                .collect(),
             Step::Result => vec![self.render_result(window, cx)],
         };
         let content = div()

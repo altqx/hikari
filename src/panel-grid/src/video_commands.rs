@@ -35,16 +35,17 @@ fn inactive_lines_mode(cx: &App) -> i32 {
     i32::try_from(mode).unwrap_or(0)
 }
 
+pub(crate) fn video_duration_ms(cx: &App) -> Option<i64> {
+    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+    media.timeline().video().map(|video| video.duration_ms)
+}
+
 pub(crate) fn select_line_from_video(
     shown: impl Fn(LineId) -> bool,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let session = require_session(cx)?;
-    let duration = cx.try_global::<MediaSessionHandle>().and_then(|media| {
-        let media = media.0.read(cx);
-        media.timeline().video().map(|video| video.duration_ms)
-    });
-    let Some(duration) = duration else {
+    let Some(duration) = video_duration_ms(cx) else {
         return answer(false);
     };
     let duration = i32::try_from(duration).unwrap_or(i32::MAX);

@@ -423,9 +423,10 @@ impl VideoAnalysis {
         if matches!(self.problem, Some(Problem::Fade(_))) {
             self.problem = None;
         }
+        let has_every_colour = !self.frames.is_empty() && self.colours.len() == self.frames.len();
         if !self.reading
             && self.ready()
-            && !self.colours.is_empty()
+            && has_every_colour
             && let Some(entity) = editable_session_entity(self.shell, cx)
         {
             let document = entity.read(cx).document();
@@ -832,6 +833,10 @@ mod tests {
                         )
                     });
                     analysis.update(cx, |analysis, cx| {
+                        let (unread, colour) = analysis.colours.pop_last().expect("colours");
+                        analysis.recompute(cx);
+                        assert!(!analysis.can_apply());
+                        analysis.colours.insert(unread, colour);
                         analysis.recompute(cx);
                         assert!(analysis.result.ends_with("old"));
                         assert!(analysis.apply(cx));

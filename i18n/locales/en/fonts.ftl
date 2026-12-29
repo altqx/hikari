@@ -176,7 +176,7 @@ fonts-move-to-project = Move to project
 
 fonts-choose-font-catalogue-file = Choose font catalogue file
 
-fonts-text-files-txt = Text files (*.txt)
+fonts-font-catalogue-files = Font catalogue files (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = Select destination folder for copied fonts
 

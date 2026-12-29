@@ -174,7 +174,7 @@ conversion-value-s-could-not-be =
        *[other] 값 { $count }개를 조정하지 못했습니다.
     }
 
-conversion-line-was-only-scaled-it = { $arg1 }번 줄은 크기만 조정되었습니다. 이동하거나, 시간에 따라 모양이 바뀌거나, 측정할 수 없습니다.
+conversion-line-was-only-scaled-it = { $arg1 }번 줄은 크기만 조정되었습니다. 이동하거나, 다른 줄과 쌓이거나, 시간에 따라 모양이 바뀌거나, 측정할 수 없습니다.
 
 conversion-rotated-line-s-could-not =
     { $count ->

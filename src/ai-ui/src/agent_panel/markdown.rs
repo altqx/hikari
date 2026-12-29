@@ -1077,8 +1077,13 @@ impl TimelineView {
                                     cx.stop_propagation();
                                 }
                             }))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.dispatch_timeline_action(TimelineAction::SeekVideoMs(ms), cx);
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                if !matches!(event, ClickEvent::Keyboard(_)) {
+                                    this.dispatch_timeline_action(
+                                        TimelineAction::SeekVideoMs(ms),
+                                        cx,
+                                    );
+                                }
                             })),
                     );
                 }
@@ -1119,11 +1124,13 @@ impl TimelineView {
                                     cx.stop_propagation();
                                 }
                             }))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.dispatch_timeline_action(
-                                    TimelineAction::SelectGridLine { line_number },
-                                    cx,
-                                );
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                if !matches!(event, ClickEvent::Keyboard(_)) {
+                                    this.dispatch_timeline_action(
+                                        TimelineAction::SelectGridLine { line_number },
+                                        cx,
+                                    );
+                                }
                             })),
                     );
                 }

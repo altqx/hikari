@@ -499,6 +499,12 @@ main-window-you-already-have-the-latest = Você já tem a versão mais recente
 
 main-window-cannot-check-for-updates = Não foi possível verificar atualizações
 
+main-window-update-skipped-unread = { $arg1 } foi ignorada: não foi possível ler o manifesto de atualização ({ $arg2 }).
+
+main-window-update-skipped-signature = { $arg1 } foi ignorada: não foi possível verificar o manifesto de atualização ({ $arg2 }).
+
+main-window-update-skipped-invalid = { $arg1 } foi ignorada: o manifesto de atualização é inválido.
+
 main-window-a-new-version-is-available = Uma nova versão está disponível
 
 main-window-this-version-needs-windows-or = Esta versão exige Windows { $arg1 } ou posterior.

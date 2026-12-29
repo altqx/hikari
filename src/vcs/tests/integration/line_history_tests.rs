@@ -161,6 +161,19 @@ fn the_history_a_thread_reads_ends_where_the_file_had_a_name_kept_from_ai() {
 }
 
 #[test]
+fn a_line_added_to_an_empty_committed_file_is_not_committed_yet() {
+    let repo = TestRepo::new();
+    repo.commit("ep01.ass", "", "Create");
+    let open = Document::new(load_ass(episode(&["a"]).as_bytes()).document);
+    let history = crate::engine()
+        .line_history_of_document(&repo.0, "ep01.ass", &open, 0, 20)
+        .unwrap();
+    assert!(history.uncommitted);
+    assert_eq!(history.entries, []);
+    assert_eq!(history.end, HistoryEnd::NotFoundBefore);
+}
+
+#[test]
 fn a_line_is_followed_by_id_in_hss_and_through_its_conversion() {
     let repo = TestRepo::new();
     repo.commit("ep01.ass", &episode(&["d", "e"]), "Create");

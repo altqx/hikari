@@ -364,15 +364,10 @@ impl ManageAccountView {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.delete_state = DeleteState::Idle;
-                match result {
-                    Ok(()) => {
-                        push_info_toast("accounts-deleted-notice", String::new(), cx);
-                    }
-                    Err(err) => {
-                        let msg = err.to_string();
-                        this.delete_error = Some(msg.clone().into());
-                        push_error_toast("accounts-delete-failed", &msg, cx);
-                    }
+                if let Err(err) = result {
+                    let msg = err.to_string();
+                    this.delete_error = Some(msg.clone().into());
+                    push_error_toast("accounts-delete-failed", &msg, cx);
                 }
                 cx.notify();
             });

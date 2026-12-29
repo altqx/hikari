@@ -123,6 +123,7 @@ impl FakeFace {
 #[derive(Default)]
 pub struct FakeFonts {
     pub faces: Vec<FakeFace>,
+    pub given: Vec<FakeFace>,
     pub fallback: Option<FakeFace>,
     pub document: FontCollection,
     pub reimport_identical: bool,
@@ -292,7 +293,7 @@ impl FontServicePort for FakeFonts {
         let italic = styles[0].3;
         let lower_family = family.to_lowercase();
         let mut best: Option<&FakeFace> = None;
-        for f in &self.faces {
+        for f in self.faces.iter().chain(&self.given) {
             if f.family.to_lowercase() != lower_family {
                 continue;
             }

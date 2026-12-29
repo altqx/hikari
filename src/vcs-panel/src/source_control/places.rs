@@ -4,6 +4,7 @@ use std::{env, fs};
 use gpui::{Task, WeakEntity};
 use hikari_document::DocumentId;
 use hikari_vcs::{GitEngine, RepoLocation};
+use hikari_workspace::native_path;
 
 use super::changes::ChangesView;
 
@@ -115,12 +116,8 @@ pub(super) fn real_path(path: &Path) -> PathBuf {
     if !cfg!(windows) {
         return real;
     }
-    let text = real.to_string_lossy();
-    match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
-        (Some(share), _) => PathBuf::from(format!(r"\\{share}")),
-        (None, Some(local)) => PathBuf::from(local),
-        (None, None) => real,
-    }
+    let native = real.to_str().map(|text| native_path(text, true));
+    native.map_or(real, PathBuf::from)
 }
 
 pub(super) fn repository_around(folder: &Path) -> Option<Around> {

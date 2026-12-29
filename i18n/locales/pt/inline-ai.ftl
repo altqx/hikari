@@ -195,6 +195,13 @@ inline-ai-line-failed =
        *[other] Falha nas linhas { $arg1 }: { $arg2 }.
     }
 
+inline-ai-answer-not-written =
+    { $count ->
+        [0] Não foi possível gravar as respostas nas linhas { $arg1 }.
+        [one] Não foi possível gravar a resposta na linha { $arg1 }.
+       *[other] Não foi possível gravar as respostas nas linhas { $arg1 }.
+    }
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
         [0] As linhas { $arg1 } não foram aprovadas pelo revisor e foram marcadas como Não confirmadas.

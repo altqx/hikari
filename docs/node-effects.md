@@ -315,7 +315,7 @@ A graph whose `target` is `lines` runs on the ordinary Lines it is given (AU9, [
 - **Its layout.** A Line is laid out as karaskel lays out a karaoke Line, with three changes (`placeTypesettingLine`, `typesetting_line.h`):
   - the first `\pos`, or else the first `\move`'s start, places the units, by the first `\an`, or else the Style's alignment. The Line unit's position is that point, and every syllable and character moves with it. A Line with neither keeps karaskel's place by its Style;
   - the Line unit's raw text has every `\pos` and `\move` taken out, so an Emit with `unit_text` raw and a `pos` tag gives `{\pos(x,y)}{\an7\fs20}text`;
-  - a Line with no karaoke tags is one syllable that spans the Line, and its characters (grapheme clusters, as TH4 cuts them) span it too. A unit is blank only when it holds nothing but spaces.
+  - a Line with no karaoke tags is one syllable that spans the Line, and its characters (grapheme clusters, as TH4 cuts them) span it too. `\N`, `\n` and `\h` are one character each, and `\N` and `\n` have no width. A unit is blank only when it holds nothing but spaces and those escapes.
 
   Widths still come from the Style, as karaskel measures them; tags inside the text don't change them.
 - **Apply** puts each source's Lines right after it, in the engine's order, and turns the source into a Comment that keeps its Effect, so running again (on the Comment) replaces them. A file read back has no record of which source made which Line, so a source's earlier Lines are the graph's `fx <name>` Lines that follow it. Lines of other sources, graphs and the templater stay. It is one undo step, "Apply node effect".

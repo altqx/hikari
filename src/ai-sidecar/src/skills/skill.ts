@@ -78,5 +78,5 @@ export function skillEntry(folder: string, text: string): SkillEntry | string {
     const description = parsed.fields.description?.replace(/\s+/g, " ").trim();
     if (!description)
         return "it has no description";
-    return { name, description: description.slice(0, kMaxDescriptionLength) };
+    return { name, description: [...description].slice(0, kMaxDescriptionLength).join("") };
 }

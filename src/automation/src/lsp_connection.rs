@@ -2,7 +2,8 @@ use hikari_seams::{ProcessHandle, StartedProcess};
 use serde_json::{Map, Value as JsonValue};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ const HEADER_END: &[u8] = b"\r\n\r\n";
 const MAX_HEADER_BYTES: usize = 4096;
 const MAX_ERROR_LINE: usize = 4096;
 const READ_CHUNK_CAP: usize = 64 * 1024;
+const EXIT_POLL: Duration = Duration::from_millis(20);
 
 pub const METHOD_NOT_FOUND: i32 = -32601;
 pub const GONE: i32 = -32099;
@@ -50,10 +52,47 @@ pub struct LspCallbacks {
     pub on_ended: Option<EndedCallback>,
 }
 
+struct ServerInput {
+    writes: mpsc::Sender<Vec<u8>>,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl ServerInput {
+    fn new(mut stdin: Box<dyn Write + Send>) -> Self {
+        let (writes, wanted) = mpsc::channel::<Vec<u8>>();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let left = Arc::clone(&waiting);
+        let _ = thread::Builder::new()
+            .name("hk-lsp-stdin".to_owned())
+            .spawn(move || {
+                for bytes in wanted {
+                    if stdin
+                        .write_all(&bytes)
+                        .and_then(|()| stdin.flush())
+                        .is_err()
+                    {
+                        return;
+                    }
+                    left.fetch_sub(bytes.len(), Ordering::Relaxed);
+                }
+            });
+        Self { writes, waiting }
+    }
+
+    fn queue(&self, bytes: Vec<u8>, most_waiting: usize) -> bool {
+        if self.waiting.load(Ordering::Relaxed) > most_waiting {
+            return false;
+        }
+        self.waiting.fetch_add(bytes.len(), Ordering::Relaxed);
+        let _ = self.writes.send(bytes);
+        true
+    }
+}
+
 struct ConnectionState {
     limits: LspLimits,
     child: Option<Box<dyn ProcessHandle>>,
-    stdin: Option<Box<dyn Write + Send>>,
+    stdin: Option<ServerInput>,
     callbacks: LspCallbacks,
     pending: BTreeMap<i64, LspAnswer>,
     next_id: i64,
@@ -76,15 +115,33 @@ impl ConnectionInner {
         let Ok(body) = serde_json::to_vec(&JsonValue::Object(message)) else {
             return;
         };
-        let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        let mut st = self.lock();
-        if st.done {
-            return;
+        let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+        frame.extend_from_slice(&body);
+        let queued = {
+            let st = self.lock();
+            if st.done {
+                return;
+            }
+            st.stdin
+                .as_ref()
+                .is_none_or(|stdin| stdin.queue(frame, st.limits.max_frame))
+        };
+        if !queued {
+            self.fail("it stopped reading its input".to_owned());
         }
-        if let Some(ref mut stdin) = st.stdin {
-            let _ = stdin.write_all(header.as_bytes());
-            let _ = stdin.write_all(&body);
-            let _ = stdin.flush();
+    }
+
+    fn wait_for_exit(&self) -> Option<i32> {
+        loop {
+            let polled = self
+                .lock()
+                .child
+                .as_mut()
+                .map(|child| child.wait_timeout(Duration::ZERO))?;
+            match polled {
+                Ok(None) => thread::sleep(EXIT_POLL),
+                ended => return ended.ok().flatten(),
+            }
         }
     }
 
@@ -125,8 +182,8 @@ impl ConnectionInner {
     }
 
     fn fail(&self, why: String) {
-        self.kill_child();
         self.finish(true, why);
+        self.kill_child();
     }
 
     fn on_message(&self, message: Map<String, JsonValue>) {
@@ -201,9 +258,10 @@ fn parse_content_length(header: &[u8]) -> Option<usize> {
     for line in header.split(|&b| b == b'\n') {
         let trimmed = String::from_utf8_lossy(line);
         let trimmed = trimmed.trim();
-        if trimmed.len() >= 15 && trimmed[..15].eq_ignore_ascii_case("content-length:") {
-            let val = trimmed[15..].trim();
-            length = val.parse::<usize>().ok();
+        if let Some((name, value)) = trimmed.split_at_checked(15)
+            && name.eq_ignore_ascii_case("content-length:")
+        {
+            length = value.trim().parse::<usize>().ok();
         }
     }
     length
@@ -279,10 +337,10 @@ fn read_stdout_loop(
     let Some(inner) = weak.upgrade() else {
         return;
     };
-    let (stopping, killed, exit_status) = {
-        let mut st = inner.lock();
-        let status = st.child.as_mut().and_then(|c| c.wait().ok());
-        (st.stopping, st.killed, status)
+    let exit_status = inner.wait_for_exit();
+    let (stopping, killed) = {
+        let st = inner.lock();
+        (st.stopping, st.killed)
     };
     if let Some(handle) = stderr_thread {
         let _ = handle.join();
@@ -343,7 +401,7 @@ impl LspConnection {
             state: Mutex::new(ConnectionState {
                 limits,
                 child: Some(handle),
-                stdin: Some(stdin),
+                stdin: Some(ServerInput::new(stdin)),
                 callbacks,
                 pending: BTreeMap::new(),
                 next_id: 1,
@@ -502,8 +560,67 @@ impl Drop for LspConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{self, Cursor};
     use std::sync::Mutex;
+
+    struct HungAtExit {
+        polled: mpsc::Sender<()>,
+        kill: mpsc::Sender<()>,
+        killed: mpsc::Receiver<()>,
+    }
+
+    impl ProcessHandle for HungAtExit {
+        fn id(&self) -> u32 {
+            0
+        }
+
+        fn wait(&mut self) -> io::Result<i32> {
+            let _ = self.polled.send(());
+            let _ = self.killed.recv();
+            Ok(-1)
+        }
+
+        fn wait_timeout(&mut self, _: Duration) -> io::Result<Option<i32>> {
+            let _ = self.polled.send(());
+            Ok(self.killed.try_recv().ok().map(|()| -1))
+        }
+
+        fn kill_tree(&mut self) {
+            let _ = self.kill.send(());
+        }
+    }
+
+    #[test]
+    fn a_server_that_closed_its_stdout_but_still_runs_can_be_killed() {
+        let (polled, was_polled) = mpsc::channel();
+        let (kill, killed) = mpsc::channel();
+        let (ended, was_ended) = mpsc::channel();
+        let connection = LspConnection::new(
+            StartedProcess {
+                handle: Box::new(HungAtExit {
+                    polled,
+                    kill,
+                    killed,
+                }),
+                stdin: Box::new(io::sink()),
+                stdout: Box::new(io::empty()),
+                stderr: Box::new(io::empty()),
+            },
+            LspLimits::default(),
+            LspCallbacks {
+                on_ended: Some(Arc::new(move |crashed, _| {
+                    let _ = ended.send(crashed);
+                })),
+                ..LspCallbacks::default()
+            },
+        );
+        was_polled.recv().unwrap();
+        let _killing = thread::spawn(move || {
+            connection.kill();
+            connection
+        });
+        assert_eq!(was_ended.recv_timeout(Duration::from_secs(10)), Ok(false));
+    }
 
     fn run_reader_with(bytes: Vec<u8>, max_frame: usize) -> Option<(bool, String)> {
         let ended: Arc<Mutex<Option<(bool, String)>>> = Arc::new(Mutex::new(None));
@@ -570,9 +687,11 @@ mod tests {
 
     #[test]
     fn non_object_json_frame_fails() {
-        let input = b"Content-Length: 2\r\n\r\n[]".to_vec();
-        let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
-        assert!(crashed);
-        assert!(why.contains("JSON object"), "got: {why}");
+        for printed_first in ["", "[INFO] サーバー起動\n", "Starting serve…\n"] {
+            let input = format!("{printed_first}Content-Length: 2\r\n\r\n[]").into_bytes();
+            let (crashed, why) = run_reader_with(input, 1024).expect("should fail");
+            assert!(crashed);
+            assert!(why.contains("JSON object"), "got: {why}");
+        }
     }
 }

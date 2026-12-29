@@ -132,6 +132,12 @@ explorer-text-reload-confirm-title = வட்டிலிருந்து ம
 
 explorer-text-reload-confirm-message = “{ $file }” இல் சேமிக்கப்படாத மாற்றங்களைக் கைவிட்டு வட்டிலிருந்து மீண்டும் ஏற்றவா?
 
+explorer-text-changed-on-disk-title = வட்டில் கோப்பு மாறியுள்ளது
+
+explorer-text-changed-on-disk-message = நீங்கள் திறந்த அல்லது சேமித்த பிறகு “{ $file }” வட்டில் மாறியுள்ளது. உங்கள் பதிப்பால் மேலெழுதவா? மீண்டும் ஏற்றினால் உங்கள் திருத்தங்கள் இழக்கப்படும்.
+
+explorer-text-overwrite = மேலெழுது
+
 explorer-text-cannot-open-title = கோப்பைத் திறக்க முடியவில்லை
 
 explorer-text-binary-file = “{ $file }” ஓர் இருமக் கோப்பு என்பதால் உரையாகத் திருத்த முடியாது.

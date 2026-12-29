@@ -10,6 +10,7 @@ use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
 use hikari_ai::review_controller::ReviewController;
 use hikari_ai::settings_controller::AiSettingsController;
 use hikari_automation_ui::{AutomationRuntimeConfig, AutomationRuntimeHandle, edit_script};
+use hikari_document::DocumentId;
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, ProjectChanged, ProjectsHandle, WorkspaceChanged,
     WorkspaceEntity, WorkspaceHandle, active_project,
@@ -117,6 +118,11 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
     fn begin_turn(&self, caller: &str, label: &str, parent_turn: u64) -> u64 {
         self.review
             .with_review_mut(|review| review.begin_turn(caller, label, parent_turn))
+    }
+
+    fn review_change(&self, doc_id: u64, caller: &str) -> Option<u64> {
+        self.review
+            .with_review(|review| review.last_change_by(caller, DocumentId(doc_id)))
     }
 
     fn editing_target(&self) -> Option<u64> {

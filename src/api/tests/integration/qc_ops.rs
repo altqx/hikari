@@ -1152,6 +1152,45 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
 }
 
 #[test]
+fn document_compare_keeps_unchanged_lines_apart_from_many_scattered_edits() {
+    let header = "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    let row = |second: usize, text: String| {
+        let (minutes, seconds) = (second / 60, second % 60);
+        format!(
+            "Dialogue: 0,0:{minutes:02}:{seconds:02}.00,0:{minutes:02}:{seconds:02}.50,Default,,0,0,0,,{text}\n"
+        )
+    };
+    let mut base = header.to_owned();
+    let mut other = header.to_owned();
+    other.push_str(&row(0, "inserted".to_owned()));
+    for i in 0..600 {
+        base.push_str(&row(i + 1, format!("line {i}")));
+        let edited = if i % 2 == 1 { " edited" } else { "" };
+        other.push_str(&row(i + 1, format!("line {i}{edited}")));
+    }
+    let mut docs = TestDocs::from_ass(1, "base.ass", &base);
+    docs.add_ass(2, "other.ass", &other);
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        ..ApiHost::default()
+    };
+    let mut caller = caller_ai(None);
+    caller.all_documents = true;
+    let compared = Api::new()
+        .call(
+            &mut host,
+            &caller,
+            "document.compare",
+            &json!({ "otherDocumentId": 2 }),
+        )
+        .unwrap();
+    let counts = ["unchanged", "added", "removed", "modified"]
+        .map(|kind| compared["summary"][kind].as_u64().unwrap());
+    assert_eq!(counts, [300, 1, 0, 300]);
+}
+
+#[test]
 fn qc_audit_reports_thai_unicode_defects_and_passes_schema() {
     let ass = "\
 [Script Info]
@@ -1556,6 +1595,15 @@ Dialogue: 0,0:00:02.00,0:00:02.10,Default,,0,0,0,,สวัสดีครับ
     assert_result_matches_schema("grammar.check", &gram_forced);
     assert!(!gram_forced["findings"].as_array().unwrap().is_empty());
 
+    let outside_name = outside.path.file_name().unwrap().to_string_lossy();
+    let traversal = format!("../{outside_name}/leak.ass");
+    let mut refused = vec![
+        (traversal.as_str(), errors::NOT_GRANTED),
+        (".env", errors::REFUSED),
+    ];
+    if cfg!(unix) {
+        refused.push(("escape.ass", errors::NOT_GRANTED));
+    }
     for op in ["qc.audit", "spelling.check", "grammar.check"] {
         assert_eq!(
             api.call(
@@ -1569,18 +1617,14 @@ Dialogue: 0,0:00:02.00,0:00:02.10,Default,,0,0,0,,สวัสดีครับ
             errors::INVALID_PARAMS,
             "{op} must reject document+path"
         );
-        for bad in ["../outside/leak.ass", ".env"] {
-            assert!(
+        for &(bad, code) in &refused {
+            assert_eq!(
                 api.call(&mut host, &caller, op, &json!({ "path": bad }))
-                    .is_err(),
+                    .unwrap_err()
+                    .code,
+                code,
                 "{op} must refuse {bad}"
             );
         }
-        #[cfg(unix)]
-        assert!(
-            api.call(&mut host, &caller, op, &json!({ "path": "escape.ass" }))
-                .is_err(),
-            "{op} must refuse escaping symlink"
-        );
     }
 }

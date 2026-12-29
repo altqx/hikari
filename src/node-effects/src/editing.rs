@@ -562,7 +562,7 @@ fn inner_of(group: &GraphNode) -> Option<NodeGraph> {
     graph_from_json(&Value::Object(obj)).ok()
 }
 
-fn set_inner(group: &mut GraphNode, inner: &NodeGraph) {
+pub(crate) fn set_inner(group: &mut GraphNode, inner: &NodeGraph) {
     let whole = graph_json(inner);
     let mut fields = Map::new();
     if let Some(nodes) = whole.get("nodes") {

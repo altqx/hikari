@@ -35,6 +35,8 @@ const kTaskStatuses: readonly SwarmTaskStatus[] = [
     "failed",
 ];
 
+const kModes: readonly AgentModeId[] = ["manual", "auto", "full"];
+
 const kModelSchema = {
     type: "object",
     properties: {
@@ -120,7 +122,7 @@ export const kSwarmTools: Tool[] = [
             role: { type: "string", maxLength: 80 },
             brief: { type: "string", minLength: 1 },
             model: kModelSchema,
-            mode: { type: "string", enum: ["manual", "auto", "full"] },
+            mode: { type: "string", enum: [...kModes] },
             scope: kScopeSchema,
             scopes: { type: "array", items: kScopeSchema, minItems: 1, maxItems: 32 },
             channels: { type: "array", items: { type: "string" } },
@@ -353,6 +355,49 @@ function parseGoal(value: unknown): SwarmGoal {
     return { title: value.title, line: value.line };
 }
 
+function parseMode(value: unknown): AgentModeId {
+    const mode = kModes.find((m) => m === value);
+    if (!mode)
+        throw new Error(`mode must be one of: ${kModes.join(", ")}.`);
+    return mode;
+}
+
+function parseWorkItem(value: unknown, label: string): { id: string; title: string; status: SwarmTaskStatus } {
+    if (!isObject(value) || typeof value.id !== "string" || !value.id || typeof value.title !== "string" || !value.title)
+        throw new Error(`Each ${label} needs non-empty id and title strings.`);
+    const status = kTaskStatuses.find((s) => s === value.status);
+    if (!status)
+        throw new Error(`${label} "${value.id}" needs a status from: ${kTaskStatuses.join(", ")}.`);
+    return { id: value.id, title: value.title, status };
+}
+
+function parseGroup(value: unknown): SwarmGroup {
+    const item = parseWorkItem(value, "group");
+    const { taskIds } = value as Record<string, unknown>;
+    if (!Array.isArray(taskIds) || !taskIds.every((id) => typeof id === "string"))
+        throw new Error(`group "${item.id}" needs taskIds, an array of task ids.`);
+    return { ...item, taskIds: taskIds as string[] };
+}
+
+function parseTask(value: unknown): SwarmTaskItem {
+    const task: SwarmTaskItem = parseWorkItem(value, "task");
+    for (const key of ["owner", "groupId", "note"] as const) {
+        const text = (value as Record<string, unknown>)[key];
+        if (text === undefined || text === null)
+            continue;
+        if (typeof text !== "string")
+            throw new Error(`task "${task.id}": ${key} must be a string.`);
+        task[key] = text;
+    }
+    return task;
+}
+
+function parseList<T>(value: unknown, label: string, parse: (item: unknown) => T): T[] {
+    if (!Array.isArray(value))
+        throw new Error(`${label} must be an array.`);
+    return value.map((item) => parse(item));
+}
+
 /** Sidecar-native coordinator & worker tools for `$swarm` orchestration. */
 export class SwarmTools implements ToolSource {
     readonly group = "swarm";
@@ -396,7 +441,7 @@ export class SwarmTools implements ToolSource {
                     brief: args.brief,
                     ...(typeof args.role === "string" ? { role: args.role } : {}),
                     ...(args.model !== undefined ? { model: parseModel(args.model) } : {}),
-                    ...(typeof args.mode === "string" ? { mode: args.mode as AgentModeId } : {}),
+                    ...(args.mode != null ? { mode: parseMode(args.mode) } : {}),
                     ...(args.scope !== undefined ? { scope: parseScope(args.scope) } : {}),
                     ...(scopes !== undefined ? { scopes } : {}),
                     ...(Array.isArray(args.channels) ? { channels: args.channels.map(String) } : {}),
@@ -471,10 +516,10 @@ export class SwarmTools implements ToolSource {
                 const patch: PlanUpdatePatch = {};
                 if (args.goal !== undefined)
                     patch.goal = parseGoal(args.goal);
-                if (Array.isArray(args.groups))
-                    patch.groups = args.groups as SwarmGroup[];
-                if (Array.isArray(args.tasks))
-                    patch.tasks = args.tasks as SwarmTaskItem[];
+                if (args.groups != null)
+                    patch.groups = parseList(args.groups, "groups", parseGroup);
+                if (args.tasks != null)
+                    patch.tasks = parseList(args.tasks, "tasks", parseTask);
                 const plan = swarm.updatePlan(patch);
                 return ok({ swarmId: swarm.swarmId, plan });
             }

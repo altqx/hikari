@@ -21,6 +21,7 @@ pub const CRASH_RECORD_FILE: &str = "crash-record.txt";
 pub const CRASH_MONITOR_FLAG: &str = "--crash-monitor";
 const MSG_SHUTDOWN: u32 = 0x5155_4954;
 const MSG_STACK: u32 = 0x5354_4143;
+const MSG_PANICKING_STACK: u32 = 0x5041_4e53;
 const MONITOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MONITOR_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const MONITOR_EXIT_GRACE: Duration = Duration::from_millis(500);
@@ -74,12 +75,16 @@ struct DumpHandler {
     counter: AtomicU64,
     shutdown_requested: Arc<AtomicBool>,
     accepted: AtomicUsize,
-    /// The dump of a crash whose stack hasn't come yet.
-    awaits_stack: Mutex<Option<Vec<u8>>>,
+    awaits_stack: Mutex<Option<DumpWithoutStack>>,
+}
+
+struct DumpWithoutStack {
+    dump: Vec<u8>,
+    followed_a_record: bool,
 }
 
 impl DumpHandler {
-    fn awaits_stack(&self) -> MutexGuard<'_, Option<Vec<u8>>> {
+    fn awaits_stack(&self) -> MutexGuard<'_, Option<DumpWithoutStack>> {
         self.awaits_stack
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -110,10 +115,15 @@ impl ServerHandler for DumpHandler {
         if let Ok(mut bin) = result {
             let _ = bin.file.flush();
             let dump = bin.contents.or_else(|| fs::read(&bin.path).ok());
-            let has_record = self.dump_dir.join(CRASH_RECORD_FILE).exists();
-            if let Some(dump) = dump.filter(|_| !has_record) {
-                self.record(&dump, &[]);
-                *self.awaits_stack() = Some(dump);
+            let followed_a_record = self.dump_dir.join(CRASH_RECORD_FILE).exists();
+            if let Some(dump) = dump {
+                if !followed_a_record {
+                    self.record(&dump, &[]);
+                }
+                *self.awaits_stack() = Some(DumpWithoutStack {
+                    dump,
+                    followed_a_record,
+                });
             }
         }
         LoopAction::Continue
@@ -122,9 +132,11 @@ impl ServerHandler for DumpHandler {
     fn on_message(&self, kind: u32, buffer: Vec<u8>) {
         match kind {
             MSG_SHUTDOWN => self.shutdown_requested.store(true, Ordering::Release),
-            MSG_STACK => {
-                if let Some(dump) = self.awaits_stack().take() {
-                    self.record(&dump, &Stack::from_bytes(&buffer));
+            MSG_STACK | MSG_PANICKING_STACK => {
+                if let Some(crash) = self.awaits_stack().take()
+                    && !(kind == MSG_PANICKING_STACK && crash.followed_a_record)
+                {
+                    self.record(&crash.dump, &Stack::from_bytes(&buffer));
                 }
             }
             _ => {}
@@ -214,7 +226,12 @@ impl Connection {
     fn report(&self, context: &CrashContext) -> bool {
         let is_dumped = self.dump.request_dump(context).is_ok();
         let stack = stack_of(context);
-        let is_sent = self.stack.send_message(MSG_STACK, stack.as_bytes());
+        let kind = if std::thread::panicking() {
+            MSG_PANICKING_STACK
+        } else {
+            MSG_STACK
+        };
+        let is_sent = self.stack.send_message(kind, stack.as_bytes());
         if is_sent.is_ok() {
             let _ = self.stack.ping();
         }
@@ -407,13 +424,35 @@ impl Drop for CrashGuard {
     }
 }
 
+#[must_use]
+pub struct PanicRecord {
+    path: PathBuf,
+    is_written: Arc<AtomicBool>,
+}
+
+impl Drop for PanicRecord {
+    fn drop(&mut self) {
+        if self.is_written.load(Ordering::Acquire) && !std::thread::panicking() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Installs an unwinding panic hook that persists a `hikari-crash 1` panic record while chaining to the previous hook.
-pub fn install_panic_record_hook(record_path: PathBuf, app_version: String) {
+pub fn install_panic_record_hook(record_path: PathBuf, app_version: String) -> PanicRecord {
+    let is_written = Arc::new(AtomicBool::new(false));
+    let record = PanicRecord {
+        path: record_path.clone(),
+        is_written: Arc::clone(&is_written),
+    };
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = write_panic_record(&record_path, &app_version);
+        if write_panic_record(&record_path, &app_version).is_ok() {
+            is_written.store(true, Ordering::Release);
+        }
         prev(info);
     }));
+    record
 }
 
 /// Writes a `hikari-crash 1` panic record to `path`.

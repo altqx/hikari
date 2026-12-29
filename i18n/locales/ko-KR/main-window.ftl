@@ -511,6 +511,12 @@ main-window-you-already-have-the-latest = 이미 최신 버전을 사용 중입�
 
 main-window-cannot-check-for-updates = 업데이트를 확인하지 못했습니다
 
+main-window-update-skipped-unread = { $arg1 } 버전을 건너뛰었습니다. 업데이트 매니페스트를 읽지 못했습니다({ $arg2 }).
+
+main-window-update-skipped-signature = { $arg1 } 버전을 건너뛰었습니다. 업데이트 매니페스트를 확인하지 못했습니다({ $arg2 }).
+
+main-window-update-skipped-invalid = { $arg1 } 버전을 건너뛰었습니다. 업데이트 매니페스트가 올바르지 않습니다.
+
 main-window-a-new-version-is-available = 새 버전을 사용할 수 있습니다
 
 main-window-this-version-needs-windows-or = 이 버전에는 Windows { $arg1 } 이상이 필요합니다.

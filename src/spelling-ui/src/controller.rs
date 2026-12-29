@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
-use hikari_document::{CommandRefusal, DocumentSession, LineId};
+use hikari_document::{CommandRefusal, DocumentSession, LineId, SubtitleDocument};
 use hikari_grammar::{byte_to_utf16, display_offset, project};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::{
@@ -26,7 +26,7 @@ use hikari_spelling::{
     SpellChecker, SpellMarkKind, SpellMarks, SpellScratch, SpellStatus, SpellingBackendLoader,
     SpellingText, WalkOptions, WalkResult, WordTier, legacy_spelling_text, spells_translation,
 };
-use hikari_subtitle::SubtitleFormat;
+use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_task_pool::TaskPool;
 
 pub const SPELL_CHECK_COMMAND_ID: &str = "GLOBAL_OPEN_SPELLCHECKER";
@@ -981,11 +981,7 @@ impl SpellingServiceEntity {
             return None;
         }
         let line = session.document().line(line_id)?;
-        let raw = if spells_translation(session.document()) {
-            String::from_utf8_lossy(line.translation())
-        } else {
-            String::from_utf8_lossy(&line.text)
-        };
+        let raw = checked_text(session.document(), line);
         let s = byte_to_utf16(&raw, current.start);
         let e = byte_to_utf16(&raw, current.end);
         (e > s).then_some((s, e - 1))
@@ -1002,6 +998,7 @@ impl SpellingServiceEntity {
         let opening = self.is_opening();
         let has_dictionary = opening || (self.has_backend && self.ready());
         let walk_started = self.walk_started && !opening;
+        let refused = walk_started && self.walk.refused();
         let tally = self.walk.tally();
         let current = self.walk.current().cloned();
         let (total_lines, line_number, lines_checked, shown_selection_utf16) =
@@ -1012,11 +1009,7 @@ impl SpellingServiceEntity {
                 let (line_no, sel) = if let Some(cur) = &current {
                     let row = doc.row(cur.line).unwrap_or(0);
                     let sel = doc.line(cur.line).map(|line| {
-                        let raw = if spells_translation(doc) {
-                            String::from_utf8_lossy(line.translation())
-                        } else {
-                            String::from_utf8_lossy(&line.text)
-                        };
+                        let raw = checked_text(doc, line);
                         if show_tags || doc.parts().format != SubtitleFormat::Ass {
                             byte_to_utf16(&raw, cur.start)..byte_to_utf16(&raw, cur.end)
                         } else {
@@ -1070,13 +1063,15 @@ impl SpellingServiceEntity {
                 };
                 (heading, detail, action, true)
             } else if current.is_none() {
-                let heading = if walk_started {
+                let heading = if refused {
+                    i18n.get("documents-the-edited-line-cannot-be").into_owned()
+                } else if walk_started {
                     i18n.get("spelling-no-more-spelling-mistakes").into_owned()
                 } else {
                     i18n.get("spelling-checks-the-spelling-from-the")
                         .into_owned()
                 };
-                let detail = if walk_started {
+                let detail = if walk_started && !refused {
                     format_walk_summary(
                         lines_checked,
                         tally.replaced,
@@ -1113,7 +1108,7 @@ impl SpellingServiceEntity {
             added: tally.added,
             restarted,
             unchanged,
-            refused: self.walk.refused(),
+            refused,
             status_line,
             empty_heading,
             empty_detail,
@@ -1121,6 +1116,15 @@ impl SpellingServiceEntity {
             show_no_dictionary_mark,
         }
     }
+}
+
+pub(crate) fn checked_text(document: &SubtitleDocument, line: &Line) -> String {
+    let bytes = if spells_translation(document) {
+        line.translation()
+    } else {
+        &line.text
+    };
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn format_walk_summary(

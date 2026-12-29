@@ -36,7 +36,7 @@ fn with_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
     })
 }
 
-fn sync_active_i18n(language: &str, pseudo: Pseudo) {
+pub(crate) fn sync_active_i18n(language: &str, pseudo: Pseudo) {
     ACTIVE_I18N.with(|cell| {
         let mut guard = cell.borrow_mut();
         let i18n = guard.get_or_insert_with(I18n::bundled);
@@ -69,7 +69,7 @@ pub(crate) fn tr_1(id: &str, arg1: &str) -> String {
     })
 }
 
-fn tr_2(id: &str, arg1: &str, arg2: &str) -> String {
+pub(crate) fn tr_2(id: &str, arg1: &str, arg2: &str) -> String {
     with_i18n(|i18n| {
         let mut args = FluentArgs::new();
         args.set("arg1", arg1);
@@ -635,7 +635,13 @@ pub struct ScriptDialogController {
 
 impl ScriptDialogController {
     pub fn new() -> Self {
-        Self::default()
+        let (i18n_language, i18n_pseudo) =
+            with_i18n(|i18n| (i18n.language().to_owned(), i18n.pseudo()));
+        Self {
+            i18n_language,
+            i18n_pseudo,
+            ..Self::default()
+        }
     }
 
     pub fn sync_i18n(&self) {

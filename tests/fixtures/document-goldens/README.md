@@ -4,8 +4,7 @@ The byte-for-byte oracle for the Rust Document core and its ASS reader and write
 
 - `inputs.txt` lists the inputs, as paths from the repository root.
 - Each input has one `.golden` file. Its name is the input path with `/` replaced by `~`.
-- `hikari_core_document_golden_tests` checks the C++. The Rust tests read the same files.
-- To record again from the C++, run the test with `HIKARI_UPDATE_DOCUMENT_GOLDENS=1`. Do that only when a reviewed behaviour change makes the old goldens wrong.
+- The Rust tests only read them. Edit a golden by hand, and only when a reviewed behaviour change makes it wrong.
 
 ## The `.golden` file
 

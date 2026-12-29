@@ -1,9 +1,9 @@
 use std::cell::RefCell;
 
-use hikari_pcre2::{Pcre2ExtraOptions, Pcre2MatchOptions, Pcre2Pattern};
+use hikari_pcre2::Pcre2Pattern;
 use hikari_tools::wx_regex::{
     WxFlavor, convert_from_basic, convert_wx_pattern_with_flags, utf8_to_utf16_units,
-    wx_regex_replace_slices,
+    wx_regex_replace,
 };
 
 mod flag {
@@ -39,11 +39,7 @@ impl LegacyRegex {
         let no_sub = flags & flag::NO_SUB != 0;
         let (converted, regex_flags) =
             convert_wx_pattern_with_flags(pattern, flavor, ignore_case, newline);
-        let extra = Pcre2ExtraOptions {
-            extended: false,
-            no_auto_capture: false,
-        };
-        match Pcre2Pattern::compile_with_alt_bsux(&converted, regex_flags, extra) {
+        match Pcre2Pattern::compile(&converted, regex_flags) {
             Ok(compiled) => Self {
                 compiled: Some(compiled),
                 error: String::new(),
@@ -136,17 +132,7 @@ impl LegacyRegex {
             return -1;
         };
         self.match_error.borrow_mut().clear();
-        let (out, count, err) =
-            wx_regex_replace_slices(text, replacement, max_matches, |slice, not_bol| {
-                compiled.search_str_with_options(
-                    slice,
-                    0,
-                    Pcre2MatchOptions {
-                        not_bol,
-                        ..Pcre2MatchOptions::default()
-                    },
-                )
-            });
+        let (out, count, err) = wx_regex_replace(compiled, text, replacement, max_matches);
         if let Some(err) = err {
             *self.match_error.borrow_mut() = err.to_string();
         }
@@ -173,6 +159,9 @@ fn pcre_syntax_with_wx_options() {
     assert!(LegacyRegex::new("a$", flag::ADVANCED).matches("a\n"));
     assert!(LegacyRegex::new("ż", flag::ADVANCED | flag::IGNORE_CASE).matches("Ż"));
     assert!(LegacyRegex::new("\\u0041", flag::ADVANCED).matches("A"));
+    assert!(LegacyRegex::new("^[\\u3042-\\u3044]\\u30421$", flag::ADVANCED).matches("いあ1"));
+    assert!(LegacyRegex::new("\\x{3042}", flag::ADVANCED).matches("あ"));
+    assert!(!LegacyRegex::new("\\\\u0041", flag::ADVANCED).matches("A"));
     let bad = LegacyRegex::new("(", flag::ADVANCED);
     assert!(!bad.is_valid());
     assert!(!bad.error_message().is_empty());
@@ -228,7 +217,7 @@ fn replace_like_wx_regex() {
     assert_eq!(replaced("a", flag::ADVANCED, "a", "[\\5]", 0).0, "[]");
     assert_eq!(replaced("a", flag::ADVANCED, "a", "x\\", 0).0, "x\\");
     assert_eq!(replaced("a", flag::ADVANCED, "a", "\\n", 0).0, "n");
-    assert_eq!(replaced("(?<=a)a", flag::ADVANCED, "aaa", "x", 0).0, "axa");
+    assert_eq!(replaced("(?<=a)a", flag::ADVANCED, "aaa", "x", 0).0, "axx");
 
     let (out, n) = replaced("x*", flag::ADVANCED, "ab", "-", 0);
     assert_eq!(out, "-a-b-");

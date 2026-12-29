@@ -241,9 +241,9 @@ const kSandboxBootstrapSource = String.raw`
     }));
 
     const ASS_TAG_NAMES = safeObjectFreeze([
-        "distort", "moves3", "jitter", "alpha", "xbord", "ybord", "xshad", "yshad",
+        "distort", "moves3", "moves4", "movevc", "jitter", "alpha", "xbord", "ybord", "xshad", "yshad",
         "iclip", "mover", "1img", "2img", "3img", "4img", "blur", "bord", "shad",
-        "fscx", "fscy", "fsvp", "fade", "move", "clip", "rndx", "rndy", "rndz",
+        "fscx", "fscy", "fsvp", "fade", "move", "clip", "rnds", "rndx", "rndy", "rndz", "fsc",
         "1vc", "2vc", "3vc", "4vc", "1va", "2va", "3va", "4va",
         "fsp", "frx", "fry", "frz", "frs", "fax", "fay", "fad", "pos", "org", "pbo", "rnd",
         "1c", "2c", "3c", "4c", "1a", "2a", "3a", "4a", "an", "be", "fn", "fs", "fr", "fe", "kf", "ko", "kt",
@@ -435,10 +435,25 @@ const kSandboxBootstrapSource = String.raw`
     const lines = snapshot.lines.map((l) => safeObjectFreeze({ ...l }));
     const lineById = new safeMap();
     const originalById = new safeMap();
+    const orderById = new safeMap();
     for (const l of lines) {
+        orderById.set(l.id, orderById.size);
         lineById.set(l.id, l);
         originalById.set(l.id, l);
     }
+
+    function lineIndex(id) {
+        const order = orderById.get(id);
+        let low = 0;
+        let high = lines.length - 1;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (orderById.get(lines[mid].id) < order) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
     const styles = snapshot.styles.map((s) => safeObjectFreeze({ ...s }));
     const info = snapshot.info.map((entry) => safeObjectFreeze({ ...entry }));
     const selection = safeObjectFreeze({
@@ -558,7 +573,7 @@ const kSandboxBootstrapSource = String.raw`
                     const needle = f.ignoreCase ? safeString(f.text).toLowerCase() : safeString(f.text);
                     if (!hay.includes(needle)) return false;
                 }
-                if (re && !re.test(fieldVal)) return false;
+                if (re && fieldVal.search(re) < 0) return false;
                 return true;
             });
         },
@@ -585,10 +600,9 @@ const kSandboxBootstrapSource = String.raw`
             if (!changed) return false;
             const updated = safeObjectFreeze({ ...existing, ...after });
             lineById.set(id, updated);
-            const idx = lines.findIndex((l) => l.id === id);
-            if (idx >= 0) lines[idx] = updated;
+            lines[lineIndex(id)] = updated;
             summary.updated++;
-            pushEdit({ op: "set_line", line: id, fields: after }, { op: "set_line", line: id, before, after });
+            pushEdit({ op: "set_line", line: id, fields: after }, { op: "set_line", line: id, row: existing.row, before, after });
             return true;
         },
         insertLine(first, second) {
@@ -603,13 +617,15 @@ const kSandboxBootstrapSource = String.raw`
             }
             const clean = checkFields(fieldsObj, ALLOWED_LINE_FIELDS, "line");
             const edit = { op: "insert_line", fields: clean };
-            if (position && typeof position === "object") {
-                if (typeof position.after === "number" && safeNumberIsSafeInteger(position.after) && position.after >= 1) {
-                    if (!lineById.has(position.after)) throw new safeRangeError("No line has id " + position.after + ".");
-                    edit.after = position.after;
-                } else if (typeof position.before === "number" && safeNumberIsSafeInteger(position.before) && position.before >= 1) {
-                    if (!lineById.has(position.before)) throw new safeRangeError("No line has id " + position.before + ".");
-                    edit.before = position.before;
+            if (position !== undefined && position !== null) {
+                if (typeof position !== "object") {
+                    throw new safeTypeError("insertLine position must be { after: id } or { before: id }.");
+                }
+                const side = (position.after ?? null) !== null ? "after" : "before";
+                const anchor = position[side] ?? null;
+                if (anchor !== null) {
+                    if (!lineById.has(anchor)) throw new safeRangeError("No line has id " + safeString(anchor) + ".");
+                    edit[side] = anchor;
                 }
             }
             summary.inserted++;
@@ -628,13 +644,12 @@ const kSandboxBootstrapSource = String.raw`
             const existing = lineById.get(id);
             if (!existing) throw new safeRangeError("No line has id " + id + ".");
             lineById.delete(id);
-            const idx = lines.findIndex((l) => l.id === id);
-            if (idx >= 0) lines.splice(idx, 1);
+            lines.splice(lineIndex(id), 1);
             summary.deleted++;
             const orig = originalById.get(id) ?? existing;
             pushEdit(
                 { op: "delete_line", line: id },
-                { op: "delete_line", line: id, before: { start: orig.start, end: orig.end, style: orig.style, text: orig.text } },
+                { op: "delete_line", line: id, row: orig.row, before: { start: orig.start, end: orig.end, style: orig.style, text: orig.text } },
             );
             return true;
         },
@@ -651,7 +666,7 @@ const kSandboxBootstrapSource = String.raw`
                 edit.before = beforeId;
             }
             summary.moved++;
-            pushEdit(edit, edit);
+            pushEdit(edit, { ...edit, row: lineById.get(id).row });
             return true;
         },
         setStyle(name, fields) {

@@ -1045,8 +1045,8 @@ impl MenuBarHost {
 
     pub fn display_shortcut_for_command(&self, command_id: &str, cx: &App) -> Option<String> {
         cx.try_global::<KeymapHandle>()
-            .and_then(|h| h.0.read(cx).display_shortcut_for(command_id, None))
-            .or_else(|| self.keymap.display_shortcut_for(command_id, None))
+            .map_or(&self.keymap, |handle| handle.0.read(cx).keymap())
+            .display_shortcut_for(command_id, None)
     }
 
     pub fn click_command_item(

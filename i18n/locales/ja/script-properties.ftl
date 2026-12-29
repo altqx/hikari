@@ -116,6 +116,8 @@ script-properties-copy-it-here = ここにコピー
 
 script-properties-not-copied = { $file } をコピーできませんでした: { $reason }
 
+script-properties-not-saved = スクリプトプロパティを保存できませんでした。
+
 script-properties-lines-in-file = { $count } 行
 
 script-properties-styles-in-file = { $count } スタイル

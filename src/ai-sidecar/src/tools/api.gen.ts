@@ -224,7 +224,16 @@ export type DialogControl = {
     step?: number;
 };
 
-export type DialogAnswer = unknown | unknown;
+export type DialogAnswer = {
+    /** The dialog's key: its script and its controls' kinds and names, as Automation remembers answers by. When given, the key alone decides which dialog the answer fills. */
+    key?: string;
+    /** The dialog's value-bearing controls, in order. Without a key, the answer fills the dialog of the script being run whose controls have these kinds and names; the other fields don't count. */
+    controls?: DialogControl[];
+    /** The answered values by control name. */
+    values: Record<string, unknown>;
+    /** The pressed button's label; empty when the dialog was closed. */
+    button?: string;
+};
 
 export type Problem = {
     /** Given by problems.list; problems.set ignores it. */
@@ -1308,7 +1317,12 @@ export type PluginsScaffoldResult = {
 };
 
 /** What installing a package would do, as the install question shows it: its trust tier, signing, permissions, commands and files. */
-export type PluginsReviewParams = unknown | unknown;
+export type PluginsReviewParams = {
+    /** A plugin plugins.scaffold made. */
+    plugin?: string;
+    /** A .hikariplugin the user granted, by its files.list handle. */
+    file?: string;
+};
 
 export type PluginsReviewResult = {
     plugin: string;
@@ -1334,7 +1348,12 @@ export type PluginsReviewResult = {
 };
 
 /** Installs a scaffolded or granted plugin package and turns it on, once the user approves it in HikariSub; it asks every time. */
-export type PluginsInstallParams = unknown | unknown;
+export type PluginsInstallParams = {
+    /** A plugin plugins.scaffold made. */
+    plugin?: string;
+    /** A .hikariplugin the user granted, by its files.list handle. */
+    file?: string;
+};
 
 export type PluginsInstallResult = {
     plugin: string;

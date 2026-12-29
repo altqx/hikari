@@ -110,6 +110,8 @@ inline-ai-stopped-at-today-s-cost = Berhenti pada batas biaya hari ini.
 
 inline-ai-line-failed = Baris { $arg1 } gagal: { $arg2 }.
 
+inline-ai-answer-not-written = Jawaban tidak dapat ditulis ke baris { $arg1 }.
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 = Baris { $arg1 } tidak disetujui peninjau dan ditandai Belum dikonfirmasi.
 
 inline-ai-the-reviewer-didn-t-approve-2bfbaa73 = Baris { $arg1 } tidak disetujui peninjau. Periksa sebelum menyimpan.

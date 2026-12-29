@@ -203,6 +203,36 @@ fn user_words_persist() {
 }
 
 #[test]
+fn user_words_stay_unchanged_when_the_file_cannot_be_saved() {
+    let mut f = Fixture::new("unsaved");
+    let file = f.checker.user_dictionary();
+    write_file(&file, b"kotek");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let mut blocked = file.clone().into_os_string();
+    blocked.push(format!(".{}.part", std::process::id()));
+    fs::create_dir(blocked).unwrap();
+
+    assert!(!f.checker.add_word("wrold", WordTier::Mine));
+    assert!(!f.checker.check_word("wrold", false));
+    assert!(!f.checker.remove_words(&["kotek"]));
+    assert!(f.checker.check_word("kotek", false));
+    assert_eq!(read_bytes(&file), b"kotek");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_word_list_is_not_replaced() {
+    let mut f = Fixture::new("unreadable");
+    let file = f.checker.user_dictionary();
+    std::os::unix::fs::symlink(&file, &file).unwrap();
+    assert!(fs::read(&file).is_err());
+
+    assert!(!f.checker.add_user_word("wrold"));
+    assert!(!append_to_word_list(&file, "wrold"));
+    assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
+}
+
+#[test]
 fn merging_an_old_dictionary_folder_keeps_every_word_and_file() {
     let dir = TempDir::new("merge-folder");
     let old = dir.path.join("Dictionary");
@@ -482,6 +512,62 @@ fn replacements_reach_the_saved_file() {
     assert_eq!(
         read_bytes(&path),
         script("Hello world", "Hello text").as_bytes()
+    );
+}
+
+#[test]
+fn replace_continues_with_a_word_at_the_same_offset_of_the_next_line() {
+    let mut f = Fixture::new("walk-offset");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let mut session = load_session(&format!(
+        "{HEADER}\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,wrold\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,txet good\n"
+    ));
+    let ids = line_ids(&session);
+    select_only(&mut session, ids[0]);
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    let options = WalkOptions::default();
+    assert!(walk.next(&mut f.checker, &mut session, options));
+    assert_eq!(
+        walk.replace(&mut f.checker, &mut session, "world", options),
+        Ok(WalkResult::Replaced)
+    );
+    let current = walk.current().unwrap();
+    assert_eq!((current.line, current.word.as_str()), (ids[1], "txet"));
+}
+
+#[test]
+fn replace_all_in_translation_mode_changes_only_translations() {
+    let mut f = Fixture::new("walk-translation");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let mut session = load_session(&format!(
+        "[Script Info]\nTLMode: Yes\nTLMode Style: O\n{HEADER}\
+         Comment: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,txet\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,T,,0,0,0,,tx{{\\i1}}et\n\
+         Comment: 0,0:00:03.00,0:00:04.00,O,,0,0,0,,txet\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,T,,0,0,0,,\n"
+    ));
+    let ids = line_ids(&session);
+    select_only(&mut session, ids[0]);
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    let options = WalkOptions::default();
+    assert!(walk.next(&mut f.checker, &mut session, options));
+    assert_eq!(
+        walk.replace_all(&mut f.checker, &mut session, "txet", "text", options),
+        Ok(WalkResult::Replaced)
+    );
+    let lines: Vec<(&[u8], &[u8])> = session
+        .document()
+        .lines()
+        .map(|line| (line.text.as_slice(), line.translation()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (b"txet".as_slice(), br"te{\i1}xt".as_slice()),
+            (b"txet".as_slice(), b"".as_slice())
+        ]
     );
 }
 

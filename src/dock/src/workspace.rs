@@ -2066,23 +2066,7 @@ impl DockWorkspace {
         least
     }
 
-    pub fn resize_sidebar_by(
-        &mut self,
-        edge: SideBarEdge,
-        outward_delta: f32,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> f32 {
-        let window_width = f32::from(window.bounds().size.width);
-        let middle_least = self.active_middle_least_width(cx);
-        let width = self
-            .sidebars
-            .resize_edge_by(edge, outward_delta, window_width, middle_least);
-        cx.notify();
-        width
-    }
-
-    fn resize_sidebar_to(
+    pub fn resize_sidebar_to(
         &mut self,
         edge: SideBarEdge,
         target_width: f32,

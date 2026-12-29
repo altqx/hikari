@@ -114,6 +114,12 @@ pub struct AutomationRun {
     full: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunCutNotes {
+    pub output: String,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinesDelta {
     pub run_id: i32,
@@ -146,6 +152,7 @@ pub struct AutomationRuns {
     clock: Box<dyn FnMut() -> i64>,
     wall_clock: Box<dyn FnMut() -> RunTimestamp>,
     removed_ids: Vec<i32>,
+    cut_notes: RunCutNotes,
 }
 
 impl Default for AutomationRuns {
@@ -169,6 +176,7 @@ impl AutomationRuns {
             clock: Box::new(move || i64::try_from(made.elapsed().as_millis()).unwrap_or(i64::MAX)),
             wall_clock: Box::new(RunTimestamp::now),
             removed_ids: Vec::new(),
+            cut_notes: RunCutNotes::default(),
         }
     }
 
@@ -178,6 +186,10 @@ impl AutomationRuns {
 
     pub fn set_wall_clock(&mut self, wall_clock: impl FnMut() -> RunTimestamp + 'static) {
         self.wall_clock = Box::new(wall_clock);
+    }
+
+    pub fn set_cut_notes(&mut self, notes: RunCutNotes) {
+        self.cut_notes = notes;
     }
 
     pub fn take_removed_ids(&mut self) -> Vec<i32> {
@@ -249,7 +261,7 @@ impl AutomationRuns {
             return None;
         }
         let now = (self.clock)();
-        let run = self.run_mut(id)?;
+        let run = self.runs.iter_mut().find(|run| run.id == id)?;
         if run.full {
             return None;
         }
@@ -302,7 +314,7 @@ impl AutomationRuns {
             run.lines.push(AutomationRunLine {
                 level: RunLineLevel::HostInfo,
                 elapsed_ms: at,
-                text: "The script wrote more than this log keeps; the rest is not kept.".to_owned(),
+                text: self.cut_notes.output.clone(),
             });
             run.open = false;
         }
@@ -323,7 +335,7 @@ impl AutomationRuns {
             return None;
         }
         let now = (self.clock)();
-        let run = self.run_mut(id)?;
+        let run = self.runs.iter_mut().find(|run| run.id == id)?;
         let at = now - run.started_at_ms;
         let first = run.lines.len();
         let trimmed = text.trim_end_matches('\n');
@@ -357,7 +369,7 @@ impl AutomationRuns {
             run.lines.push(AutomationRunLine {
                 level: RunLineLevel::HostInfo,
                 elapsed_ms: at,
-                text: "The rest of this message is not kept.".to_owned(),
+                text: self.cut_notes.message.clone(),
             });
         }
         run.open = false;

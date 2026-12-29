@@ -11,8 +11,8 @@ use crate::tools::{
 };
 use crate::transform::{
     CLIP_POINT_FORMAT, ClipPoint, Context, TagFind, TagPattern, atof, atoi, calc_move_pos,
-    edits_translation, flatten_curve, getfloat, getfloat3, line_style, line_text,
-    parse_drawing_tags, posn_scale, several_lines, to_double, vector_points,
+    flatten_curve, getfloat, getfloat3, line_style, line_text, parse_drawing_tags, posn_scale,
+    several_lines, to_double, vector_points,
 };
 use crate::view::{PointF, VideoView};
 
@@ -245,11 +245,22 @@ fn calc_drawing_size(alignment: i32, points: &[ClipPoint]) -> PointF {
     result
 }
 
-fn rotate_drawing(point: &mut ClipPoint, sin_of_angle: f32, cos_of_angle: f32, orgpivot: PointF) {
-    let x = point.x + orgpivot.x;
-    let y = point.y + orgpivot.y;
-    point.x = (x * cos_of_angle) - (y * sin_of_angle) - orgpivot.x;
-    point.y = (x * sin_of_angle) + (y * cos_of_angle) - orgpivot.y;
+fn rotate_drawing(point: &mut ClipPoint, sin_of_angle: f32, cos_of_angle: f32, from_org: PointF) {
+    let x = point.x + from_org.x;
+    let y = point.y + from_org.y;
+    point.x = (x * cos_of_angle) - (y * sin_of_angle) - from_org.x;
+    point.y = (x * sin_of_angle) + (y * cos_of_angle) - from_org.y;
+}
+
+fn drawing_units(scale_tag: &str) -> f32 {
+    2.0_f64.powi(atoi(scale_tag).clamp(1, 31) - 1) as f32
+}
+
+fn drawing_units_at_end(text: &str) -> f32 {
+    text.rmatch_indices("\\p")
+        .map(|(at, tag)| &text[at + tag.len()..])
+        .find(|value| value.starts_with(|c: char| c.is_ascii_digit()))
+        .map_or(1.0, drawing_units)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,7 +301,6 @@ pub struct PositionShifterTool {
     drawing_scale: PointF,
     scale: PointF,
     vector_clip_scale: f32,
-    vector_draw_scale: f32,
 }
 
 impl Default for PositionShifterTool {
@@ -324,7 +334,6 @@ impl Default for PositionShifterTool {
             drawing_scale: PointF::new(0.0, 0.0),
             scale: PointF::new(0.0, 0.0),
             vector_clip_scale: 1.0,
-            vector_draw_scale: 1.0,
         }
     }
 }
@@ -445,6 +454,7 @@ impl PositionShifterTool {
             drawing_pos = calc_move_pos(&ctx, &mut self.move_values, self.start, self.end);
         }
         self.drawing_pos.set(drawing_pos);
+        let line_pos = drawing_pos;
         self.from = PointF::new(self.in_x(drawing_pos.x), self.in_y(drawing_pos.y));
         self.to = self.from;
         self.elems.clear();
@@ -537,22 +547,16 @@ impl PositionShifterTool {
 
         if self.find.find_tag(TagPattern::DigitsTag("p"), &editor, 1) {
             let mut res = String::new();
-            let tags = parse_drawing_tags(&line_text(active), &["p"], false);
-            if tags.len() >= 2 {
-                // MUST KILL: skips the first parsed tag
-                for tag in tags.iter().skip(1) {
-                    if tag.name == "p" {
-                        let vscale = atoi(&tag.value);
-                        if vscale > 1 {
-                            self.vector_draw_scale = 2.0_f64.powi(vscale - 1) as f32;
-                        }
-                    }
-                    if tag.name == "pvector" {
-                        res = tag.value.clone();
-                        break;
-                    }
+            let mut units = 1.0;
+            for tag in parse_drawing_tags(&line_text(ctx.document, active), &["p"], false) {
+                if tag.name == "p" {
+                    units = drawing_units(&tag.value);
+                } else {
+                    res = tag.value;
+                    break;
                 }
             }
+            let scale = PointF::new(self.scale.x / units, self.scale.y / units);
             if let Some((gx, gy)) = match_vector_first_m(&res) {
                 let mut elem = ShiftElement {
                     kind: DRAWING,
@@ -562,10 +566,9 @@ impl PositionShifterTool {
                 let mut points = vector_points(&res);
                 let first_point_x = atof(gx) as f32;
                 let first_point_y = atof(gy) as f32;
-                self.drawing_scale =
-                    PointF::new(self.coeff_w / self.scale.x, self.coeff_h / self.scale.y);
-                drawing_pos.x /= self.scale.x;
-                drawing_pos.y /= self.scale.y;
+                self.drawing_scale = PointF::new(self.coeff_w / scale.x, self.coeff_h / scale.y);
+                drawing_pos.x /= scale.x;
+                drawing_pos.y /= scale.y;
                 if !points.is_empty() {
                     self.drawing_original_pos = PointF::new(0.0, 0.0);
                     let frz = if self.find.find_tag(TagPattern::FrzOpt, &editor, 0) {
@@ -576,24 +579,21 @@ impl PositionShifterTool {
                     };
                     let offsetxy = calc_drawing_size(alignment, &points);
                     let rad = 0.017453292_f32;
-                    let orgpivot = PointF::new(
-                        ((orx as f32 / self.scale.x) - drawing_pos.x).abs(),
-                        ((ory as f32 / self.scale.y) - drawing_pos.y).abs(),
-                    );
+                    let from_org = PointF::new(line_pos.x - orx as f32, line_pos.y - ory as f32);
                     let s = (-frz * rad).exact_sin();
                     let c = (-frz * rad).exact_cos();
                     for p in &mut points {
                         p.x -= offsetxy.x;
                         p.y -= offsetxy.y;
                         if frz != 0.0 {
-                            rotate_drawing(p, s, c, orgpivot);
+                            p.x *= scale.x;
+                            p.y *= scale.y;
+                            rotate_drawing(p, s, c, from_org);
+                            p.x /= scale.x;
+                            p.y /= scale.y;
                         }
-                        p.x = (((p.x / self.drawing_scale.x) - self.zoom_move.x)
-                            * self.zoom_scale.x)
-                            / self.vector_clip_scale;
-                        p.y = (((p.y / self.drawing_scale.y) - self.zoom_move.y)
-                            * self.zoom_scale.y)
-                            / self.vector_clip_scale;
+                        p.x = ((p.x / self.drawing_scale.x) - self.zoom_move.x) * self.zoom_scale.x;
+                        p.y = ((p.y / self.drawing_scale.y) - self.zoom_move.y) * self.zoom_scale.y;
                     }
                 }
                 if !points.is_empty() {
@@ -702,7 +702,7 @@ impl PositionShifterTool {
                     };
                     edited.clear_translation();
                     let out = shifted_text(&edited, dx, dy, &geometry, parts);
-                    Some((id, out, edits_translation(before)))
+                    Some((id, out, translation))
                 })
                 .collect()
         };
@@ -792,6 +792,9 @@ impl PositionShifterTool {
                         } else if replacements > 1 {
                             delimiter = ',';
                         }
+                    } else if kind == DRAWING {
+                        let units = drawing_units_at_end(&txt[..abs_start]);
+                        moving = PointF::new(moving.x * units, moving.y * units);
                     }
                     let mut count = 0i32;
                     for raw in strtok(&tmp, delimiter) {
@@ -839,7 +842,7 @@ impl PositionShifterTool {
                     text_position = abs_start + visual.len();
                 }
             }
-            staged.push((id, txt.into_bytes(), edits_translation(&line)));
+            staged.push((id, txt.into_bytes(), istexttl));
         }
         if let Some(g) = host.gesture_mut() {
             for (id, bytes, is_tl) in staged {
@@ -1314,8 +1317,8 @@ impl VisualTool for PositionShifterTool {
                         let mut table = self.move_values;
                         let ctx = Context::from_host(host, false);
                         let move_pos = calc_move_pos(&ctx, &mut table, self.start, self.end);
-                        drawing_pos.x = (move_pos.x / self.drawing_scale.x) * self.zoom_scale.x;
-                        drawing_pos.y = (move_pos.y / self.drawing_scale.y) * self.zoom_scale.y;
+                        drawing_pos.x = (move_pos.x / self.coeff_w) * self.zoom_scale.x;
+                        drawing_pos.y = (move_pos.y / self.coeff_h) * self.zoom_scale.y;
                         self.drawing_pos.set(drawing_pos);
                     }
                     self.draw_shape(&mut out, pts, drawing_pos, name);

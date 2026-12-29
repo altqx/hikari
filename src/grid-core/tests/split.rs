@@ -4,8 +4,9 @@ mod common;
 
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{
-    FrameAnimations, LegacyTimebase, SplitText, TextExtents, TextMeasurePort, append_float_text,
-    float_text, move_to_pos, split_at_video_time, split_by_text, split_into_frames,
+    BakeFrame, FrameAnimations, LegacyTimebase, SplitText, StyleValues, TextExtents,
+    TextMeasurePort, append_float_text, bake_animations, float_text, move_to_pos,
+    split_at_video_time, split_by_text, split_into_frames,
 };
 use hikari_subtitle::{DocumentTime, LineId};
 
@@ -90,7 +91,11 @@ fn fake_words(text: &[u16]) -> Vec<(usize, bool)> {
 }
 
 fn split_texts(dialogue: &str, kind: SplitText) -> Vec<String> {
-    let mut session = DocumentSession::new(load(&format!("{TEXT_SCRIPT}{dialogue}")), false);
+    split_script_texts(&format!("{TEXT_SCRIPT}{dialogue}"), kind)
+}
+
+fn split_script_texts(script: &str, kind: SplitText) -> Vec<String> {
+    let mut session = DocumentSession::new(load(script), false);
     let a = common::line_at(session.document(), 0).id;
     select(&mut session, &[a], a);
     let mut measure = FakeMeasure::new();
@@ -173,6 +178,30 @@ fn keeping_animations_leaves_every_tag_but_the_move() {
 }
 
 #[test]
+fn a_baked_fade_reaches_text_after_a_style_reset() {
+    let style = StyleValues::default();
+    let alt = StyleValues {
+        name: b"Alt".to_vec(),
+        ..StyleValues::default()
+    };
+    let baked = bake_animations(
+        b"{\\fad(500,0)}Hello {\\rAlt}world",
+        &style,
+        &[style.clone(), alt],
+        BakeFrame {
+            now: 0.0,
+            duration: 1000.0,
+            play_res_x: 640,
+            play_res_y: 480,
+        },
+    );
+    assert_eq!(
+        String::from_utf8(baked).unwrap(),
+        "{\\alpha&HFF&}Hello {\\rAlt\\alpha&HFF&}world"
+    );
+}
+
+#[test]
 fn move_times_are_relative_to_the_line() {
     assert_eq!(
         move_to_pos(b"{\\move(10,20,110,220,100,300)}x", 1000, 2000, 1050),
@@ -186,6 +215,9 @@ fn move_times_are_relative_to_the_line() {
         move_to_pos(b"{\\move(10,20,110,220,100,300)}x", 1000, 2000, 1400),
         b"{\\pos(110,220)}x"
     );
+    let jump = b"{\\move(10,20,110,220,120,120)}x";
+    assert_eq!(move_to_pos(jump, 0, 1000, 120), b"{\\pos(10,20)}x");
+    assert_eq!(move_to_pos(jump, 0, 1000, 121), b"{\\pos(110,220)}x");
     assert_eq!(move_to_pos(b"no tags", 0, 100, 50), b"no tags");
     assert_eq!(float_text(2.5), b"2.5");
     assert_eq!(float_text(3.0), b"3");
@@ -247,4 +279,133 @@ fn wraps_stack_from_the_bottom() {
         ),
         vec!["ab"]
     );
+}
+
+#[test]
+fn ssa_styles_place_pieces_by_their_own_field_order() {
+    let script = "\
+[Script Info]
+ScriptType: v4.00
+PlayResX: 640
+PlayResY: 480
+
+[V4 Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding
+Style: Default,Arial,20,16777215,255,0,0,0,0,1,2,3,6,40,20,30,0,1
+
+[Events]
+Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: Marked=0,0:00:00.00,0:00:01.00,Default,,0000,0000,0000,,ab
+";
+    assert_eq!(
+        split_script_texts(script, SplitText::Characters),
+        vec!["{\\pos(325,30)\\an8}a", "{\\pos(335,30)\\an8}b"]
+    );
+}
+
+#[test]
+fn a_split_writes_the_size_players_use_and_keeps_a_written_one() {
+    let lines = "\
+Dialogue: 0,0:00:00.05,0:00:00.17,Default,,0,0,0,,{\\pos(192,144)}ab cd
+Dialogue: 0,0:00:01.00,0:00:01.17,Default,,0,0,0,,{\\pos(10,20)}other
+";
+    let by_frames = |session: &mut DocumentSession| {
+        split_into_frames(session, &timebase(), FrameAnimations::Keep, None).unwrap();
+    };
+    let by_words = |session: &mut DocumentSession| {
+        split_by_text(
+            session,
+            SplitText::Words,
+            &mut FakeMeasure::new(),
+            &fake_words,
+            None,
+        )
+        .unwrap();
+    };
+    let splits: [&dyn Fn(&mut DocumentSession); 2] = [&by_frames, &by_words];
+    for (info, expected) in [
+        ("", ("384", "288")),
+        ("PlayResY: 480\n", ("640", "480")),
+        ("PlayResX: 1280\n", ("1280", "1024")),
+        ("PlayResX: 1920.0\nPlayResY: 1080.0\n", ("1920.0", "1080.0")),
+    ] {
+        let script = TEXT_SCRIPT.replace("PlayResX: 640\nPlayResY: 480\n", info);
+        for split in splits {
+            let mut session = DocumentSession::new(load(&format!("{script}{lines}")), false);
+            let a = common::line_at(session.document(), 0).id;
+            select(&mut session, &[a], a);
+            split(&mut session);
+            assert!(common::line_count(session.document()) > 2);
+            let read = |key: &[u8]| {
+                String::from_utf8_lossy(session.document().script_info(key).unwrap_or_default())
+                    .into_owned()
+            };
+            assert_eq!(
+                (read(b"PlayResX").as_str(), read(b"PlayResY").as_str()),
+                expected,
+                "{info:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_pieces_keep_comments_and_the_tags_in_effect() {
+    let cases: [(SplitText, &str, &[&str]); 8] = [
+        (
+            SplitText::Words,
+            r"Hello {\i1}world",
+            &[r"{\pos(290,470)\an2}Hello", r"{\pos(350,470)\an2\i1}world"],
+        ),
+        (
+            SplitText::Characters,
+            r"A{\i1}bc",
+            &[
+                r"{\pos(310,470)\an2}A",
+                r"{\pos(320,470)\an2\i1}b",
+                r"{\pos(330,470)\an2\i1}c",
+            ],
+        ),
+        (
+            SplitText::Words,
+            r"A{\i1}b c",
+            &[r"{\pos(310,470)\an2}A{\i1}b", r"{\pos(335,470)\an2\i1}c"],
+        ),
+        (
+            SplitText::Wraps,
+            r"a{\i1}b\Nc",
+            &[r"{\pos(320,450)\an2}a{\i1}b", r"{\pos(320,470)\an2\i1}c"],
+        ),
+        (
+            SplitText::Characters,
+            r"{\k10}a{\k20}bc",
+            &[
+                r"{\pos(310,470)\an2\k10}a",
+                r"{\pos(320,470)\an2\k10\k20}b",
+                r"{\pos(330,470)\an2\k10\k20}c",
+            ],
+        ),
+        (
+            SplitText::Words,
+            r"{old line\Nsecond}new text",
+            &[
+                r"{\pos(295,470)\an2old line\Nsecond}new",
+                r"{\pos(340,470)\an2old line\Nsecond}text",
+            ],
+        ),
+        (
+            SplitText::Characters,
+            "{注}ab",
+            &["{\\pos(315,470)\\an2注}a", "{\\pos(325,470)\\an2注}b"],
+        ),
+        (
+            SplitText::Characters,
+            "{注\\an8}ab",
+            &["{\\pos(315,10)注\\an8}a", "{\\pos(325,10)注\\an8}b"],
+        ),
+    ];
+    for (kind, text, expected) in cases {
+        let dialogue = format!("Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{text}\n");
+        assert_eq!(split_texts(&dialogue, kind), expected, "{text}");
+    }
 }

@@ -14,7 +14,11 @@ on:
       - triplets/arm64-hikari-linux-release.cmake
       - assets/**
       - Automation/automation/**
+      - packaging/*
+      - packaging/dictionaries/**
+      - packaging/licenses/**
       - packaging/linux/**
+      - packaging/rust-notices/**
       - tools/ci/apt-install.sh
       - tools/crash/**
       - tools/release/host-sonames.sh
@@ -22,6 +26,7 @@ on:
       - tools/sdk/**
       - tests/packaging/check-helpers.py
       - tests/packaging/linux/**
+      - tests/tools/packaging_tests.py
       - .github/workflows/package-linux.yml
   schedule:
     - cron: '0 19 * * *'
@@ -240,13 +245,11 @@ jobs:
           echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
 
       - name: Restore vcpkg tool cache
+        id: vcpkg-tool
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-v2-Linux-${{ matrix.arch }}-
-            vcpkg-tool-Linux-${{ matrix.arch }}-
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |
@@ -255,6 +258,7 @@ jobs:
           fi
 
       - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
+        id: vcpkg-archives
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg-archives
@@ -268,6 +272,20 @@ jobs:
           # shellcheck disable=SC1091
           . /etc/profile.d/hikari-floor.sh
           python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$GITHUB_ENV"
+
+      - name: Save vcpkg tool cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-tool.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg
+          key: ${{ steps.vcpkg-tool.outputs.cache-primary-key }}
+
+      - name: Save vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vcpkg-archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/sdk/vcpkg-archives
+          key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
 
       - name: Restore Cargo registry cache
         id: cargo-cache
@@ -428,9 +446,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-v2-Linux-${{ matrix.arch }}-
-            vcpkg-tool-Linux-${{ matrix.arch }}-
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |
@@ -604,9 +619,6 @@ jobs:
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-          restore-keys: |
-            vcpkg-tool-v2-Linux-${{ matrix.arch }}-
-            vcpkg-tool-Linux-${{ matrix.arch }}-
 
       - name: Normalize ownership of restored vcpkg tool cache
         run: |

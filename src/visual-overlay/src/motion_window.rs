@@ -66,6 +66,9 @@ fn trim_zeros(s: &str) -> String {
 }
 
 pub(crate) fn general(value: f64, precision: i32) -> String {
+    if value == f64::INFINITY {
+        return "∞".to_owned();
+    }
     if !value.is_finite() {
         return value.to_string();
     }

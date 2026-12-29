@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -341,6 +341,7 @@ pub struct AgentPanelView {
     swarm_board: Entity<SwarmBoardView>,
     active_swarm_tab: SwarmTab,
     model_picker_swarm_worker: Option<(String, String)>,
+    swarm_worker_model: Rc<RefCell<Option<String>>>,
     layout_tier: PanelLayoutTier,
     observed_tier: Rc<Cell<PanelLayoutTier>>,
     last_panel_width: Rc<Cell<f32>>,
@@ -481,11 +482,19 @@ impl AgentPanelView {
         });
         let swarm_board = cx.new(|cx| SwarmBoardView::new(controller.clone(), window, cx));
 
+        let swarm_worker_model = Rc::new(RefCell::new(None::<String>));
         let model_picker = {
             let controller = controller.clone();
+            let worker_model = Rc::clone(&swarm_worker_model);
             cx.new(|cx| {
                 ModelPickerView::new(
-                    Rc::new(move |filter, cx| picker_items(&controller, filter, cx)),
+                    Rc::new(move |filter, cx| {
+                        let current = worker_model
+                            .borrow()
+                            .clone()
+                            .unwrap_or_else(|| thread_model(&controller));
+                        picker_items(&controller, &current, filter, cx)
+                    }),
                     window,
                     cx,
                 )
@@ -518,6 +527,7 @@ impl AgentPanelView {
             swarm_board,
             active_swarm_tab: SwarmTab::Thread,
             model_picker_swarm_worker: None,
+            swarm_worker_model,
             layout_tier: PanelLayoutTier::Compact,
             observed_tier: Rc::new(Cell::new(PanelLayoutTier::Compact)),
             last_panel_width: Rc::new(Cell::new(0.0)),
@@ -796,6 +806,12 @@ impl AgentPanelView {
         cx: &mut Context<Self>,
     ) {
         self.close_mention_popover(cx);
+        let worker_model = self
+            .controller
+            .active_swarm_snapshot()
+            .and_then(|snap| snap.workers.into_iter().find(|w| w.name == worker))
+            .map(|w| format!("{}\t{}", w.model.provider_id, w.model.model));
+        self.swarm_worker_model.replace(worker_model);
         self.model_picker_swarm_worker = Some((swarm_id, worker));
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
@@ -807,7 +823,7 @@ impl AgentPanelView {
             self.anchors.model.get()
         };
         self.model_picker.update(cx, |picker, cx| {
-            picker.set_effort(ReasoningEffort::Medium, false, cx);
+            picker.set_takes_effort(false, cx);
             picker.open_at(button, panel, window, cx);
         });
         self.refresh_model_picker(cx);
@@ -1218,6 +1234,7 @@ impl AgentPanelView {
 
     pub(super) fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_picker_swarm_worker = None;
+        self.swarm_worker_model.replace(None);
         self.close_mention_popover(cx);
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
@@ -1229,6 +1246,7 @@ impl AgentPanelView {
             .map(|t| (t.reasoning_effort, t.supports_reasoning_effort))
             .unwrap_or((ReasoningEffort::Medium, false));
         self.model_picker.update(cx, |picker, cx| {
+            picker.set_takes_effort(true, cx);
             picker.set_effort(effort, show_effort, cx);
             picker.open_at(button, panel, window, cx);
         });
@@ -1430,14 +1448,25 @@ impl AgentPanelView {
         let Some(msg) = self.controller.remove_queued(message_id) else {
             return;
         };
-        let restored: Vec<ContextAttachment> = msg
-            .attachments
-            .iter()
-            .filter_map(ContextAttachment::from_queued_attachment)
-            .collect();
-        self.composer_view
-            .update(cx, |view, cx| view.set_attachments(restored, cx));
-        self.set_composer_text(msg.text, window, cx);
+        self.composer_view.update(cx, |view, cx| {
+            let drafted = view.take_attachments(cx);
+            let restored = msg
+                .attachments
+                .iter()
+                .filter_map(ContextAttachment::from_queued_attachment)
+                .chain(drafted)
+                .collect();
+            view.set_attachments(restored, cx);
+        });
+        let draft = self.composer.read(cx).value().to_string();
+        let text = if draft.trim().is_empty() {
+            msg.text
+        } else if msg.text.is_empty() {
+            draft
+        } else {
+            format!("{}\n\n{draft}", msg.text)
+        };
+        self.set_composer_text(text, window, cx);
         self.focus_composer(window, cx);
     }
 
@@ -2152,13 +2181,21 @@ impl Render for AgentPanelView {
     }
 }
 
-fn picker_items(controller: &AgentController, filter: &str, cx: &App) -> Vec<ModelPickerItem> {
-    let current = controller
+fn thread_model(controller: &AgentController) -> String {
+    controller
         .thread()
         .map(|t| t.model)
         .filter(|m| !m.is_empty())
-        .unwrap_or_else(|| controller.default_model());
-    controller.picker_items(&current, filter, model_picker_texts(cx), &|text| {
+        .unwrap_or_else(|| controller.default_model())
+}
+
+fn picker_items(
+    controller: &AgentController,
+    current: &str,
+    filter: &str,
+    cx: &App,
+) -> Vec<ModelPickerItem> {
+    controller.picker_items(current, filter, model_picker_texts(cx), &|text| {
         picker_text(text, cx)
     })
 }
@@ -3124,7 +3161,8 @@ mod tests {
     fn rich_composer_mentions_budget_queue_workflow_modes_and_caching_end_to_end(
         cx: &mut TestAppContext,
     ) {
-        use hikari_ai::mentions::{BudgetLevel, MentionKind};
+        use gpui::{ClipboardItem, Image, ImageFormat};
+        use hikari_ai::mentions::{BudgetLevel, ContextPayload, MentionKind};
 
         cx.update(|cx| {
             hikari_dock::init(cx);
@@ -3231,16 +3269,51 @@ mod tests {
         });
         assert_eq!(controller.queued_messages()[0].text, "Follow-up two");
 
+        let mut bitmap = b"BM".to_vec();
+        for field in [62u32, 0, 54, 40, 2, 1, 1 | (24 << 16), 0, 8, 0, 0, 0, 0] {
+            bitmap.extend_from_slice(&field.to_le_bytes());
+        }
+        bitmap.extend_from_slice(&[0, 0, 255, 0, 255, 0, 0, 0]);
+        vcx.update(|window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+                ImageFormat::Bmp,
+                bitmap,
+            )));
+            panel.update(cx, |p, cx| {
+                p.set_composer_text("Unsent draft".to_owned(), window, cx);
+            });
+            composer.update(cx, |c, cx| {
+                assert!(c.paste_clipboard_attachments(cx));
+            });
+        });
+
         let first_id = queued[0].id;
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| p.edit_queued_message(first_id, window, cx));
         });
         assert_eq!(controller.queued_messages().len(), 1);
         assert_eq!(
-            vcx.read(|cx| composer.read(cx).attachments().len()),
-            2,
-            "editing a queued item must restore its typed context attachments"
+            vcx.read(|cx| panel.read(cx).composer.read(cx).value().to_string()),
+            "Follow-up one\n\nUnsent draft"
         );
+        let attachments = vcx.read(|cx| composer.read(cx).attachments().to_vec());
+        assert_eq!(
+            attachments.len(),
+            3,
+            "editing a queued item must restore its attachments and keep the draft's"
+        );
+        let ContextPayload::Image {
+            media_type,
+            base64,
+            width,
+            height,
+            ..
+        } = &attachments[2].payload
+        else {
+            panic!("the pasted bitmap must stay an image");
+        };
+        assert_eq!((media_type.as_str(), *width, *height), ("image/png", 2, 1));
+        assert!(base64.starts_with("iVBORw0KGgo"));
 
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
@@ -3367,6 +3440,7 @@ mod tests {
             frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: None,
+            document: None,
         });
         vcx.update(|_, cx| note_manual_user_input(ManualInputSurface::Grid, cx));
         vcx.update(|window, cx| window.draw(cx).clear(cx));
@@ -3407,6 +3481,7 @@ mod tests {
             frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: None,
+            document: None,
         };
         engine.handle_ui_focus(&json!({
             "sessionId": "thread-main",
@@ -3418,6 +3493,7 @@ mod tests {
             scroll_to: Some(1),
             label: "lines.get".to_owned(),
             worker: None,
+            document: None,
         });
         now_ms.store(300, Ordering::SeqCst);
         let grid_hint = UiFocusHint::HighlightLines {
@@ -3425,6 +3501,7 @@ mod tests {
             scroll_to: Some(3),
             label: "lines.get".to_owned(),
             worker: None,
+            document: None,
         };
         controller.submit_ui_focus_hint(grid_hint.clone());
 
@@ -3447,6 +3524,7 @@ mod tests {
             frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: None,
+            document: None,
         };
         controller.submit_ui_focus_hint(held_hint.clone());
         controller.resume_follow();
@@ -3476,6 +3554,7 @@ mod tests {
             scroll_to: Some(9),
             label: "lines.get".to_owned(),
             worker: Some("typesetter-1".to_owned()),
+            document: None,
         };
 
         assert!(engine.begin_session_stream("thread-bg"));
@@ -3492,6 +3571,7 @@ mod tests {
             scroll_to: Some(10),
             label: "lines.get".to_owned(),
             worker: Some("typesetter-1".to_owned()),
+            document: None,
         };
 
         controller.open("thread-bg");
@@ -4708,7 +4788,8 @@ mod tests {
 
         vcx.update(|_, cx| {
             board.update(cx, |b, cx| {
-                assert!(b.post_steer(Some("ts-signs"), "Nudge 4px up", cx));
+                let accepted = b.post_steer(Some("ts-signs"), "Nudge 4px up", cx);
+                assert!(accepted.is_some());
             });
         });
         settle(vcx);
@@ -4757,6 +4838,11 @@ mod tests {
                 .any(|(_, c)| matches!(c, SwarmCommand::StopAll { .. }))
         );
 
+        vcx.update(|window, cx| {
+            overview.update(cx, |ov, cx| {
+                ov.begin_qa_fix(2, 0, "ts-signs".to_owned(), window, cx)
+            });
+        });
         let plain_thread = controller.new_thread().expect("plain thread");
         controller.open(&plain_thread);
         settle(vcx);
@@ -4797,6 +4883,36 @@ mod tests {
         controller.open("swarm-parent");
         settle(vcx);
         assert!(vcx.read(|cx| panel.read(cx).has_active_swarm()));
+
+        let refused_commands: Arc<Mutex<Vec<SwarmCommand>>> = Arc::new(Mutex::new(Vec::new()));
+        let refused_sink = Arc::clone(&refused_commands);
+        controller.set_swarm_command_handler(Some(Arc::new(move |_, cmd| {
+            refused_sink.lock().expect("refused").push(cmd.clone());
+            Err("No matching active swarm found".to_owned())
+        })));
+        vcx.update(|window, cx| {
+            overview.update(cx, |ov, cx| ov.submit_active_qa_fix(window, cx));
+            board.update(cx, |b, cx| {
+                b.composer.update(cx, |input, cx| {
+                    input.set_value("Nudge 4px down", window, cx)
+                });
+                b.send_message(window, cx);
+            });
+        });
+        settle(vcx);
+        let refused = refused_commands.lock().expect("refused");
+        assert!(
+            matches!(
+                refused.as_slice(),
+                [SwarmCommand::PostMessage { to: None, body, .. }] if body == "Nudge 4px down"
+            ),
+            "a swarm left behind must not leave its fix or steer target to the next one: {refused:?}"
+        );
+        assert_eq!(
+            vcx.read(|cx| board.read(cx).composer.read(cx).value().to_string()),
+            "Nudge 4px down",
+            "a refused message must return to the composer"
+        );
 
         for builtin in [
             BuiltinTheme::Light,

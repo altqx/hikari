@@ -182,7 +182,7 @@ fonts-move-to-project = Mover para o projeto
 
 fonts-choose-font-catalogue-file = Escolher arquivo de catálogo de fontes
 
-fonts-text-files-txt = Arquivos de texto (*.txt)
+fonts-font-catalogue-files = Arquivos de catálogo de fontes (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = Selecionar pasta de destino para as fontes copiadas
 

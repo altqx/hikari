@@ -1,12 +1,19 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_seams::CredentialStore;
 use serde_json::{Map, Value};
 
 pub const CREDENTIAL_SERVICE: &str = "hikarisub";
+const FIRST_RETRY_WAIT: Duration = Duration::from_secs(60);
+
+struct Retry {
+    due: Instant,
+    wait: Duration,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretChange {
@@ -91,6 +98,7 @@ pub struct PluginSecrets {
     store: Arc<dyn CredentialStore>,
     /// What the keychain holds, by its account name.
     values: HashMap<String, Option<String>>,
+    failed_reads: HashMap<String, Retry>,
     changes: Vec<SecretChange>,
     write_failures: Vec<(String, String, String)>,
     mask: SecretMask,
@@ -101,6 +109,7 @@ impl PluginSecrets {
         Self {
             store,
             values: HashMap::new(),
+            failed_reads: HashMap::new(),
             changes: Vec::new(),
             write_failures: Vec::new(),
             mask: SecretMask::default(),
@@ -123,14 +132,26 @@ impl PluginSecrets {
         std::mem::take(&mut self.write_failures)
     }
 
-    /// Reads each secret setting declared in `manifest` at most once from the credential store.
+    /// Reads each secret setting declared in `manifest` once from the credential store. A later call
+    /// repeats a read that failed, after a wait that doubles with each failure.
     pub fn load(&mut self, owner: &SecretOwner, manifest: &Manifest) {
+        self.load_at(owner, manifest, Instant::now());
+    }
+
+    fn load_at(&mut self, owner: &SecretOwner, manifest: &Manifest, now: Instant) {
         for setting in manifest.settings.iter().filter(|s| s.secret()) {
             let account = owner.account(&setting.id);
-            if self.values.contains_key(&account) {
+            let failed = self.failed_reads.get(&account);
+            if self.values.contains_key(&account) || failed.is_some_and(|retry| now < retry.due) {
                 continue;
             }
-            let value = self.store.read(CREDENTIAL_SERVICE, &account).ok().flatten();
+            let Ok(value) = self.store.read(CREDENTIAL_SERVICE, &account) else {
+                let wait = failed.map_or(FIRST_RETRY_WAIT, |retry| retry.wait * 2);
+                let due = now + wait;
+                self.failed_reads.insert(account, Retry { due, wait });
+                continue;
+            };
+            self.failed_reads.remove(&account);
             if let Some(secret) = &value {
                 self.mask.hide(secret);
                 self.changes.push(SecretChange {
@@ -207,13 +228,75 @@ impl PluginSecrets {
             let account = owner.account(&setting.id);
             let _ = self.store.remove(CREDENTIAL_SERVICE, &account);
             self.values.remove(&account);
+            self.failed_reads.remove(&account);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use hikari_plugin_protocol::manifest::{Setting, SettingType};
+    use hikari_seams::ServiceError;
+    use serde_json::json;
+
     use super::*;
+
+    #[derive(Default)]
+    struct LockedKeychain {
+        is_open: Mutex<bool>,
+        reads: Mutex<usize>,
+    }
+
+    impl CredentialStore for LockedKeychain {
+        fn read(&self, _service: &str, _account: &str) -> Result<Option<String>, ServiceError> {
+            *self.reads.lock().unwrap() += 1;
+            if *self.is_open.lock().unwrap() {
+                Ok(Some("s3cret".to_owned()))
+            } else {
+                Err(ServiceError::new("locked"))
+            }
+        }
+
+        fn write(&self, _service: &str, _account: &str, _secret: &str) -> Result<(), ServiceError> {
+            Ok(())
+        }
+
+        fn remove(&self, _service: &str, _account: &str) -> Result<bool, ServiceError> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn a_secret_the_keychain_refused_is_read_later_but_not_on_every_call() {
+        let store = Arc::new(LockedKeychain::default());
+        let mut secrets = PluginSecrets::new(Arc::clone(&store) as Arc<dyn CredentialStore>);
+        let owner = SecretOwner::new("com.example.kf", false);
+        let manifest = Manifest {
+            settings: vec![Setting {
+                id: "token".to_owned(),
+                title: "Token".to_owned(),
+                setting_type: SettingType::Secret,
+                definition: json!({"type": "secret"}),
+            }],
+            ..Manifest::default()
+        };
+        let start = Instant::now();
+        let mut load_after = |wait: Duration| {
+            secrets.load_at(&owner, &manifest, start + wait);
+            let text = secrets.text(&owner, "token").map(str::to_owned);
+            (*store.reads.lock().unwrap(), text)
+        };
+        assert_eq!(load_after(Duration::ZERO), (1, None));
+        assert_eq!(load_after(FIRST_RETRY_WAIT / 2), (1, None));
+        assert_eq!(load_after(FIRST_RETRY_WAIT), (2, None));
+        *store.is_open.lock().unwrap() = true;
+        assert_eq!(load_after(FIRST_RETRY_WAIT * 2), (2, None));
+        let read = Some("s3cret".to_owned());
+        assert_eq!(load_after(FIRST_RETRY_WAIT * 3), (3, read.clone()));
+        assert_eq!(load_after(FIRST_RETRY_WAIT * 30), (3, read));
+    }
 
     #[test]
     fn only_secrets_of_six_characters_or_more_are_hidden_wherever_they_stand() {

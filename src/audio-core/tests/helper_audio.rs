@@ -1,10 +1,11 @@
 use std::env;
 use std::fs::{self};
 use std::io::Write;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::time::Duration;
 
 use hikari_audio_core::helper_client::{HelperAudioClient, IndexedFrame};
@@ -294,23 +295,39 @@ fn generate_fixture(ffmpeg: &Path, dir: &Path, kind: &str) -> PathBuf {
     out
 }
 
-fn fixtures_dir() -> Option<PathBuf> {
+#[derive(Debug)]
+enum Fixtures {
+    Given(PathBuf),
+    Generated(Arc<TempFolder>),
+}
+
+impl Deref for Fixtures {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        match self {
+            Self::Given(dir) => dir,
+            Self::Generated(folder) => &folder.dir,
+        }
+    }
+}
+
+fn fixtures() -> Option<Fixtures> {
     if let Some(p) = env::var_os("HIKARI_MEDIA_FIXTURES") {
         let path = PathBuf::from(p);
         if path.is_dir() {
-            return Some(path);
+            return Some(Fixtures::Given(path));
         }
     }
-    static GENERATED: OnceLock<Option<PathBuf>> = OnceLock::new();
-    GENERATED
-        .get_or_init(|| {
-            find_ffmpeg()?;
-            let dir =
-                env::temp_dir().join(format!("hikari-audio-core-fixtures-{}", std::process::id()));
-            fs::create_dir_all(&dir).ok()?;
-            Some(dir)
-        })
-        .clone()
+    find_ffmpeg()?;
+    static GENERATED: Mutex<Weak<TempFolder>> = Mutex::new(Weak::new());
+    let mut generated = GENERATED.lock().unwrap();
+    let folder = generated.upgrade().unwrap_or_else(|| {
+        let folder = Arc::new(TempFolder::new("fixtures"));
+        *generated = Arc::downgrade(&folder);
+        folder
+    });
+    Some(Fixtures::Generated(folder))
 }
 
 fn ensure_fixture(dir: &Path, kind: &str) -> PathBuf {
@@ -327,11 +344,11 @@ fn ensure_fixture(dir: &Path, kind: &str) -> PathBuf {
     generate_fixture(&ffmpeg, dir, kind)
 }
 
-fn require_env() -> Option<(PathBuf, PathBuf)> {
+fn require_env() -> Option<(PathBuf, Fixtures)> {
     let required = env::var_os("HIKARI_REQUIRE_BITEXACT_FIXTURES").is_some()
         || env::var_os("HIKARI_REQUIRE_MEDIA_GOLDENS").is_some();
     let helper = helper_binary();
-    let fixtures = fixtures_dir();
+    let fixtures = fixtures();
     match (helper, fixtures) {
         (Some(h), Some(f)) => Some((h, f)),
         (h, f) => {
@@ -497,6 +514,7 @@ fn display_sync(client: &HelperAudioClient, read: BlockRead) -> Result<AudioBloc
     rx.recv_timeout(TIMEOUT).expect("display_audio timeout")
 }
 
+#[derive(Debug)]
 struct TempFolder {
     dir: PathBuf,
 }

@@ -160,7 +160,7 @@ pub fn saved_view<L: LinePayload>(document: &Document<L>) -> SavedView {
 
 fn is_absolute_path(path: &str, windows: bool) -> bool {
     if windows {
-        path.len() > 1 && path.as_bytes()[1] == b':'
+        path.as_bytes().get(1) == Some(&b':') || path.starts_with("//") || path.starts_with(r"\\")
     } else {
         path.starts_with('/')
     }

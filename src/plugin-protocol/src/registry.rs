@@ -38,6 +38,7 @@ pub struct InstalledPlugin {
     pub trust_tool_marks: bool,
     pub skip: String,
     pub previous: String,
+    pub previous_key: Option<String>,
     pub held: String,
     pub path: String,
     pub accepted: String,
@@ -58,6 +59,7 @@ impl Default for InstalledPlugin {
             trust_tool_marks: false,
             skip: String::new(),
             previous: String::new(),
+            previous_key: None,
             held: String::new(),
             path: String::new(),
             accepted: String::new(),
@@ -84,6 +86,9 @@ fn read_plugin(val: &Value) -> Option<InstalledPlugin> {
     };
     if let Some(k) = obj.get("key") {
         plugin.key = Some(k.as_str()?.to_owned());
+    }
+    if let Some(k) = obj.get("previousKey") {
+        plugin.previous_key = Some(k.as_str()?.to_owned());
     }
     if let Some(grants) = obj.get("grants") {
         for (gid, gval) in grants.as_object()? {
@@ -182,6 +187,9 @@ pub fn save_registry(file: &Path, registry: &Registry) -> Result<(), String> {
         entry.insert("enabled".into(), json!(plugin.enabled));
         if let Some(key) = &plugin.key {
             entry.insert("key".into(), json!(key));
+        }
+        if let Some(key) = &plugin.previous_key {
+            entry.insert("previousKey".into(), json!(key));
         }
         if !plugin.grants.is_empty() {
             let mut grants = Map::new();

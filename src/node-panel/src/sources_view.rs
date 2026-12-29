@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
+    AnyElement, App, ClickEvent, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::*, px, uniform_list,
 };
 use gpui_component::input::InputEvent;
@@ -85,7 +85,7 @@ pub struct NodeSourcesView {
     fields: FieldInputs<()>,
     style_filter: String,
     chosen_only: bool,
-    anchor_row: Option<usize>,
+    anchor: Option<(Option<EntityId>, LineId)>,
     rows: RefCell<Option<Rc<SourceRows>>>,
     line_loop: LineLoop,
     list_scroll: UniformListScrollHandle,
@@ -123,7 +123,7 @@ impl NodeSourcesView {
             fields: FieldInputs::default(),
             style_filter: String::new(),
             chosen_only: false,
-            anchor_row: None,
+            anchor: None,
             rows: RefCell::default(),
             line_loop,
             list_scroll: UniformListScrollHandle::new(),
@@ -178,10 +178,17 @@ impl NodeSourcesView {
         let Some(id) = rows.get(row).map(|r| r.line) else {
             return;
         };
-        let selection: Vec<LineId> = if modifiers.shift && self.anchor_row.is_some() {
-            let a = self.anchor_row.unwrap_or(row);
-            let (from, to) = (a.min(row), a.max(row));
-            rows[from..=to.min(rows.len() - 1)]
+        let session = self
+            .effects
+            .read(cx)
+            .session_entity()
+            .map(Entity::entity_id);
+        let anchor_row = self
+            .anchor
+            .filter(|(anchor_session, _)| modifiers.shift && *anchor_session == session)
+            .and_then(|(_, line)| rows.iter().position(|r| r.line == line));
+        let selection: Vec<LineId> = if let Some(anchor_row) = anchor_row {
+            rows[anchor_row.min(row)..=anchor_row.max(row)]
                 .iter()
                 .map(|r| r.line)
                 .collect()
@@ -192,10 +199,10 @@ impl NodeSourcesView {
             } else {
                 chosen.push(id);
             }
-            self.anchor_row = Some(row);
+            self.anchor = Some((session, id));
             chosen
         } else {
-            self.anchor_row = Some(row);
+            self.anchor = Some((session, id));
             vec![id]
         };
         self.effects.update(cx, |e, cx| {
@@ -1055,5 +1062,54 @@ mod tests {
         activate(first, cx);
         move_start_to(first_panel, 4_000, cx);
         assert_eq!(asked.take(), []);
+    }
+
+    #[gpui::test]
+    fn a_shift_range_starts_from_the_picked_line_after_the_filter_changes(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+        });
+        let mut shell = WindowId(0);
+        let panel = cx.add_window(|window, cx| {
+            shell = register_shell_window(window, cx);
+            NodeSourcesView::new(window, cx)
+        });
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}one\n\
+              Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\k50}song two\n\
+              Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\k50}song three\n\
+              Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\\k50}song four\n",
+        );
+        workspace.update(cx, |w, cx| {
+            w.create_unsaved_in(shell, SubtitleDocument::new(song.document), cx);
+            w.activate_window(shell, cx);
+        });
+        cx.run_until_parked();
+
+        let selected = panel
+            .update(cx, |view, _, cx| {
+                let added = view
+                    .effects
+                    .update(cx, |e, cx| e.edit(cx, |c, doc| c.new_graph(doc)));
+                assert_eq!(added, Some(true));
+                view.rows.take();
+                view.pick(1, Modifiers::default(), cx);
+                view.filter = "song".to_owned();
+                view.pick(2, Modifiers::shift(), cx);
+                view.rows.take();
+                let rows = view.rows(cx);
+                rows.all
+                    .iter()
+                    .filter(|r| r.selected)
+                    .map(|r| r.text.clone())
+                    .collect::<Vec<_>>()
+            })
+            .expect("open");
+        assert_eq!(selected, ["song two", "song three", "song four"]);
     }
 }

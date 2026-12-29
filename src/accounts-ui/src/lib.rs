@@ -404,6 +404,7 @@ impl AccountController {
                     this.clear_avatar(cx);
                     this.state.sign_out_cleanup();
                     cx.emit(AccountEvent::AccountDeleted);
+                    push_info_toast("accounts-deleted-notice", String::new(), cx);
                     cx.notify();
                 });
             }

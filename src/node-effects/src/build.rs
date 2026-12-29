@@ -9,7 +9,7 @@ use hikari_shape::read_drawing;
 
 use crate::catalogue::PortType;
 use crate::karaoke_layout::{
-    ExtentsCache, Highlight, KaraSyllable, LaidLine, StyleColour, StyleInfo, Unit,
+    ExtentsCache, Highlight, KaraSyllable, LaidLine, StyleColour, StyleInfo, Unit, is_blank_text,
 };
 use crate::random::{self, RandomScope};
 use crate::tags::{TagPrecision, format_tag_int, format_tag_value};
@@ -1108,7 +1108,7 @@ fn span_the_line(u: &mut Unit, line: &Unit) {
     u.kdur = line.kdur;
     u.mid = line.duration / 2.0;
     u.i = 1.0;
-    u.blank = u.text.trim_matches([' ', '\t']).is_empty() || u.text == "\u{3000}";
+    u.blank = is_blank_text(&u.text);
 }
 
 fn one_syllable(line: &mut LaidLine) {
@@ -1134,7 +1134,6 @@ fn one_syllable(line: &mut LaidLine) {
     let line_unit = line.line.clone();
     for s in 1..line.syls.len() {
         span_the_line(&mut line.syls[s], &line_unit);
-        line.syls[s].blank = line.syls[s].space_stripped.is_empty();
         if s < line.chars.len() {
             for c in &mut line.chars[s] {
                 span_the_line(c, &line_unit);

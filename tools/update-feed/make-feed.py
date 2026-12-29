@@ -14,15 +14,22 @@ from datetime import datetime, timezone
 
 MANIFEST = "hikarisub-update.json"
 MIN_OS = "10.0.17763"
+MIN_OS_ARM64 = "10.0.22000"
 MIN_GLIBC = {"legacy": "2.35", "qt": "2.34"}
 VERSION = r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"
 KINDS = {
     "nsis": re.compile(rf"^HikariSub-{VERSION}-windows-x64-setup\.exe$"),
     "portable-windows": re.compile(rf"^HikariSub-{VERSION}-windows-x64\.zip$"),
+    "nsis-windows-arm64": re.compile(rf"^HikariSub-{VERSION}-windows-arm64-setup\.exe$"),
+    "portable-windows-arm64": re.compile(rf"^HikariSub-{VERSION}-windows-arm64\.zip$"),
     "appimage": re.compile(rf"^HikariSub-{VERSION}-linux-x86_64\.AppImage$"),
     "deb": re.compile(rf"^hikarisub-{VERSION}-linux-amd64\.deb$"),
     "rpm": re.compile(rf"^hikarisub-{VERSION}-linux-x86_64\.rpm$"),
     "portable-linux": re.compile(rf"^hikarisub-{VERSION}-linux-x86_64\.tar\.gz$"),
+    "appimage-linux-arm64": re.compile(rf"^HikariSub-{VERSION}-linux-aarch64\.AppImage$"),
+    "deb-linux-arm64": re.compile(rf"^hikarisub-{VERSION}-linux-arm64\.deb$"),
+    "rpm-linux-arm64": re.compile(rf"^hikarisub-{VERSION}-linux-aarch64\.rpm$"),
+    "portable-linux-arm64": re.compile(rf"^hikarisub-{VERSION}-linux-aarch64\.tar\.gz$"),
 }
 
 
@@ -114,6 +121,8 @@ def build(source, out, args):
                        "sha256": "0" * 64 if name in args.bad_sha256 else digest}
             if key in ("nsis", "portable-windows"):
                 package["min_os"] = MIN_OS
+            elif key in ("nsis-windows-arm64", "portable-windows-arm64"):
+                package["min_os"] = MIN_OS_ARM64
             else:
                 package["min_glibc"] = MIN_GLIBC[codebase]
             packages[key] = package

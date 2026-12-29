@@ -7,7 +7,7 @@ use hikari_visual_tools::gradient::{Mode, Problem};
 use hikari_visual_tools::{
     BatchPicker, FAMILY_COUNT, Family, Gesture, GradientTool, Key, PointF, Pointer, PointerButton,
     PointerKind, SourceGeometry, ToolNotice, ValueEdit, VideoView, VisualHost, VisualTool,
-    family_of_hotkey, gradient_problem_text, keys, make_visual_tool, rail_order,
+    family_of_hotkey, keys, make_visual_tool, rail_order,
 };
 
 fn load(text: &str) -> SubtitleDocument {
@@ -369,11 +369,11 @@ fn visual_gradient_without_a_tag_the_preview_explains_and_apply_refuses() {
         f.host.notices[0],
         ToolNotice::GradientProblem(Problem::NoTags)
     );
+    let overlay = f.tool.overlay(&f.host);
     assert_eq!(
-        gradient_problem_text(Problem::NoTags),
-        "Choose a tag for the gradient"
+        overlay.texts.last().unwrap().text,
+        "visual-tools-choose-a-tag-for-the"
     );
-    assert!(!f.tool.overlay(&f.host).texts.is_empty());
     assert_eq!(f.count(), 1);
 }
 

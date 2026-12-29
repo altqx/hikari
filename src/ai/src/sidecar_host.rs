@@ -381,6 +381,7 @@ struct PendingRequest {
     sent: bool,
 }
 
+type SharedStdin = Arc<Mutex<Box<dyn Write + Send>>>;
 type ChildSlot = Arc<Mutex<Option<Box<dyn ProcessHandle>>>>;
 
 fn end_process(child: &ChildSlot) {
@@ -391,7 +392,7 @@ fn end_process(child: &ChildSlot) {
 
 struct ActiveProcess {
     pid: u32,
-    stdin: Option<Box<dyn Write + Send>>,
+    stdin: SharedStdin,
     child: ChildSlot,
     stderr_reader: Option<thread::JoinHandle<()>>,
 }
@@ -435,7 +436,6 @@ struct HostCore {
     hikari: Option<Arc<dyn AiApiHost>>,
     state: Mutex<HostState>,
     cv: Condvar,
-    write_lock: Mutex<()>,
 }
 
 /// Non-owning handle to an [`AiSidecarHost`], cleared automatically when the host is dropped.
@@ -453,10 +453,17 @@ impl WeakSidecarHost {
     }
 
     pub fn request(&self, method: &str, params: Value, reply: SidecarReply) -> Option<u64> {
-        let core = self.core.upgrade()?;
-        if core.state.lock().expect("host mutex").dropped {
+        let live = self
+            .core
+            .upgrade()
+            .filter(|core| !core.state.lock().expect("host mutex").dropped);
+        let Some(core) = live else {
+            reply(Err(SidecarFailure::new(
+                SidecarError::SidecarLost,
+                "the sidecar was stopped",
+            )));
             return None;
-        }
+        };
         Some(core.request(method, params, reply))
     }
 
@@ -659,7 +666,6 @@ impl AiSidecarHost {
                 session_gate: None,
             }),
             cv: Condvar::new(),
-            write_lock: Mutex::new(()),
         });
 
         let weak_for_api = Arc::downgrade(&core);
@@ -921,42 +927,34 @@ impl HostCore {
     }
 
     fn cancel(&self, request_id: u64) {
-        let mut unsent_reply: Option<SidecarReply> = None;
-
-        {
-            let _write_guard = self.write_lock.lock().expect("write mutex");
+        let unsent_reply = {
             let mut st = self.state.lock().expect("host mutex");
-            if let Some(pending) = st.pending.get(&request_id) {
-                if pending.sent {
-                    if let Ok(mut line) = serde_json::to_string(&json!({
-                        "jsonrpc": "2.0",
-                        "method": CANCEL_REQUEST_METHOD,
-                        "params": { "requestId": request_id },
-                    }))
-                    .map(String::into_bytes)
-                    {
-                        line.push(b'\n');
-                        if let Some(proc) = st.process.as_mut()
-                            && let Some(stdin) = proc.stdin.as_mut()
-                        {
-                            let _ = stdin.write_all(&line);
-                            let _ = stdin.flush();
-                        }
-                    }
-                } else if let Some(removed) = st.pending.remove(&request_id) {
+            let Some(sent) = st.pending.get(&request_id).map(|pending| pending.sent) else {
+                return;
+            };
+            if sent {
+                None
+            } else {
+                st.queue.retain(|&q| q != request_id);
+                st.queued_messages.remove(&request_id);
+                st.pending.remove(&request_id).map(|removed| {
                     st.pending_bytes = st.pending_bytes.saturating_sub(removed.bytes);
-                    st.queue.retain(|&q| q != request_id);
-                    st.queued_messages.remove(&request_id);
-                    unsent_reply = Some(removed.reply);
-                }
+                    removed.reply
+                })
             }
-        }
+        };
 
         if let Some(reply) = unsent_reply {
             reply(Err(SidecarFailure::new(
                 SidecarError::Cancelled,
                 "cancelled",
             )));
+        } else {
+            self.send_message(json!({
+                "jsonrpc": "2.0",
+                "method": CANCEL_REQUEST_METHOD,
+                "params": { "requestId": request_id },
+            }));
         }
     }
 
@@ -1119,7 +1117,7 @@ impl HostCore {
             }
             st.process = Some(ActiveProcess {
                 pid,
-                stdin: Some(stdin),
+                stdin: Arc::new(Mutex::new(stdin)),
                 child: Arc::clone(&child_arc),
                 stderr_reader: Some(stderr_reader),
             });
@@ -1325,8 +1323,7 @@ impl HostCore {
                 if refuse {
                     st.state = SidecarState::Refused;
                     st.generation += 1;
-                    if let Some(mut proc) = st.process.take() {
-                        proc.stdin.take();
+                    if let Some(proc) = st.process.take() {
                         kill_proc = Some((proc.child, proc.stderr_reader));
                     }
                     st.queue.clear();
@@ -1712,29 +1709,49 @@ impl HostCore {
         self.send_message(Value::Object(msg));
     }
 
+    fn stdin(&self) -> Option<SharedStdin> {
+        let st = self.state.lock().expect("host mutex");
+        st.process.as_ref().map(|proc| Arc::clone(&proc.stdin))
+    }
+
     fn send_message(&self, message: Value) {
-        let _write_guard = self.write_lock.lock().expect("write mutex");
         let mut line = match serde_json::to_string(&message) {
             Ok(s) => s.into_bytes(),
             Err(_) => return,
         };
         line.push(b'\n');
-        let mut st = self.state.lock().expect("host mutex");
-        if let Some(proc) = st.process.as_mut()
-            && let Some(stdin) = proc.stdin.as_mut()
-        {
+        if let Some(stdin) = self.stdin() {
+            let mut stdin = stdin.lock().expect("stdin mutex");
             let _ = stdin.write_all(&line);
             let _ = stdin.flush();
         }
     }
 
     fn send_queued(&self) {
-        let _write_guard = self.write_lock.lock().expect("write mutex");
-        let mut st = self.state.lock().expect("host mutex");
-        if st.state != SidecarState::Ready {
+        let Some(shared) = self.stdin() else {
             return;
+        };
+        let mut stdin = shared.lock().expect("stdin mutex");
+        let batch = self.take_queued(&shared);
+        for msg in batch {
+            if let Ok(mut line) = serde_json::to_string(&msg).map(String::into_bytes) {
+                line.push(b'\n');
+                let _ = stdin.write_all(&line);
+            }
         }
+        let _ = stdin.flush();
+    }
+
+    fn take_queued(&self, stdin: &SharedStdin) -> Vec<Value> {
+        let mut st = self.state.lock().expect("host mutex");
+        let is_current = st
+            .process
+            .as_ref()
+            .is_some_and(|proc| Arc::ptr_eq(&proc.stdin, stdin));
         let mut batch = Vec::new();
+        if st.state != SidecarState::Ready || !is_current {
+            return batch;
+        }
         while let Some(id) = st.queue.pop_front() {
             if let Some(msg) = st.queued_messages.remove(&id)
                 && let Some(pending) = st.pending.get_mut(&id)
@@ -1743,17 +1760,7 @@ impl HostCore {
                 batch.push(msg);
             }
         }
-        if let Some(proc) = st.process.as_mut()
-            && let Some(stdin) = proc.stdin.as_mut()
-        {
-            for msg in batch {
-                if let Ok(mut line) = serde_json::to_string(&msg).map(String::into_bytes) {
-                    line.push(b'\n');
-                    let _ = stdin.write_all(&line);
-                }
-            }
-            let _ = stdin.flush();
-        }
+        batch
     }
 
     fn lose(self: &Arc<Self>, generation: u64, reason: String) {
@@ -1766,10 +1773,7 @@ impl HostCore {
             }
             st.generation += 1;
             let next_gen = st.generation;
-            let proc = st.process.take().map(|mut p| {
-                p.stdin.take();
-                (p.child, p.stderr_reader)
-            });
+            let proc = st.process.take().map(|p| (p.child, p.stderr_reader));
             let incoming = std::mem::take(&mut st.incoming);
             st.queue.clear();
             st.queued_messages.clear();
@@ -1904,8 +1908,8 @@ impl HostCore {
         }
 
         let mut was_killed = false;
-        if let Some(mut proc) = proc_opt {
-            drop(proc.stdin.take());
+        if let Some(proc) = proc_opt {
+            drop(proc.stdin);
             let timeout = Duration::from_millis(self.options.shutdown_ms);
             let exited_cleanly = {
                 let mut child_guard = proc.child.lock().expect("child mutex");

@@ -6,8 +6,8 @@ use hikari_editor_core::{CycleTagKind, parse_cycle_values};
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
-    command_window,
+    CommandAvailability, CommandRegistry, LineText, ServiceRegistryGlobal, SettingsHandle,
+    WorkspaceHandle, command_window, line_selection,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_visual_tools::position_commands::{
@@ -160,10 +160,12 @@ fn phantom(shell: WindowId, keep: Keep, cx: &mut App) -> bool {
     let Some(entity) = editable_session_entity(shell, cx) else {
         return false;
     };
+    let selection = line_selection(shell, LineText::OnVideo, cx)
+        .map(|selection| (selection.raw_utf16.start, selection.raw_utf16.end));
     entity.update(cx, |doc, dcx| {
         doc.commit_draft(dcx);
         doc.update_session(dcx, |session| {
-            position_commands::phantom(session, keep, None).is_ok()
+            position_commands::phantom(session, keep, selection).is_ok()
         })
     })
 }
@@ -271,11 +273,15 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use gpui::AppContext as _;
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
     use hikari_settings::{Defaults, SettingValue};
-    use hikari_shell::{SettingsEntity, WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{
+        LineSelection, LineSelectionPort, SettingsEntity, WorkspaceEntity, install_shell_globals,
+    };
 
     use super::*;
 
@@ -345,6 +351,28 @@ mod tests {
                     entity.update(cx, |doc, cx| doc.undo(cx));
                     assert_eq!(text(cx), typed);
                 }
+
+                cx.set_global(LineSelectionPort {
+                    read: Rc::new(|_, _, _| {
+                        Some(LineSelection {
+                            raw_utf16: 1..2,
+                            shown_utf16: 1..2,
+                            shown_text: "b".to_owned(),
+                        })
+                    }),
+                    select: Rc::new(|_, _, _, _| {}),
+                });
+                entity.update(cx, |doc, cx| {
+                    doc.edit_draft_text(line, b"abc".to_vec(), cx);
+                });
+                CommandRegistry::dispatch_global(
+                    "GLOBAL_PHANTOM_KEEP_START",
+                    &json!({}),
+                    None,
+                    cx,
+                )
+                .expect("handled");
+                assert_eq!(text(cx), "{\\alpha&HFF&}b{\\alpha}ab{\\alpha&HFF&}c");
             });
             Ok(())
         })

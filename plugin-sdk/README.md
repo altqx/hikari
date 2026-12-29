@@ -4,9 +4,9 @@ Guest SDK (`hikari-plugin-api`) and six official WebAssembly Component Model (`w
 
 1. `examples/ass-tags` (`hikarisub.ass-tags`) — override tag completion, hover, and `strip-tags`.
 2. `examples/glossary` (`hikarisub.glossary`) — glossary term consistency checks via `problems.set`.
-3. `examples/ebu-stl` (`hikarisub.ebu-stl`) — EBU-STL (Tech 3264) binary subtitle export and import.
-4. `examples/git-line-marks` (`hikarisub.git-line-marks`) — Git diff gutter marks via `marks.set`.
-5. `examples/keyframe-generator` (`hikarisub.keyframe-generator`) — keyframe timing snap command.
+3. `examples/ebu-stl` (`hikarisub.ebu-stl`) — EBU-STL (Tech 3264) binary subtitle export and import. Text goes out in the Latin table (ISO 6937); a file with any other letter is written as UTF-8, which the format has no table for, so other readers may not show it.
+4. `examples/git-line-marks` (`hikarisub.git-line-marks`) — marks the Lines of an ASS file whose text differs from the last commit, via `vcs.show` and `marks.set`.
+5. `examples/keyframe-generator` (`hikarisub.keyframe-generator`) — snaps timing to the open video's keyframes.
 6. `examples/macro-chains` (`hikarisub.macro-chains`) — grouped multi-operation macro chain runner.
 
 `examples/first-plugin` is the plugin that [the guide](../docs/plugin-guide.md) builds step by step.

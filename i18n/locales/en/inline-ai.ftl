@@ -178,6 +178,12 @@ inline-ai-line-failed =
        *[other] Lines { $arg1 } failed: { $arg2 }.
     }
 
+inline-ai-answer-not-written =
+    { $count ->
+        [one] Couldn’t write the answer to line { $arg1 }.
+       *[other] Couldn’t write the answers to lines { $arg1 }.
+    }
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
         [one] Line { $arg1 } wasn’t approved by the reviewer and is marked Unconfirmed.

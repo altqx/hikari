@@ -8,7 +8,7 @@ import { Peer } from "../../src/rpc";
 import { Sidecar } from "../../src/sidecar";
 import { kCatalogue } from "../../src/tools/catalogue";
 import { ToolSet, type HikariCalls } from "../../src/tools/toolset";
-import { WebSearch } from "../../src/tools/web";
+import { WebSearch, whileOn } from "../../src/tools/web";
 import { waitFor } from "../providers/mock";
 
 interface Answer {
@@ -179,6 +179,21 @@ describe("WebSearch", () => {
 });
 
 describe("ToolSet with web search", () => {
+    test("stopping the turn aborts a page the service hasn't answered", async () => {
+        const stop = new AbortController();
+        let asked!: () => void;
+        const waiting = new Promise<void>((resolve) => { asked = resolve; });
+        const relay: Relay = { send: (_request, signal) => new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(new ProviderError("cancelled")), { once: true });
+            asked();
+        }) };
+        const tools = new ToolSet(kNoHa1, kCatalogue, [whileOn(new WebSearch(relay, () => "exa"), () => true)]);
+        const page = tools.call("web_fetch", { url: "https://example.org/slow" }, { signal: stop.signal, reportProgress: () => {} });
+        await waiting;
+        stop.abort();
+        expect((await page).isError).toBe(true);
+    });
+
     test("search_tools finds the web group only while a service is chosen", async () => {
         const { search, choose } = web(undefined, { [kSearchAnswers.exa[0]]: kSearchAnswers.exa[1] });
         const tools = new ToolSet(kNoHa1, kCatalogue, [search]);

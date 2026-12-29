@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Uploads each file to the vcpkg-assets release as an asset named by its SHA512, which AssetSources.cmake falls back to.
+# Uploads each file to the vcpkg-assets release as an asset named by its SHA512, which asset-source.py falls back to.
 #
-#   cmake/provision/fill-asset-mirror.sh <downloads/file>...
+#   tools/sdk/fill-asset-mirror.sh <downloads/file>...
 set -euo pipefail
 
 repo=altqx/hikari

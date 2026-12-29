@@ -1,4 +1,5 @@
 use flate2::read::{DeflateDecoder, GzDecoder};
+use hikari_settings::owned_file::replace_file;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1246,10 +1247,9 @@ impl AiSidecarUpdater {
                     f.flush()
                 })
                 .is_ok()
-            && fs::rename(&tmp, &path).is_err()
+            && replace_file(&tmp, &path).is_err()
         {
-            let _ = fs::remove_file(&path);
-            let _ = fs::rename(&tmp, &path);
+            let _ = fs::remove_file(&tmp);
         }
     }
 }

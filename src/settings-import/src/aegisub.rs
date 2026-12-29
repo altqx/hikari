@@ -14,10 +14,11 @@ pub struct AegisubHotkey {
 pub struct AegisubHotkeyFile {
     pub hotkeys: Vec<AegisubHotkey>,
     pub old_form: bool,
-    pub error: String,
+    pub malformed: bool,
 }
 
-/// Mapping from an Aegisub command name to a HikariSub hotkey symbol or a non-import reason.
+/// Mapping from an Aegisub command name to a HikariSub hotkey symbol, or to the Fluent id of the
+/// reason it isn't imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AegisubCommand {
     pub command: &'static str,
@@ -25,14 +26,13 @@ pub struct AegisubCommand {
     pub reason: &'static str,
 }
 
-const NONE: &str = "HikariSub has no such command";
-const MENU: &str = "a menu of recent files, not a command";
-const MAC: &str = "a macOS window command; the system's shortcut does it";
-const TRANSLATION: &str = "HikariSub has no Translation Assistant";
-const STYLING: &str = "HikariSub has no Styling Assistant";
-const VIEWS: &str = "retired: layout presets and saved layouts replace the View arrangements";
-const AUDIO_OPTION: &str = "an audio display switch, set in Settings › Audio here";
-const COMMIT_SETTING: &str = "Apply changes goes to the next line or stays as Settings › Audio says, so neither variant has a command";
+const NONE: &str = "settings-import-note-no-command";
+const MENU: &str = "settings-import-note-recent-menu";
+const MAC: &str = "settings-import-note-mac-window";
+const VIEWS: &str = "settings-import-note-layouts";
+const AUDIO_SETTING: &str = "settings-import-note-audio-setting";
+const DUMMY_AUDIO: &str = "settings-import-note-dummy-audio";
+const ASPECT: &str = "settings-import-note-aspect";
 
 const fn cmd(command: &'static str, symbol: &'static str, reason: &'static str) -> AegisubCommand {
     AegisubCommand {
@@ -43,21 +43,9 @@ const fn cmd(command: &'static str, symbol: &'static str, reason: &'static str) 
 }
 
 const COMMANDS: &[AegisubCommand] = &[
-    cmd(
-        "am/manager",
-        "",
-        "HikariSub's macros are in the Automation panel, with no manager window",
-    ),
-    cmd(
-        "am/meta",
-        "",
-        "HikariSub's macros are in the Automation panel, with no manager window",
-    ),
-    cmd(
-        "am/reload",
-        "",
-        "HikariSub reloads only the autoload scripts: Reload autoload Automation scripts",
-    ),
+    cmd("am/manager", "", "settings-import-note-macros-panel"),
+    cmd("am/meta", "", "settings-import-note-macros-panel"),
+    cmd("am/reload", "", NONE),
     cmd(
         "am/reload/autoload",
         "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD",
@@ -72,58 +60,34 @@ const COMMANDS: &[AegisubCommand] = &[
     cmd("app/exit", "GLOBAL_QUIT", ""),
     cmd("app/hide", "", MAC),
     cmd("app/hide_others", "", MAC),
-    cmd(
-        "app/language",
-        "",
-        "the language is set in Settings › Appearance",
-    ),
+    cmd("app/language", "", "settings-import-note-language"),
     cmd("app/log", "", NONE),
     cmd("app/maximize", "", MAC),
     cmd("app/minimize", "", MAC),
-    cmd(
-        "app/new_window",
-        "",
-        "HikariSub opens a window by moving a tab to it",
-    ),
+    cmd("app/new_window", "", "settings-import-note-new-window"),
     cmd("app/options", "GLOBAL_SETTINGS", ""),
     cmd("app/show_all", "", MAC),
-    cmd(
-        "app/toggle/global_hotkeys",
-        "",
-        "set in Settings › Audio › Timing keys work in every panel",
-    ),
-    cmd("app/toggle/toolbar", "", "HikariSub has no main toolbar"),
+    cmd("app/toggle/global_hotkeys", "", AUDIO_SETTING),
+    cmd("app/toggle/toolbar", "", "settings-import-note-no-toolbar"),
     cmd("app/updates", "GLOBAL_CHECK_FOR_UPDATES", ""),
     cmd("audio/close", "GLOBAL_CLOSE_AUDIO", ""),
     cmd("audio/commit", "AUDIO_COMMIT", ""),
     cmd("audio/commit/default", "AUDIO_COMMIT_DEFAULT", ""),
-    cmd("audio/commit/next", "", COMMIT_SETTING),
-    cmd("audio/commit/stay", "", COMMIT_SETTING),
+    cmd("audio/commit/next", "", AUDIO_SETTING),
+    cmd("audio/commit/stay", "", AUDIO_SETTING),
     cmd("audio/go_to", "AUDIO_GOTO", ""),
     cmd("audio/go_to/end", "AUDIO_GOTO_END", ""),
     cmd("audio/go_to/start", "AUDIO_GOTO_START", ""),
-    cmd(
-        "audio/karaoke",
-        "",
-        "karaoke mode is the audio panel's switch",
-    ),
+    cmd("audio/karaoke", "", "settings-import-note-karaoke"),
     cmd("audio/open", "GLOBAL_OPEN_AUDIO", ""),
-    cmd(
-        "audio/open/blank",
-        "",
-        "retired: a dummy video brings its own silent audio",
-    ),
-    cmd(
-        "audio/open/noise",
-        "",
-        "retired: a dummy video brings its own silent audio",
-    ),
+    cmd("audio/open/blank", "", DUMMY_AUDIO),
+    cmd("audio/open/noise", "", DUMMY_AUDIO),
     cmd("audio/open/video", "GLOBAL_AUDIO_FROM_VIDEO", ""),
-    cmd("audio/opt/autocommit", "", AUDIO_OPTION),
-    cmd("audio/opt/autonext", "", AUDIO_OPTION),
-    cmd("audio/opt/autoscroll", "", AUDIO_OPTION),
-    cmd("audio/opt/spectrum", "", AUDIO_OPTION),
-    cmd("audio/opt/vertical_link", "", AUDIO_OPTION),
+    cmd("audio/opt/autocommit", "", AUDIO_SETTING),
+    cmd("audio/opt/autonext", "", AUDIO_SETTING),
+    cmd("audio/opt/autoscroll", "", AUDIO_SETTING),
+    cmd("audio/opt/spectrum", "", AUDIO_SETTING),
+    cmd("audio/opt/vertical_link", "", AUDIO_SETTING),
     cmd("audio/play/current", "AUDIO_PLAY", ""),
     cmd("audio/play/line", "AUDIO_PLAY_LINE", ""),
     cmd("audio/play/selection", "AUDIO_PLAY", ""),
@@ -138,8 +102,8 @@ const COMMANDS: &[AegisubCommand] = &[
     cmd("audio/scroll/left", "AUDIO_SCROLL_RIGHT", ""),
     cmd("audio/scroll/right", "AUDIO_SCROLL_LEFT", ""),
     cmd("audio/stop", "AUDIO_STOP", ""),
-    cmd("audio/view/spectrum", "", AUDIO_OPTION),
-    cmd("audio/view/waveform", "", AUDIO_OPTION),
+    cmd("audio/view/spectrum", "", AUDIO_SETTING),
+    cmd("audio/view/waveform", "", AUDIO_SETTING),
     cmd("edit/clear", "GLOBAL_REMOVE_TEXT", ""),
     cmd("edit/clear/text", "GLOBAL_REMOVE_TEXT_KEEP_TAGS", ""),
     cmd("edit/color/outline", "EDITBOX_CHANGE_COLOR_OUTLINE", ""),
@@ -260,20 +224,12 @@ const COMMANDS: &[AegisubCommand] = &[
     cmd("subtitle/new", "GLOBAL_ADD_PAGE", ""),
     cmd("subtitle/open", "GLOBAL_OPEN_SUBS", ""),
     cmd("subtitle/open/autosave", "GLOBAL_OPEN_AUTO_SAVE", ""),
-    cmd(
-        "subtitle/open/charset",
-        "",
-        "HikariSub detects the encoding; files that are not UTF-8 are asked about",
-    ),
+    cmd("subtitle/open/charset", "", "settings-import-note-charset"),
     cmd("subtitle/open/video", "GRID_SUBS_FROM_MKV", ""),
     cmd("subtitle/properties", "GLOBAL_OPEN_ASS_PROPERTIES", ""),
     cmd("subtitle/save", "GLOBAL_SAVE_SUBS", ""),
     cmd("subtitle/save/as", "GLOBAL_SAVE_SUBS_AS", ""),
-    cmd(
-        "subtitle/select/all",
-        "",
-        "Select all is the grid's own Ctrl+A",
-    ),
+    cmd("subtitle/select/all", "", "settings-import-note-select-all"),
     cmd("subtitle/select/visible", "GRID_SELECT_VISIBLE_LINES", ""),
     cmd("subtitle/spellcheck", "GLOBAL_OPEN_SPELLCHECKER", ""),
     cmd("time/continuous/end", "GRID_MAKE_CONTINOUS_NEXT_LINE", ""),
@@ -317,54 +273,30 @@ const COMMANDS: &[AegisubCommand] = &[
     cmd("tool/font_collector", "GLOBAL_OPEN_FONT_COLLECTOR", ""),
     cmd("tool/line/select", "GLOBAL_OPEN_SELECT_LINES", ""),
     cmd("tool/resampleres", "GLOBAL_OPEN_SUBS_RESAMPLE", ""),
-    cmd("tool/style/assistant", "", STYLING),
+    cmd("tool/style/assistant", "", NONE),
     cmd("tool/style/manager", "GLOBAL_OPEN_STYLE_MANAGER", ""),
-    cmd("tool/styling_assistant/commit", "", STYLING),
-    cmd("tool/styling_assistant/preview", "", STYLING),
+    cmd("tool/styling_assistant/commit", "", NONE),
+    cmd("tool/styling_assistant/preview", "", NONE),
     cmd("tool/time/kanji", "GLOBAL_KANJI_TIMER", ""),
     cmd(
         "tool/time/postprocess",
         "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
         "",
     ),
-    cmd("tool/translation_assistant", "", TRANSLATION),
-    cmd("tool/translation_assistant/commit", "", TRANSLATION),
-    cmd(
-        "tool/translation_assistant/insert_original",
-        "",
-        TRANSLATION,
-    ),
-    cmd("tool/translation_assistant/next", "", TRANSLATION),
-    cmd("tool/translation_assistant/prev", "", TRANSLATION),
-    cmd("tool/translation_assistant/preview", "", TRANSLATION),
-    cmd(
-        "video/aspect/cinematic",
-        "",
-        "the aspect ratio is chosen in Change aspect ratio…",
-    ),
+    cmd("tool/translation_assistant", "", NONE),
+    cmd("tool/translation_assistant/commit", "", NONE),
+    cmd("tool/translation_assistant/insert_original", "", NONE),
+    cmd("tool/translation_assistant/next", "", NONE),
+    cmd("tool/translation_assistant/prev", "", NONE),
+    cmd("tool/translation_assistant/preview", "", NONE),
+    cmd("video/aspect/cinematic", "", ASPECT),
     cmd("video/aspect/custom", "VIDEO_ASPECT_RATIO", ""),
-    cmd(
-        "video/aspect/default",
-        "",
-        "the aspect ratio is chosen in Change aspect ratio…",
-    ),
-    cmd(
-        "video/aspect/full",
-        "",
-        "the aspect ratio is chosen in Change aspect ratio…",
-    ),
-    cmd(
-        "video/aspect/wide",
-        "",
-        "the aspect ratio is chosen in Change aspect ratio…",
-    ),
+    cmd("video/aspect/default", "", ASPECT),
+    cmd("video/aspect/full", "", ASPECT),
+    cmd("video/aspect/wide", "", ASPECT),
     cmd("video/close", "VIDEO_DELETE_FILE", ""),
     cmd("video/copy_coordinates", "", NONE),
-    cmd(
-        "video/detach",
-        "",
-        "HikariSub moves the video panel by its layout",
-    ),
+    cmd("video/detach", "", "settings-import-note-detach"),
     cmd("video/details", "GLOBAL_VIDEO_DETAILS", ""),
     cmd("video/focus_seek", "", NONE),
     cmd(
@@ -504,18 +436,11 @@ fn key_of_aegisub_name(name: &str) -> String {
 /// Parses Aegisub's `hotkey.json` (both 3.2 string lists and 3.1 `{modifiers, key}` objects).
 pub fn read_aegisub_hotkey_file(text: &str) -> AegisubHotkeyFile {
     let mut out = AegisubHotkeyFile::default();
-    let parsed: Value = match serde_json::from_str(text) {
-        Ok(value) => value,
-        Err(err) => {
-            out.error = format!("not JSON: {err}");
-            return out;
-        }
-    };
-    let Some(root) = parsed.as_object() else {
-        out.error = "not a hotkey.json: the file is no JSON object".to_owned();
+    let Ok(Value::Object(root)) = serde_json::from_str(text) else {
+        out.malformed = true;
         return out;
     };
-    for (context, commands_val) in root {
+    for (context, commands_val) in &root {
         let Some(commands) = commands_val.as_object() else {
             continue;
         };

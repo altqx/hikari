@@ -322,6 +322,8 @@ options-glossary = อภิธานศัพท์
 
 options-change-the-active-line-when = เปลี่ยนบรรทัดปัจจุบันเมื่อเพิ่มลงในส่วนที่เลือก
 
+options-do-not-centre-the-active = ไม่จัดบรรทัดปัจจุบันให้อยู่กึ่งกลางเมื่อเลื่อนไปยังบรรทัดนั้น
+
 options-keep-the-selection-when-duplicating = คงส่วนที่เลือกไว้เมื่อทำสำเนาบรรทัด
 
 options-find-the-visible-line-after = ค้นหาบรรทัดที่มองเห็นหลังออกจากโหมดเต็มหน้าจอ

@@ -923,10 +923,6 @@ agent-visual-frame-unavailable = சட்டக முன்னோட்டம�
 
 agent-clip-preview-title = உட்பொதித்த முன்னோட்டத் துண்டு
 
-agent-clip-play = இயக்கு
-
-agent-clip-pause = இடைநிறுத்து
-
 agent-clip-open = முன்னோட்டத்தைத் திற
 
 agent-clip-jump = தொடக்கத்திற்குத் தாவு
@@ -942,6 +938,8 @@ agent-batch-mode-hss = HSS ஒட்டு
 agent-batch-mode-apply = தொகுப்புத் திருத்தம்
 
 agent-batch-dry-run = சோதனை இயக்கம்
+
+agent-batch-not-applied = பயன்படுத்தப்படவில்லை
 
 agent-batch-affected-lines =
     { $count ->
@@ -1111,6 +1109,8 @@ agent-swarm-bible-empty = சொற்களஞ்சியம் அல்ல�
 
 agent-swarm-bible-lock = பூட்டு
 
+agent-swarm-bible-lock-failed = இந்தச் சொல் இந்த இயக்கத்திற்கு மட்டுமே பூட்டப்பட்டுள்ளது. GLOSSARY.md கோப்பைப் புதுப்பிக்க முடியவில்லை.
+
 agent-swarm-bible-conflict = முரண்பாடு
 
 agent-swarm-bible-policy-locked = பூட்டப்பட்டது
@@ -1174,6 +1174,8 @@ agent-swarm-board-placeholder-all = பலகைக்குச் செய்�
 agent-swarm-board-target-all = அனைத்தும்
 
 agent-swarm-board-send = அனுப்பு
+
+agent-swarm-message-unsent = உங்கள் செய்தியை Swarm-க்கு அனுப்ப முடியவில்லை. மீண்டும் முயலவும்.
 
 agent-swarm-board-seq = #{ $seq }
 

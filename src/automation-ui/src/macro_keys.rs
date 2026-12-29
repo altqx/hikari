@@ -53,18 +53,18 @@ fn problem_of(problem: AliasProblem) -> MacroProblem {
     }
 }
 
-/// Says why a shortcut imported for a macro would run nothing with the scripts loaded now; empty
+/// Says why a shortcut imported for a macro would run nothing with the scripts loaded now; `None`
 /// when it works or its script is still loading.
-pub fn imported_macro_problems(cx: &mut App) -> impl Fn(&str) -> String + Send + Sync + use<> {
+pub fn imported_macro_problems(
+    cx: &mut App,
+) -> impl Fn(&str) -> Option<MacroProblem> + Send + Sync + use<> {
     let scripts = runtime(cx).ok().map(|handle| {
         let registry = handle.update(cx, |rt, _| rt.registry().clone());
         (registry, handle.read(cx).scripts().to_vec())
     });
     move |alias| {
-        let problem = scripts
-            .as_ref()
-            .and_then(|(registry, scripts)| imported_macro_problem(alias, registry, scripts));
-        problem.unwrap_or_default().to_owned()
+        let (registry, scripts) = scripts.as_ref()?;
+        imported_macro_problem(alias, registry, scripts)
     }
 }
 
@@ -72,20 +72,13 @@ fn imported_macro_problem(
     alias: &str,
     registry: &AutomationRegistry,
     scripts: &[ScriptStatus],
-) -> Option<&'static str> {
+) -> Option<MacroProblem> {
     let file = alias.rsplit_once(':').map_or(alias, |(file, _)| file);
     let mut same_file = scripts.iter().filter(|s| script_file_name(&s.path) == file);
     if same_file.any(|s| s.state == ScriptState::Loading) {
         return None;
     }
-    Some(match registry.resolve(alias, None).problem? {
-        AliasProblem::MissingScript => "no loaded script has this file name",
-        AliasProblem::BasenameCollision => "several loaded scripts have this file name",
-        AliasProblem::OrdinalOutOfRange => "the script has no macro of this ordinal",
-        AliasProblem::MalformedAlias | AliasProblem::RegistrationChanged => {
-            "the script's registration differs"
-        }
-    })
+    registry.resolve(alias, None).problem.map(problem_of)
 }
 
 /// Whether several loaded scripts share the file name, so a shortcut can't tell their macros apart.
@@ -218,12 +211,9 @@ mod tests {
         let cases = [
             ("one.lua:0", None),
             ("late.lua:0", None),
-            ("one.lua:1", Some("the script has no macro of this ordinal")),
-            ("gone.lua:0", Some("no loaded script has this file name")),
-            (
-                "twice.lua:0",
-                Some("several loaded scripts have this file name"),
-            ),
+            ("one.lua:1", Some(MacroProblem::NoSuchMacro)),
+            ("gone.lua:0", Some(MacroProblem::MissingScript)),
+            ("twice.lua:0", Some(MacroProblem::SeveralScripts)),
         ];
         for (alias, problem) in cases {
             assert_eq!(

@@ -504,7 +504,9 @@ fi
 if want upgrade; then
     [ -n "$old" ] || fail "upgrade needs --old"
     install_pkgs "${tools[@]}"
-    for from in "$old"/hikarisub-0.0.*-linux-* "$old"/hikarisub-0.1.0-*-linux-*; do
+    core=${version%%-*}
+    from_same_core=0
+    for from in "$old"/hikarisub-0.0.*-linux-* "$old"/hikarisub-"$core"-*-linux-*; do
         case "$from" in
             *.deb) [ $family = deb ] || continue ;;
             *.rpm) [ $family != deb ] || continue ;;
@@ -520,7 +522,9 @@ if want upgrade; then
         [ ! -e /opt/hikarisub/legacy-only.txt ] || fail "a file of the old payload survived the upgrade"
         check_home
         pass "upgrade $before -> $(installed_version), \$HOME untouched"
+        [[ "${from##*/}" != "hikarisub-$core-"* ]] || from_same_core=1
     done
+    [ $from_same_core = 1 ] || fail "no earlier $core package in $old to upgrade from"
     if [ $family = deb ]; then
         dpkg --compare-versions 0.0.9-1 lt 0.1.0~beta.1-1 && dpkg --compare-versions 0.1.0~beta.1-1 lt 0.1.0-1 ||
             fail "dpkg version order"

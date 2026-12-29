@@ -141,3 +141,137 @@ settings-import-the-import-could-not-be = เตรียมการนำเ�
 settings-import-there-is-no-earlier-generation = ไม่มีข้อมูลสำรองการตั้งค่าก่อนหน้าให้กู้คืน
 
 settings-import-the-settings-before-the-import = การตั้งค่าก่อนหน้าจะมีผลเมื่อเริ่มโปรแกรมครั้งถัดไป
+
+settings-import-note-file-encoding = อ่านเป็น { $arg1 }
+
+settings-import-note-file-records = จำนวนรายการที่อ่าน: { $arg1 }
+
+settings-import-note-file-not-text = ไม่ใช่ข้อความที่ถูกต้อง จึงไม่อ่านข้อมูลจากไฟล์นี้
+
+settings-import-note-file-choose-encoding = ไม่ใช่ UTF-8 จะยังไม่อ่านข้อมูลจนกว่าจะเลือกการเข้ารหัส
+
+settings-import-note-file-too-large = ใหญ่กว่า 16 MB จึงไม่อ่านข้อมูลจากไฟล์นี้
+
+settings-import-note-old-names = มาจากรุ่นที่เก่ากว่า: อ่านชื่อเก่าเป็นชื่อใหม่
+
+settings-import-note-unclosed-block = ข้ามบล็อกที่ไม่มี “{ "}" }” ปิดท้าย
+
+settings-import-note-short-config = รุ่นเดิมไม่ใช้ไฟล์ที่มีไม่เกิน 10 รายการ
+
+settings-import-note-hotkeys-outdated = รุ่นเดิมถือว่าไฟล์นี้ล้าสมัยและใช้คีย์ลัดเริ่มต้นแทน
+
+settings-import-note-hotkeys-recovered = รุ่นเดิมใช้คีย์ลัดเริ่มต้นแทนไฟล์นี้ แต่ที่นี่จะอ่านคีย์ลัดจากไฟล์
+
+settings-import-note-personal-dictionary = พจนานุกรมส่วนตัว
+
+settings-import-note-fix-minor-errors = HikariSub ไม่มีฟังก์ชันแก้ไขข้อผิดพลาดเล็กน้อยแล้ว
+
+settings-import-note-themes = ไม่นำเข้าธีมและสีธีมของรุ่นเดิม
+
+settings-import-note-renamed = เปลี่ยนชื่อจาก { $arg1 }
+
+settings-import-note-no-toolbar = HikariSub ไม่มีแถบเครื่องมือหลัก
+
+settings-import-note-updater = ใช้ค่าเริ่มต้นของ HikariSub แทน
+
+settings-import-note-editor-always = ตัวแก้ไขแสดงอยู่เสมอ โดยใช้เลย์เอาต์แทนสวิตช์เดิม
+
+settings-import-note-layouts = ใช้เลย์เอาต์สำเร็จรูปและเลย์เอาต์ที่บันทึกไว้แทนการจัดมุมมองเดิม
+
+settings-import-note-old-name = ชื่อเก่าที่รุ่นเดิมเลิกอ่านแล้ว
+
+settings-import-note-unknown-option = HikariSub ไม่รู้จักการตั้งค่านี้
+
+settings-import-note-read-as = ค่าไม่ถูกต้อง รุ่นเดิมอ่านเป็น “{ $arg1 }”
+
+settings-import-note-not-settled = เก็บไว้ให้ตรวจสอบ: HikariSub อาจไม่ได้ใช้ค่านี้
+
+settings-import-note-foreign-path = มีเส้นทางจากระบบปฏิบัติการอื่น
+
+settings-import-note-no-renderer = ไม่ได้ติดตั้ง { $arg1 } ไว้ที่นี่ จึงใช้ libass
+
+settings-import-note-yours-kept = คงค่าปัจจุบันไว้ เว้นแต่จะเลือกนำเข้า
+
+settings-import-note-changed-since = มีการเปลี่ยนแปลงหลังการนำเข้าครั้งล่าสุด จึงคงค่าปัจจุบันไว้
+
+settings-import-note-set-again = ตั้งค่าซ้ำที่ { $arg1 } โดยใช้ค่าสุดท้าย
+
+settings-import-note-audio-reset = รุ่นเดิมใช้ค่าเริ่มต้นของเสียง เพราะไม่มี AudioConfig.txt หรือเป็นไฟล์จากรุ่นอื่น
+
+settings-import-note-not-in-files = ไม่มีในไฟล์ของรุ่นเดิม จึงคงค่าปัจจุบันไว้
+
+settings-import-note-blank-keys = ไม่ได้กำหนดปุ่มไว้ ซึ่งไม่ได้แปลว่าตั้งใจยกเลิกคีย์ลัด
+
+settings-import-note-bad-macro-name = ชื่อนี้ไม่ได้บอกว่าเป็นของสคริปต์และมาโครใด
+
+settings-import-note-macro-later = จะจับคู่กับสคริปต์เมื่อโหลดสคริปต์
+
+settings-import-note-macro-taken = มีมาโครอื่นใช้ปุ่มเหล่านี้อยู่แล้ว
+
+settings-import-note-exit-closes = คำสั่งออกด้วย Alt+F4 ที่นี่จะปิดเฉพาะหน้าต่างนั้น เหมือนคำสั่งปิดหน้าต่าง
+
+settings-import-note-no-panel-letter = ไม่ได้ระบุว่าคีย์ลัดนี้เป็นของแผงใด
+
+settings-import-note-no-such-key = HikariSub ไม่มีปุ่มชื่อ “{ $arg1 }”
+
+settings-import-note-keys-as-text = ปุ่มเหล่านี้ไม่มีปุ่มที่ตรงกันที่นี่ จึงเก็บไว้เป็นข้อความ
+
+settings-import-note-default-not-listed = ไม่มีในไฟล์ของรุ่นเดิม ซึ่งขณะนั้นใช้ { $arg1 } เลือกรายการนี้เพื่อยกเลิกคีย์ลัด
+
+settings-import-note-legacy-unbound = ไม่มีในไฟล์ของรุ่นเดิม จึงไม่มีปุ่มกำหนดไว้ เลือกรายการนี้เพื่อยกเลิกคีย์ลัด
+
+settings-import-note-your-keys = คีย์ลัดที่ตั้งไว้สำหรับ { $arg1 } ใช้ปุ่มเหล่านี้ โปรดตรวจสอบก่อนนำเข้า
+
+settings-import-note-default-keys = คีย์ลัดเริ่มต้นของ { $arg1 } ใช้ปุ่มเหล่านี้
+
+settings-import-note-keys-go-to = ปุ่มของรายการนี้จะเป็นของ { $arg1 }
+
+settings-import-note-aegisub-unbound = Aegisub ไม่ได้กำหนดปุ่มให้คำสั่งนี้ในแผงนี้ เลือกรายการนี้เพื่อยกเลิกคีย์ลัด
+
+settings-import-note-indexing = การทำดัชนีทำงานโดยอัตโนมัติ
+
+settings-import-note-macros-panel = มาโครและคีย์ลัดของมาโครอยู่ในแผงสคริปต์อัตโนมัติ
+
+settings-import-note-dummy-audio = วิดีโอจำลองมีเสียงเงียบของตัวเอง
+
+settings-import-note-save-as = คำสั่งบันทึกเป็นจะแปลงเป็น ASS
+
+settings-import-note-export-as = คำสั่งส่งออกเป็นจะเขียนสำเนาในรูปแบบนั้น
+
+settings-import-note-aegisub-hotkeys = จำนวนคีย์ลัด Aegisub ที่อ่าน: { $arg1 }
+
+settings-import-note-aegisub-invalid = ไม่ใช่ไฟล์คีย์ลัด Aegisub ที่ถูกต้อง จึงไม่อ่านข้อมูลจากไฟล์นี้
+
+settings-import-note-no-command = HikariSub ไม่มีคำสั่งนี้
+
+settings-import-note-recent-menu = เป็นเมนูไฟล์ล่าสุด ไม่ใช่คำสั่ง
+
+settings-import-note-mac-window = คำสั่งหน้าต่างของ macOS ซึ่งใช้คีย์ลัดของระบบแทน
+
+settings-import-note-audio-setting = ตั้งค่าได้ที่ การตั้งค่า › เสียง
+
+settings-import-note-language = ตั้งค่าภาษาได้ที่ การตั้งค่า › ทั่วไป
+
+settings-import-note-new-window = ย้ายแท็บออกมาเพื่อเปิดหน้าต่างใหม่
+
+settings-import-note-karaoke = ใช้สวิตช์คาราโอเกะในแผงเสียง
+
+settings-import-note-charset = HikariSub ตรวจหาการเข้ารหัสของไฟล์เอง
+
+settings-import-note-select-all = ตารางใช้ Ctrl+A สำหรับเลือกทั้งหมดเสมอ
+
+settings-import-note-aspect = ใช้คำสั่งเปลี่ยนอัตราส่วนภาพแทน
+
+settings-import-note-detach = เปลี่ยนเลย์เอาต์เพื่อย้ายแผงวิดีโอ
+
+settings-import-note-no-panel = HikariSub ไม่มีแผงสำหรับ “{ $arg1 }”
+
+settings-import-note-one-key = แต่ละแผงเก็บคีย์ลัดได้หนึ่งชุดต่อคำสั่ง โดยนำเข้า { $arg1 }
+
+settings-import-note-keys-taken = ปุ่มเหล่านี้เป็นของ { $arg1 } ซึ่งมาก่อน
+
+settings-import-note-copied = คัดลอกโดยไม่เปลี่ยนแปลง
+
+settings-import-note-dictionary-pair = พจนานุกรมต้องมีทั้งไฟล์ .dic และ .aff
+
+settings-import-note-bundled = จะแทนที่พจนานุกรมชื่อเดียวกันที่มาพร้อมกับ HikariSub

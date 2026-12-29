@@ -515,6 +515,12 @@ main-window-you-already-have-the-latest = உங்களிடம் ஏற்�
 
 main-window-cannot-check-for-updates = புதுப்பிப்புகளைச் சரிபார்க்க முடியவில்லை
 
+main-window-update-skipped-unread = { $arg1 } தவிர்க்கப்பட்டது: அதன் புதுப்பிப்பு மேனிஃபெஸ்ட்டைப் படிக்க முடியவில்லை ({ $arg2 }).
+
+main-window-update-skipped-signature = { $arg1 } தவிர்க்கப்பட்டது: அதன் புதுப்பிப்பு மேனிஃபெஸ்ட்டைச் சரிபார்க்க முடியவில்லை ({ $arg2 }).
+
+main-window-update-skipped-invalid = { $arg1 } தவிர்க்கப்பட்டது: அதன் புதுப்பிப்பு மேனிஃபெஸ்ட் செல்லாது.
+
 main-window-a-new-version-is-available = புதிய பதிப்பு கிடைக்கிறது
 
 main-window-this-version-needs-windows-or = இந்தப் பதிப்புக்கு Windows { $arg1 } அல்லது அதற்குப் பிந்தையது தேவை.

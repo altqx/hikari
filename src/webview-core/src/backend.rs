@@ -143,9 +143,12 @@ pub trait WebViewBackend: Send + Sync {
     fn pump_events(&self) {}
 }
 
-/// Stub backend used when the `webview-panel` Cargo feature is disabled (AlmaLinux 9).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct DisabledWebViewBackend;
+/// Stub backend used when the `webview-panel` Cargo feature is disabled and no add-on takes its place.
+#[derive(Debug, Default, Clone)]
+pub struct DisabledWebViewBackend {
+    /// Why the add-on isn't there, for the panels that ask for it.
+    pub reason: Option<String>,
+}
 
 static DISABLED_LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
 
@@ -164,7 +167,10 @@ impl WebViewBackend for DisabledWebViewBackend {
         _config: WebViewCreateConfig,
         _callbacks: WebViewCallbacks,
     ) -> Result<Box<dyn WebViewHandle>, String> {
-        Err("Web view panels are disabled in this build.".to_string())
+        let reason = self.reason.as_deref();
+        Err(reason
+            .unwrap_or("Web view panels are disabled in this build.")
+            .to_owned())
     }
 
     fn limits_proof(&self) -> &LimitsProof {

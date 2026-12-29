@@ -63,9 +63,10 @@ fn percent_decoded(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((&first, after)) = rest.split_first() {
-        let code = (first == b'%')
-            .then(|| std::str::from_utf8(after.get(..2)?).ok())
-            .flatten()
+        let code = after
+            .get(..2)
+            .filter(|hex| first == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|hex| std::str::from_utf8(hex).ok())
             .and_then(|hex| u8::from_str_radix(hex, 16).ok());
         bytes.push(code.unwrap_or(first));
         rest = if code.is_some() { &after[2..] } else { after };
@@ -137,6 +138,13 @@ mod tests {
                 SignInPrompt::Password {
                     address: own("https://git.example.org"),
                     user: own("ana@mail.example"),
+                },
+            ),
+            (
+                "Password for 'https://a%+5@git.example.org': ",
+                SignInPrompt::Password {
+                    address: own("https://git.example.org"),
+                    user: own("a%+5"),
                 },
             ),
             (

@@ -174,7 +174,7 @@ conversion-value-s-could-not-be =
        *[other] ปรับขนาดไม่ได้ { $count } ค่า
     }
 
-conversion-line-was-only-scaled-it = บรรทัด { $arg1 } ถูกปรับขนาดเท่านั้น เนื่องจากมีการเคลื่อนที่ เปลี่ยนรูปร่างตามเวลา หรือวัดขนาดไม่ได้
+conversion-line-was-only-scaled-it = บรรทัด { $arg1 } ถูกปรับขนาดเท่านั้น เนื่องจากมีการเคลื่อนที่ ซ้อนเรียงกับบรรทัดอื่น เปลี่ยนรูปร่างตามเวลา หรือวัดขนาดไม่ได้
 
 conversion-rotated-line-s-could-not =
     { $count ->

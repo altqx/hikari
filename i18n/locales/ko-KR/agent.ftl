@@ -980,10 +980,6 @@ agent-visual-frame-unavailable = 프레임 미리 보기를 사용할 수 없습
 
 agent-clip-preview-title = 자막 합성 미리 보기 클립
 
-agent-clip-play = 재생
-
-agent-clip-pause = 일시 정지
-
 agent-clip-open = 미리 보기 열기
 
 agent-clip-jump = 처음으로 이동
@@ -999,6 +995,8 @@ agent-batch-mode-hss = HSS 패치
 agent-batch-mode-apply = 일괄 편집
 
 agent-batch-dry-run = 모의 실행
+
+agent-batch-not-applied = 적용되지 않음
 
 agent-batch-affected-lines =
     { $count ->
@@ -1168,6 +1166,8 @@ agent-swarm-bible-empty = 불러온 용어집이나 캐릭터 설정집이 없�
 
 agent-swarm-bible-lock = 잠금
 
+agent-swarm-bible-lock-failed = 용어가 이번 실행에서만 잠깁니다. GLOSSARY.md를 업데이트하지 못했습니다.
+
 agent-swarm-bible-conflict = 충돌
 
 agent-swarm-bible-policy-locked = 잠금
@@ -1231,6 +1231,8 @@ agent-swarm-board-placeholder-all = 보드에 메시지 보내기 또는 @워커
 agent-swarm-board-target-all = 전체
 
 agent-swarm-board-send = 보내기
+
+agent-swarm-message-unsent = 스웜에 메시지를 보내지 못했습니다. 다시 시도하십시오.
 
 agent-swarm-board-seq = #{ $seq }
 

@@ -138,6 +138,26 @@ fn fresh_line() -> Line {
     }
 }
 
+fn on_one_line(text: &str, instead: &str) -> String {
+    text.replace("\r\n", "\n").replace(['\r', '\n'], instead)
+}
+
+fn event_text(text: &str) -> String {
+    on_one_line(text, "\\N")
+}
+
+pub(crate) fn column_text(text: &str) -> String {
+    on_one_line(text, " ").replace(',', ";")
+}
+
+fn replacement(current: &[u8], given: &str, storable: fn(&str) -> String) -> Option<Vec<u8>> {
+    if current == given.as_bytes() {
+        return None;
+    }
+    let stored = storable(given).into_bytes();
+    (current != stored).then_some(stored)
+}
+
 fn apply_line_fields(line: &mut Line, obj: &Value) -> bool {
     let Some(fields) = obj.get("fields").unwrap_or(obj).as_object() else {
         return false;
@@ -213,41 +233,41 @@ fn apply_line_fields(line: &mut Line, obj: &Value) -> bool {
             }
             "style" => {
                 if let Some(s) = v.as_str()
-                    && line.style.as_slice() != s.as_bytes()
+                    && let Some(stored) = replacement(line.style.as_slice(), s, column_text)
                 {
-                    line.style = s.as_bytes().into();
+                    line.style = stored.into();
                     changed = true;
                 }
             }
             "actor" => {
                 if let Some(s) = v.as_str()
-                    && line.actor.as_slice() != s.as_bytes()
+                    && let Some(stored) = replacement(&line.actor, s, column_text)
                 {
-                    line.actor = s.as_bytes().to_vec();
+                    line.actor = stored;
                     changed = true;
                 }
             }
             "effect" => {
                 if let Some(s) = v.as_str()
-                    && line.effect.as_slice() != s.as_bytes()
+                    && let Some(stored) = replacement(&line.effect, s, column_text)
                 {
-                    line.effect = s.as_bytes().to_vec();
+                    line.effect = stored;
                     changed = true;
                 }
             }
             "text" => {
                 if let Some(s) = v.as_str()
-                    && line.text.as_slice() != s.as_bytes()
+                    && let Some(stored) = replacement(&line.text, s, event_text)
                 {
-                    line.text = s.as_bytes().to_vec();
+                    line.text = stored;
                     changed = true;
                 }
             }
             "translation" => {
                 if let Some(s) = v.as_str()
-                    && line.translation() != s.as_bytes()
+                    && let Some(stored) = replacement(line.translation(), s, event_text)
                 {
-                    line.set_translation(s.as_bytes().to_vec());
+                    line.set_translation(stored);
                     changed = true;
                 }
             }
@@ -266,7 +286,7 @@ fn apply_style_fields(style: &mut StyleValues, fields: &Value) {
         return;
     };
     for (k, v) in map {
-        let bytes = || v.as_str().unwrap_or("").as_bytes().to_vec();
+        let bytes = || column_text(v.as_str().unwrap_or("")).into_bytes();
         match k.as_str() {
             "name" => style.name = bytes(),
             "fontname" => style.fontname = bytes(),
@@ -553,7 +573,8 @@ pub(crate) fn op_document_apply(
                             }
                         }
                         "set_style" => {
-                            let name = edit.get("name").and_then(Value::as_str).unwrap_or("");
+                            let name =
+                                column_text(edit.get("name").and_then(Value::as_str).unwrap_or(""));
                             let styles = decode_styles(doc);
                             let found_idx = styles
                                 .iter()
@@ -617,10 +638,11 @@ pub(crate) fn op_document_apply(
                             }
                         }
                         "delete_style" => {
-                            let name = edit.get("name").and_then(Value::as_str).unwrap_or("");
+                            let name =
+                                column_text(edit.get("name").and_then(Value::as_str).unwrap_or(""));
                             if !doc.remove_style(name.as_bytes()) {
                                 let mut d = Map::new();
-                                d.insert("style".to_owned(), Value::String(name.to_owned()));
+                                d.insert("style".to_owned(), Value::String(name.clone()));
                                 problem = Some(edit_refuse(
                                     edit_idx,
                                     errors::NOT_FOUND,
@@ -632,15 +654,16 @@ pub(crate) fn op_document_apply(
                             changed = true;
                         }
                         "set_info" => {
-                            let key = edit.get("key").and_then(Value::as_str).unwrap_or("");
+                            let key = on_one_line(
+                                edit.get("key").and_then(Value::as_str).unwrap_or(""),
+                                " ",
+                            );
                             let current = doc.script_info(key.as_bytes());
                             match edit.get("value") {
                                 Some(Value::String(val)) => {
-                                    if current != Some(val.as_bytes()) {
-                                        if !doc.set_script_info(
-                                            key.as_bytes(),
-                                            val.as_bytes().to_vec(),
-                                        ) {
+                                    let stored = on_one_line(val, " ").into_bytes();
+                                    if current != Some(stored.as_slice()) {
+                                        if !doc.set_script_info(key.as_bytes(), stored) {
                                             problem = Some(edit_refuse(
                                                 edit_idx,
                                                 errors::REFUSED,

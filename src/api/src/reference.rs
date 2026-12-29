@@ -1149,38 +1149,44 @@ mod tests {
 
     #[test]
     fn api_reference_does_not_break_v1() {
-        let frozen = api_reference();
+        let frozen = OrderedJson::parse(&read_text("tests/api/reference-v1.json")).unwrap();
         let now = api_reference();
-        for op in frozen.find("operations").unwrap().as_array().unwrap() {
-            let name = field_text(op, "name");
-            let current = now
-                .find("operations")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|o| field_text(o, "name") == name)
-                .unwrap();
-            assert_eq!(op.find("access"), current.find("access"));
-            assert!(
-                breaks(
-                    op.find("params").unwrap(),
-                    current.find("params").unwrap(),
-                    Side::Params,
-                    &name
-                )
-                .is_empty()
-            );
-            assert!(
-                breaks(
-                    op.find("result").unwrap(),
-                    current.find("result").unwrap(),
-                    Side::Result,
-                    &name
-                )
-                .is_empty()
-            );
+        let mut broken = Vec::new();
+        for (list, schemas) in [
+            (
+                "operations",
+                &[("params", Side::Params), ("result", Side::Result)][..],
+            ),
+            ("events", &[("data", Side::Result)][..]),
+        ] {
+            let current = now.find(list).unwrap().as_array().unwrap();
+            for then in frozen.find(list).unwrap().as_array().unwrap() {
+                let name = field_text(then, "name");
+                let Some(kept) = current.iter().find(|c| field_text(c, "name") == name) else {
+                    broken.push(format!("{name} removed"));
+                    continue;
+                };
+                if then.find("access") != kept.find("access") {
+                    broken.push(format!("{name} access changed"));
+                }
+                for (key, side) in schemas {
+                    broken.extend(breaks(
+                        then.find(key).unwrap(),
+                        kept.find(key).unwrap(),
+                        *side,
+                        &format!("{name} {key}"),
+                    ));
+                }
+            }
         }
+        let defs = now.find("$defs").unwrap();
+        for (name, then) in frozen.find("$defs").unwrap().as_object().unwrap() {
+            match defs.find(name) {
+                Some(kept) => broken.extend(breaks(then, kept, Side::Defs, name)),
+                None => broken.push(format!("{name} removed")),
+            }
+        }
+        assert_eq!(broken, Vec::<String>::new());
     }
 
     #[test]

@@ -859,10 +859,6 @@ agent-visual-frame-unavailable = Không có bản xem trước khung hình
 
 agent-clip-preview-title = Đoạn xem trước đã ghép phụ đề
 
-agent-clip-play = Phát
-
-agent-clip-pause = Tạm dừng
-
 agent-clip-open = Mở xem trước
 
 agent-clip-jump = Về đầu đoạn
@@ -878,6 +874,8 @@ agent-batch-mode-hss = Bản vá HSS
 agent-batch-mode-apply = Sửa hàng loạt
 
 agent-batch-dry-run = Chạy thử
+
+agent-batch-not-applied = Chưa áp dụng
 
 agent-batch-affected-lines = { $count } dòng
 
@@ -1027,6 +1025,8 @@ agent-swarm-bible-empty = Chưa tải bảng thuật ngữ hay hồ sơ nhân v�
 
 agent-swarm-bible-lock = Khoá
 
+agent-swarm-bible-lock-failed = Thuật ngữ chỉ được khoá trong lượt chạy này. Không thể cập nhật GLOSSARY.md.
+
 agent-swarm-bible-conflict = Xung đột
 
 agent-swarm-bible-policy-locked = Đã khoá
@@ -1090,6 +1090,8 @@ agent-swarm-board-placeholder-all = Nhắn lên bảng tin hoặc @nhắc tên m
 agent-swarm-board-target-all = Tất cả
 
 agent-swarm-board-send = Gửi
+
+agent-swarm-message-unsent = Không thể gửi tin nhắn của bạn tới Swarm. Hãy thử lại.
 
 agent-swarm-board-seq = #{ $seq }
 

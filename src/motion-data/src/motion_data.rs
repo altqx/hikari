@@ -28,9 +28,11 @@ pub struct FrameTimes {
 }
 
 impl FrameTimes {
-    /// Everything that a frame's time is worked out from.
+    /// Everything that a frame's time is worked out from, as the Lua helper reads it: the rate and the end of the last
+    /// frame in billionths, then the frame starts.
     pub fn as_numbers(&self) -> impl Iterator<Item = i64> + '_ {
-        let ends = [self.numerator, self.last];
+        const SCALE: i64 = 1_000_000_000 / TIMECODES_DENOMINATOR;
+        let ends = [self.numerator, self.last].map(|number| number.saturating_mul(SCALE));
         ends.into_iter().chain(self.starts.iter().copied())
     }
 
@@ -1239,13 +1241,13 @@ fn plan_extend(
     match at {
         ExtendAt::Start => {
             let frame = times.frame_from_ms(ms_of(target.start.value)) - i64::from(frames);
-            if frame <= 0 {
+            if frame < 0 {
                 return Err(ExtendFailure {
                     problem: ExtendProblem::BeforeVideo,
                     row: row_of(doc, target.id),
                 });
             }
-            grown.start.value = time_of(times.ms_from_frame(frame));
+            grown.start.value = time_of(times.ms_from_frame(frame).max(0));
         }
         ExtendAt::End => {
             let end_frame = times.frame_from_ms(ms_of(target.end.value)) + i64::from(frames);

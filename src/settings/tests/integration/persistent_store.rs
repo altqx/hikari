@@ -73,6 +73,21 @@ fn user_folder_follows_xdg_windows_portable_and_override() {
     assert_eq!(rel_xdg.root(), Path::new("/home/ada/.config/hikarisub"));
     assert_eq!(rel_xdg.cache(), Path::new("/home/ada/.cache/hikarisub"));
 
+    for xdg_home in [None, Some(String::from("/"))] {
+        let root_home = UserFolder::locate(&UserFolderEnv {
+            home: Some(String::from("/")),
+            xdg_config_home: xdg_home.clone(),
+            xdg_cache_home: xdg_home.clone(),
+            ..Default::default()
+        });
+        let (root, cache) = match xdg_home {
+            None => ("/.config/hikarisub", "/.cache/hikarisub"),
+            Some(_) => ("/hikarisub", "/hikarisub"),
+        };
+        assert_eq!(root_home.root(), Path::new(root));
+        assert_eq!(root_home.cache(), Path::new(cache));
+    }
+
     let overridden = UserFolder::locate(&UserFolderEnv {
         user_dir_override: Some(String::from("/custom/user")),
         home: Some(String::from("/home/ada")),

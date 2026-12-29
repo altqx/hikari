@@ -144,11 +144,17 @@ mod linux {
             };
             let places: Vec<Rectangle> = places
                 .iter()
-                .map(|place| Rectangle {
-                    x: (place.x * scale).floor() as i16,
-                    y: (place.y * scale).floor() as i16,
-                    width: (place.width * scale).ceil() as u16,
-                    height: (place.height * scale).ceil() as u16,
+                .map(|place| {
+                    let left = (place.x * scale).floor();
+                    let top = (place.y * scale).floor();
+                    let right = ((place.x + place.width) * scale).ceil();
+                    let bottom = ((place.y + place.height) * scale).ceil();
+                    Rectangle {
+                        x: left as i16,
+                        y: top as i16,
+                        width: (right - left) as u16,
+                        height: (bottom - top) as u16,
+                    }
                 })
                 .collect();
             for (operation, places) in [(SO::SET, &[everything][..]), (SO::SUBTRACT, &places[..])] {

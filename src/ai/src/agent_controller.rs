@@ -22,10 +22,10 @@ use crate::instructions::agent_instructions;
 use crate::mentions::{
     ContextAttachment, ContextPayload, MAX_DROPPED_FILE_BYTES, MentionCandidate, MentionCatalog,
     MentionKind, MentionTabEntry, MentionThreadEntry, PathAccessPolicy,
-    classify_dropped_path_with_policy, clipped_text, encode_bgra_base64_as_png_base64,
-    estimate_audio_tokens, estimate_image_tokens, estimate_text_tokens, estimate_video_tokens,
-    format_timecode_ms, parse_line_range, parse_time_range_ms, parse_timecode_ms,
-    read_safe_regular_file, resolve_safe_regular_file,
+    classify_dropped_path_with_policy, clipped_text, count_locked_terms, decoded_text,
+    encode_bgra_base64_as_png_base64, estimate_audio_tokens, estimate_image_tokens,
+    estimate_text_tokens, estimate_video_tokens, format_timecode_ms, parse_line_range,
+    parse_time_range_ms, parse_timecode_ms, read_safe_regular_file, resolve_safe_regular_file,
 };
 use crate::model_picker::{
     ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, ModelPickerTexts,
@@ -233,6 +233,9 @@ pub trait AgentWorkspaceHost: Send + Sync {
     }
     fn begin_turn(&self, _caller: &str, _label: &str, _parent_turn: u64) -> u64 {
         0
+    }
+    fn review_change(&self, _doc_id: u64, _caller: &str) -> Option<u64> {
+        None
     }
     fn lacks_key(&self, _provider_id: &str) -> bool {
         false
@@ -1659,10 +1662,29 @@ impl AgentController {
         Ok(saved)
     }
 
+    fn resolve_agent_value(&self, value: &str) -> Option<String> {
+        let acp_agents = self.ai.acp_agents();
+        BUILTIN_AGENTS
+            .iter()
+            .map(|agent| builtin_ref(agent.program))
+            .chain(acp_agents.iter().map(acp_ref))
+            .find_map(|agent| {
+                let rest = value.strip_prefix(agent.provider_id.as_str())?;
+                if !rest.is_empty() && !rest.starts_with(['/', '\t']) {
+                    return None;
+                }
+                let model = rest.get(1..).unwrap_or_default().trim();
+                Some(model_value(&ModelRef::new(agent.provider_id, model)))
+            })
+    }
+
     pub fn resolve_model_value(&self, raw: &str) -> Option<String> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return None;
+        }
+        if let Some(agent) = self.resolve_agent_value(trimmed) {
+            return Some(agent);
         }
         if let Some((p, m)) = trimmed.split_once('\t') {
             if !p.is_empty() && !m.is_empty() {
@@ -2055,15 +2077,6 @@ impl AgentController {
             && !current.is_empty()
         {
             threads.steer_queued(&current, Some(message_id));
-        }
-    }
-
-    pub fn set_queued(&self, text: &str) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
-            threads.set_queued(&current, text);
         }
     }
 
@@ -2780,6 +2793,7 @@ impl AgentController {
             MentionKind::Glossary => {
                 let project = self.active_project();
                 let mut serialized = String::new();
+                let mut locked_terms = 0;
                 if !project.is_empty() {
                     let excludes = self.ai_exclude_globs();
                     let policy = PathAccessPolicy {
@@ -2790,15 +2804,12 @@ impl AgentController {
                     let path = Path::new(&project).join("GLOSSARY.md");
                     if let Some((_, bytes)) =
                         read_safe_regular_file(&path, &policy, MAX_DROPPED_FILE_BYTES)
-                        && let Ok(content) = String::from_utf8(bytes)
+                        && let Some(content) = decoded_text(bytes)
                     {
                         serialized = clipped_text(&content);
+                        locked_terms = count_locked_terms(&content);
                     }
                 }
-                let locked_terms = serialized
-                    .lines()
-                    .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-                    .count();
                 let estimated_tokens = estimate_text_tokens(&serialized)
                     .max(MentionKind::Glossary.default_estimated_tokens());
                 let label = if locked_terms > 0 {
@@ -3104,6 +3115,12 @@ impl AgentController {
         if self.host.document_title(document).is_none() {
             return;
         }
+        let Some(threads) = self.engine() else {
+            return;
+        };
+        if threads.thread(&self.current()).is_none() && self.new_thread().is_none() {
+            return;
+        }
         {
             let mut st = self.state.lock().expect("agent ctrl");
             let current = st.current.clone();
@@ -3237,6 +3254,7 @@ impl AgentController {
         let settings_def = Arc::clone(&self.settings);
         let host_req = Arc::clone(&self.host);
         let host_turn = Arc::clone(&self.host);
+        let host_review = Arc::clone(&self.host);
         let host_target = Arc::clone(&self.host);
         let host_title = Arc::clone(&self.host);
         let host_proj = Arc::clone(&self.host);
@@ -3283,6 +3301,9 @@ impl AgentController {
             })),
             begin_turn: Some(Arc::new(move |caller, label, parent_turn| {
                 host_turn.begin_turn(caller, label, parent_turn)
+            })),
+            review_change: Some(Arc::new(move |doc, caller| {
+                host_review.review_change(doc.0, caller)
             })),
             editing_target: Some(Arc::new(move || {
                 host_target.editing_target().map(DocumentId)
@@ -3785,6 +3806,27 @@ impl AgentController {
         threads.send_swarm_command(swarm_id, &command)
     }
 
+    pub fn request_swarm_command(
+        &self,
+        swarm_id: &str,
+        command: SwarmCommand,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        let handler = self
+            .state
+            .lock()
+            .expect("agent ctrl")
+            .swarm_command_handler
+            .clone();
+        if let Some(handler) = handler {
+            done(handler(swarm_id, &command).is_ok());
+        } else if let Some(threads) = self.engine() {
+            threads.request_swarm_command(swarm_id, &command, done);
+        } else {
+            done(false);
+        }
+    }
+
     pub fn read_project_honya_bible(&self) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
         let project = self.active_project();
         if project.is_empty() {
@@ -3835,7 +3877,8 @@ impl AgentController {
                 })
             })
             .unwrap_or("");
-        let updated = upsert_locked_honya_glossary_markdown(existing, entry);
+        let updated = upsert_locked_honya_glossary_markdown(existing, entry)
+            .ok_or_else(|| "GLOSSARY.md holds text that isn't a glossary".to_owned())?;
         api.call(
             &caller,
             "translation.project_write",
@@ -3948,28 +3991,44 @@ pub fn parse_honya_glossary_markdown(markdown: &str) -> Vec<HonyaBibleEntry> {
             })
             .collect();
     }
-    let mut out = Vec::new();
-    for line in markdown.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("---") {
-            continue;
-        }
-        if let Some((lhs, rhs)) = trimmed.split_once("->").or_else(|| trimmed.split_once('→')) {
-            let term = lhs.trim().trim_start_matches('-').trim();
-            let translation = rhs.trim();
-            if !term.is_empty() && !translation.is_empty() {
-                out.push(HonyaBibleEntry {
-                    term: term.to_owned(),
-                    translation: translation.to_owned(),
-                    policy: HonyaTermPolicy::Preferred,
-                    notes: None,
-                    proposed_by: None,
-                    conflict: false,
-                });
-            }
-        }
+    honya_term_lines(markdown)
+        .filter_map(parse_honya_term_line)
+        .map(|(term, translation)| HonyaBibleEntry {
+            term: term.to_owned(),
+            translation: translation.to_owned(),
+            policy: HonyaTermPolicy::Preferred,
+            notes: None,
+            proposed_by: None,
+            conflict: false,
+        })
+        .collect()
+}
+
+fn honya_term_lines(markdown: &str) -> impl Iterator<Item = &str> {
+    markdown
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("---"))
+}
+
+fn parse_honya_term_line(line: &str) -> Option<(&str, &str)> {
+    let (lhs, rhs) = line.split_once("->").or_else(|| line.split_once('→'))?;
+    let term = lhs.trim().trim_start_matches('-').trim();
+    let translation = rhs.trim();
+    (!term.is_empty() && !translation.is_empty()).then_some((term, translation))
+}
+
+fn honya_glossary_root(markdown: &str) -> Option<serde_json::Map<String, Value>> {
+    if !markdown.contains(HONYA_DATA_OPEN) {
+        return honya_term_lines(markdown)
+            .all(|line| parse_honya_term_line(line).is_some())
+            .then(serde_json::Map::new);
     }
-    out
+    match extract_honya_data_json(markdown)? {
+        Value::Object(root) if root.get("terms").is_some_and(Value::is_array) => Some(root),
+        _ => None,
+    }
 }
 
 fn honya_cell(text: Option<&str>) -> String {
@@ -4046,10 +4105,11 @@ fn format_honya_glossary_table(terms: &[Value]) -> String {
     table
 }
 
-pub fn upsert_locked_honya_glossary_markdown(existing: &str, entry: &HonyaBibleEntry) -> String {
-    let mut root = extract_honya_data_json(existing)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+pub fn upsert_locked_honya_glossary_markdown(
+    existing: &str,
+    entry: &HonyaBibleEntry,
+) -> Option<String> {
+    let mut root = honya_glossary_root(existing)?;
     let mut terms: Vec<Value> = match root.get("terms").and_then(Value::as_array) {
         Some(arr) => arr.clone(),
         None => parse_honya_glossary_markdown(existing)
@@ -4111,7 +4171,9 @@ pub fn upsert_locked_honya_glossary_markdown(existing: &str, entry: &HonyaBibleE
     let table = format_honya_glossary_table(&terms);
     root.insert("terms".to_owned(), Value::Array(terms));
     let payload = serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default();
-    format!("{table}\n{HONYA_DATA_OPEN}\n{payload}\n{HONYA_DATA_CLOSE}\n")
+    Some(format!(
+        "{table}\n{HONYA_DATA_OPEN}\n{payload}\n{HONYA_DATA_CLOSE}\n"
+    ))
 }
 
 pub fn format_honya_glossary_markdown(entries: &[HonyaBibleEntry]) -> String {
@@ -4217,7 +4279,10 @@ fn build_timeline_items(threads: &AgentThreads, thread: &AgentThread) -> Vec<Val
                 for item in &child.items {
                     let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
                     let status = item.get("status").and_then(Value::as_str).unwrap_or("");
-                    if status == "open" && matches!(kind, "ask" | "proposal" | "script") {
+                    if matches!(
+                        (kind, status),
+                        ("ask" | "proposal" | "script", "open") | ("proposal", "stale")
+                    ) {
                         let mut copy = item.clone();
                         if let Some(obj) = copy.as_object_mut() {
                             obj.insert("fromChild".to_owned(), Value::String(child.title.clone()));
@@ -4451,6 +4516,62 @@ mod tests {
 
         engine.end_session_stream("parent");
         assert!(ctrl.streaming_tail().is_none());
+    }
+
+    #[test]
+    fn a_childs_stale_proposal_stays_in_the_parents_timeline_until_it_is_answered() {
+        let temp = TempDir::new("stale-child");
+        let repo = ThreadRepository::open(&temp.0);
+        let proposal =
+            |ask: u64, status: &str| json!({ "kind": "proposal", "ask": ask, "status": status });
+        let child = AgentThread {
+            id: "child".to_owned(),
+            title: "Check Timing".to_owned(),
+            task: Some(AgentTask {
+                id: "1".to_owned(),
+                parent: "parent".to_owned(),
+                status: TaskStatus::Running,
+                ..AgentTask::default()
+            }),
+            items: vec![
+                proposal(1, "allowed"),
+                proposal(2, "stale"),
+                proposal(3, "open"),
+            ],
+            ..AgentThread::default()
+        };
+        assert!(repo.save(&child));
+        let parent = AgentThread {
+            id: "parent".to_owned(),
+            items: vec![json!({ "kind": "task", "child": "child" })],
+            ..AgentThread::default()
+        };
+        let threads = AgentThreads::new(AgentWiring::default(), Some(repo));
+        let shown: Vec<Value> = build_timeline_items(&threads, &parent)[1..]
+            .iter()
+            .map(|item| item["ask"].clone())
+            .collect();
+        assert_eq!(shown, [2, 3]);
+    }
+
+    #[test]
+    fn an_external_agents_model_value_survives_the_workflow_form() {
+        let temp = TempDir::new("agent-model-value");
+        let ctrl = controller_in(&temp.0);
+        for (typed, value) in [
+            ("agent:claude\t", "agent:claude\t"),
+            ("agent:claude/", "agent:claude\t"),
+            ("agent:claude", "agent:claude\t"),
+            ("agent:codex/gpt-5", "agent:codex\tgpt-5"),
+            ("agent:codex\tgpt-5", "agent:codex\tgpt-5"),
+        ] {
+            assert_eq!(
+                ctrl.resolve_model_value(typed).as_deref(),
+                Some(value),
+                "{typed:?}"
+            );
+        }
+        assert_eq!(ctrl.resolve_model_value("agent:unknown/gpt-5"), None);
     }
 
     #[test]
@@ -4880,6 +5001,9 @@ mod tests {
             project: project.clone(),
         });
         let ctrl = AgentController::new(features, Arc::clone(&store), host, Some(temp.0.clone()));
+        ctrl.attach(2);
+        let attached = ctrl.thread().expect("thread for the attachment").attached;
+        assert_eq!(attached.iter().map(|a| a.id).collect::<Vec<_>>(), [2]);
         let _id = ctrl.new_thread().expect("thread");
 
         let catalog = ctrl.mention_catalog();
@@ -5092,6 +5216,35 @@ mod tests {
         assert_eq!(snap.title, "Ep 04 Swarm");
         assert_eq!(snap.board_head_seq, 1);
         assert_eq!(snap.board.len(), 1);
+    }
+
+    #[test]
+    fn locking_a_term_never_replaces_a_glossary_it_cant_read() {
+        let entry = HonyaBibleEntry {
+            term: "結界".to_owned(),
+            translation: "Barrier".to_owned(),
+            policy: HonyaTermPolicy::Locked,
+            notes: None,
+            proposed_by: None,
+            conflict: false,
+        };
+        for unreadable in [
+            "# Glossary\n\n<!-- honya:data\n{\"terms\": [{\"jp_term\": \"魔王\", \"translated_term\": \"Demon King\"},]}\nhonya:data -->\n",
+            "<!-- honya:data\n{\"terms\": []}\n",
+            "<!-- honya:data\n{\"terms\": {\"魔王\": \"Demon King\"}}\nhonya:data -->\n",
+            "| Source | Target |\n|---|---|\n| 魔王 | Demon King |\n",
+            "魔王: Demon King\n",
+        ] {
+            assert_eq!(
+                upsert_locked_honya_glossary_markdown(unreadable, &entry),
+                None,
+                "{unreadable}"
+            );
+        }
+        for (existing, terms) in [("", 1), ("# Terms\n魔王 -> Demon King\n", 2)] {
+            let updated = upsert_locked_honya_glossary_markdown(existing, &entry).expect("updated");
+            assert_eq!(parse_honya_glossary_markdown(&updated).len(), terms);
+        }
     }
 
     #[test]

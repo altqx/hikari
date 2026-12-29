@@ -17,7 +17,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use encoding_rs::Encoding;
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
     IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _,
@@ -53,6 +52,7 @@ use crate::hss_export::{
 };
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
+use hikari_text_encoding::{Encoded, encode_utf8};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     ExportFilterError, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStepSettings,
@@ -444,61 +444,23 @@ pub struct EncodedBytes {
 
 /// Encodes UTF-8 `text` into one of [`EXPORT_ENCODINGS`], tracking any characters that cannot be represented.
 pub fn encode_text_for_export(utf8_bytes: &[u8], encoding_name: &str) -> EncodedBytes {
-    let text = String::from_utf8_lossy(utf8_bytes);
-    match encoding_name {
-        "" | "UTF-8" => EncodedBytes {
-            bytes: utf8_bytes.to_vec(),
-            unencodable: Vec::new(),
-        },
-        "UTF-16LE" => {
-            let mut out = Vec::with_capacity(text.len() * 2);
-            for unit in text.encode_utf16() {
-                out.extend_from_slice(&unit.to_le_bytes());
-            }
-            EncodedBytes {
-                bytes: out,
-                unencodable: Vec::new(),
-            }
-        }
-        "UTF-16BE" => {
-            let mut out = Vec::with_capacity(text.len() * 2);
-            for unit in text.encode_utf16() {
-                out.extend_from_slice(&unit.to_be_bytes());
-            }
-            EncodedBytes {
-                bytes: out,
-                unencodable: Vec::new(),
-            }
-        }
-        other => {
-            let Some(enc) = Encoding::for_label(other.as_bytes()) else {
-                return EncodedBytes {
-                    bytes: utf8_bytes.to_vec(),
-                    unencodable: Vec::new(),
-                };
-            };
-            let mut out = Vec::with_capacity(utf8_bytes.len());
-            let mut unencodable = Vec::new();
-            let mut seen = BTreeSet::new();
-            let mut buf = [0u8; 4];
-            for ch in text.chars() {
-                let s = ch.encode_utf8(&mut buf);
-                let (encoded, _, had_errors) = enc.encode(s);
-                if had_errors {
-                    out.push(b'?');
-                    if seen.insert(ch) {
-                        unencodable.push(ch);
-                    }
-                } else {
-                    out.extend_from_slice(&encoded);
-                }
-            }
-            EncodedBytes {
-                bytes: out,
-                unencodable,
-            }
-        }
+    let unchanged = || EncodedBytes {
+        bytes: utf8_bytes.to_vec(),
+        unencodable: Vec::new(),
+    };
+    if matches!(encoding_name, "" | "UTF-8") {
+        return unchanged();
     }
+    let text = String::from_utf8_lossy(utf8_bytes);
+    let Some(Encoded { bytes, unencodable }) = encode_utf8(text.as_bytes(), encoding_name) else {
+        return unchanged();
+    };
+    if unencodable.is_empty() {
+        return EncodedBytes { bytes, unencodable };
+    }
+    let substituted = text.replace(unencodable.as_slice(), "?");
+    let bytes = encode_utf8(substituted.as_bytes(), encoding_name).map_or(bytes, |it| it.bytes);
+    EncodedBytes { bytes, unencodable }
 }
 
 const ALL_LOSSES: [ExportLoss; 14] = [
@@ -1197,7 +1159,7 @@ impl ExportDialogView {
         self.plugin_format = None;
         if let Some(obj) = remembered.as_object() {
             self.hss_choices = HssChoices::remembered(obj);
-            if let Some(id) = obj.get("format").and_then(Value::as_str)
+            if let Some(id) = (obj.get("format").and_then(Value::as_str)).map(current_export_format)
                 && self.offers(id)
             {
                 self.choose_format(id, cx);
@@ -3254,7 +3216,24 @@ mod tests {
 
     use hikari_document::{SaveError, SaveRefusal};
 
-    use super::{ExportWriteError, fps_text, remembered_fps, remembered_netflix};
+    use super::{
+        ExportWriteError, encode_text_for_export, fps_text, remembered_fps, remembered_netflix,
+    };
+
+    #[test]
+    fn an_export_takes_the_exact_encoding_it_names() {
+        let cases: [(&str, &str, &[u8], &[char]); 4] = [
+            ("UTF-16LE", "é", b"\xff\xfe\xe9\x00", &[]),
+            ("UTF-16BE", "é", b"\xfe\xff\x00\xe9", &[]),
+            ("ISO-8859-1", "é€…€", b"\xe9???", &['€', '…']),
+            ("windows-1252", "é€", b"\xe9\x80", &[]),
+        ];
+        for (encoding, text, bytes, unencodable) in cases {
+            let encoded = encode_text_for_export(text.as_bytes(), encoding);
+            assert_eq!(encoded.bytes, bytes, "{encoding}");
+            assert_eq!(encoded.unencodable, unencodable, "{encoding}");
+        }
+    }
 
     #[test]
     fn remembered_choices_from_qt_and_from_earlier_betas_both_read() {

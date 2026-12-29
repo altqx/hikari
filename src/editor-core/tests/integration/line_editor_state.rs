@@ -6,8 +6,9 @@ use hikari_document::{
     Command, DocumentSession, DraftChange, DraftProblem, LineId, Selection, SubtitleDocument,
 };
 use hikari_editor_core::{
-    EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, TYPING_BURST_GAP_MS,
-    TagButtonType, TagColour, TimeFieldRole, to_utf8, to_utf16,
+    EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, StyleColour,
+    TYPING_BURST_GAP_MS, TagButtonType, TagColour, TimeFieldRole, parse_style_colour, to_utf8,
+    to_utf16,
 };
 use hikari_subtitle::LineVisibility;
 
@@ -104,6 +105,12 @@ fn hidden_tags_mode_preserves_overrides_during_edits() {
         editor.problem(),
         EditorProblem::ProtectedSpanEdit(MapRefusal::AssSyntax)
     );
+
+    let role = EditorTextRole::Original;
+    assert!(editor.apply_tag_button_in(&mut session, role, "!", TagButtonType::PlainText, 5, 5));
+    assert_eq!(editor.raw_text(role), "{\\i1}hello{\\i0}! there");
+    assert!(editor.insert_hard_space(&mut session, role, 5, 5));
+    assert_eq!(editor.raw_text(role), "{\\i1}hello{\\i0}\\h! there");
 }
 
 #[test]
@@ -418,4 +425,91 @@ fn next_and_previous_line_stay_on_shown_lines() {
         ],
         [3, 1, 2, 3, 4000, 9000]
     );
+}
+
+#[test]
+fn edits_and_marks_in_a_translation_skip_its_carried_tags() {
+    let role = EditorTextRole::Translation;
+    let (mut session, _) = session_with_lines(
+        "TLMode: Yes\nTLMode Style: Original\n",
+        &[
+            "0,0:00:00.00,0:00:01.00,Original,,0,0,0,,{\\an8}Hello world",
+            "0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\an8}Hola mundi",
+        ],
+    );
+    let mut editor = LineEditorState::new();
+    editor.reload_from_session(&session);
+
+    for show_tags in [false, true] {
+        editor.set_show_tags(show_tags, &session);
+        assert_eq!(editor.translation_text(), "Hola mundi");
+        let stored = editor.raw_text(role).as_bytes();
+        assert_eq!(editor.shown_range(role, stored, &(11..16)), Some(5..10));
+        assert_eq!(editor.shown_span(&session, role, 11..16), 5..10);
+        assert_eq!(editor.raw_span(&session, role, 5..10), 11..16);
+    }
+
+    assert!(editor.replace_spelling_word(&mut session, role, 5, 10, "mundo"));
+    let line = session.document().lines().next().unwrap();
+    assert_eq!(line.translation(), b"{\\an8}Hola mundo");
+    let caret = editor.take_selection_request().map(|r| (r.start, r.end));
+    assert_eq!(caret, Some((10, 10)));
+
+    assert!(editor.split_line(&mut session, role, 4, 4));
+    assert_eq!(editor.raw_text(role), "{\\an8}Hola\\Nmundo");
+    assert_eq!(editor.translation_text(), "Hola\\Nmundo");
+    let caret = editor.take_selection_request().map(|r| (r.start, r.end));
+    assert_eq!(caret, Some((6, 6)));
+}
+
+#[test]
+fn cancelling_a_colour_for_several_lines_keeps_the_typed_draft() {
+    for previewed in [false, true] {
+        let (mut session, ids) = session_with_lines(
+            "",
+            &[
+                "0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one",
+                "0,0:00:02.00,0:00:03.00,Default,,0,0,0,,two",
+            ],
+        );
+        session.set_selection(Selection {
+            active: Some(ids[0]),
+            selected: ids.iter().copied().collect(),
+            ..Selection::default()
+        });
+        let mut editor = LineEditorState::new();
+        editor.reload_from_session(&session);
+        assert!(editor.text_edited(&mut session, "typed", 5));
+        let step = session.history_cursor();
+
+        let role = EditorTextRole::Original;
+        editor.begin_colour(&session, 1, role, 0, 0).unwrap();
+        if previewed {
+            assert!(editor.change_colour(&mut session, TagColour::rgba_ass(255, 0, 0, 0)));
+            assert_ne!(session.history_cursor(), step);
+        }
+        editor.end_dialog(&mut session, false);
+
+        assert_eq!(editor.text(), "typed");
+        assert_eq!(session.draft_text(), Some(b"typed".as_slice()));
+        assert_eq!(session.history_cursor(), step);
+        let texts: Vec<_> = session
+            .document()
+            .lines()
+            .map(|line| line.text.clone())
+            .collect();
+        assert_eq!(texts, [b"one".to_vec(), b"two".to_vec()]);
+    }
+}
+
+#[test]
+fn a_damaged_style_colour_decodes_its_readable_channels() {
+    let rgba = |r, g, b, a| StyleColour { r, g, b, a };
+    for (text, colour) in [
+        ("&H0\u{e9}123456", rgba(0x45, 0x23, 0, 0)),
+        ("&HF\u{ff26}FFFFFF", rgba(0xFF, 0xFF, 0, 0)),
+        ("&H80563412", rgba(0x12, 0x34, 0x56, 0x80)),
+    ] {
+        assert_eq!(parse_style_colour(text), colour, "{text}");
+    }
 }

@@ -2810,6 +2810,16 @@ impl GridView {
                 }
                 cx.notify();
             }
+            TableA11yAction::SetRowSelected { line, selected } => {
+                let Some(proxy_row) = self.row_of_key(line.0) else {
+                    return;
+                };
+                if selected {
+                    self.apply_row_click(proxy_row, Modifiers::default(), cx);
+                } else if self.model.selection().selected.contains(&LineId(line.0)) {
+                    self.apply_row_click(proxy_row, Modifiers::control(), cx);
+                }
+            }
             TableA11yAction::SetFoldExpanded { line, expanded } => {
                 let first = LineId(line.0);
                 if let Some(row) = self.model.row_of(first)
@@ -3880,8 +3890,8 @@ impl Element for SubtitleGridElement {
                         if !marks.is_empty() || current_mark.is_some() {
                             let text = view.model.display_text(src, col);
                             for (u16_start, u16_end_incl) in marks {
-                                let b_start = utf16_to_utf8_offset(&text, u16_start);
-                                let b_end = utf16_to_utf8_offset(&text, u16_end_incl + 1);
+                                let b_start = utf16_to_utf8_offset(&shaped.text, u16_start);
+                                let b_end = utf16_to_utf8_offset(&shaped.text, u16_end_incl + 1);
                                 let x0 = f32::from(shaped.x_for_index(b_start));
                                 let x1 = f32::from(shaped.x_for_index(b_end));
                                 if x1 > x0 {
@@ -5187,7 +5197,7 @@ pub(crate) fn elided_with_tail_width(
     cached_tail_width: Option<f32>,
 ) -> ShapedLine {
     let text = shaped.text.as_ref();
-    let right_to_left = starts_right_to_left(text);
+    let right_to_left = hikari_shell::text_direction(text).is_rtl();
     let tail = if right_to_left {
         "\u{2026}\u{200F}"
     } else {
@@ -5322,14 +5332,6 @@ fn shape_sanitized_line(
         ..Default::default()
     };
     text_system.shape_line(text.into(), font_size, &[run], None)
-}
-
-fn starts_right_to_left(text: &str) -> bool {
-    text.chars()
-        .find(|ch| ch.is_alphabetic())
-        .is_some_and(|ch| {
-            matches!(ch, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
-        })
 }
 
 fn utf16_to_utf8_offset(text: &str, u16_target: usize) -> usize {
@@ -6620,7 +6622,7 @@ mod prefix_shaping_tests {
             return full.clone();
         }
         let text = full.text.as_ref();
-        let rtl = starts_right_to_left(text);
+        let rtl = hikari_shell::text_direction(text).is_rtl();
         let tail = if rtl { "\u{2026}\u{200F}" } else { "\u{2026}" };
         let shape = |kept: usize| {
             let mut out = String::with_capacity(kept + tail.len());

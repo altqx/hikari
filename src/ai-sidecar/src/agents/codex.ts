@@ -1,9 +1,9 @@
 import type { Readable, Writable } from "node:stream";
 
-import { type AgentModelInfo, ErrorCode, type SessionNewParams, type SessionPromptParams, type SessionPromptResult,
+import { type AgentModelInfo, ErrorCode, promptEffort, type SessionNewParams, type SessionPromptParams, type SessionPromptResult,
     type SessionStopReason, type SessionSteerParams, type SessionSteerResult, type SessionUpdate,
     type ToolCallKind } from "../protocol";
-import type { ErrorData, ErrorKind, Part, Usage } from "../providers/types";
+import type { ErrorData, ErrorKind, Part, ReasoningEffort, Usage } from "../providers/types";
 import { RpcError } from "../rpc";
 import { withSkills, type Skills } from "../skills/skills";
 
@@ -208,12 +208,14 @@ export class CodexSession {
     private atTurnStart: Breakdown = kZero;
     private readonly calls = new Set<string>();
     private model: string;
+    private effort?: ReasoningEffort;
     private running?: string;
     private stderr: string[] = [];
     private stderrAfterFailure = false;
 
     constructor(readonly id: string, private readonly params: SessionNewParams, private readonly deps: CodexDeps) {
         this.model = params.model.model;
+        this.effort = params.reasoningEffort;
     }
 
     async models(): Promise<AgentModelInfo[]> {
@@ -242,7 +244,6 @@ export class CodexSession {
     private async turnModel(): Promise<{ model?: string }> {
         if (this.running === this.model)
             return {};
-        this.running = this.model;
         if (this.model)
             return { model: this.model };
         const fallback = (await this.listed()).find((m) => m.isDefault);
@@ -256,12 +257,17 @@ export class CodexSession {
             (this.turn = { done, cancelled: false, streamed: new Set() }));
         const turn = this.turn!;
         this.stderrAfterFailure = false;
+        this.effort = promptEffort(params, this.effort);
         try {
             await this.start();
             this.deps.send({ sessionUpdate: "history", message: { author: "user", parts: params.prompt } });
             this.atTurnStart = this.total;
-            const started = await this.peer!.request("turn/start",
-                { threadId: this.thread, input: input(params.prompt), ...await this.turnModel() }) as { turn: { id: string } };
+            const model = this.model;
+            const override = await this.turnModel();
+            this.running = undefined;
+            const started = await this.peer!.request("turn/start", { threadId: this.thread, input: input(params.prompt),
+                ...override, ...(this.effort ? { effort: this.effort } : {}) }) as { turn: { id: string } };
+            this.running = model;
             turn.id = started.turn.id;
             if (turn.cancelled && this.turn === turn)
                 this.interrupt(turn);

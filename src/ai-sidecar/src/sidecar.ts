@@ -10,10 +10,10 @@ import { connector, mcpAgent, McpClients } from "./mcp/client";
 import { McpServer, type ServerInfo } from "./mcp/server";
 import { ErrorCode, kProtocolVersion, kRequiredApiVersion, Method, type AgentModeId, type ApiCallParams, type InitializeParams,
     type InitializeResult, type McpClosedParams, type McpMessageParams, type McpServerConfig, type McpServersSetParams, type McpMessageResult, type McpVia,
-    type SessionCompactParams, type SessionIdParams, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
+    type SessionCloseParams, type SessionCompactParams, type SessionIdParams, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
     type ToolCallKind, type ToolsCallParams, type ToolsListParams, type UiFocusParams } from "./protocol";
 import { ProviderError } from "./providers/errors";
-import { LinkRelay, relayFetch } from "./providers/relay";
+import { LinkRelay, type Relay, relayFetch } from "./providers/relay";
 import { kSchemas } from "./providers/schema";
 import { checked, InvalidParams, ProviderService, type ServiceOptions } from "./providers/service";
 import type { SearchService, UpdateParams } from "./providers/types";
@@ -205,9 +205,7 @@ export class Sidecar {
             (method, params) => peer.notify(method, params),
             (providerId) => this.providers.imageBudget(providerId),
             { claude: (id, params, send) => new ClaudeSession(id, params, {
-                sdk: agents.claudeSdk ?? (() => this.claudeSdk ??= agents.vendor
-                    ? loadClaudeAgentSdk(relayFetch(options.relay, { kind: "npm" }), agents.vendor)
-                    : Promise.reject(new Error("Qt gave the sidecar no vendor folder"))),
+                sdk: agents.claudeSdk ?? (() => this.vendoredClaudeSdk(options.relay, agents.vendor)),
                 spawn: (o) => agentRelay.start("claude", { args: o.args, env: o.env, signal: o.signal }),
                 mcp: new McpServer(() => sessionCalls(new HikariApi(peer, undefined, id), params), info, () => this.catalogue,
                     () => [...this.taskTools(id, params), this.pluginTools.source(id)]),
@@ -296,6 +294,8 @@ export class Sidecar {
             const id = sessionId(Method.sessionClose, params);
             this.sessions.close(id);
             this.sessionModes.delete(id);
+            if ((params as SessionCloseParams).discard === true)
+                this.swarms.discard(id);
             return null;
         });
         this.handle(Method.providersSet, (params) => wire(() => this.providers.set(params)));
@@ -365,6 +365,15 @@ export class Sidecar {
             if (typeof p.sessionId === "string")
                 return { snapshot: this.swarms.forSession(p.sessionId)?.snapshot() ?? null };
             return { snapshots: this.swarms.listSnapshots() };
+        });
+    }
+
+    private vendoredClaudeSdk(relay: Relay, vendorRoot: string | undefined): Promise<ClaudeAgentSdk> {
+        if (!vendorRoot)
+            return Promise.reject(new Error("Qt gave the sidecar no vendor folder"));
+        return this.claudeSdk ??= loadClaudeAgentSdk(relayFetch(relay, { kind: "npm" }), vendorRoot).catch((error: unknown) => {
+            this.claudeSdk = undefined;
+            throw error;
         });
     }
 

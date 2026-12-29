@@ -7,7 +7,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsHandle;
 use hikari_visual_tools::{ScrollAction, VideoView, ZoomModel, wheel_zoom_percent};
 
-use super::VideoPanelView;
+use super::{VideoPanelView, whole_notches};
 
 const DEFAULT_ZOOM_PERCENT: i64 = 200;
 
@@ -130,19 +130,21 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) -> bool {
         let at = self.on_stage(position);
-        let handled = {
+        let model = self.stage.borrow().view.zoom_model();
+        let handled = if model == ZoomModel::Aegisub35 {
             let view = &mut self.stage.borrow_mut().view;
-            if view.zoom_model() == ZoomModel::Aegisub35 {
-                view.scroll(action, notches_x, notches_y, at.x, at.y)
-            } else {
-                let current = view.zoom_percent();
-                let next = wheel_zoom_percent(current, notches_y.round() as i32);
-                let zooms = !control && next != current;
-                if zooms {
-                    view.zoom_at(next, at.x.round() as i32, at.y.round() as i32);
-                }
-                zooms
+            view.scroll(action, notches_x, notches_y, at.x, at.y)
+        } else if control || notches_y == 0.0 {
+            false
+        } else {
+            let steps = whole_notches(&mut self.wheel_rest, notches_y);
+            let view = &mut self.stage.borrow_mut().view;
+            let current = view.zoom_percent();
+            let next = wheel_zoom_percent(current, steps);
+            if next != current {
+                view.zoom_at(next, at.x.round() as i32, at.y.round() as i32);
             }
+            steps == 0 || next != current
         };
         if handled {
             cx.notify();
@@ -177,8 +179,8 @@ impl VideoPanelView {
         }
     }
 
-    pub(super) fn zoom_frame_wheel(&mut self, notches: f64, cx: &mut Context<Self>) {
-        self.change_view(cx, |view| view.zoom_wheel(notches.round() as i32));
+    pub(super) fn zoom_frame_wheel(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.change_view(cx, |view| view.zoom_wheel(steps));
     }
 
     pub(super) fn press_zoom_frame(&mut self, event: &MouseDownEvent) {

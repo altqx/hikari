@@ -176,7 +176,7 @@ fonts-move-to-project = திட்டப்பணிக்கு நகர்�
 
 fonts-choose-font-catalogue-file = எழுத்துரு பட்டியல் கோப்பைத் தேர்வுசெய்
 
-fonts-text-files-txt = உரைக் கோப்புகள் (*.txt)
+fonts-font-catalogue-files = எழுத்துரு பட்டியல் கோப்புகள் (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = நகலெடுத்த எழுத்துருக்களுக்கான இலக்குக் கோப்புறையைத் தேர்ந்தெடுக்கவும்
 

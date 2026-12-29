@@ -83,6 +83,10 @@ fn rows_for(format: SubtitleFormat, paste: bool, translating: bool) -> Vec<(&'st
     }
 }
 
+fn shown_choice(chosen: u32, rows: &[(&str, u32)]) -> u32 {
+    chosen & rows.iter().fold(0, |shown, (_, bit)| shown | bit)
+}
+
 fn setting_int(id: &str, shell: WindowId, cx: &App) -> i64 {
     cx.try_global::<SettingsHandle>()
         .map(|h| h.0.read(cx).integer(id, shell))
@@ -200,7 +204,7 @@ impl ColumnsWindow {
             return;
         }
         self.remember(&names, cx);
-        let bits = self.chosen;
+        let bits = shown_choice(self.chosen, &self.rows);
         let tags = tag_name_list(&names);
         if self.paste {
             let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
@@ -443,5 +447,28 @@ impl Render for ColumnsWindow {
                         )),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remembered_column_without_a_box_is_not_pasted() {
+        use column::{MARGIN_LEFT, START, START_BLOCK, STYLE, TRANSLATION};
+        for (format, translating, chosen, pasted) in [
+            (SubtitleFormat::Ass, false, TRANSLATION | STYLE, STYLE),
+            (SubtitleFormat::Ass, true, TRANSLATION, TRANSLATION),
+            (
+                SubtitleFormat::Srt,
+                false,
+                START | STYLE | MARGIN_LEFT | START_BLOCK,
+                START,
+            ),
+        ] {
+            let rows = rows_for(format, true, translating);
+            assert_eq!(shown_choice(chosen, &rows), pasted);
+        }
     }
 }

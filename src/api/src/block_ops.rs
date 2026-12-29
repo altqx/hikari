@@ -3,16 +3,16 @@ use std::path::Path;
 
 use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_hss::{
-    CompileError, CompileOptions, GeneratorFailure, HssDocument, HssSeverity, IncludeError,
-    IncludeResolver, MAX_INCLUDED_FILES, MAX_TOTAL_INCLUDED_BYTES, NoopGeneratorProvider,
-    compile_to_ass, is_absolute_path, parse_hss,
+    CompileError, CompileOptions, GeneratorFailure, HssSeverity, IncludeResolver,
+    NoopGeneratorProvider, compile_to_ass, parse_hss,
 };
-use hikari_hss_session::{AddedFile, FsIncludeResolver, HssBinding, NameOnDisk, OpenBlock};
+use hikari_hss_session::{HssBinding, NameOnDisk, OpenBlock};
 use hikari_subtitle::{DocumentTime, SavePlace};
 use serde_json::{Value, json};
 
 use crate::file_ops::{load_confined_subtitle_document, may_read};
 use crate::host::ApiHost;
+use crate::hss_patch_ops::ConfinedIncludeResolver;
 use crate::operations::target;
 use crate::registry::{Api, ApiError, ApiResult, Caller, err_with, errors, fail_with};
 
@@ -170,102 +170,6 @@ pub(crate) fn op_blocks_list(
         params,
     )?;
     Ok(json!({ "revision": session.revision(), "total": total, "blocks": blocks }))
-}
-
-fn resolve_include_relative(base_file: &str, rel: &str) -> String {
-    let mut parts: Vec<&str> = match base_file.rsplit_once(['/', '\\']) {
-        Some((dir, _)) if !dir.is_empty() => dir.split(['/', '\\']).collect(),
-        _ => Vec::new(),
-    };
-    for seg in rel.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|p| *p != "..") {
-                    parts.pop();
-                } else {
-                    parts.push("..");
-                }
-            }
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
-}
-
-struct ConfinedIncludeResolver {
-    files: HashMap<String, Result<Vec<u8>, IncludeError>>,
-}
-
-impl ConfinedIncludeResolver {
-    fn preload(
-        api: &Api,
-        host: &ApiHost<'_>,
-        caller: &Caller,
-        file: &Path,
-        project: Option<&Path>,
-        root_doc: &HssDocument,
-        added: &[AddedFile],
-    ) -> Self {
-        let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
-        let root_name = file
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let disk = FsIncludeResolver::new(file, project);
-        let mut files: HashMap<String, Result<Vec<u8>, IncludeError>> = HashMap::new();
-        let mut pending: Vec<(String, String)> = root_doc
-            .header
-            .includes
-            .iter()
-            .map(|inc| (root_name.to_owned(), inc.path.clone()))
-            .collect();
-        let mut total_bytes = 0usize;
-
-        while let Some((current, raw_path)) = pending.pop() {
-            if raw_path.contains('\0') || is_absolute_path(&raw_path) {
-                continue;
-            }
-            let target = resolve_include_relative(&current, &raw_path);
-            if files.contains_key(&target) || files.len() >= MAX_INCLUDED_FILES {
-                continue;
-            }
-            let loaded = if let Some(added_file) = added.iter().find(|f| f.path == target) {
-                Ok(added_file.bytes.clone())
-            } else {
-                let candidate = folder.join(&target);
-                if !may_read(api, host, caller, &candidate) {
-                    Err(IncludeError::OutsideProject(target.clone()))
-                } else {
-                    disk.load(&target)
-                }
-            };
-            if let Ok(bytes) = &loaded {
-                total_bytes = total_bytes.saturating_add(bytes.len());
-                if total_bytes <= MAX_TOTAL_INCLUDED_BYTES {
-                    let parsed = parse_hss(bytes);
-                    for inc in &parsed.document.header.includes {
-                        pending.push((target.clone(), inc.path.clone()));
-                    }
-                }
-            }
-            files.insert(target, loaded);
-        }
-
-        Self { files }
-    }
-}
-
-impl IncludeResolver for ConfinedIncludeResolver {
-    fn load(&self, rel_path: &str) -> Result<Vec<u8>, IncludeError> {
-        if let Some(entry) = self.files.get(rel_path) {
-            return entry.clone();
-        }
-        if is_absolute_path(rel_path) {
-            return Err(IncludeError::AbsolutePathNotAllowed(rel_path.to_owned()));
-        }
-        Err(IncludeError::OutsideProject(rel_path.to_owned()))
-    }
 }
 
 fn severity_str(severity: HssSeverity) -> &'static str {
@@ -514,13 +418,13 @@ pub(crate) fn op_hss_inspect(
             .filter(|r| !r.is_empty())
             .map(Path::new);
         let resolver = doc_path.as_deref().map(|path_str| {
-            ConfinedIncludeResolver::preload(
+            ConfinedIncludeResolver::build_with_added(
                 api,
                 host,
                 caller,
+                &save.bytes,
                 Path::new(path_str),
                 project,
-                &parsed.document,
                 &save.added_files,
             )
         });
@@ -638,6 +542,7 @@ mod tests {
 
     use hikari_ass::load_ass;
     use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+    use hikari_hss::MAX_INCLUDED_FILES;
     use hikari_hss_session::open_hss;
 
     use super::*;
@@ -873,6 +778,24 @@ mod tests {
             "allowed sibling should compile cleanly: {:?}",
             allowed["diagnostics"]
         );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(show.join("shared.hss"), show.join("linked.hss")).unwrap();
+            let linked = inspect_with_include(&folder_api, "linked.hss");
+            let diags = linked["diagnostics"].to_string();
+            assert!(diags.contains("OutsideProject"), "{diags}");
+        }
+
+        let many: Vec<String> = (0..=MAX_INCLUDED_FILES)
+            .map(|i| format!("part{i}.hss"))
+            .collect();
+        for name in &many {
+            fs::write(show.join(name), "HikariSub Source 1\nseed: b2c3d4e5\n").unwrap();
+        }
+        let crowded = inspect_with_include(&folder_api, &many.join("\ninclude: "));
+        let diags = crowded["diagnostics"].to_string();
+        assert!(diags.contains("FileLimitExceeded"), "{diags}");
 
         let mut single_file_api = Api::new();
         single_file_api.grant_file("ai:test", &doc_path.to_string_lossy(), false);

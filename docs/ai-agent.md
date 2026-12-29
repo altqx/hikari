@@ -33,7 +33,7 @@ The messages follow the [Agent Client Protocol](https://agentclientprotocol.com)
 | `_hikari/session.compact` | Qt → sidecar | `{sessionId, instruction?, apply?}` | `{compacted, summary?}` |
 | `session/cancel` | Qt → sidecar | `{sessionId}` (a notification) | none |
 | `_hikari/session.steer` | Qt → sidecar | `{sessionId, prompt: [Part]}` | `{taken}` |
-| `_hikari/session.close` | Qt → sidecar | `{sessionId}` | `null` |
+| `_hikari/session.close` | Qt → sidecar | `{sessionId, discard?}`: `discard` when the thread is deleted, which also ends its swarms | `null` |
 | `session/update` | sidecar → Qt | `{sessionId, update}` | none |
 | `_hikari/task.capabilities` | sidecar → Qt | `{sessionId}` | `{targets, running, limit, mode}` |
 | `_hikari/task.request` | sidecar → Qt | `{sessionId, task, title?, role?, target?, mode?, scope, clientRequestId?}` | a task state |

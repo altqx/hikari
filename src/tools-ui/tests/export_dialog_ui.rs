@@ -131,6 +131,35 @@ fn the_first_windows_project_does_not_choose_the_format_of_a_file_outside_it(
 }
 
 #[gpui::test]
+fn a_format_remembered_by_an_earlier_beta_opens_under_its_new_name(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-beta-formats");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let dialog = cx.update(|cx| {
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
+        let focus = env.editor_focus.clone();
+        cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx))
+    });
+    for (id, format) in [
+        ("txt", ExportFormat::PlainText),
+        ("mdvd", ExportFormat::MicroDvd),
+        ("tmp", ExportFormat::TMPlayer),
+    ] {
+        let rows = vec![format!("\t{}", json!({ "format": id }))];
+        let opened = cx.update(|cx| {
+            env.settings
+                .update(cx, |settings, cx| settings.set("export.choices", rows, cx))
+                .expect("remember the choice");
+            dialog.update(cx, |dialog, cx| {
+                assert!(dialog.open_for_active_document(cx));
+                dialog.format()
+            })
+        });
+        assert_eq!(opened, format, "{id}");
+    }
+}
+
+#[gpui::test]
 fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
     let dir = temp_dir("export-srv3-width");
     let long_name = "Signs and songs of the second opening ".repeat(6);
@@ -808,6 +837,24 @@ sound
         assert!(!dir.join("l.srt").exists());
         assert_eq!(saved("ep.hss"), EPISODE);
     }
+
+    let tagged = EPISODE.replace("> First", "> {\\b1}{\\i1}First");
+    let gradient = "\n[effect eeeeeeee] gradient\nsource: aaaaaaaa\nmode: by-line\n\
+        tag: 1c &H000000FF &H00FF0000\n";
+    open("tagged.hss", &format!("{tagged}{gradient}"), cx);
+    let made = export("made.ass", "ass", "all", cx).expect("exports");
+    assert!(made.contains("}{\\i1}First"), "{made}");
+    assert!(made.contains("HikariSub Source: "), "{made}");
+    let cleaned = dir.join("cleaned.ass");
+    let args = json!({
+        "path": cleaned.to_string_lossy(), "format": "ass", "filters": ["Clean Tags"],
+    });
+    cx.update(|cx| {
+        CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &args, None, cx).expect("exports")
+    });
+    let cleaned = saved("cleaned.ass");
+    assert!(cleaned.contains("&\\i1}First"), "{cleaned}");
+    assert!(!cleaned.contains("HikariSub Source: "), "{cleaned}");
 
     let graph = format!("{EPISODE}\n[graph gggggggg] Sparkles\nbody:\n  {{}}\n");
     open("graph.hss", &graph, cx);

@@ -1,4 +1,6 @@
-use hikari_plugin_api::{HikariPlugin, InitContext, Value, call, export_plugin, json};
+use hikari_plugin_api::{
+    DocumentLines, HikariPlugin, InitContext, Value, call, document_lines, export_plugin, json,
+};
 
 pub struct GlossaryPlugin;
 
@@ -26,12 +28,7 @@ impl HikariPlugin for GlossaryPlugin {
             })
             .unwrap_or_else(|| vec![("Hikari Sub".to_owned(), "HikariSub".to_owned())]);
 
-        let listed = call("lines.list", json!({})).map_err(|e| e.message)?;
-        let lines = listed
-            .get("lines")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let DocumentLines { revision, lines } = document_lines().map_err(|e| e.message)?;
         let mut findings = Vec::new();
         for line in &lines {
             let Some(line_id) = line.get("id").and_then(Value::as_u64) else {
@@ -54,7 +51,7 @@ impl HikariPlugin for GlossaryPlugin {
         let count = findings.len();
         call(
             "problems.set",
-            json!({ "revision": listed["revision"], "set": "glossary", "problems": findings }),
+            json!({ "revision": revision, "set": "glossary", "problems": findings }),
         )
         .map_err(|e| e.message)?;
         Ok(json!({ "matches": count }))

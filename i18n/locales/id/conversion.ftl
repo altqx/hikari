@@ -170,7 +170,7 @@ conversion-in-line-value-cannot-be = Baris { $arg1 }: tidak dapat menskalakan "{
 
 conversion-value-s-could-not-be = { $count } nilai tidak dapat diskalakan.
 
-conversion-line-was-only-scaled-it = Baris { $arg1 } hanya diskalakan: baris bergerak, berubah bentuk seiring waktu, atau tidak dapat diukur.
+conversion-line-was-only-scaled-it = Baris { $arg1 } hanya diskalakan: baris bergerak, bertumpuk dengan baris lain, berubah bentuk seiring waktu, atau tidak dapat diukur.
 
 conversion-rotated-line-s-could-not = { $count } baris terputar tidak dapat mempertahankan bentuknya.
 

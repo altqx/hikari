@@ -193,8 +193,6 @@ impl PluginSurface {
             return;
         }
         self.generation += 1;
-        let pressed = self.pressed.clone();
-        self.held.retain(|id, _| Some(id) == pressed.as_ref());
         self.drawings.clear();
         let mut widgets = HashMap::new();
         if let Some(tree) = &tree {
@@ -205,6 +203,18 @@ impl PluginSurface {
                 }
             });
         }
+        let picked = self.colour_edit.as_mut().and_then(|edit| {
+            let node = *widgets.get(&edit.widget)?;
+            if text(node, "kind") != "colour" {
+                return None;
+            }
+            let before = std::mem::replace(&mut edit.before, given_colour(node));
+            let held = self.held.get(&edit.widget).and_then(Value::as_str)?;
+            (held != before).then(|| edit.widget.clone())
+        });
+        let pressed = self.pressed.as_ref();
+        self.held
+            .retain(|id, _| Some(id) == pressed || Some(id) == picked.as_ref());
         self.fields.retain(|id, _| widgets.contains_key(id));
         self.lists.retain(|id, _| widgets.contains_key(id));
         for (id, node) in widgets {
@@ -377,6 +387,11 @@ impl PluginSurface {
 
     fn commit(&mut self, node: &Value, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.number_value(node);
+        let shown = self.fields.get(text(node, "id")).map(|field| &field.shown);
+        if shown.is_some_and(|shown| shown == typed) {
+            self.show_number(node, before, window, cx);
+            return;
+        }
         let is_time = text(node, "kind") == "time";
         let value = if is_time {
             typed_time(typed)
@@ -1198,24 +1213,75 @@ mod tests {
 
     use super::*;
 
-    #[gpui::test]
-    fn a_long_list_in_a_small_plugin_window_opens_beside_it(cx: &mut TestAppContext) {
+    type Sent = Rc<RefCell<Vec<Map<String, Value>>>>;
+
+    fn open_surface(
+        tree: Value,
+        cx: &mut TestAppContext,
+    ) -> (Entity<PluginSurface>, Sent, &mut VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             hikari_shell::install_shell_globals(cx);
         });
-        let options: Vec<Value> = (1..=60)
-            .map(|n| json!({"value": n.to_string(), "text": format!("Option {n}")}))
-            .collect();
-        let tree = json!({"kind": "dropdown", "id": "pick", "options": options, "value": "1"});
-        let sent = Rc::new(RefCell::new(Vec::new()));
+        let sent = Sent::default();
         let events = sent.clone();
-        let (_, small) = cx.add_window_view(|_, cx| {
+        let (surface, cx) = cx.add_window_view(|_, cx| {
             let send = Rc::new(move |event, _: &mut App| events.borrow_mut().push(event));
             let mut surface = PluginSurface::new(PathBuf::new(), send);
             surface.set_tree(Some(Arc::new(tree)), cx);
             surface
         });
+        cx.run_until_parked();
+        (surface, sent, cx)
+    }
+
+    #[gpui::test]
+    fn leaving_a_field_sends_only_what_the_user_typed(cx: &mut TestAppContext) {
+        let tree = json!({"kind": "column", "children": [
+            {"kind": "time", "id": "at", "value": 1234},
+            {"kind": "number", "id": "scale", "value": 2.5},
+        ]});
+        let (surface, sent, cx) = open_surface(tree, cx);
+        surface.update_in(cx, |surface, window, cx| {
+            for (widget, typed) in [("at", "0:00:01.23"), ("scale", "2"), ("scale", "3")] {
+                let left = InputEvent::Blur;
+                surface.typed(widget, &left, typed.to_owned(), false, window, cx);
+            }
+        });
+        assert_eq!(
+            Value::from(sent.borrow().clone()),
+            json!([{"kind": "change", "widget": "scale", "value": 3}])
+        );
+    }
+
+    #[gpui::test]
+    fn a_picked_colour_outlives_a_render_by_the_plugin(cx: &mut TestAppContext) {
+        let tree = || json!({"kind": "colour", "id": "fill", "value": "&H010203&"});
+        let (surface, sent, cx) = open_surface(tree(), cx);
+        surface.update(cx, |surface, cx| {
+            surface.colour_edit = Some(ColourEdit {
+                widget: "fill".to_owned(),
+                before: "&H010203&".to_owned(),
+                alpha: false,
+            });
+            let picked = ass_colour("&H040506&");
+            surface.colour_picked(&ColourPopoverEvent::Preview(picked), cx);
+            surface.set_tree(Some(Arc::new(tree())), cx);
+            surface.colour_picked(&ColourPopoverEvent::Accept(picked), cx);
+        });
+        assert_eq!(
+            Value::from(sent.borrow().clone()),
+            json!([{"kind": "change", "widget": "fill", "value": "&H040506&"}])
+        );
+    }
+
+    #[gpui::test]
+    fn a_long_list_in_a_small_plugin_window_opens_beside_it(cx: &mut TestAppContext) {
+        let options: Vec<Value> = (1..=60)
+            .map(|n| json!({"value": n.to_string(), "text": format!("Option {n}")}))
+            .collect();
+        let tree = json!({"kind": "dropdown", "id": "pick", "options": options, "value": "1"});
+        let (_, sent, small) = open_surface(tree, cx);
         small.simulate_resize(gpui::size(px(200.0), px(60.0)));
         small.run_until_parked();
         let before = small.windows();

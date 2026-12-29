@@ -1,18 +1,11 @@
-use std::cell::OnceCell;
+use hikari_automation::{
+    AutomationRun, AutomationRunLines, AutomationRuns, RunCutNotes, RunLineLevel,
+};
 
-use hikari_automation::{AutomationRun, AutomationRunLines, AutomationRuns, RunLineLevel};
-use hikari_i18n::I18n;
+use crate::script_dialog::tr;
 
 pub const DEFAULT_CARD_DELAY_MS: u64 = 1_000;
 pub const MAX_TASK_CHARS: usize = AutomationRuns::MAX_TEXT;
-
-thread_local! {
-    static PROGRESS_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-fn tr(id: &str) -> String {
-    PROGRESS_I18N.with(|cell| cell.get_or_init(I18n::bundled).get(id).into_owned())
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ProgressCardState {
@@ -113,6 +106,10 @@ impl AutomationProgressController {
     }
 
     pub fn runs_mut(&mut self) -> &mut AutomationRuns {
+        self.runs.set_cut_notes(RunCutNotes {
+            output: tr("automation-the-script-wrote-more-than"),
+            message: tr("automation-the-rest-of-this-message"),
+        });
         &mut self.runs
     }
 
@@ -161,7 +158,7 @@ impl AutomationProgressController {
     }
 
     pub fn begin_run(&mut self, macro_name: &str, script: &str, document: &str) -> i32 {
-        let id = self.runs.begin(macro_name, script, document);
+        let id = self.runs_mut().begin(macro_name, script, document);
         self.active_run_id = Some(id);
         self.card_run_id = Some(id);
         self.card_state = ProgressCardState::Notice;

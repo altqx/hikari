@@ -1,3 +1,19 @@
+// The quad's maths port arch1t3cht's Aegisub perspective tool, under its licence:
+//
+// Copyright (c) 2022, arch1t3cht <arch1t3cht@gmail.com>
+//
+// Permission to use, copy, modify, and distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 use crate::script_resolution::atoi_bytes;
 use hikari_cmath_sys::ExactMaths;
 use hikari_document::SubtitleDocument;
@@ -477,6 +493,14 @@ fn blocks_of(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+fn shows_content(text: &str) -> bool {
+    let hidden: usize = blocks_of(text)
+        .iter()
+        .map(|(open, close)| close + 1 - open)
+        .sum();
+    hidden < text.len()
+}
+
 fn positional(tag: Tag<'_>) -> Option<Vec<f64>> {
     let mut a = arguments(tag.value);
     let fits = if tag.name == "move" {
@@ -908,23 +932,28 @@ impl StyleCache {
         let mut last_by_name = HashMap::with_capacity(styles.len());
         let mut oversized = Vec::with_capacity(styles.len());
         for (i, s) in styles.iter().enumerate() {
-            last_by_name.insert(s.name.clone(), i);
+            let name = if s.name.is_empty() {
+                b"Default".to_vec()
+            } else {
+                s.name.clone()
+            };
+            last_by_name.insert(name, i);
             oversized.push(style_bytes(s) > MAX_STYLE_BYTES);
         }
         let builtin = StyleValues {
             name: b"Default".to_vec(),
             fontname: b"Arial".to_vec(),
-            fontsize: b"20".to_vec(),
+            fontsize: b"18".to_vec(),
             scale_x: b"100".to_vec(),
             scale_y: b"100".to_vec(),
             spacing: b"0".to_vec(),
             angle: b"0".to_vec(),
             outline_width: b"2".to_vec(),
-            shadow: b"2".to_vec(),
+            shadow: b"3".to_vec(),
             alignment: b"2".to_vec(),
-            margin_left: b"10".to_vec(),
-            margin_right: b"10".to_vec(),
-            margin_vertical: b"10".to_vec(),
+            margin_left: b"20".to_vec(),
+            margin_right: b"20".to_vec(),
+            margin_vertical: b"20".to_vec(),
             encoding: b"1".to_vec(),
             ..StyleValues::default()
         };
@@ -936,28 +965,24 @@ impl StyleCache {
         }
     }
 
-    fn find_idx(&self, name: &[u8]) -> Option<usize> {
-        self.last_by_name.get(name).copied()
+    fn find_idx(&self, mut name: &[u8]) -> Option<usize> {
+        while let Some(rest) = name.strip_prefix(b"*") {
+            name = rest;
+        }
+        self.last_by_name
+            .get(name)
+            .filter(|_| !name.eq_ignore_ascii_case(b"default"))
+            .or_else(|| self.last_by_name.get(b"Default".as_slice()))
+            .copied()
     }
 
     fn line_style(&self, name: &[u8]) -> &StyleValues {
-        if let Some(i) = self.find_idx(name) {
-            &self.styles[i]
-        } else if let Some(first) = self.styles.first() {
-            first
-        } else {
-            &self.builtin
-        }
+        self.find_idx(name)
+            .map_or(&self.builtin, |i| &self.styles[i])
     }
 
     fn is_oversized(&self, name: &[u8]) -> bool {
-        if let Some(i) = self.find_idx(name) {
-            self.oversized[i]
-        } else if let Some(&first) = self.oversized.first() {
-            first
-        } else {
-            false
-        }
+        self.find_idx(name).is_some_and(|i| self.oversized[i])
     }
 
     fn reset_target<'a>(&'a self, name: &str) -> Option<(&'a StyleValues, bool)> {
@@ -965,7 +990,7 @@ impl StyleCache {
         if trimmed.is_empty() {
             return None;
         }
-        if let Some(i) = self.find_idx(trimmed.as_bytes()) {
+        if let Some(&i) = self.last_by_name.get(trimmed.as_bytes()) {
             return Some((&self.styles[i], false));
         }
         if trimmed == "Default" {
@@ -1713,7 +1738,7 @@ pub fn read_tags(reader: &Reader<'_, '_, '_>, line: &Line, styles: &StyleCache) 
     let resolved_pos = match pos {
         Some(p) => p,
         None => {
-            out.stacks = org.is_none() && !timed && !scrolls(line);
+            out.stacks = org.is_none() && !timed && !scrolls(line) && shows_content(&text);
             V2::from_pf(default_position(
                 line,
                 style,

@@ -190,20 +190,25 @@ fn leading_f64(s: &mut &str) -> Option<f64> {
     if idx < bytes.len() && bytes[idx] == b'-' {
         idx += 1;
     }
-    let after_sign = &rest[idx..];
-    if after_sign.len() >= 8 && after_sign[..8].eq_ignore_ascii_case("infinity") {
+    let after_sign = &bytes[idx..];
+    let starts_with_word = |word: &[u8]| {
+        after_sign
+            .get(..word.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(word))
+    };
+    if starts_with_word(b"infinity") {
         let len = idx + 8;
         let value = rest[..len].parse::<f64>().ok()?;
         *s = &rest[len..];
         return Some(value);
     }
-    if after_sign.len() >= 3 && after_sign[..3].eq_ignore_ascii_case("inf") {
+    if starts_with_word(b"inf") {
         let len = idx + 3;
         let value = rest[..len].parse::<f64>().ok()?;
         *s = &rest[len..];
         return Some(value);
     }
-    if after_sign.len() >= 3 && after_sign[..3].eq_ignore_ascii_case("nan") {
+    if starts_with_word(b"nan") {
         let mut len = idx + 3;
         if bytes.get(len) == Some(&b'(') {
             let mut close = len + 1;
@@ -454,11 +459,7 @@ fn append_v1(times: &mut Vec<i64>, time: f64) -> bool {
 
 fn assumed_fps_text<'a>(line: &Line<'a>, rules: TimecodesRules) -> Option<&'a str> {
     if !rules.mkvmerge_lines {
-        return Some(if line.text.len() < 7 {
-            ""
-        } else {
-            trimmed(&line.text[7..])
-        });
+        return Some(trimmed(line.text.get(7..).unwrap_or_default()));
     }
     let t = trimmed(line.text);
     const WORD: &[u8] = b"assume";
@@ -503,7 +504,8 @@ fn parse_v1(lines: &[Line<'_>], rules: TimecodesRules) -> Result<Timecodes, Time
             line: assume.number,
         });
     };
-    if !fps.is_finite() || fps <= 0.0 {
+    let numerator = (fps * (TIMECODES_DENOMINATOR as f64)) as i64;
+    if !fps.is_finite() || numerator <= 0 {
         return Err(TimecodesError {
             problem: TimecodesProblem::FpsNotPositive,
             line: assume.number,
@@ -567,7 +569,7 @@ fn parse_v1(lines: &[Line<'_>], rules: TimecodesRules) -> Result<Timecodes, Time
         return Err(out_of_range);
     }
     out.last = last as i64;
-    out.numerator = (fps * (TIMECODES_DENOMINATOR as f64)) as i64;
+    out.numerator = numerator;
     Ok(out)
 }
 

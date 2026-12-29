@@ -11,7 +11,7 @@ use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, IndexedFrame, PictureLender, PixelFormat, PlaneBuffer, ProbedVideo,
     VideoDecodeError, VideoDecoder, VideoDecoderFactory, VideoFrame, VideoOpenStage, VideoProber,
-    borrow_memory,
+    YuvMatrix, borrow_memory,
 };
 use hikari_video::index_helper::{IndexHelper, ProbedFile};
 use std::path::{Path, PathBuf};
@@ -44,6 +44,7 @@ pub struct Ffms2VideoDecoder {
     track: i32,
     raw_pts: Vec<i64>,
     lender: Option<Arc<dyn PictureLender>>,
+    input_matrix: Option<YuvMatrix>,
 }
 
 pub(crate) fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
@@ -198,6 +199,7 @@ impl Ffms2VideoDecoder {
             track,
             raw_pts,
             lender: None,
+            input_matrix: None,
         })
     }
 
@@ -428,6 +430,8 @@ impl VideoDecoder for Ffms2VideoDecoder {
             if let Some(format) = kind_to_pixel_format(view.format_kind)
                 && !matches!(format, PixelFormat::Yuv444p8)
             {
+                let converted_by_ffms2 = view.pixel_format != view.encoded_pixel_format;
+                let matrix = self.input_matrix.filter(|_| !converted_by_ffms2);
                 let raw = RawVideoFrame {
                     format,
                     width: view.width.max(0) as u32,
@@ -449,7 +453,7 @@ impl VideoDecoder for Ffms2VideoDecoder {
                     bgra: Arc::new(std::mem::take(out)),
                     ..IndexedFrame::default()
                 };
-                if video_frame_to_bgra(&raw, None, &mut indexed) {
+                if video_frame_to_bgra(&raw, matrix, &mut indexed) {
                     *out = Arc::try_unwrap(indexed.bgra).unwrap_or_default();
                     return Ok((indexed.width, indexed.height, indexed.stride));
                 }
@@ -476,7 +480,15 @@ impl VideoDecoder for Ffms2VideoDecoder {
     ) -> Result<(), VideoDecodeError> {
         self.video
             .input_matrix(color_space, color_range)
-            .map_err(media_err)
+            .map_err(media_err)?;
+        let VideoMetadata { width, height, .. } = self.metadata;
+        self.input_matrix = Some(YuvMatrix::from_ffms(
+            color_space,
+            color_range,
+            width,
+            height,
+        ));
+        Ok(())
     }
 }
 

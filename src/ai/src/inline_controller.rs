@@ -191,6 +191,18 @@ impl InlineNotice {
             let detail = without_stop(&errors[0].detail);
             parts.push(format!("Line {} failed: {detail}.", join_rows(&err_rows)));
         }
+        let not_written: Vec<usize> = self
+            .failed
+            .iter()
+            .filter(|f| f.why == "notWritten")
+            .map(|f| f.row)
+            .collect();
+        if !not_written.is_empty() {
+            parts.push(format!(
+                "The answer couldn’t be written: line {}.",
+                join_rows(&not_written)
+            ));
+        }
         if !self.same.is_empty() {
             parts.push(format!(
                 "Came back the same: line {}.",
@@ -475,11 +487,13 @@ enum LineState {
     DroppedTag,
     Empty,
     Failed,
+    NotWritten,
     Edited,
     Written,
     Dropped,
 }
 
+#[derive(Clone)]
 struct RunLine {
     key: u64,
     id: LineId,
@@ -490,6 +504,18 @@ struct RunLine {
     previous: String,
     needs_review: bool,
     issues: Vec<String>,
+}
+
+impl RunLine {
+    fn has_result(&self) -> bool {
+        matches!(self.state, LineState::Changed | LineState::Edited) && !self.after.is_empty()
+    }
+}
+
+struct WaitingResults {
+    lines: Vec<RunLine>,
+    translation_mode: bool,
+    project_files: Vec<TranslationProjectFile>,
 }
 
 struct ScriptedState {
@@ -973,21 +999,22 @@ impl InlineAiController {
             let Some(st) = weak_state.upgrade() else {
                 return;
             };
-            let (changed_cbs, run_cbs) = {
+            let (ended_run, changed_cbs, run_cbs) = {
                 let mut g = st.lock().expect("inline state");
+                let mut ended_run = None;
                 if !is_on {
-                    if let Some(run) = g.run.take()
-                        && let Some(eng) = run.engine
-                    {
-                        eng.stop();
-                    }
+                    ended_run = g.run.take();
                     g.synonyms = None;
                 }
                 (
+                    ended_run,
                     g.callbacks.on_changed.clone(),
                     g.callbacks.on_run_changed.clone(),
                 )
             };
+            if let Some(engine) = ended_run.and_then(|run| run.engine) {
+                engine.stop();
+            }
             for cb in changed_cbs {
                 cb();
             }
@@ -1258,7 +1285,7 @@ impl InlineAiController {
             return false;
         }
         let span = self.resolve_span(&picked, span_start, span_end, field_text);
-        self.launch(ask_in, ask, label, role, picked, span)
+        self.launch(ask_in, ask, label, role, picked, span, None)
     }
 
     pub fn repeat_last(&self, editor: bool) -> bool {
@@ -1349,7 +1376,7 @@ impl InlineAiController {
                     line.state = LineState::Edited;
                     line.after.clear();
                 } else if failed.contains(&line.id) {
-                    line.state = LineState::Failed;
+                    line.state = LineState::NotWritten;
                 }
             }
         }
@@ -1371,7 +1398,10 @@ impl InlineAiController {
                 .filter(|l| {
                     matches!(
                         l.state,
-                        LineState::Failed | LineState::DroppedTag | LineState::Empty
+                        LineState::Failed
+                            | LineState::NotWritten
+                            | LineState::DroppedTag
+                            | LineState::Empty
                     )
                 })
                 .map(|l| l.id)
@@ -1379,6 +1409,17 @@ impl InlineAiController {
             if failed_ids.is_empty() {
                 return false;
             }
+            let results: Vec<RunLine> = run
+                .lines
+                .iter()
+                .filter(|l| run.mode == "manual" && l.has_result())
+                .cloned()
+                .collect();
+            let waiting = (!results.is_empty()).then(|| WaitingResults {
+                lines: results,
+                translation_mode: run.translation_mode,
+                project_files: run.project_files.clone(),
+            });
             (
                 run.document,
                 run.ask.clone(),
@@ -1387,16 +1428,17 @@ impl InlineAiController {
                 run.role,
                 run.span,
                 failed_ids,
+                waiting,
             )
         };
-        let (doc_id, ask_in, parsed, label, role, span, failed_ids) = retry_info;
+        let (doc_id, ask_in, parsed, label, role, span, failed_ids, waiting) = retry_info;
         let Some(picked) = self.pick_lines(&parsed, doc_id, failed_ids) else {
             return false;
         };
         if picked.send.is_empty() {
             return false;
         }
-        self.launch(&ask_in, parsed, label, role, picked, span)
+        self.launch(&ask_in, parsed, label, role, picked, span, waiting)
     }
 
     pub fn dismiss(&self) {
@@ -1429,22 +1471,18 @@ impl InlineAiController {
 
     pub fn refreshed(&self) {
         self.update_max_cps();
-        let changed = {
+        let edited = {
             let mut st = self.state.lock().expect("inline state");
             let Some(run) = &mut st.run else {
                 return;
             };
-            let rev = self.host.revision(run.document);
-            if rev == run.last_revision {
+            if self.host.revision(run.document) == run.last_revision {
                 return;
             }
-            run.last_revision = rev;
-            drop_edited_in_run(run, self.host.as_ref());
-            true
+            sync_revision_in_run(run, self.host.as_ref())
         };
-        if changed {
-            self.emit_run_changed();
-        }
+        edited.drop_from_engine();
+        self.emit_run_changed();
     }
 
     pub fn progress(&self) -> InlineProgress {
@@ -1503,10 +1541,7 @@ impl InlineAiController {
         let line_count = doc.as_ref().map_or(0, |d| d.lines().count());
         let mut out = Vec::new();
         for line in &run.lines {
-            if line.state != LineState::Changed && line.state != LineState::Edited {
-                continue;
-            }
-            if line.after.is_empty() {
+            if !line.has_result() {
                 continue;
             }
             let row = doc
@@ -1561,6 +1596,11 @@ impl InlineAiController {
                     row,
                     why: "failed".to_owned(),
                     detail: line.error.clone(),
+                }),
+                LineState::NotWritten => notice.failed.push(InlineFailure {
+                    row,
+                    why: "notWritten".to_owned(),
+                    detail: String::new(),
                 }),
                 LineState::DroppedTag => notice.failed.push(InlineFailure {
                     row,
@@ -2010,6 +2050,7 @@ impl InlineAiController {
         (Some(model), price)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn launch(
         &self,
         ask_in: &InlineAsk,
@@ -2018,12 +2059,16 @@ impl InlineAiController {
         role: Role,
         picked: Picked,
         mut span: Option<(usize, usize)>,
+        waiting: Option<WaitingResults>,
     ) -> bool {
         let Some(doc) = self.host.document(picked.document) else {
             return false;
         };
         let translating = ask.action == Action::Translate;
-        let translation_mode = translating && self.host.translation_mode(picked.document);
+        let translation_mode = match &waiting {
+            Some(waiting) => waiting.translation_mode,
+            None => translating && self.host.translation_mode(picked.document),
+        };
         if translation_mode {
             span = None;
         }
@@ -2034,20 +2079,23 @@ impl InlineAiController {
             Vec::new()
         };
         let revision = self.host.revision(picked.document);
-        let mode = self.mode();
+        let mode = if waiting.is_some() {
+            "manual".to_owned()
+        } else {
+            self.mode()
+        };
+        let (mut run_lines, project_files) =
+            waiting.map_or_else(Default::default, |w| (w.lines, w.project_files));
 
-        let mut run_lines = Vec::with_capacity(picked.send.len());
-        let mut index_by_key = HashMap::with_capacity(picked.send.len());
         let mut inline_jobs = Vec::new();
         let mut translation_jobs = Vec::new();
-        let mut key: u64 = 1;
+        let mut key = run_lines.iter().map(|line| line.key).max().unwrap_or(0) + 1;
         for id in &picked.send {
             let Some(line) = doc.line(*id) else {
                 continue;
             };
             let line_text = utf8(&line.text);
             let line_translation = utf8(line.translation());
-            index_by_key.insert(key, run_lines.len());
             run_lines.push(RunLine {
                 key,
                 id: *id,
@@ -2079,6 +2127,12 @@ impl InlineAiController {
             }
             key += 1;
         }
+        run_lines.sort_by_key(|line| doc.row(line.id).unwrap_or(usize::MAX));
+        let index_by_key = run_lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| (line.key, index))
+            .collect();
 
         if ask.action == Action::Rewrite {
             let typed = ask.instruction.clone();
@@ -2150,7 +2204,7 @@ impl InlineAiController {
                     };
                     let mut st = st_arc.lock().expect("inline state");
                     if let Some(run) = st.run.as_mut() {
-                        run.project_files = files;
+                        replace_by_name(&mut run.project_files, files);
                     }
                 })),
                 finished: wiring.finished,
@@ -2202,7 +2256,7 @@ impl InlineAiController {
                     };
                     let mut st = st_arc.lock().expect("inline state");
                     if let Some(run) = st.run.as_mut() {
-                        run.project_files = files;
+                        replace_by_name(&mut run.project_files, files);
                     }
                 })),
             };
@@ -2225,7 +2279,7 @@ impl InlineAiController {
             skipped: picked.skipped,
             engine: Some(engine.clone_handle()),
             translation_mode,
-            project_files: Vec::new(),
+            project_files,
             pipeline_done: 0,
             models_wait_for_trust: project_models.waiting_for_trust,
             end: String::new(),
@@ -2310,16 +2364,17 @@ impl InlineAiController {
                 let Some(st_arc) = weak_one.upgrade() else {
                     return;
                 };
-                let cbs = {
+                let (edited, cbs) = {
                     let mut st = st_arc.lock().expect("inline state");
                     let Some(run) = st.run.as_mut() else {
                         return;
                     };
-                    sync_revision_in_run(run, host_one.as_ref());
+                    let edited = sync_revision_in_run(run, host_one.as_ref());
                     let doc = host_one.document(run.document);
                     apply_result_in_run(run, result, doc.as_ref());
-                    st.callbacks.on_run_changed.clone()
+                    (edited, st.callbacks.on_run_changed.clone())
                 };
+                edited.drop_from_engine();
                 for cb in cbs {
                     cb();
                 }
@@ -2328,18 +2383,19 @@ impl InlineAiController {
                 let Some(st_arc) = weak_batch.upgrade() else {
                     return;
                 };
-                let cbs = {
+                let (edited, cbs) = {
                     let mut st = st_arc.lock().expect("inline state");
                     let Some(run) = st.run.as_mut() else {
                         return;
                     };
-                    sync_revision_in_run(run, host_batch.as_ref());
+                    let edited = sync_revision_in_run(run, host_batch.as_ref());
                     let doc = host_batch.document(run.document);
                     for result in results {
                         apply_result_in_run(run, result, doc.as_ref());
                     }
-                    st.callbacks.on_run_changed.clone()
+                    (edited, st.callbacks.on_run_changed.clone())
                 };
+                edited.drop_from_engine();
                 for cb in cbs {
                     cb();
                 }
@@ -2480,17 +2536,31 @@ fn read_max_cps(settings: &Arc<Mutex<AiSettingsStore>>) -> i32 {
     }
 }
 
-fn sync_revision_in_run(run: &mut ActiveRun, host: &dyn InlineDocumentHost) {
-    let rev = host.revision(run.document);
-    if rev == run.last_revision {
-        return;
-    }
-    run.last_revision = rev;
-    drop_edited_in_run(run, host);
+#[must_use = "drop the Lines from the engine once the controller's lock is released"]
+#[derive(Default)]
+struct EditedWhileWaiting {
+    engine: Option<ActiveEngine>,
+    keys: Vec<u64>,
 }
 
-fn drop_edited_in_run(run: &mut ActiveRun, host: &dyn InlineDocumentHost) {
+impl EditedWhileWaiting {
+    fn drop_from_engine(self) {
+        if let Some(engine) = self.engine {
+            for key in self.keys {
+                engine.drop_line(key);
+            }
+        }
+    }
+}
+
+fn sync_revision_in_run(run: &mut ActiveRun, host: &dyn InlineDocumentHost) -> EditedWhileWaiting {
+    let rev = host.revision(run.document);
+    if rev == run.last_revision {
+        return EditedWhileWaiting::default();
+    }
+    run.last_revision = rev;
     let doc = host.document(run.document);
+    let mut keys = Vec::new();
     for line in &mut run.lines {
         if line.state != LineState::Waiting && line.state != LineState::Changed {
             continue;
@@ -2499,13 +2569,20 @@ fn drop_edited_in_run(run: &mut ActiveRun, host: &dyn InlineDocumentHost) {
         if now.is_some_and(|n| n.text.as_slice() == line.before.as_bytes()) {
             continue;
         }
-        if line.state == LineState::Waiting
-            && let Some(eng) = &run.engine
-        {
-            eng.drop_line(line.key);
+        if line.state == LineState::Waiting {
+            keys.push(line.key);
         }
         line.state = LineState::Edited;
     }
+    EditedWhileWaiting {
+        engine: run.engine.as_ref().map(ActiveEngine::clone_handle),
+        keys,
+    }
+}
+
+fn replace_by_name(kept: &mut Vec<TranslationProjectFile>, newer: Vec<TranslationProjectFile>) {
+    kept.retain(|old| newer.iter().all(|file| file.name != old.name));
+    kept.extend(newer);
 }
 
 fn apply_result_in_run(run: &mut ActiveRun, result: &InlineResult, doc: Option<&SubtitleDocument>) {
@@ -2620,7 +2697,7 @@ fn write_keys_in_state(
             if !ok {
                 for idx in written_indices {
                     if let Some(line) = run.lines.get_mut(idx) {
-                        line.state = LineState::Failed;
+                        line.state = LineState::NotWritten;
                     }
                 }
             }

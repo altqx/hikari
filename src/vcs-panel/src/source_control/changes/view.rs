@@ -173,7 +173,17 @@ impl ChangesView {
 
     fn go_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         self.wanted_line = Some(line);
+        if self.shows_text {
+            self.show_as_text(false, cx);
+        }
         self.select_wanted_line(cx);
+    }
+
+    fn show_as_text(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        self.shows_text = is_on;
+        self.unfolded.clear();
+        self.selected = None;
+        self.update_rows(cx);
     }
 
     fn select_wanted_line(&mut self, cx: &mut Context<Self>) {
@@ -576,12 +586,7 @@ impl ChangesView {
             SegmentedButtons::new("changes-mode", segments, usize::from(self.shows_text))
                 .aria_label(tr(cx, "source-control-changes-mode"))
                 .on_activate(move |index, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.shows_text = index == 1;
-                        this.unfolded.clear();
-                        this.selected = None;
-                        this.update_rows(cx);
-                    });
+                    let _ = view.update(cx, |this, cx| this.show_as_text(index == 1, cx));
                 })
         });
         let layouts = (has_changes && self.lines().is_none()).then(|| {

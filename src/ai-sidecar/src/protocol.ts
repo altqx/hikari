@@ -1,4 +1,4 @@
-import type { Citation, Message, Part, SearchService, Usage, WebAction } from "./providers/types";
+import type { Citation, Message, Part, ReasoningEffort, SearchService, Usage, WebAction } from "./providers/types";
 import type { Reference } from "./tools/catalogue";
 import type { SearchFailure } from "./tools/toolset";
 
@@ -141,7 +141,7 @@ export interface SessionNewParams {
     /** The workflow mode active for this session ("ask" | "edit" | "plan" | "honya" | "swarm"). */
     workflowMode?: string;
     /** Reasoning effort override for models that support configurable reasoning effort. */
-    reasoningEffort?: "low" | "medium" | "high";
+    reasoningEffort?: ReasoningEffort;
     /** The thread's permission mode ceiling for delegated work and swarms. */
     mode?: AgentModeId;
     /** The session is a sub-agent's. */
@@ -216,7 +216,12 @@ export interface SessionPromptParams {
     contextTokens?: number;
     autoCompact?: boolean;
     workflowMode?: string;
-    reasoningEffort?: "low" | "medium" | "high";
+    /** Switches the reasoning effort from this turn on; a prompt with a model and no effort clears it. */
+    reasoningEffort?: ReasoningEffort;
+}
+
+export function promptEffort(params: SessionPromptParams, current: ReasoningEffort | undefined): ReasoningEffort | undefined {
+    return params.reasoningEffort ?? (params.model ? undefined : current);
 }
 
 /** ACP's stop reasons. */
@@ -229,6 +234,11 @@ export interface SessionPromptResult {
 
 export interface SessionIdParams {
     sessionId: string;
+}
+
+export interface SessionCloseParams extends SessionIdParams {
+    /** The thread is gone for good, so nothing kept for it is needed again. */
+    discard?: boolean;
 }
 
 /** A message for the running turn; it joins at the turn's next tool call. */
@@ -526,12 +536,18 @@ export interface McpAdmitParams {
 }
 
 /** Lightweight focus hint emitted while the AI inspects or edits project targets. */
-export type UiFocusHint =
-    | { kind: "seekVideo"; timeMs: number; frame?: number; label: string; worker?: string }
-    | { kind: "highlightLines"; lineIds: number[]; scrollTo?: number; label: string; worker?: string }
-    | { kind: "focusAudioRange"; startMs: number; endMs: number; label: string; worker?: string }
-    | { kind: "focusNodeGraph"; graphId: string; nodeId?: string; label: string; worker?: string }
-    | { kind: "focusStyle"; styleName: string; label: string; worker?: string };
+export type UiFocusHint = (
+    | { kind: "seekVideo"; timeMs: number; frame?: number }
+    | { kind: "highlightLines"; lineIds: number[]; scrollTo?: number }
+    | { kind: "focusAudioRange"; startMs: number; endMs: number }
+    | { kind: "focusNodeGraph"; graphId: string; nodeId?: string }
+    | { kind: "focusStyle"; styleName: string }
+) & {
+    label: string;
+    worker?: string;
+    /** The Document the tool call named, when it named one. */
+    document?: number;
+};
 
 export interface UiFocusParams {
     sessionId?: string;

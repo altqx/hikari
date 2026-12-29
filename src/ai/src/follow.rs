@@ -28,6 +28,8 @@ pub enum UiFocusHint {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<u64>,
     },
     #[serde(rename_all = "camelCase")]
     HighlightLines {
@@ -37,6 +39,8 @@ pub enum UiFocusHint {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<u64>,
     },
     #[serde(rename_all = "camelCase")]
     FocusAudioRange {
@@ -45,6 +49,8 @@ pub enum UiFocusHint {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<u64>,
     },
     #[serde(rename_all = "camelCase")]
     FocusNodeGraph {
@@ -54,6 +60,8 @@ pub enum UiFocusHint {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<u64>,
     },
     #[serde(rename_all = "camelCase")]
     FocusStyle {
@@ -61,6 +69,8 @@ pub enum UiFocusHint {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worker: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<u64>,
     },
 }
 
@@ -86,6 +96,16 @@ impl UiFocusHint {
             | Self::FocusAudioRange { worker, .. }
             | Self::FocusNodeGraph { worker, .. }
             | Self::FocusStyle { worker, .. } => worker.as_deref(),
+        }
+    }
+
+    pub fn document(&self) -> Option<u64> {
+        match self {
+            Self::SeekVideo { document, .. }
+            | Self::HighlightLines { document, .. }
+            | Self::FocusAudioRange { document, .. }
+            | Self::FocusNodeGraph { document, .. }
+            | Self::FocusStyle { document, .. } => *document,
         }
     }
 
@@ -381,6 +401,7 @@ mod tests {
             frame: None,
             label: "video.frame_at_time".to_owned(),
             worker: worker.map(str::to_owned),
+            document: None,
         }
     }
 
@@ -390,6 +411,7 @@ mod tests {
             scroll_to: ids.first().copied(),
             label: "lines.get".to_owned(),
             worker: worker.map(str::to_owned),
+            document: None,
         }
     }
 
@@ -406,6 +428,7 @@ mod tests {
                     frame: None,
                     label: "video.frame_at_time".to_owned(),
                     worker: None,
+                    document: None,
                 },
             ),
             (
@@ -418,6 +441,7 @@ mod tests {
                     frame: Some(240),
                     label: "video.frame".to_owned(),
                     worker: None,
+                    document: None,
                 },
             ),
             (
@@ -428,7 +452,8 @@ mod tests {
                         "lineIds": [10, 11],
                         "scrollTo": 10,
                         "label": "lines.get",
-                        "worker": "typesetter-1"
+                        "worker": "typesetter-1",
+                        "document": 3
                     }
                 }),
                 UiFocusHint::HighlightLines {
@@ -436,6 +461,7 @@ mod tests {
                     scroll_to: Some(10),
                     label: "lines.get".to_owned(),
                     worker: Some("typesetter-1".to_owned()),
+                    document: Some(3),
                 },
             ),
             (
@@ -447,6 +473,7 @@ mod tests {
                     end_ms: 2100,
                     label: "audio.peaks".to_owned(),
                     worker: None,
+                    document: None,
                 },
             ),
             (
@@ -458,6 +485,7 @@ mod tests {
                     node_id: Some("blur-1".to_owned()),
                     label: "effects.edit".to_owned(),
                     worker: None,
+                    document: None,
                 },
             ),
             (
@@ -468,6 +496,7 @@ mod tests {
                     style_name: "OP_Sign".to_owned(),
                     label: "styles.list".to_owned(),
                     worker: None,
+                    document: None,
                 },
             ),
         ];

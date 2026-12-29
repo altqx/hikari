@@ -26,8 +26,8 @@ use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use super::bible_drawer::{BibleFilter, HonyaBibleDrawerState, HonyaLockCb};
 use super::qa_timeline::{QaFilter, SwarmQaTimelineState};
 use super::{
-    OutcomeWorkGroup, format_scope_badge, group_workers_by_outcome, swarm_run_state_label_id,
-    worker_state_label_id,
+    OutcomeWorkGroup, format_scope_badge, group_workers_by_outcome, keyboard_button,
+    swarm_run_state_label_id, tell_unsent, worker_state_label_id,
 };
 use crate::agent_panel::action_dock::collect_pending_actions;
 use crate::agent_panel::threads::chip;
@@ -91,6 +91,9 @@ impl SwarmOverviewView {
                 .as_ref()
                 .map(|s| (&s.honya_bible, &s.honya_characters));
         if snap_changed {
+            if next.as_ref().map(|s| &s.swarm_id) != self.snapshot.as_ref().map(|s| &s.swarm_id) {
+                self.qa.cancel_fix();
+            }
             self.snapshot = next;
             if honya_changed {
                 self.bible.refresh_project_bible(&self.controller);
@@ -318,9 +321,22 @@ impl SwarmOverviewView {
         let Some(swarm_id) = self.snapshot.as_ref().map(|s| s.swarm_id.clone()) else {
             return;
         };
-        if self.qa.submit_fix(&self.controller, &swarm_id, window, cx) {
-            cx.notify();
-        }
+        let Some(sent) = self.qa.submit_fix(&self.controller, &swarm_id, window, cx) else {
+            return;
+        };
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            if !sent.accepted.await.unwrap_or(false) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.snapshot.as_ref().map(|s| &s.swarm_id) == Some(&swarm_id) {
+                        this.qa.put_back_unsent(sent.target, sent.note, window, cx);
+                    }
+                    tell_unsent(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn cancel_qa_fix(&mut self, cx: &mut Context<Self>) {
@@ -619,8 +635,10 @@ impl SwarmOverviewView {
             let count_label = tr_fmt_cx(cx, "agent-swarm-stage-workers", &count_args);
 
             let key_toggle = stage_key.clone();
-            let header = flow_row(cx)
-                .id(("swarmStageHeader", g_ix))
+            let header = flow_row(cx).id(("swarmStageHeader", g_ix));
+            let header = keyboard_button(header, title.clone(), cx)
+                .border_1()
+                .border_color(gpui::transparent_black())
                 .w_full()
                 .items_center()
                 .gap(px(4.0))

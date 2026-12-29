@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 pub type TextsKey = Vec<u64>;
 pub type NamesProvider = Box<dyn Fn() -> Vec<String> + Send + Sync>;
@@ -232,7 +233,29 @@ fn is_path_delimiter(c: char) -> bool {
         )
 }
 
-fn find_case_insensitive(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+fn lowercase_by_char(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+        .collect()
+}
+
+fn range_before_lowercasing(text: &str, lowered: Range<usize>) -> Range<usize> {
+    let mut lowered_at = 0;
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        if lowered_at >= lowered.end {
+            return start..at;
+        }
+        if lowered_at <= lowered.start {
+            start = at;
+        }
+        lowered_at += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+    }
+    start..text.len()
+}
+
+fn find_case_insensitive(haystack: &str, needle: &str, from: usize) -> Option<Range<usize>> {
     if needle.is_empty() || from > haystack.len() {
         return None;
     }
@@ -247,14 +270,15 @@ fn find_case_insensitive(haystack: &str, needle: &str, from: usize) -> Option<us
         for i in from..=(hb.len() - nb.len()) {
             let b = hb[i];
             if (b == first_lo || b == first_hi) && hb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
-                return Some(i);
+                return Some(i..i + nb.len());
             }
         }
         return None;
     }
-    let hay_lower = haystack[from..].to_lowercase();
-    let needle_lower = needle.to_lowercase();
-    hay_lower.find(&needle_lower).map(|pos| from + pos)
+    let needle_lower = lowercase_by_char(needle);
+    let at = lowercase_by_char(&haystack[from..]).find(&needle_lower)?;
+    let found = range_before_lowercasing(&haystack[from..], at..at + needle_lower.len());
+    Some(from + found.start..from + found.end)
 }
 
 /// Privacy scrubber for crash reports and log tails, preserving `qt-final` scrubbing rules.
@@ -477,10 +501,10 @@ impl CrashScrubber {
         text = self.scrub_paths(text);
         for name in known_names {
             let mut from = 0;
-            while let Some(pos) = find_case_insensitive(&text, name, from) {
+            while let Some(found) = find_case_insensitive(&text, name, from) {
                 let ph = self.placeholder(name);
-                text.replace_range(pos..pos + name.len(), &ph);
-                from = pos + ph.len();
+                from = found.start + ph.len();
+                text.replace_range(found, &ph);
             }
         }
         text = self.scrub_bare_files(text);

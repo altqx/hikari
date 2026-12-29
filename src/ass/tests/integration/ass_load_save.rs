@@ -1010,6 +1010,48 @@ fn ass_save_inserted_lines_take_the_newline_style_around_them() {
 }
 
 #[test]
+fn ass_save_keeps_lines_apart_after_an_unterminated_last_line() {
+    let line = "Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,";
+    let mut doc = doc_from(format!("[Events]\n{line}a\n{line}b").as_bytes());
+    let first = doc.lines().next().unwrap().clone();
+    for text in [b"c", b"d"] {
+        let mut added = (*first).clone();
+        added.text = text.to_vec();
+        assert!(doc.append_line(&SharedLine::new(added)).is_some());
+    }
+    assert_eq!(
+        save_str(&doc),
+        format!("[Events]\n{line}a\n{line}b\n{line}c\n{line}d")
+    );
+    assert!(doc.move_line(first.id, None));
+    assert_eq!(
+        save_str(&doc),
+        format!("[Events]\n{line}b\n{line}c\n{line}d\n{line}a\n")
+    );
+}
+
+#[test]
+fn ass_save_writes_an_unterminated_translation_pair_with_the_files_newline() {
+    let line = "Dialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,";
+    let head = "[Script Info]\nTLMode: Yes\nTLMode Style: T\n\n[Events]\n";
+    let mut doc = doc_from(format!("{head}{line}a").as_bytes());
+    let id = line_with(&doc, b"a");
+    assert!(edit_line(&mut doc, id, |l| l.set_translation(b"b".to_vec())));
+    let mut added = (**doc.lines().next().unwrap()).clone();
+    added.text = b"c".to_vec();
+    added.set_translation(b"d".to_vec());
+    assert!(doc.append_line(&SharedLine::new(added)).is_some());
+    let saved = save_str(&doc);
+    assert!(!saved.contains('\r'), "{saved:?}");
+    let reloaded = load_ass(saved.as_bytes()).document;
+    let pairs: Vec<_> = reloaded
+        .lines()
+        .map(|l| (l.text.as_slice(), l.translation()))
+        .collect();
+    assert_eq!(pairs, [(&b"a"[..], &b"b"[..]), (&b"c"[..], &b"d"[..])]);
+}
+
+#[test]
 fn ass_save_script_info_and_style_edits() {
     let input = "[Script Info]\r\nTitle: t\r\nPlayResX: 640\r\n\r\n[V4+ Styles]\r\n\
                  Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\r\n\

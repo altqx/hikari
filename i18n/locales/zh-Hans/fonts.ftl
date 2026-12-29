@@ -152,7 +152,7 @@ fonts-move-to-project = 移至项目
 
 fonts-choose-font-catalogue-file = 选择字体库文件
 
-fonts-text-files-txt = 文本文件 (*.txt)
+fonts-font-catalogue-files = 字体库文件 (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = 选择复制字体的目标文件夹
 

@@ -43,7 +43,7 @@ use crate::style_catalogue_actions::{CatalogueUi, ListsKey};
 use crate::style_choice::ListCursor;
 use crate::style_following::SeenBesideStyles;
 use crate::style_included::{AfterIncludedEdit, PendingIncludedEdit};
-use crate::style_manager_panel::{StyleColourSlot, StyleManagerView};
+use crate::style_manager_panel::{STYLE_ENCODINGS, StyleColourSlot, StyleManagerView};
 use crate::style_row::{
     RowData, RowMarks, StyleRowOptions, included_file_label, missing_extra_font, missing_font,
     missing_font_text, rgb, style_row,
@@ -69,28 +69,6 @@ const ALIGNMENT_TIPS: [&str; 9] = [
     "styles-bottom-left",
     "styles-bottom",
     "styles-bottom-right",
-];
-const ENCODINGS: [&str; 20] = [
-    "styles-1-detect-text-direction-libass",
-    "styles-0-ansi",
-    "styles-1-default",
-    "styles-2-symbol",
-    "styles-77-mac",
-    "styles-128-japanese",
-    "styles-129-hangul",
-    "styles-130-johab",
-    "styles-134-chinese-gb2312",
-    "styles-135-chinese-big5",
-    "styles-161-greek",
-    "styles-162-turkish",
-    "styles-163-vietnamese",
-    "styles-177-hebrew",
-    "styles-178-arabic",
-    "styles-186-baltic",
-    "styles-204-russian",
-    "styles-222-thai",
-    "styles-238-central-european-polish",
-    "styles-255-oem",
 ];
 const COLOUR_SLOTS: [StyleColourSlot; 4] = [
     StyleColourSlot::Primary,
@@ -575,20 +553,14 @@ impl StyleManagerView {
     }
 
     fn encoding_box(&self, cx: &mut Context<Self>) -> ComboBox {
-        let items: Vec<SharedString> = ENCODINGS.map(|k| self.t(k, cx)).to_vec();
-        let written = text(&self.editor.draft.encoding);
-        let current = items
-            .iter()
-            .position(|label| label.split(' ').next() == Some(written.as_str()))
-            .unwrap_or(2);
-        let current = (!self.is_mixed(style_field::ENCODING)).then_some(current);
+        let items: Vec<SharedString> = STYLE_ENCODINGS.map(|e| self.t(e.ftl_id, cx)).to_vec();
+        let current = (!self.is_mixed(style_field::ENCODING)).then(|| self.editor.encoding_index());
         let combo = ComboBox::new("styleEncoding", items, current);
         self.select_with(
             combo,
             |this, i, _, cx| {
-                let label = this.t(ENCODINGS[i.min(ENCODINGS.len() - 1)], cx);
-                let code = label.split(' ').next().unwrap_or("1").to_owned();
-                this.editor.draft.encoding = code.into_bytes();
+                let chosen = STYLE_ENCODINGS[i.min(STYLE_ENCODINGS.len() - 1)];
+                this.editor.draft.encoding = chosen.code.as_bytes().to_vec();
                 this.edited(style_field::ENCODING, cx);
             },
             cx,

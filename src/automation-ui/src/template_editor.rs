@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use hikari_ass::ass_line_text;
+use hikari_ass::{ass_line_text, ass_time_text};
 use hikari_automation::karaoke_templates::{
     MODE_KARAOK, MODE_KEY, MODE_STOCK, Mode, decided_mode as document_decided_mode, karaok_effect,
     mode_of_line, too_many_lines_template,
@@ -160,15 +160,6 @@ fn ass_line_key(line: &Line) -> Vec<u8> {
     out.push(0x1f);
     out.extend_from_slice(line.translation());
     out
-}
-
-fn format_ass_time_ms(ms: i64) -> String {
-    let cs = (ms.max(0) + 5) / 10;
-    let h = cs / 360_000;
-    let m = (cs / 6_000) % 60;
-    let s = (cs / 100) % 60;
-    let c = cs % 100;
-    format!("{h}:{m:02}:{s:02}.{c:02}")
 }
 
 fn line_ms(line: &Line) -> (i64, i64) {
@@ -834,8 +825,8 @@ impl TemplateEditorController {
                 };
                 PreviewLineRow {
                     layer: l.layer.value,
-                    start: format_ass_time_ms(start_ms),
-                    end: format_ass_time_ms(end_ms),
+                    start: ass_time_text(start_ms.max(0)),
+                    end: ass_time_text(end_ms.max(0)),
                     style: String::from_utf8_lossy(&l.style).into_owned(),
                     text: String::from_utf8_lossy(text_bytes).into_owned(),
                     own: self.own.get(k).copied().unwrap_or(false),

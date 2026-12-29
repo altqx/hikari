@@ -182,7 +182,7 @@ fonts-move-to-project = Przenieś do projektu
 
 fonts-choose-font-catalogue-file = Wybierz plik katalogu czcionek
 
-fonts-text-files-txt = Pliki tekstowe (*.txt)
+fonts-font-catalogue-files = Pliki katalogów czcionek (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = Wybierz folder docelowy dla skopiowanych czcionek
 

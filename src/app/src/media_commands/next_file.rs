@@ -8,7 +8,7 @@ use hikari_shell::{
 use hikari_video::sources::{NextFileStep, NextFileWalker, is_dummy_video};
 use serde_json::{Value, json};
 
-use super::{current_video_path, settings_list, translate};
+use super::{current_video_path, first_recent, translate};
 use crate::video_open::open_video;
 use crate::window_media::{for_window, media_window, window_video_panel};
 
@@ -101,12 +101,10 @@ fn file_to_open(next: bool, cx: &mut App) -> Option<PathBuf> {
     }
 }
 
-/// The files beside the open video, or beside the last of the recent ones, and that video.
+/// The files beside the open video, or beside the most recent one, and that video.
 fn folder_of_current(cx: &App) -> Option<(Option<Vec<String>>, String)> {
-    let current = match current_video_path(cx) {
-        Some(path) => path.to_string_lossy().into_owned(),
-        None => settings_list(ids::RECENT_VIDEO, cx)?.pop()?,
-    };
+    let current = current_video_path(cx).or_else(|| first_recent(ids::RECENT_VIDEO, cx))?;
+    let current = current.to_string_lossy().into_owned();
     if is_dummy_video(&current) {
         return Some((None, current));
     }

@@ -2486,7 +2486,7 @@ impl EditorPanel {
             document,
             line: self.last_active_line?,
             field,
-            raw_text: self.state.stored_text(role).to_owned(),
+            raw_text: self.state.stored_text_after_lead(role).to_owned(),
             carried_lead_utf16: self.active_session.as_ref().map_or(0, |session| {
                 self.state
                     .carried_lead_utf16(session.read(cx).session(), role)
@@ -2706,9 +2706,13 @@ impl EditorPanel {
                         self.paste_into_time_field(role, text, cx);
                     }
                     MaskedKey::Copy | MaskedKey::Cut => {
-                        let copied = self.time_fields[role as usize].copy_text();
-                        self.time_fields[role as usize].select_all();
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
+                        let copied = self.time_fields[role as usize].copy_key();
+                        if !copied.is_empty() {
+                            if *key == MaskedKey::Cut {
+                                self.delete_in_time_field(role, cx);
+                            }
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
+                        }
                     }
                 }
                 let state = &self.time_fields[role as usize];
@@ -3963,7 +3967,9 @@ impl EditorPanel {
                                 self.ask_for_completions(role, query, cx);
                             }
                             self.sync_tag_list_overlay(anchor_rect, cx);
-                        } else if self.state.tag_list().open() {
+                        } else if self.state.tag_list().open()
+                            || self.state.tag_list().awaits_rows()
+                        {
                             self.close_tag_list(cx);
                         }
                     } else if self.state.tag_list().open() {
@@ -3983,7 +3989,10 @@ impl EditorPanel {
                         .snippet_walk_mut()
                         .pressed_at(*start_utf16 as isize);
                 }
-                if self.state.tag_list().open() && !self.input_for(role).read(cx).is_composing() {
+                let list = self.state.tag_list();
+                if (list.open() || list.awaits_rows())
+                    && !self.input_for(role).read(cx).is_composing()
+                {
                     self.close_tag_list(cx);
                 }
             }

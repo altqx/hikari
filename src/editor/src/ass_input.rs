@@ -16,7 +16,7 @@ use hikari_editor_core::{SyntaxRole, SyntaxRun};
 use hikari_seams::{SpellMark, SpellMarkKind};
 use hikari_shell::{
     TextMenuAction, TextMenuCapabilities, active_theme, clipboard_has_text, colour_to_rgba,
-    command_of_key, note_used_text_field,
+    command_of_key, note_used_text_field, text_direction,
 };
 use hikari_theme::{ResolvedTheme, ThemeMetrics, UiFont, points_to_px};
 use smallvec::SmallVec;
@@ -448,12 +448,6 @@ fn row_in_text(
 
 fn has_shortcut(key: &'static str, window: &Window, cx: &App) -> bool {
     Keystroke::parse(key).is_ok_and(|key| command_of_key(&key, window, cx).is_some())
-}
-
-fn starts_right_to_left(text: &str) -> bool {
-    text.chars()
-        .find(|c| c.is_alphabetic())
-        .is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF))
 }
 
 /// Multi-line ASS-aware text input with syntax highlighting, spell underlines, IME and AccessKit support.
@@ -1379,7 +1373,7 @@ impl AssTextInput {
         let end = self.content[offset..]
             .find('\n')
             .map_or(self.content.len(), |i| offset + i);
-        !self.kind.single_row() && starts_right_to_left(&self.content[start..end])
+        !self.kind.single_row() && text_direction(&self.content[start..end]).is_rtl()
     }
 
     fn step_visually(
@@ -1579,7 +1573,12 @@ impl AssTextInput {
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.kind, AssInputKind::Masked) {
-            cx.emit(AssTextInputEvent::Masked(MaskedKey::Cut));
+            let key = if self.read_only {
+                MaskedKey::Copy
+            } else {
+                MaskedKey::Cut
+            };
+            cx.emit(AssTextInputEvent::Masked(key));
             return;
         }
         if self.read_only || self.selected_range.is_empty() {
@@ -1777,6 +1776,12 @@ impl EntityInputHandler for AssTextInput {
         }
         hikari_shell::note_manual_user_input(hikari_shell::ManualInputSurface::Editor, cx);
         note_used_text_field(window, cx);
+        let range = range_utf16
+            .as_ref()
+            .map(|r| self.range_from_utf16(r))
+            .or_else(|| self.marked_range.clone())
+            .unwrap_or_else(|| self.selected_range.clone());
+        let had_marked = self.marked_range.is_some();
         let filtered;
         let unbroken = without_line_breaks(new_text, self.line_break);
         let new_text = match self.kind {
@@ -1792,8 +1797,7 @@ impl EntityInputHandler for AssTextInput {
             }
             AssInputKind::Line { accepts, max_chars } => {
                 let room = max_chars.saturating_sub(
-                    self.content.chars().count()
-                        - self.content[self.selected_range.clone()].chars().count(),
+                    self.content.chars().count() - self.content[range.clone()].chars().count(),
                 );
                 filtered = new_text
                     .chars()
@@ -1801,18 +1805,17 @@ impl EntityInputHandler for AssTextInput {
                     .take(room)
                     .collect::<String>();
                 if filtered.is_empty() && !new_text.is_empty() {
+                    if had_marked {
+                        self.last_composition_end = Some(Instant::now());
+                        let before = self.history.cancel_composition();
+                        self.show_step(before, window, cx);
+                    }
                     return;
                 }
                 filtered.as_str()
             }
         };
         self.double_clicked = None;
-        let had_marked = self.marked_range.is_some();
-        let range = range_utf16
-            .as_ref()
-            .map(|r| self.range_from_utf16(r))
-            .or_else(|| self.marked_range.clone())
-            .unwrap_or_else(|| self.selected_range.clone());
 
         if self.kind.single_row() {
             let before = (self.content.clone(), self.selected_range.end);
@@ -2201,7 +2204,7 @@ impl Element for AssTextElement {
             let row_offsets = if !single_row
                 && display
                     .get(byte_start..byte_end)
-                    .is_some_and(starts_right_to_left)
+                    .is_some_and(|text| text_direction(text).is_rtl())
             {
                 right_aligned_row_offsets(&line, bounds.size.width)
             } else {

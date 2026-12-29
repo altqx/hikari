@@ -129,6 +129,8 @@ struct InlineState {
     ended: bool,
     stopping: bool,
     stop_reason: InlineEnd,
+    pumping: bool,
+    pump_again: bool,
 }
 
 struct InlineCore<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> {
@@ -161,6 +163,8 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineRun<C,
                     ended: false,
                     stopping: false,
                     stop_reason: InlineEnd::Stopped,
+                    pumping: false,
+                    pump_again: false,
                 }),
             }),
         }
@@ -243,6 +247,25 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> Drop for Inl
 
 impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineCore<C, K> {
     fn pump(self: &Arc<Self>) {
+        {
+            let mut st = self.state.lock().expect("inline mutex");
+            if st.pumping {
+                st.pump_again = true;
+                return;
+            }
+            st.pumping = true;
+        }
+        loop {
+            self.send_waiting();
+            let mut st = self.state.lock().expect("inline mutex");
+            if !std::mem::take(&mut st.pump_again) {
+                st.pumping = false;
+                return;
+            }
+        }
+    }
+
+    fn send_waiting(self: &Arc<Self>) {
         let Some(reqs) = self.wiring.requests.clone() else {
             self.end(InlineEnd::NoModel);
             return;

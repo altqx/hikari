@@ -34,7 +34,7 @@ use crate::marketplace::{
 use crate::processes::{on_plugins_changed, plugin_is_busy};
 use crate::question::Origin;
 use crate::wiring::{
-    PLUGIN_API_VERSION, PluginsPanelRequest, ask, plugin_name, show_plugins_panel, tr,
+    PLUGIN_API_VERSION, PluginsPanelRequest, ask, notice, plugin_name, show_plugins_panel, tr,
 };
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -395,6 +395,11 @@ impl Marketplace {
             .apply_revocations(&installer)
             .unwrap_or_default()
         {
+            if let Some(problem) = &change.problem {
+                let title = tr(cx, "plugins-plugin-not-changed", &[]);
+                notice(&change.plugin_id, ToastLevel::Error, &title, problem, cx);
+                continue;
+            }
             reload_plugin(&change.plugin_id, cx);
             if let Some(reason) = &change.newly_revoked {
                 tell_revoked(&change, reason, cx);

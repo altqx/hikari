@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use hikari_settings::owned_file::replace_file;
+
 const PEM_HEADER: &str = "-----BEGIN CERTIFICATE-----\n";
 const PEM_FOOTER: &str = "-----END CERTIFICATE-----\n";
 
@@ -67,12 +69,9 @@ pub fn write_ca_bundle(path: &Path, certificates: &[Vec<u8>]) -> bool {
         let _ = fs::remove_file(&tmp);
         return false;
     }
-    if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(path);
-        if fs::rename(&tmp, path).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return false;
-        }
+    if replace_file(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
     }
     true
 }

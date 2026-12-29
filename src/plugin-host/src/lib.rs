@@ -171,7 +171,7 @@ struct PluginLimiter {
     max_memory_bytes: usize,
     max_table_elements: usize,
     memory_denied: bool,
-    peak_memory_bytes: usize,
+    held_memory_bytes: usize,
 }
 
 impl PluginLimiter {
@@ -180,7 +180,7 @@ impl PluginLimiter {
             max_memory_bytes,
             max_table_elements: DEFAULT_TABLE_ELEMENTS_CAP,
             memory_denied: false,
-            peak_memory_bytes: 0,
+            held_memory_bytes: 0,
         }
     }
 }
@@ -188,16 +188,18 @@ impl PluginLimiter {
 impl ResourceLimiter for PluginLimiter {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let cap = maximum.map_or(self.max_memory_bytes, |m| m.min(self.max_memory_bytes));
-        if desired > cap {
+        let held = self
+            .held_memory_bytes
+            .saturating_add(desired.saturating_sub(current));
+        if held > self.max_memory_bytes || maximum.is_some_and(|maximum| desired > maximum) {
             self.memory_denied = true;
             return Ok(false);
         }
-        self.peak_memory_bytes = self.peak_memory_bytes.max(desired);
+        self.held_memory_bytes = held;
         Ok(true)
     }
 
@@ -501,7 +503,7 @@ impl PluginInstance {
     }
 
     pub fn peak_memory_bytes(&self) -> usize {
-        self.store.data().limiter.peak_memory_bytes
+        self.store.data().limiter.held_memory_bytes
     }
 
     pub fn rendered_panels(&self) -> usize {
@@ -738,18 +740,19 @@ mod tests {
     }
 
     #[test]
-    fn memory_limiter_caps_growth_and_tracks_peak() {
-        let mut limiter = PluginLimiter::new(16 * 1024 * 1024);
-        assert!(limiter.memory_growing(0, 8 * 1024 * 1024, None).unwrap());
-        assert_eq!(limiter.peak_memory_bytes, 8 * 1024 * 1024);
+    fn memory_limiter_caps_all_memories_together() {
+        const MB: usize = 1024 * 1024;
+        let mut limiter = PluginLimiter::new(16 * MB);
+        assert!(limiter.memory_growing(0, 8 * MB, None).unwrap());
         assert!(!limiter.memory_denied);
-
-        assert!(
-            !limiter
-                .memory_growing(8 * 1024 * 1024, 20 * 1024 * 1024, None)
-                .unwrap()
-        );
+        assert!(!limiter.memory_growing(8 * MB, 20 * MB, None).unwrap());
         assert!(limiter.memory_denied);
+
+        assert!(!limiter.memory_growing(0, 9 * MB, None).unwrap());
+        assert!(limiter.memory_growing(0, 6 * MB, None).unwrap());
+        assert!(limiter.memory_growing(6 * MB, 8 * MB, None).unwrap());
+        assert!(!limiter.memory_growing(8 * MB, 9 * MB, None).unwrap());
+        assert_eq!(limiter.held_memory_bytes, 16 * MB);
     }
 
     #[test]

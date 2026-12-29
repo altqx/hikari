@@ -2,11 +2,10 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{SaveOptions, encode_ass, encode_srt};
 use hikari_matroska::{
     AttachmentReadLimits, AttachmentReader, EbmlAttachmentReader, EbmlMatroskaPort,
     MatroskaFailure, MatroskaLoadHooks, MatroskaLoaded, MatroskaPort, MatroskaSubtitleLoad,
-    encode_srt,
 };
 use hikari_subtitle::SubtitleFormat;
 use serde_json::Value;
@@ -262,7 +261,7 @@ fn replays_the_legacy_demux_probe() {
             "{case_name}"
         );
         if loaded.document.parts().format == SubtitleFormat::Srt {
-            let srt = String::from_utf8(encode_srt(&loaded.document)).unwrap();
+            let srt = String::from_utf8(encode_srt(loaded.document.parts())).unwrap();
             for op in &expected_lines {
                 let parsed = op["parsed"].as_str().unwrap();
                 assert!(

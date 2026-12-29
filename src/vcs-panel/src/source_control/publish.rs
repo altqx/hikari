@@ -119,6 +119,7 @@ impl PublishFields {
         self.site = index;
         self.owners.clear();
         self.owner = 0;
+        self.problem = None;
         cx.notify();
         let Some(instance) = self.sites.get(index).cloned() else {
             return;

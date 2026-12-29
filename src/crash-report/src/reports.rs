@@ -127,6 +127,7 @@ pub struct CrashReportsConfig {
     pub windows: Option<PathBuf>,
     pub attachments: Option<PathBuf>,
     pub version: String,
+    pub os_version: String,
     pub open_url: Box<dyn FnMut(&str) -> bool>,
     pub copy: Box<dyn FnMut(&str)>,
     pub now_ms: Box<dyn Fn() -> i64>,
@@ -143,6 +144,7 @@ impl Default for CrashReportsConfig {
             windows: None,
             attachments: None,
             version: String::new(),
+            os_version: String::new(),
             open_url: Box::new(|_| false),
             copy: Box::new(|_| {}),
             now_ms: Box::new(system_now_ms),
@@ -181,7 +183,7 @@ impl<S: SettingsStorage> CrashReports<S> {
         telemetry: &dyn TelemetrySink,
         config: CrashReportsConfig,
     ) -> Self {
-        let system = System::current(&config.version, "", 1, 1.0, "");
+        let system = System::on_os_version(&config.os_version, &config.version, "", 1, 1.0, "");
         let mut this = Self {
             settings,
             config,
@@ -248,7 +250,14 @@ impl<S: SettingsStorage> CrashReports<S> {
         scale: f64,
         layout: &str,
     ) -> bool {
-        self.system = System::current(&self.config.version, package, screens, scale, layout);
+        self.system = System::on_os_version(
+            &self.config.os_version,
+            &self.config.version,
+            package,
+            screens,
+            scale,
+            layout,
+        );
         self.system.ai = filter_ai_versions(&telemetry.ai_versions());
         if self.started {
             return false;

@@ -28,7 +28,8 @@ fn fence(line: &str) -> Option<Fence<'_>> {
     let first = line.chars().next().filter(|first| "`~".contains(*first))?;
     let about = line.trim_start_matches(first);
     let mark = &line[..line.len() - about.len()];
-    (mark.len() >= 3).then(|| Fence {
+    let is_inline_code = first == '`' && about.contains('`');
+    (mark.len() >= 3 && !is_inline_code).then(|| Fence {
         mark,
         about: about.trim(),
     })
@@ -153,7 +154,8 @@ mod tests {
     #[test]
     fn suggestions_come_out_of_the_text_with_their_range_and_other_code_stays() {
         let body = "Slower:\r\n```suggestion\r\nDialogue: a\r\n\r\n```\r\nor\n\
-                    ````suggestion:-1+2\n```\n````\n```ass\n```suggestion\n```\n";
+                    ````suggestion:-1+2\n```\n````\n```ass\n```suggestion\n```\n\
+                    ```\\an8``` is wrong\n```suggestion\nb\n```\n";
         let suggestion = |above, below, lines: &[&str]| {
             Said::Suggestion(Suggestion {
                 above,
@@ -168,7 +170,8 @@ mod tests {
                 suggestion(None, 0, &["Dialogue: a", ""]),
                 Said::Text("or".to_owned()),
                 suggestion(Some(1), 2, &["```"]),
-                Said::Text("```ass\n```suggestion\n```".to_owned()),
+                Said::Text("```ass\n```suggestion\n```\n```\\an8``` is wrong".to_owned()),
+                suggestion(None, 0, &["b"]),
             ]
         );
     }
@@ -176,10 +179,10 @@ mod tests {
     #[test]
     fn numbers_become_links_outside_code_and_links() {
         let site = "https://git.example/o/r/issues";
-        let text = "Fixes #12, #x and a#3.\n`#4` [#5](https://x.y/#6)\n```\n#7\n```\n#8";
+        let text = "Fixes #12, #x and a#3.\n`#4` [#5](https://x.y/#6)\n```\n#7\n```\n```#9``` #8";
         let link = |number: u32| format!("[#{number}]({site}/{number})");
         let expected = format!(
-            "Fixes {}, #x and a#3.\n`#4` [#5](https://x.y/#6)\n```\n#7\n```\n{}",
+            "Fixes {}, #x and a#3.\n`#4` [#5](https://x.y/#6)\n```\n#7\n```\n```#9``` {}",
             link(12),
             link(8)
         );

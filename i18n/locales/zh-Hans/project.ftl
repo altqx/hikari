@@ -135,3 +135,5 @@ project-show-name = 显示名称
 project-an-empty-line-uses-yours = 留空则使用你的个人设置。信任此文件夹前，将显示你自己的在线状态。
 
 project-what-shows-stays-yours-a = 可见性设置始终由你掌控：项目无法主动公开文件名或项目名。
+
+project-keys-not-written = 无法将密钥保存到 { $arg1 }。请检查文件内容是否有效，以及所在文件夹是否为只读。

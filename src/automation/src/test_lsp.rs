@@ -29,8 +29,10 @@ fn read_frame(reader: &mut BufReader<io::StdinLock<'_>>) -> Option<String> {
         if trimmed.is_empty() {
             break;
         }
-        if trimmed.len() >= 15 && trimmed[..15].eq_ignore_ascii_case("content-length:") {
-            length = trimmed[15..].trim().parse::<usize>().ok();
+        if let Some((name, value)) = trimmed.split_at_checked(15)
+            && name.eq_ignore_ascii_case("content-length:")
+        {
+            length = value.trim().parse::<usize>().ok();
         }
     }
     let len = length?;

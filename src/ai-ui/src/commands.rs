@@ -4,13 +4,15 @@ use gpui::App;
 use hikari_ai::agent_controller::AgentController;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
-    GRID_AI_MENU, HotkeyWindow, WorkspaceHandle, hotkey_actions, is_ai_command, show_panel,
+    GRID_AI_MENU, HotkeyWindow, WorkspaceHandle, ask_question, hotkey_actions, is_ai_command,
+    show_panel,
 };
 use serde_json::{Value, json};
 
 use crate::inline_menu::{CMD_INLINE_ACTION, run_row};
 use crate::inline_ui::InlineAiLayer;
 use crate::review::{AiReviewHub, PANEL_REVIEW};
+use crate::review_panel::files_not_kept_message;
 
 pub const CMD_AI_ACTIONS: &str = "GLOBAL_AI_ACTIONS";
 pub const CMD_REPEAT_AI_ACTION: &str = "GLOBAL_REPEAT_AI_ACTION";
@@ -209,7 +211,11 @@ pub fn register_ai_commands(
         Ok(Value::Null)
     });
     registry.register_handler(CMD_KEEP_ALL_AI_CHANGES, |_, _, cx| {
-        with_hub(cx, |h, cx| h.keep(None, None, cx));
+        let kept = AiReviewHub::global(cx)
+            .is_none_or(|hub| hub.update(cx, |h, cx| h.keep(None, None, cx)));
+        if !kept {
+            ask_question(None, files_not_kept_message(cx), cx, |_, _| {});
+        }
         Ok(Value::Null)
     });
     registry.register_handler(CMD_UNDO_ALL_AI_CHANGES, |_, _, cx| {

@@ -103,6 +103,7 @@ pub struct ModelPickerView {
     busy: bool,
     effort: ReasoningEffort,
     show_effort: bool,
+    takes_effort: bool,
     return_focus: Option<FocusHandle>,
     count_announcement: usize,
     _subscriptions: Vec<Subscription>,
@@ -161,6 +162,7 @@ impl ModelPickerView {
             busy: false,
             effort: ReasoningEffort::Medium,
             show_effort: false,
+            takes_effort: false,
             return_focus: None,
             count_announcement: 0,
             _subscriptions: subscriptions,
@@ -183,6 +185,13 @@ impl ModelPickerView {
         if self.effort != effort || self.show_effort != show_effort {
             self.effort = effort;
             self.show_effort = show_effort;
+            cx.notify();
+        }
+    }
+
+    pub fn set_takes_effort(&mut self, takes_effort: bool, cx: &mut Context<Self>) {
+        if self.takes_effort != takes_effort {
+            self.takes_effort = takes_effort;
             cx.notify();
         }
     }
@@ -582,13 +591,13 @@ impl ModelPickerView {
     }
 
     fn effort_bar_visible(&self) -> bool {
-        if self.show_effort {
-            return true;
-        }
-        self.model
-            .current_id()
-            .and_then(|id| self.items.iter().find(|it| it.id == id))
-            .is_some_and(|it| it.supports_effort)
+        let current_supports_effort = || {
+            self.model
+                .current_id()
+                .and_then(|id| self.items.iter().find(|it| it.id == id))
+                .is_some_and(|it| it.supports_effort)
+        };
+        self.takes_effort && (self.show_effort || current_supports_effort())
     }
 
     fn render_effort_bar(&self, c: &ControlColours, cx: &mut Context<Self>) -> AnyElement {
@@ -975,6 +984,9 @@ mod tests {
             cx.read(|cx| picker.read(cx).effort()),
             ReasoningEffort::High
         );
+        assert!(!cx.read(|cx| picker.read(cx).effort_bar_visible()));
+        picker.update(cx, |picker, cx| picker.set_takes_effort(true, cx));
+        assert!(cx.read(|cx| picker.read(cx).effort_bar_visible()));
 
         cx.simulate_keystrokes("v i d e o enter");
         assert_eq!(

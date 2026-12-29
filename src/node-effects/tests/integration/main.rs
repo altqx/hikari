@@ -5,6 +5,7 @@ mod karaoke_layout;
 mod node_export;
 mod node_graph;
 mod node_graph_editing;
+mod plugin_registry;
 mod procedural_textures;
 mod tag_precision_and_choices;
 mod typesetting_graphs;

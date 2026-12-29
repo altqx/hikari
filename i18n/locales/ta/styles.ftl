@@ -216,6 +216,8 @@ styles-hidden-by-the-project-s-3e498633 = திட்டப்பணியி�
 
 styles-this-catalogue-comes-with-a = செருகுநிரல் வழங்கியது; படிக்க மட்டும்.
 
+styles-this-catalogue-could-not-be-read = இந்தப் பட்டியலின் கோப்பைப் படிக்க முடியவில்லை, எனவே அதை மாற்ற முடியாது. மீண்டும் முயல பட்டியலை மறுபடியும் தேர்ந்தெடுக்கவும்.
+
 styles-copy-to-my-catalogues = என் பட்டியல்களுக்கு நகலெடு
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = தேர்ந்தெடுத்த பட்டியல் பாணிகளை இந்தக் கோப்பில் நகலெடு
@@ -272,7 +274,7 @@ styles-130-johab = 130 - Johab
 
 styles-134-chinese-gb2312 = 134 - சீன GB2312
 
-styles-135-chinese-big5 = 135 - சீன BIG5
+styles-136-chinese-big5 = 136 - சீன BIG5
 
 styles-161-greek = 161 - கிரேக்கம்
 
