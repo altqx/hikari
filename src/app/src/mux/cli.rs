@@ -966,8 +966,7 @@ mod tests {
         );
         let added = read_source(&tools, &added_out, None).unwrap();
         assert_eq!(added.tracks.len(), 6);
-        let duration = added.duration_ns.unwrap();
-        assert!(duration < 2_500_000_000, "{duration}");
+        assert_eq!(added.duration_ns, muxed.duration_ns);
 
         let dual_flac_mkv = folder.join("dual_flac.mkv");
         let dual_gen = Command::new(&ff.ffmpeg)
