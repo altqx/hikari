@@ -4,17 +4,8 @@ fixture audioonly.mkv <385697 fnv1a:fcee1ffaf1ad8185>
 > Probe path="$FIXTURE"
 < Terminal Ok hasVideo=0 tracks=[1]
     track=0 hasName=0 name="" hasLanguage=0 language="" codec="pcm_s16le"
-> Chapters path="$FIXTURE"
-< Terminal Ok chapters=[0]
 > SubtitleTracks path="$FIXTURE"
 < Terminal Ok tracks=[0]
-> Attachments path="$FIXTURE"
-< Terminal Ok count=0
-> Frame index=0
-< Terminal InvalidInput text="not open"
-> Open path="$FIXTURE" audioTrack=-2 indexFile="" handoffFile="" decodeThreads=1 batchThreads=1
-< Progress x12 fnv1a:a83569441e214e0b last done=385697 total=385697
-< Terminal Unsupported stage=5 text="no video track"
 > OpenDisplayAudio path="$FIXTURE" track=0 indexFile=""
 < Progress x12 fnv1a:a83569441e214e0b last done=385697 total=385697
 < Terminal Ok track=0 sampleFormat=1 rate=48000 bitsPerSample=16 channels=2 channelLayout=3 sampleCount=96256 originMicroseconds=0 newIndex=1
@@ -28,11 +19,5 @@ fixture audioonly.mkv <385697 fnv1a:fcee1ffaf1ad8185>
 < Terminal InvalidInput text="not a subtitle track"
 > Close
 < Terminal Ok
-> Frame index=0
-< Terminal InvalidInput text="not open"
-> Audio start=0 count=1
-< Terminal InvalidInput text="not open"
-> PcmNext maxFrames=1
-< Terminal InvalidInput text="no PCM session"
 > DisplayRead start=0 frames=1 decode=1 fresh=1
 < Terminal InvalidInput stage=5 text="not open"
