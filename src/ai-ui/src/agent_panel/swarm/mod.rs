@@ -1,8 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
-use hikari_ai::swarm::{
-    SwarmModelRef, SwarmRunState, SwarmSnapshot, SwarmTaskItem, WorkerSnapshot, WorkerState,
+use futures::channel::oneshot;
+use gpui::{
+    App, Div, InteractiveElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, accesskit,
 };
+use hikari_ai::agent_controller::AgentController;
+use hikari_ai::swarm::{
+    SwarmCommand, SwarmModelRef, SwarmRunState, SwarmSnapshot, SwarmTaskItem, WorkerSnapshot,
+    WorkerState,
+};
+use hikari_shell::{ToastHandle, ToastLevel, active_theme, colour_to_rgba};
+
+use crate::tr_cx;
 
 pub mod bible_drawer;
 pub mod board;
@@ -13,6 +24,38 @@ pub use bible_drawer::{BibleFilter, HonyaBibleDrawerState, HonyaLockCb};
 pub use board::SwarmBoardView;
 pub use overview::SwarmOverviewView;
 pub use qa_timeline::{QaFilter, SwarmQaTimelineState};
+
+const UNSENT_TOAST_TTL: Duration = Duration::from_secs(6);
+
+fn request_command(
+    controller: &AgentController,
+    swarm_id: &str,
+    command: SwarmCommand,
+) -> oneshot::Receiver<bool> {
+    let (done, accepted) = oneshot::channel();
+    controller.request_swarm_command(swarm_id, command, move |ok| {
+        let _ = done.send(ok);
+    });
+    accepted
+}
+
+fn tell_unsent(cx: &mut App) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        let message = tr_cx(cx, "agent-swarm-message-unsent");
+        toasts.update(cx, |host, cx| {
+            host.push(ToastLevel::Warning, message, Some(UNSENT_TOAST_TTL), cx);
+        });
+    }
+}
+
+fn keyboard_button(button: Stateful<Div>, label: SharedString, cx: &App) -> Stateful<Div> {
+    let focus = colour_to_rgba(active_theme(cx).roles.focus());
+    button
+        .role(accesskit::Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .focus_visible(move |s| s.border_color(focus))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SwarmTab {

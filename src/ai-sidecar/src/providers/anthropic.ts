@@ -37,16 +37,44 @@ function webAction(block: Json): WebAction {
         : { kind: "search", ...(typeof input.query === "string" ? { query: input.query } : {}) };
 }
 
+function claudeVersion(model: string): { family: string; major: number; minor: number } | undefined {
+    const version = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?=-|$))?/.exec(model);
+    return version ? { family: version[1]!, major: Number(version[2]), minor: Number(version[3] ?? 0) } : undefined;
+}
+
 /**
  * Whether search_tools can load found tools as `tool_reference` blocks, which keeps the cache: Anthropic's own API on
  * Claude 4.5 and later (https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool#model-compatibility).
  */
 export function loadsToolReferences(config: ProviderConfig, model: string): boolean {
-    const version = /^claude-[a-z]+-(\d+)(?:-(\d{1,2})(?=-|$))?/.exec(model);
-    if (config.preset !== "anthropic" || !version)
-        return false;
-    const major = Number(version[1]), minor = Number(version[2] ?? 0);
-    return major > 4 || (major === 4 && minor >= 5);
+    const version = claudeVersion(model);
+    return config.preset === "anthropic" && version !== undefined && atLeast(version, [4, 5]);
+}
+
+const kEffortSince: Record<string, [number, number]> = {
+    opus: [4, 5], sonnet: [4, 6], haiku: [5, 5], fable: [5, 0], mythos: [5, 0],
+};
+
+/** Models before these refuse `effort` (https://platform.claude.com/docs/en/build-with-claude/effort). */
+function takesEffort(model: string): boolean {
+    const version = claudeVersion(model);
+    const since = version && kEffortSince[version.family];
+    return since !== undefined && atLeast(version!, since);
+}
+
+/**
+ * Leaves out what Anthropic refuses in a later request: thinking after a changed history, a server tool call without
+ * its result, and blank text.
+ */
+function replayable(blocks: Json[], reason: StopReason): Json[] {
+    const answered = new Set(blocks.map((b) => b.tool_use_id));
+    return blocks.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking"
+        && (b.type !== "text" || String(b.text ?? "").trim() !== "")
+        && (b.type !== "server_tool_use" || reason === "toolUse" || answered.has(b.id)));
+}
+
+function atLeast(version: { major: number; minor: number }, [major, minor]: [number, number]): boolean {
+    return version.major > major || (version.major === major && version.minor >= minor);
 }
 
 function definition(tool: ToolDefinition): Json {
@@ -93,10 +121,10 @@ function audioFallbackBlock(part: AudioPart): Json {
     };
 }
 
-function messages(request: Request, references = new Map<string, Json[]>()): Json[] {
+function messages(request: Request, search: boolean, references = new Map<string, Json[]>()): Json[] {
     const out: Json[] = [];
     for (const message of request.messages) {
-        const kept = message.author === "assistant" ? providerState(message, "anthropic-messages") : undefined;
+        const kept = search && message.author === "assistant" ? providerState(message, "anthropic-messages") : undefined;
         if (kept) {
             out.push({ role: "assistant", content: kept });
             continue;
@@ -165,22 +193,25 @@ export function anthropicClient({ config, fetch }: ClientOptions): Client {
         async complete(request, out, signal) {
             const tools: Json[] = prefixTools(request).map(definition);
             const deferring = tools.length > 0 && loadsToolReferences(config, request.model);
+            const search = nativeSearch(config, request);
             const body: Json = {
                 model: request.model,
                 max_tokens: request.maxOutputTokens ?? kDefaultMaxTokens,
-                messages: messages(request, deferring ? toolReferences(request) : undefined),
+                messages: messages(request, search, deferring ? toolReferences(request) : undefined),
                 stream: true,
             };
             const system: Json[] = prefixTexts(request).map((text) => ({ type: "text", text }));
             if (marksCache(request))
                 markLast(system.length ? system : tools, cacheControl(request.cacheLifetime));
             tools.push(...foundTools(request).map((t) => ({ ...definition(t), ...(deferring ? { defer_loading: true } : {}) })));
-            if (nativeSearch(config, request))
+            if (search)
                 tools.push(...kSearchTools);
             if (system.length)
                 body.system = system;
             if (tools.length)
                 body.tools = tools;
+            if (request.reasoningEffort && takesEffort(request.model))
+                body.output_config = { effort: request.reasoningEffort };
             let stop: StopReason | undefined;
             const blocks: Json[] = [];
             const inputs = new Map<number, string>();
@@ -196,7 +227,7 @@ export function anthropicClient({ config, fetch }: ClientOptions): Client {
             let searched = false;
             const finish = (reason: StopReason) => {
                 if (searched)
-                    out.keepProviderState("anthropic-messages", blocks.filter(Boolean));
+                    out.keepProviderState("anthropic-messages", replayable(blocks.filter(Boolean), reason));
                 return reason;
             };
             try {
@@ -210,9 +241,9 @@ export function anthropicClient({ config, fetch }: ClientOptions): Client {
                         const index = Number(event.index ?? 0);
                         const block = structuredClone((event.content_block ?? {}) as Json);
                         blocks[index] = block;
-                        if (block.type === "server_tool_use")
+                        if (block.type === "server_tool_use" || block.tool_use_id)
                             searched = true;
-                        else if (block.type === "web_search_tool_result" && Array.isArray(block.content))
+                        if (block.type === "web_search_tool_result" && Array.isArray(block.content))
                             out.addFound((block.content as Json[]).map((r) => String(r.url ?? "")));
                         if (block.type === "tool_use")
                             out.startCall(index, String(block.id ?? ""), String(block.name ?? ""));

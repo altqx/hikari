@@ -138,9 +138,9 @@ use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard,
-    NativeScreenSampler, OsSandbox, SingleInstance, SingleInstanceLocation, SingleInstanceRequest,
-    app_key_store, install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
-    run_crash_monitor_server, show_error_box,
+    NativeScreenSampler, OsSandbox, PanicRecord, SingleInstance, SingleInstanceLocation,
+    SingleInstanceRequest, app_key_store, install_panic_record_hook, lua_node_sandbox,
+    print_to_callers_terminal, run_crash_monitor_server, show_error_box,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{
@@ -906,13 +906,11 @@ fn build_webview_backend() -> Arc<dyn WebViewBackend> {
     }
     #[cfg(all(not(feature = "webview-panel"), target_os = "linux"))]
     {
-        let (backend, _err) =
-            hikari_webview_addon_sys::DynamicWebViewBackend::load_adjacent_or_disabled();
-        backend
+        hikari_webview_addon_sys::DynamicWebViewBackend::load_adjacent_or_disabled()
     }
     #[cfg(all(not(feature = "webview-panel"), not(target_os = "linux")))]
     {
-        Arc::new(hikari_webview_core::DisabledWebViewBackend)
+        Arc::new(hikari_webview_core::DisabledWebViewBackend::default())
     }
 }
 
@@ -996,6 +994,7 @@ fn install_standard_globals(
     let workspace = cx.global::<WorkspaceHandle>().0.clone();
     workspace.update(cx, |workspace, _| {
         workspace.set_opened_file_hook(Rc::new(filter_opened_file));
+        workspace.set_generator_version(Some(app_version().into_bytes()));
     });
     if !cx.has_global::<SharedSessionHandle>() {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
@@ -1678,10 +1677,10 @@ fn app_version() -> String {
 fn setup_crash_capture(
     user_folder: &Path,
     monitor_failed: oneshot::Sender<CrashError>,
-) -> Option<CrashGuard> {
+) -> (Option<CrashGuard>, PanicRecord) {
     let crash_dir = user_folder.join("crashes");
     let record = crash_dir.join(CRASH_RECORD_FILE);
-    install_panic_record_hook(record.clone(), app_version());
+    let panic_record = install_panic_record_hook(record.clone(), app_version());
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
     let (settled, monitor_settled) = mpsc::channel();
@@ -1696,7 +1695,7 @@ fn setup_crash_capture(
         let _ = monitor_settled.recv();
         crash_test::crash_for_test(&how, &record);
     }
-    guard
+    (guard, panic_record)
 }
 
 fn test_plugin(args: &[String]) -> ExitCode {
@@ -1879,10 +1878,11 @@ fn run() -> ExitCode {
     let (dictionaries_seeded, seeded_dictionaries) = oneshot::channel();
     let running = handover.clone();
     let (monitor_failed, monitor_failure) = oneshot::channel();
-    let _crash_guard = if interactive {
-        setup_crash_capture(&user_folder, monitor_failed)
+    let (_crash_guard, panic_record) = if interactive {
+        let (guard, record) = setup_crash_capture(&user_folder, monitor_failed);
+        (guard, Some(record))
     } else {
-        None
+        (None, None)
     };
 
     let initial_request = request_to_forwarded(config.to_request());
@@ -2118,6 +2118,7 @@ fn run() -> ExitCode {
     }
     hikari_vcs::wait_for_running_writes(LONGEST_WAIT_FOR_GIT);
     background_writes::finish();
+    drop(panic_record);
     lifecycle::exec_exit_action(handover.and_then(|h| h.close()));
     if failed.get().is_some() {
         ExitCode::FAILURE

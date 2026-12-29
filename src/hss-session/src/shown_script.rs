@@ -165,8 +165,10 @@ impl ShownScript {
 /// `parts` without the empty line that ends its last section, so that more Lines can follow.
 fn encode_to_continue(parts: &Parts, options: SaveOptions) -> Vec<u8> {
     let mut script = encode_ass(parts, options);
-    if script.ends_with(b"\n\n") {
-        script.pop();
+    for newline in ["\n", "\r\n"] {
+        if script.ends_with(newline.repeat(2).as_bytes()) {
+            script.truncate(script.len() - newline.len());
+        }
     }
     script
 }
@@ -199,8 +201,6 @@ impl OneChunk {
             frame_rate: None,
             native: None,
         };
-        let mut head = encode_ass(&parts, options);
-        drop_last_newline(&mut head);
         Self {
             head: encode_to_continue(&parts, options).len(),
             parts,
@@ -250,17 +250,13 @@ impl OneChunk {
     }
 }
 
-fn drop_last_newline(script: &mut Vec<u8>) {
-    let newline = if script.ends_with(b"\r\n") { 2 } else { 1 };
-    script.truncate(script.len().saturating_sub(newline));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SourceState, open_hss, with_generated_lines};
+    use crate::{SourceState, convert_to_hss, open_hss, with_generated_lines};
     use hikari_hss::GeneratedAssLine;
     use std::fmt::Write as _;
+    use std::path::Path;
 
     fn made(text: &str) -> GeneratedAssLine {
         GeneratedAssLine {
@@ -278,6 +274,38 @@ mod tests {
             extradata: Vec::new(),
             place: None,
         }
+    }
+
+    #[test]
+    fn a_converted_file_with_windows_line_ends_keeps_every_line() {
+        let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize\nStyle: Sign,Arial,50\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,one\n\
+            Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,two\n"
+            .replace('\n', "\r\n");
+        let mut document = SubtitleDocument::new(hikari_ass::load_ass(ass.as_bytes()).document);
+        let conversion = convert_to_hss(&document, Path::new("song.ass")).unwrap();
+        document.set_native(Some(conversion.native));
+        let second = document.lines().nth(1).unwrap().id;
+        let source = HssBinding::of(&document).unwrap().id_for(second).unwrap();
+        let view = GeneratedView {
+            lines: Arc::new([(source.clone(), vec![made("a"), made("b")])].into()),
+            before_own: Arc::new([(source.clone(), 1)].into()),
+            sources: Arc::new([(source, SourceState::Ready)].into()),
+            ..GeneratedView::default()
+        };
+        let options = SaveOptions {
+            renderer: true,
+            ..SaveOptions::default()
+        };
+        let whole = with_generated_lines(&document, &view, &BTreeSet::new());
+        let whole = encode_ass(whole.parts(), options);
+        let shown = ShownScript::default().write(&document, Some(&view), &BTreeSet::new(), options);
+        assert_eq!(
+            String::from_utf8_lossy(&shown),
+            String::from_utf8_lossy(&whole)
+        );
     }
 
     #[test]

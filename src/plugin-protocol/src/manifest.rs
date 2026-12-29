@@ -998,6 +998,15 @@ fn code_without_main(json: &Value, m: &Manifest) -> Option<ManifestProblem> {
         }
     }
     if program_package {
+        if holds(contributes, "settings")
+            && !holds(contributes, "languageServers")
+            && !holds(contributes, "mcpServers")
+        {
+            return schema(
+                "/contributes/settings".to_owned(),
+                "a package of programs has settings only for its language servers and MCP servers",
+            );
+        }
         return None;
     }
     if holds(json.as_object(), "permissions") {

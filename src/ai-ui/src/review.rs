@@ -1069,14 +1069,16 @@ impl AiReviewHub {
         })
     }
 
-    pub fn keep(&mut self, change: Option<u64>, item: Option<usize>, cx: &mut Context<Self>) {
-        let Some(document) = self.picked_document(change, cx) else {
-            return;
-        };
-        let Some(workspace) = Self::workspace(cx) else {
-            return;
-        };
-        if let Some(session) = workspace.read(cx).session(document, cx) {
+    pub fn keep(
+        &mut self,
+        change: Option<u64>,
+        item: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(document) = self.picked_document(change, cx)
+            && let Some(workspace) = Self::workspace(cx)
+            && let Some(session) = workspace.read(cx).session(document, cx)
+        {
             self.controller.with_review_mut(|r| {
                 r.keep(
                     document,
@@ -1090,11 +1092,10 @@ impl AiReviewHub {
             });
         }
         if change.is_none() && item.is_none() {
-            let mut disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
-            self.controller
-                .with_review_mut(|r| r.keep_all_files(&mut DiskMut(&mut *disk), false));
+            return self.keep_all_files(cx);
         }
         self.reread(cx);
+        true
     }
 
     /// Keeps only the single review change `change_id`, optionally verifying it belongs to `expected_document`.
@@ -1672,5 +1673,42 @@ mod tests {
         assert_eq!(*heard.lock().expect("heard"), (1, 2));
         let shown = hub.read_with(cx, |hub, cx| hub.current(cx));
         assert!(shown.is_some_and(|c| c.edited_since));
+    }
+
+    #[gpui::test]
+    fn keep_all_writes_files_without_an_open_document_and_reports_the_unwritten(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let folder = std::env::temp_dir().join(format!("hikari-keep-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::write(folder.join("taken"), b"a file").expect("file in the way");
+        let path = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        let (writable, blocked) = (path("notes.txt"), path("taken/notes.txt"));
+        let review = Arc::new(ReviewController::new());
+        let hub = cx.update(|cx| {
+            let settings = crate::settings_bridge::new_ai_settings_store(
+                &hikari_shell::SettingsEntity::in_memory(hikari_settings::Defaults::default()),
+            );
+            let switched_on = settings
+                .lock()
+                .expect("settings")
+                .set(hikari_settings::ids::AI_OFF, false);
+            switched_on.expect("switch AI on");
+            let features = AiFeatures::new(settings, AiFeaturePorts::default());
+            AiReviewHub::install(Arc::clone(&review), features, cx)
+        });
+        let stage = |path: &str| {
+            review.with_review_mut(|r| r.stage_file("ai:1", "AI", path, path, None, "a = b"));
+        };
+
+        stage(&writable);
+        assert!(hub.update(cx, |hub, cx| hub.keep(None, None, cx)));
+        assert_eq!(std::fs::read(&writable).expect("the kept file"), b"a = b");
+
+        stage(&blocked);
+        assert!(!hub.update(cx, |hub, cx| hub.keep(None, None, cx)));
+        assert_eq!(hub.read_with(cx, |hub, _| hub.waiting_files()), [blocked]);
+        std::fs::remove_dir_all(&folder).expect("clean up");
     }
 }

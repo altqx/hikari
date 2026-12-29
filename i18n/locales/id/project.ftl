@@ -135,3 +135,5 @@ project-show-name = Tampilkan nama
 project-an-empty-line-uses-yours = Biarkan kosong untuk menggunakan pengaturan pribadi. Status aktivitas pribadi Anda ditampilkan sampai folder ini dipercaya.
 
 project-what-shows-stays-yours-a = Pengaturan visibilitas tetap mengikuti pengaturan pribadi: proyek tidak dapat menampilkan nama berkas atau nama proyek.
+
+project-keys-not-written = Tidak dapat menyimpan kunci ke { $arg1 }. Pastikan berkasnya valid dan foldernya tidak hanya-baca.

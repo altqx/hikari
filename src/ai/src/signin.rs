@@ -1,4 +1,5 @@
 use crate::providers::{KeyError, KeyStore};
+use hikari_settings::owned_file::replace_file;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -100,12 +101,9 @@ pub fn write_private_file(
         let _ = fs::remove_file(&tmp);
         return (SecretWrite::Failed, e.to_string());
     }
-    if fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(path);
-        if let Err(e) = fs::rename(&tmp, path) {
-            let _ = fs::remove_file(&tmp);
-            return (SecretWrite::Failed, e.to_string());
-        }
+    if let Err(e) = replace_file(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return (SecretWrite::Failed, e.to_string());
     }
     (SecretWrite::Saved, String::new())
 }

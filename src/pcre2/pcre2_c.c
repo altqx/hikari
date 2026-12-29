@@ -52,9 +52,6 @@ hikari_pcre2_code_t *hikari_pcre2_compile(const uint8_t *pattern,
     if (flags & HIKARI_PCRE2_FLAG_NO_AUTO_CAPTURE) {
         options |= PCRE2_NO_AUTO_CAPTURE;
     }
-    if (flags & HIKARI_PCRE2_FLAG_ALT_BSUX) {
-        options |= PCRE2_ALT_BSUX;
-    }
 
     pcre2_compile_context *ctx = pcre2_compile_context_create(NULL);
     if (ctx == NULL) {

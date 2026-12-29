@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hikari_api::{
     AiReviewHost, Api, ApiHost, AskedGit, AudioInfo, Caller, DocumentHost, FileHost, FontHost,
     GitHost, MediaHost, OpenDocumentOutcome, ProjectHost, ProjectList, ProjectState, SettingInfo,
-    SettingRefusal, SettingsHost, StagedFile, VcsFailure, VideoFrameData, WorkspaceDocument,
-    WorkspaceHost, asked_git, errors,
+    SettingRefusal, SettingsHost, StagedFile, TranslationHost, VcsFailure, VideoFrameData,
+    WorkspaceDocument, WorkspaceHost, asked_git, errors,
 };
 use hikari_ass::load_ass;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -286,6 +286,14 @@ impl FontHost for StaticFonts {
     }
 }
 
+struct StaticTranslationFolder(PathBuf);
+
+impl TranslationHost for StaticTranslationFolder {
+    fn project_folder(&self, _id: DocumentId, _document: &SubtitleDocument) -> Option<String> {
+        Some(self.0.to_string_lossy().into_owned())
+    }
+}
+
 struct DiskFileHost;
 
 impl FileHost for DiskFileHost {
@@ -417,6 +425,39 @@ fn project_status_confines_project_and_reports_tabs_media_and_fonts() {
         .call(&mut host, &ungranted_ai, "project.status", &json!({}))
         .expect("ungranted project.status succeeds");
     assert!(confined["project"].is_null());
+}
+
+#[test]
+fn a_project_file_that_translation_cannot_read_is_never_replaced() {
+    let ws = TempWorkspace::new("translation-write");
+    let glossary = ws.project.join("GLOSSARY.md");
+    let characters = ws.project.join("CHARACTERS.md");
+    let shift_jis = b"# \x97\xb3 -> Dragon\n";
+    fs::write(&glossary, shift_jis).unwrap();
+    fs::write(&characters, "# Characters\n").unwrap();
+
+    let mut docs = MultiDocHost::new();
+    docs.add_ass("ep01.ass", None, SAMPLE_ASS);
+    let mut files = DiskFileHost;
+    let folder = StaticTranslationFolder(ws.project.clone());
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        files: Some(&mut files),
+        translation: Some(&folder),
+        ..ApiHost::default()
+    };
+    let mut api = Api::new();
+    let caller = unreviewed_caller();
+    let mut write = |file: &str| {
+        let params = json!({ "file": file, "data": "new" });
+        api.call(&mut host, &caller, "translation.project_write", &params)
+    };
+
+    let refused = write("GLOSSARY.md").unwrap_err();
+    assert_eq!(refused.data["reason"], "not_written");
+    assert_eq!(fs::read(&glossary).unwrap(), shift_jis);
+    write("CHARACTERS.md").unwrap();
+    assert_eq!(fs::read_to_string(&characters).unwrap(), "new");
 }
 
 #[test]
@@ -798,6 +839,34 @@ fn document_export_roundtrips_formats_filters_overwrite_and_confined_hss_include
             !disk_text.contains("Translator note"),
             "stripComments missed in {fmt}"
         );
+    }
+
+    {
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            files: Some(&mut files),
+            project: Some(&project_host),
+            ..ApiHost::default()
+        };
+        let plain = api
+            .call(
+                &mut host,
+                &direct,
+                "document.export",
+                &json!({
+                    "document": ass_id.0,
+                    "format": "srt",
+                    "path": "out/plain.srt",
+                    "folder": folder_handle,
+                    "filters": { "stripTags": true }
+                }),
+            )
+            .unwrap();
+        let losses = plain["losses"].as_array().unwrap();
+        assert!(losses.contains(&json!("drawing")), "{plain}");
+        let text = fs::read_to_string(ws.project.join("out/plain.srt")).unwrap();
+        assert!(text.contains("Hello world"), "{text}");
+        assert!(!text.contains("m 0 0"), "{text}");
     }
 
     {

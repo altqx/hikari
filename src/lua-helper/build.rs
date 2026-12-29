@@ -84,7 +84,11 @@ fn compile_msvc(
     defines: &[(String, Option<String>)],
 ) {
     let mut cmd = tool.to_command();
-    cmd.arg("/nologo").arg("/c").arg("/O2").arg("/MD");
+    cmd.arg("/nologo")
+        .arg("/c")
+        .arg("/O2")
+        .arg("/MD")
+        .arg("/DNDEBUG");
     if is_cpp {
         cmd.arg("/EHsc").arg("/std:c++17");
     } else {
@@ -113,7 +117,7 @@ fn compile_unix(
     defines: &[(String, Option<String>)],
 ) {
     let mut cmd = tool.to_command();
-    cmd.arg("-c").arg("-O2").arg("-fPIC");
+    cmd.arg("-c").arg("-O2").arg("-fPIC").arg("-DNDEBUG");
     if is_cpp {
         cmd.arg("-std=c++17");
         if hide_visibility {
@@ -149,7 +153,7 @@ fn build_shared_lib(
     fs::create_dir_all(&dst_dir).expect("create automation-native subdir");
     let output_path = dst_dir.join(shared_lib_filename(spec.name, is_windows));
 
-    let mut inputs = Vec::new();
+    let mut inputs = vec![repo_root.join("src/lua-helper/build.rs")];
     for rel in spec
         .c_sources
         .iter()

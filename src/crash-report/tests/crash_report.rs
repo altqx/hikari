@@ -166,6 +166,7 @@ fn make_config(
         windows: Some(dir.join("windows.json")),
         attachments: Some(dir.join("issue")),
         version: String::from("0.1.0-beta.1"),
+        os_version: String::from("10"),
         open_url: Box::new(move |url| {
             opened.borrow_mut().push(url.to_owned());
             open_returns
@@ -434,6 +435,7 @@ fn send_works_with_usage_data_off() {
     assert_eq!(cr["kind"], "crash");
     assert_eq!(cr["report_id"], exc["report_id"]);
     assert_eq!(cr["package"], "installer");
+    assert_eq!(cr["$os_version"], "10");
     assert!(settings.borrow().text("privacy.usageDataId").is_empty());
     assert!(telemetry.queued.is_empty());
     assert_eq!(reports.pending(), "");
@@ -917,6 +919,30 @@ fn scrubber_rules() {
     for (input, expected) in cases {
         let mut scrubber = CrashScrubber::new();
         assert_eq!(scrubber.scrub(&input), expected, "input={input}");
+    }
+}
+
+#[test]
+fn known_names_are_found_after_letters_that_grow_in_lower_case() {
+    for (input, expected) in [
+        ("\u{130}: Episode 03.ass", "\u{130}: file1.ass"),
+        (
+            "\u{130}\u{130} EPISODE 03.ASS \u{e9}t\u{e9}, episode 03.ass",
+            "\u{130}\u{130} file1.ass \u{e9}t\u{e9}, file1.ass",
+        ),
+        ("\u{130} clip \u{130}zmir!", "\u{130} file2!"),
+        ("saved οδος", "saved file2"),
+    ] {
+        let mut scrubber = CrashScrubber::new();
+        scrubber.set_known_names(Box::new(|| {
+            vec![
+                "Episode 03.ass".into(),
+                "Clip \u{130}zmir".into(),
+                "ΟΔΟΣ".into(),
+            ]
+        }));
+        scrubber.placeholder("Episode 03.ass");
+        assert_eq!(scrubber.scrub(input), expected, "{input}");
     }
 }
 

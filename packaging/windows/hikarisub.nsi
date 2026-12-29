@@ -103,6 +103,7 @@ Var HsRadioMachine
 Var HsSelfHold        ; this setup's own file, held against change
 Var HsHeld            ; 1 when the file and every folder above it are held
 Var HsNewMachineDir   ; the new all-users folder HsMachineDirOk accepted
+Var HsMadeMachineDir
 Var HsSetupMutex      ; HS_SETUP_MUTEX, held until the install ends (/UPDATE)
 Var HsStartEvent      ; HS_START_EVENT, or 0
 
@@ -553,6 +554,36 @@ Function HsTakeStartRequest
   Pop $0
 FunctionEnd
 
+Function HsWriteJsonText
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrLen $5 $R7
+  StrCpy $1 0
+  ${DoWhile} $1 < $5
+    StrCpy $2 $R7 1 $1
+    System::Call '*(&w2 r2) p .r3'
+    System::Call '*$3(&i2 .r4)'
+    System::Free $3
+    IntOp $4 $4 & 0xFFFF
+    ${If} $4 < 32
+    ${OrIf} $4 > 126
+    ${OrIf} $4 = 34
+    ${OrIf} $4 = 92
+      IntFmt $2 "\u%04X" $4
+    ${EndIf}
+    FileWrite $0 $2
+    IntOp $1 $1 + 1
+  ${Loop}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+FunctionEnd
+
 ; Reports a failure and exits. $R8 = exit code, $R7 = message.
 Function HsFail
   Push $0
@@ -563,7 +594,9 @@ Function HsFail
     ClearErrors
     FileOpen $0 "$HsUserLocalAppData\HikariSub\Updates\last-result-$0.json" w
     ${IfNot} ${Errors}
-      FileWrite $0 '{"version": "${HS_VERSION}", "ok": false, "code": $R8, "message": "$R7"}$\r$\n'
+      FileWrite $0 '{"version": "${HS_VERSION}", "ok": false, "code": $R8, "message": "'
+      Call HsWriteJsonText
+      FileWrite $0 '"}$\r$\n'
       FileClose $0
     ${EndIf}
   ${EndIf}
@@ -864,10 +897,12 @@ Function HsFindExisting
     ReadRegStr $0 SHCTX "${HS_UNINST_KEY}" "DisplayName"
   ${EndIf}
   ${IfNot} ${Errors}
-    ${If} $HsExistScope == "machine"
-      MessageBox MB_OK|MB_ICONEXCLAMATION "${HS_NAME} is installed both for all users and for you alone. This setup updates the installation for all users. Uninstall the other one from Settings > Apps." /SD IDOK
-    ${Else}
+    ${If} $HsUpdate = 1
+    ${AndIf} $HsCmdScope == "user"
+    ${OrIf} $HsExistScope == ""
       StrCpy $HsExistScope "user"
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${HS_NAME} is installed both for all users and for you alone. This setup updates the installation for all users. Uninstall the other one from Settings > Apps." /SD IDOK
     ${EndIf}
   ${EndIf}
   ${If} $HsExistScope == "machine"
@@ -979,6 +1014,14 @@ Function HsMachineDirOk
   Pop $R0
   Pop $1
   Pop $0
+FunctionEnd
+
+Function HsDropMadeMachineDir
+  ${If} $HsMadeMachineDir = 1
+    StrCpy $HsMadeMachineDir 0
+    SetOutPath "$TEMP"
+    RMDir /r "$INSTDIR"
+  ${EndIf}
 FunctionEnd
 
 ; Waits for HikariSub to exit before files are replaced.
@@ -1106,8 +1149,12 @@ Section "-Program files" SecCore
   SectionIn RO
   ; Again here: the folder page may have been skipped or changed.
   Call HsCheckMachineDir
-  SetOutPath "$INSTDIR"
   Call HsWaitForApp
+  ${If} $HsScope == "machine"
+  ${AndIfNot} ${FileExists} "$INSTDIR"
+    StrCpy $HsMadeMachineDir 1
+  ${EndIf}
+  SetOutPath "$INSTDIR"
 
   InitPluginsDir
   Delete "$PLUGINSDIR\old-manifest.txt"
@@ -1119,6 +1166,7 @@ Section "-Program files" SecCore
   ClearErrors
   !insertmacro HS_PAYLOAD_FILES
   ${If} ${Errors}
+    Call HsDropMadeMachineDir
     StrCpy $R8 2
     StrCpy $R7 "Some files of HikariSub could not be written. Close HikariSub and run the setup again."
     Call HsFail
@@ -1154,6 +1202,7 @@ Section "-Program files" SecCore
   WriteRegStr SHCTX "${HS_UNINST_KEY}" "Publisher" "${HS_PUBLISHER}"
   WriteRegStr SHCTX "${HS_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\${HS_EXE}",0'
   WriteRegStr SHCTX "${HS_UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  StrCpy $HsMadeMachineDir 0
   WriteRegStr SHCTX "${HS_UNINST_KEY}" "UninstallString" '"$INSTDIR\${HS_UNINSTALLER}" $1'
   WriteRegStr SHCTX "${HS_UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\${HS_UNINSTALLER}" $1 /S'
   WriteRegStr SHCTX "${HS_UNINST_KEY}" "URLInfoAbout" "${HS_HOMEPAGE}"
@@ -1370,6 +1419,7 @@ Function .onInstSuccess
 FunctionEnd
 
 Function .onInstFailed
+  Call HsDropMadeMachineDir
   ${If} $HsUpdate = 1
     StrCpy $R8 2
     StrCpy $R7 "The update could not be installed."
@@ -1465,15 +1515,25 @@ Function HsDirectoryPageLeave
       Abort
     ${EndIf}
   ${EndIf}
+  StrCpy $1 0
+  ${IfNot} ${FileExists} "$INSTDIR"
+    StrCpy $1 1
+  ${EndIf}
   ClearErrors
   CreateDirectory "$INSTDIR"
   FileOpen $0 "$INSTDIR\.hikarisub-setup-write-test" w
   ${If} ${Errors}
+    ${If} $1 = 1
+      RMDir "$INSTDIR"
+    ${EndIf}
     MessageBox MB_OK|MB_ICONEXCLAMATION "Setup cannot write to $INSTDIR. Choose another folder, or go back and choose All users."
     Abort
   ${EndIf}
   FileClose $0
   Delete "$INSTDIR\.hikarisub-setup-write-test"
+  ${If} $1 = 1
+    RMDir "$INSTDIR"
+  ${EndIf}
 FunctionEnd
 
 ; ---------------------------------------------------------------------------

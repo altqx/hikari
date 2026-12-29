@@ -17,18 +17,21 @@ use gpui::{
     px,
 };
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
-use hikari_shell::controls::{ControlColours, ScrollBar, busy_ring, focus_as_tab, scroll_area};
+use hikari_shell::controls::{
+    ControlColours, ScrollBar, busy_ring, focus_as_tab, format_date, parse_date, scroll_area,
+    short_date_pattern,
+};
 use hikari_shell::{
-    CommandError, CommandRegistry, LocaleDirectionExt as _, SettingsChanged, SettingsHandle,
-    ToastHandle, ToastLevel, dialog_text_size,
+    CommandError, CommandRegistry, I18nHandle, LocaleDirectionExt as _, LogSeverity,
+    SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, dialog_text_size, log_line,
     markdown::{OpenLink, markdown},
     program_direction,
 };
 use hikari_theme::UiFont;
 use hikari_updates::{
     BoxedStorage, CheckEvent, DownloadOutcome, ExitAction, InstallerState, OfferInfo, OfferKind,
-    PackageKind, ShownRelease, UpdateChecker, UpdateEnvironment, UpdateFeed, UpdateProblem,
-    WhatsNew, WhatsNewState,
+    PackageKind, ShownRelease, SkipReason, SkippedRelease, UpdateChecker, UpdateEnvironment,
+    UpdateFeed, UpdateProblem, WhatsNew, WhatsNewState, signature_problem_text,
 };
 #[cfg(windows)]
 use hikari_updates::{ShellRun, WindowsHost};
@@ -77,6 +80,7 @@ enum Event {
         at_start: bool,
     },
     Checking(bool),
+    Skipped(SkippedRelease),
     Finished(CheckEvent),
     Installer(InstallerSnapshot),
     Progress(f64),
@@ -277,6 +281,9 @@ impl Worker {
     }
 
     fn finish(&self, event: CheckEvent) {
+        for skipped in self.checker.skipped_releases() {
+            self.send(Event::Skipped(skipped.clone()));
+        }
         if event != CheckEvent::Silent {
             self.send(Event::Finished(event));
         }
@@ -761,8 +768,24 @@ fn notice(level: ToastLevel, title: SharedString, text: SharedString, cx: &mut A
     });
 }
 
+fn skipped_text(skipped: SkippedRelease, cx: &App) -> SharedString {
+    let (key, detail) = match skipped.reason {
+        SkipReason::Unread(err) => ("main-window-update-skipped-unread", err.to_string()),
+        SkipReason::Signature(problem) => (
+            "main-window-update-skipped-signature",
+            signature_problem_text(problem).to_owned(),
+        ),
+        SkipReason::InvalidManifest => ("main-window-update-skipped-invalid", String::new()),
+    };
+    tr_args(cx, key, &[("arg1", skipped.tag), ("arg2", detail)])
+}
+
 fn handle_event(entity: &Entity<UpdatesUi>, event: Event, cx: &mut App) {
     match event {
+        Event::Skipped(skipped) => {
+            let text = skipped_text(skipped, cx);
+            log_line(cx, LogSeverity::Warning, "hikari.updates", text.to_string());
+        }
         Event::Notice { problem, at_start } => {
             let title = if at_start {
                 tr(cx, "main-window-install-update")
@@ -1528,17 +1551,10 @@ impl WhatsNewDialog {
     }
 }
 
-fn short_date(iso: &str) -> String {
-    let mut parts = iso.split('-');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(y), Some(m), Some(d)) => format!(
-            "{}/{}/{}",
-            m.trim_start_matches('0'),
-            d.trim_start_matches('0'),
-            y.get(2..).unwrap_or(y)
-        ),
-        _ => String::new(),
-    }
+fn short_date(iso: &str, cx: &App) -> String {
+    let i18n = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.read(cx));
+    let pattern = short_date_pattern(i18n.map_or("en", |i18n| i18n.locale()));
+    parse_date(iso, "yyyy-MM-dd").map_or_else(String::new, |date| format_date(date, pattern))
 }
 
 impl Render for WhatsNewDialog {
@@ -1714,7 +1730,7 @@ fn notes_list(snapshot: &WhatsNewSnapshot, scroll: &ScrollHandle, cx: &App) -> S
                     .text_size(small)
                     .font_features(tabular_figures())
                     .text_color(p.muted)
-                    .child(SharedString::from(short_date(&release.date))),
+                    .child(SharedString::from(short_date(&release.date, cx))),
             );
         }
         let mut section = div()

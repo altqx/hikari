@@ -398,9 +398,10 @@ impl ScaleTool {
                     let Some(line) = g.before(id) else {
                         continue;
                     };
-                    let mut txt = line_text(line);
+                    let mut txt = line_text(ctx.document, line);
                     self.change_visual_line(&mut txt, line, &ctx, &mut log);
-                    updates.push((id, txt.into_bytes(), edits_translation(line)));
+                    let tl = edits_translation(ctx.document, line);
+                    updates.push((id, txt.into_bytes(), tl));
                 }
             }
             for n in notices {

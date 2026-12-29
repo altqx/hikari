@@ -110,6 +110,8 @@ inline-ai-stopped-at-today-s-cost = Đã dừng do chạm giới hạn chi phí 
 
 inline-ai-line-failed = Dòng { $arg1 } thất bại: { $arg2 }.
 
+inline-ai-answer-not-written = Không thể ghi câu trả lời vào dòng { $arg1 }.
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 = Dòng { $arg1 } không được mô hình kiểm duyệt chấp thuận và đã được đánh dấu Chưa xác nhận.
 
 inline-ai-the-reviewer-didn-t-approve-2bfbaa73 = Dòng { $arg1 } không được mô hình kiểm duyệt chấp thuận. Hãy kiểm tra trước khi giữ lại.

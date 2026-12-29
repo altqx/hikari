@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = 從磁碟重新載入
 
 explorer-text-reload-confirm-message = 要捨棄對「{ $file }」尚未儲存的變更並從磁碟重新載入嗎？
 
+explorer-text-changed-on-disk-title = 檔案已於磁碟上變更
+
+explorer-text-changed-on-disk-message = 「{ $file }」在開啟或儲存後已於磁碟上變更。要以您的版本覆寫，還是重新載入並失去您的編輯？
+
+explorer-text-overwrite = 覆寫
+
 explorer-text-cannot-open-title = 無法開啟檔案
 
 explorer-text-binary-file = 「{ $file }」是二進位檔案，無法以文字方式編輯。

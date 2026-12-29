@@ -227,6 +227,23 @@ void runAll() {
             out_md.write_text(broken, encoding="utf-8")
             self.assertEqual(GP.main(["--root", str(root), "--output", str(out_md), "--check"]), 1)
 
+    def test_reads_the_reports_of_the_black_box_harnesses(self) -> None:
+        for harness, workload in (
+            ("blackbox-audio", "blackbox.audio.scrub"),
+            ("blackbox-automation", "blackbox.karaoke.template_run"),
+        ):
+            script = TREE / "tools" / "perf" / f"{harness}.py"
+            with tempfile.TemporaryDirectory() as td:
+                report = Path(td) / "report.json"
+                spec = importlib.util.spec_from_file_location(harness.replace("-", "_"), script)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                sample = module.summarize_samples(workload, [4.0, 6.0, 5.0], {})
+                module.write_report(report, [sample])
+                self.assertEqual(
+                    GP.load_rust_results([report]), {workload: (6.0, "ms", "6.00 ms (p50 5.00 ms)")}, harness
+                )
+
     def test_perf_exceptions_toml_persists_across_apply_rust_and_summary(self) -> None:
         import json
 
@@ -336,7 +353,7 @@ void runAll() {
             )
             if tag.returncode == 0:
                 git_check = subprocess.run(
-                    [sys.executable, "-B", str(SCRIPT), "--root", str(TREE), "--git-ref", "qt-final", "--check"],
+                    [sys.executable, "-B", str(SCRIPT), "--root", str(TREE), "--check"],
                     capture_output=True,
                     text=True,
                 )

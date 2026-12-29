@@ -6,9 +6,12 @@ use crate::check::{
     read_manifest, update_candidates,
 };
 use crate::installer::{
-    DownloadOutcome, LocalFileTransport, UpdateEnvironment, UpdateInstaller, UpdateTransport,
+    DownloadOutcome, FetchError, LocalFileTransport, UpdateEnvironment, UpdateInstaller,
+    UpdateTransport,
 };
-use crate::signature::{MANIFEST_SIGNATURE_ASSET, release_keys, release_signature_problem};
+use crate::signature::{
+    MANIFEST_SIGNATURE_ASSET, SignatureProblem, release_keys, release_signature_problem,
+};
 use hikari_minisign::{MAX_SIGNATURE_BYTES, PublicKey};
 use hikari_package_info::{
     Codebase, PackageKind, aur_carries, aur_update_command, has_stable_only_option,
@@ -101,6 +104,19 @@ pub enum CheckEvent {
     Current { interactive: bool },
     Failed { interactive: bool },
     Silent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    Unread(FetchError),
+    Signature(SignatureProblem),
+    InvalidManifest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedRelease {
+    pub tag: String,
+    pub reason: SkipReason,
 }
 
 fn epoch_now() -> i64 {
@@ -310,6 +326,7 @@ pub struct UpdateChecker {
     offer_package: UpdatePackage,
     offer_installable: bool,
     last_list_read: Option<bool>,
+    skipped: Vec<SkippedRelease>,
 }
 
 impl UpdateChecker {
@@ -361,6 +378,7 @@ impl UpdateChecker {
             offer_package: UpdatePackage::default(),
             offer_installable: false,
             last_list_read: None,
+            skipped: Vec::new(),
         }
     }
 
@@ -390,6 +408,10 @@ impl UpdateChecker {
 
     pub fn last_list_read(&self) -> Option<bool> {
         self.last_list_read
+    }
+
+    pub fn skipped_releases(&self) -> &[SkippedRelease] {
+        &self.skipped
     }
 
     pub fn auto_check(&self) -> bool {
@@ -587,7 +609,50 @@ impl UpdateChecker {
         Ok((all, !unreadable))
     }
 
+    fn signed_manifest(&self, tag: &str, signed: bool) -> Result<Vec<u8>, SkipReason> {
+        if !signed {
+            return Err(SkipReason::Signature(SignatureProblem::Missing));
+        }
+        let body = self
+            .transport
+            .fetch(
+                &self.asset_url(tag, MANIFEST_ASSET),
+                MAX_MANIFEST_BYTES as usize,
+            )
+            .map_err(SkipReason::Unread)?;
+        if body.is_empty() {
+            return Err(SkipReason::InvalidManifest);
+        }
+        let signature = self
+            .transport
+            .fetch(
+                &self.asset_url(tag, MANIFEST_SIGNATURE_ASSET),
+                MAX_SIGNATURE_BYTES,
+            )
+            .map_err(SkipReason::Unread)?;
+        let signature = std::str::from_utf8(&signature)
+            .map_err(|_| SkipReason::Signature(SignatureProblem::Malformed))?;
+        match release_signature_problem(
+            &body,
+            Some(signature),
+            tag,
+            MANIFEST_ASSET,
+            &self.feed.keys,
+        ) {
+            Some(problem) => Err(SkipReason::Signature(problem)),
+            None => Ok(body),
+        }
+    }
+
+    fn skip(&mut self, release: &ReleaseEntry, reason: SkipReason) {
+        self.skipped.push(SkippedRelease {
+            tag: release.tag.clone(),
+            reason,
+        });
+    }
+
     fn run_check(&mut self, interactive: bool) -> CheckEvent {
+        self.skipped.clear();
         let (releases, read_ok) = match self.fetch_releases() {
             Ok(pair) => pair,
             Err(()) => {
@@ -611,37 +676,17 @@ impl UpdateChecker {
 
         for candidate in candidates {
             if has_asset(&candidate, MANIFEST_ASSET) {
-                if !has_asset(&candidate, MANIFEST_SIGNATURE_ASSET) {
-                    continue;
-                }
-                let manifest_url = self.asset_url(&candidate.tag, MANIFEST_ASSET);
-                let Ok(body) = self
-                    .transport
-                    .fetch(&manifest_url, MAX_MANIFEST_BYTES as usize)
-                else {
-                    continue;
+                let signed = has_asset(&candidate, MANIFEST_SIGNATURE_ASSET);
+                let body = match self.signed_manifest(&candidate.tag, signed) {
+                    Ok(body) => body,
+                    Err(reason) => {
+                        self.skip(&candidate, reason);
+                        continue;
+                    }
                 };
-                if body.is_empty() {
-                    continue;
-                }
-                let sig_url = self.asset_url(&candidate.tag, MANIFEST_SIGNATURE_ASSET);
-                let sig_bytes = self.transport.fetch(&sig_url, MAX_SIGNATURE_BYTES).ok();
-                let sig_text = sig_bytes
-                    .as_deref()
-                    .and_then(|b| std::str::from_utf8(b).ok());
-                if release_signature_problem(
-                    &body,
-                    sig_text,
-                    &candidate.tag,
-                    MANIFEST_ASSET,
-                    &self.feed.keys,
-                )
-                .is_some()
-                {
-                    continue;
-                }
                 let manifest = read_manifest(&parse_manifest_fields(&body), &candidate);
                 if manifest.status == ManifestStatus::Invalid {
+                    self.skip(&candidate, SkipReason::InvalidManifest);
                     continue;
                 }
                 let packages = if manifest.status == ManifestStatus::Valid {
@@ -718,5 +763,60 @@ impl UpdateChecker {
             return CheckEvent::Silent;
         }
         CheckEvent::Available { offer, interactive }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_check_tells_why_it_passed_over_each_release() {
+        let root = std::env::temp_dir().join(format!("hikari-updates-skip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let badly_signed = root.join("download/v0.2.0");
+        fs::create_dir_all(&badly_signed).unwrap();
+        fs::write(badly_signed.join(MANIFEST_ASSET), "{}").unwrap();
+        fs::write(badly_signed.join(MANIFEST_SIGNATURE_ASSET), "junk").unwrap();
+        let release = |tag: &str, assets: &[&str]| {
+            let assets: Vec<_> = assets
+                .iter()
+                .map(|name| serde_json::json!({ "name": name, "size": 2 }))
+                .collect();
+            serde_json::json!({ "tag_name": tag, "assets": assets })
+        };
+        let signed = [MANIFEST_ASSET, MANIFEST_SIGNATURE_ASSET];
+        let releases = serde_json::json!([
+            release("v0.4.0", &[MANIFEST_ASSET]),
+            release("v0.3.0", &signed),
+            release("v0.2.0", &signed),
+        ]);
+        fs::write(root.join("releases.json"), releases.to_string()).unwrap();
+
+        let path = root.to_string_lossy().replace('\\', "/");
+        let feed = UpdateFeed::local(
+            format!("file:///{}", path.trim_start_matches('/')),
+            release_keys(),
+        );
+        let mut checker =
+            UpdateChecker::with_folder(None, feed, "0.1.0", UpdateEnvironment::default());
+        assert_eq!(
+            checker.check_now(),
+            CheckEvent::Current { interactive: true }
+        );
+        let skipped = checker.skipped_releases();
+        let tags: Vec<_> = skipped.iter().map(|release| release.tag.as_str()).collect();
+        assert_eq!(tags, ["v0.4.0", "v0.3.0", "v0.2.0"]);
+        assert_eq!(
+            skipped[0].reason,
+            SkipReason::Signature(SignatureProblem::Missing)
+        );
+        assert!(matches!(skipped[1].reason, SkipReason::Unread(_)));
+        assert_eq!(
+            skipped[2].reason,
+            SkipReason::Signature(SignatureProblem::Malformed)
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

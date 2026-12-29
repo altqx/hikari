@@ -249,6 +249,9 @@ impl AgentThread {
             .cloned()
             .unwrap_or_default();
         for item in &mut items {
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("changeId");
+            }
             let kind = string_at(item, "kind");
             let status = string_at(item, "status");
             if (kind == "script" || kind == "install")
@@ -366,12 +369,6 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + (doe as i64) - 719_468
-}
-
-/// The UTC calendar day of `ms` since the Unix epoch, as `YYYY-MM-DD`.
-pub fn iso_day_of_ms(ms: i64) -> String {
-    let (y, m, d) = civil_from_days(ms.div_euclid(86_400_000));
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {

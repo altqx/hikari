@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = 从磁盘重新加载
 
 explorer-text-reload-confirm-message = 放弃对“{ $file }”的未保存更改并从磁盘重新加载？
 
+explorer-text-changed-on-disk-title = 文件已在磁盘上更改
+
+explorer-text-changed-on-disk-message = “{ $file }”在打开或保存后已在磁盘上更改。用你的版本覆盖它，还是重新加载并丢失你的编辑？
+
+explorer-text-overwrite = 覆盖
+
 explorer-text-cannot-open-title = 无法打开文件
 
 explorer-text-binary-file = “{ $file }”是二进制文件，无法作为文本编辑。

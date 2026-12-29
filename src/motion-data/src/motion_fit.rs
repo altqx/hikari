@@ -160,6 +160,7 @@ pub fn fit_polynomial(values: &[f64]) -> PolynomialFit {
             .filter(|v| v.is_finite())
             .unwrap_or(0.0);
         out.coefficients = vec![first];
+        out.rmse = f64::INFINITY;
         return out;
     }
     let points: Vec<(f64, f64)> = values
@@ -189,7 +190,7 @@ pub fn fit_polynomial(values: &[f64]) -> PolynomialFit {
     if out.coefficients.is_empty() {
         out.coefficients = vec![values[0]];
     }
-    out.rmse = if best.is_finite() { best } else { 0.0 };
+    out.rmse = best;
     out
 }
 

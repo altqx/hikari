@@ -498,6 +498,12 @@ main-window-you-already-have-the-latest = You already have the latest version
 
 main-window-cannot-check-for-updates = Couldn’t check for updates
 
+main-window-update-skipped-unread = Skipped { $arg1 }: couldn’t read its update manifest ({ $arg2 }).
+
+main-window-update-skipped-signature = Skipped { $arg1 }: couldn’t verify its update manifest ({ $arg2 }).
+
+main-window-update-skipped-invalid = Skipped { $arg1 }: its update manifest is invalid.
+
 main-window-a-new-version-is-available = A new version is available
 
 main-window-this-version-needs-windows-or = This version needs Windows { $arg1 } or later.

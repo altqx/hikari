@@ -146,9 +146,9 @@ def summarize_samples(
         "name": name,
         "unit": "ms",
         "runs": len(samples_ms),
-        "p50_ms": round(percentile(samples_ms, 50.0), 2),
-        "p95_ms": round(percentile(samples_ms, 95.0), 2),
-        "p99_ms": round(percentile(samples_ms, 99.0), 2),
+        "p50": round(percentile(samples_ms, 50.0), 2),
+        "p95": round(percentile(samples_ms, 95.0), 2),
+        "p99": round(percentile(samples_ms, 99.0), 2),
         "samples_ms": [round(v, 2) for v in samples_ms],
         **extra,
     }
@@ -171,9 +171,10 @@ def build_launch_spec(
     env["HIKARISUB_PERF_QUIT_AFTER"] = "first_frame"
     if cache_dir is not None:
         env["XDG_CACHE_HOME"] = str(cache_dir)
-        env["HIKARISUB_CACHE_DIR"] = str(cache_dir)
     if null_audio:
-        env["HIKARISUB_AUDIO_OUTPUT"] = "null"
+        alsa_config = user_dir / "null-audio.conf"
+        alsa_config.write_text("pcm.!default { type null }\n", encoding="utf-8")
+        env["ALSA_CONFIG_PATH"] = str(alsa_config)
     return [str(binary), "--no-single-instance"], env
 
 
@@ -407,6 +408,11 @@ def run_scrub(
     )
 
 
+def write_report(path: Path, results: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"benchmarks": results}, indent=2) + "\n", encoding="utf-8")
+
+
 def self_test() -> None:
     with tempfile.TemporaryDirectory(prefix="hikari-bb-audio-test-") as tmp:
         wav_path = Path(tmp) / "tone.wav"
@@ -442,26 +448,28 @@ def self_test() -> None:
     pss = parse_smaps_rollup_pss_mib("Rss: 65536 kB\nPss: 439040 kB\n")
     assert pss == 428.75
 
-    argv, env = build_launch_spec(
-        binary=Path("/usr/bin/hikarisub"),
-        req_path=Path("/tmp/req.jsonl"),
-        out_path=Path("/tmp/out.jsonl"),
-        trace_path=Path("/tmp/trace.log"),
-        user_dir=Path("/tmp/user"),
-        cache_dir=Path("/tmp/cache"),
-        null_audio=True,
-    )
+    with tempfile.TemporaryDirectory(prefix="hikari-bb-audio-test-") as tmp:
+        user_dir = Path(tmp)
+        argv, env = build_launch_spec(
+            binary=Path("/usr/bin/hikarisub"),
+            req_path=Path("/tmp/req.jsonl"),
+            out_path=Path("/tmp/out.jsonl"),
+            trace_path=Path("/tmp/trace.log"),
+            user_dir=user_dir,
+            cache_dir=Path("/tmp/cache"),
+            null_audio=True,
+        )
+        assert "type null" in Path(env["ALSA_CONFIG_PATH"]).read_text(encoding="utf-8")
+        assert env["HIKARISUB_USER_DIR"] == str(user_dir)
     assert argv == ["/usr/bin/hikarisub", "--no-single-instance"]
     assert env["HIKARISUB_PERF_QUIT_AFTER"] == "first_frame"
     assert env["HIKARISUB_PERF_COMMANDS"] == "/tmp/req.jsonl"
     assert env["HIKARISUB_PERF_COMMAND_OUT"] == "/tmp/out.jsonl"
-    assert env["HIKARISUB_AUDIO_OUTPUT"] == "null"
-    assert env["HIKARISUB_USER_DIR"] == "/tmp/user"
 
     summary = summarize_samples("blackbox.audio.scrub", [4.0, 6.0, 5.0, 8.0, 7.0], {"drags": 5})
-    assert summary["p50_ms"] == 6.0
-    assert summary["p95_ms"] == 8.0
-    assert summary["p99_ms"] == 8.0
+    assert summary["p50"] == 6.0
+    assert summary["p95"] == 8.0
+    assert summary["p99"] == 8.0
 
 
 def main() -> int:
@@ -546,14 +554,12 @@ def main() -> int:
                 )
             )
 
-    payload = {"workloads": results}
     if args.out:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        write_report(args.out, results)
     for item in results:
         print(
-            f"{item['name']}: p95 {item['p95_ms']:.2f} ms "
-            f"(p50 {item['p50_ms']:.2f} ms, runs={item['runs']})"
+            f"{item['name']}: p95 {item['p95']:.2f} ms "
+            f"(p50 {item['p50']:.2f} ms, runs={item['runs']})"
         )
     return 0
 

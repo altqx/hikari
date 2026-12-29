@@ -116,6 +116,8 @@ script-properties-copy-it-here = 复制到此处
 
 script-properties-not-copied = 无法复制 { $file }：{ $reason }
 
+script-properties-not-saved = 无法保存脚本属性。
+
 script-properties-lines-in-file = { $count } 行
 
 script-properties-styles-in-file = { $count } 个样式

@@ -90,12 +90,12 @@ fn is_decimal_signed(s: &str) -> bool {
     bytes[start..].iter().all(u8::is_ascii_digit)
 }
 
-fn substr_inclusive(s: &str, from: usize, to: usize) -> &str {
+fn substr_inclusive(s: &[u8], from: usize, to: usize) -> &str {
     if from >= s.len() || from > to {
         return "";
     }
     let end = (to + 1).min(s.len());
-    s.get(from..end).unwrap_or("")
+    std::str::from_utf8(&s[from..end]).unwrap_or("")
 }
 
 /// Parses a decimal (SSA), `&HAABBGGRR&`, or `#RRGGBB` style colour.
@@ -110,21 +110,21 @@ pub fn parse_style_colour(text: &str) -> StyleColour {
         return c;
     }
     let html = text.starts_with('#');
-    let mut s: String = text
+    let units: Vec<u8> = text
         .bytes()
         .map(|b| if b.is_ascii_lowercase() { b - 32 } else { b })
         .filter(|&b| b != b'&' && b != b'H' && b != b'#')
-        .map(char::from)
         .collect();
+    let mut s = units.as_slice();
     if s.len() > 7 {
-        if let Some(a) = parse_i64_radix(substr_inclusive(&s, 0, 1), 16) {
+        if let Some(a) = parse_i64_radix(substr_inclusive(s, 0, 1), 16) {
             c.a = a;
         }
-        s = s[2..].to_owned();
+        s = &s[2..];
     }
-    let mut red = substr_inclusive(&s, 4, 5);
-    let green = substr_inclusive(&s, 2, 3);
-    let mut blue = substr_inclusive(&s, 0, 1);
+    let mut red = substr_inclusive(s, 4, 5);
+    let green = substr_inclusive(s, 2, 3);
+    let mut blue = substr_inclusive(s, 0, 1);
     if html {
         std::mem::swap(&mut red, &mut blue);
     }

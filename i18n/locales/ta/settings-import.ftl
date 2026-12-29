@@ -139,3 +139,137 @@ settings-import-the-import-could-not-be = இறக்குமதியைத�
 settings-import-there-is-no-earlier-generation = மீட்டமைக்க முந்தைய அமைப்புகள் காப்புப்பிரதி எதுவும் இல்லை.
 
 settings-import-the-settings-before-the-import = உங்கள் முந்தைய அமைப்புகள் அடுத்த மறுதொடக்கத்தில் நடைமுறைக்கு வரும்.
+
+settings-import-note-file-encoding = { $arg1 } ஆகப் படிக்கப்பட்டது
+
+settings-import-note-file-records = படிக்கப்பட்ட பதிவுகள்: { $arg1 }
+
+settings-import-note-file-not-text = இது சரியான உரை அல்ல, எனவே இதிலிருந்து எதுவும் படிக்கப்படாது
+
+settings-import-note-file-choose-encoding = இது UTF-8 அல்ல. குறியாக்கத்தைத் தேர்ந்தெடுக்கும் வரை இதிலிருந்து எதுவும் படிக்கப்படாது
+
+settings-import-note-file-too-large = 16 MB-ஐ விடப் பெரியது, எனவே இதிலிருந்து எதுவும் படிக்கப்படாது
+
+settings-import-note-old-names = இன்னும் பழைய பதிப்பிலிருந்து: பழைய பெயர்கள் புதிய பெயர்களாகப் படிக்கப்படுகின்றன
+
+settings-import-note-unclosed-block = மூடும் “{ "}" }” இல்லாத தொகுதி தவிர்க்கப்படுகிறது
+
+settings-import-note-short-config = 10 அல்லது அதற்குக் குறைவான பதிவுகள் உள்ள கோப்பைப் பழைய பதிப்பு பயன்படுத்தவில்லை
+
+settings-import-note-hotkeys-outdated = பழைய பதிப்பு இந்தக் கோப்பைக் காலாவதியானதாகக் கருதி இயல்புநிலை குறுக்குவழிகளைப் பயன்படுத்தியது
+
+settings-import-note-hotkeys-recovered = பழைய பதிப்பு இந்தக் கோப்புக்குப் பதிலாக இயல்புநிலை குறுக்குவழிகளைப் பயன்படுத்தியது; இங்கே கோப்பின் குறுக்குவழிகள் படிக்கப்படுகின்றன
+
+settings-import-note-personal-dictionary = உங்கள் தனிப்பட்ட அகராதி
+
+settings-import-note-fix-minor-errors = சிறிய பிழைகளைச் சரிசெய்யும் வசதி HikariSub-இல் இப்போது இல்லை
+
+settings-import-note-themes = பழைய பதிப்பின் தீம்களும் அவற்றின் நிறங்களும் இறக்குமதி செய்யப்படாது
+
+settings-import-note-renamed = { $arg1 } என்பதிலிருந்து பெயர் மாற்றப்பட்டது
+
+settings-import-note-no-toolbar = HikariSub-இல் முதன்மைக் கருவிப்பட்டி இல்லை
+
+settings-import-note-updater = பதிலாக HikariSub-இன் இயல்புநிலை மதிப்பு பயன்படுத்தப்படுகிறது
+
+settings-import-note-editor-always = திருத்தி எப்போதும் காட்டப்படும்; அதன் நிலைமாற்றிக்குப் பதிலாகத் தளவமைப்புகள் உள்ளன
+
+settings-import-note-layouts = காட்சி அமைவுகளுக்குப் பதிலாக முன்னமைந்த, சேமித்த தளவமைப்புகள் உள்ளன
+
+settings-import-note-old-name = பழைய பதிப்பே படிப்பதை நிறுத்திய பழைய பெயர்
+
+settings-import-note-unknown-option = இந்த அமைப்பை HikariSub அறியாது
+
+settings-import-note-read-as = சரியான மதிப்பு அல்ல; பழைய பதிப்பு இதை “{ $arg1 }” எனப் படித்தது
+
+settings-import-note-not-settled = மதிப்பாய்வுக்காக வைக்கப்பட்டுள்ளது: HikariSub இதைப் பயன்படுத்தாமல் இருக்கலாம்
+
+settings-import-note-foreign-path = வேறொரு இயக்க முறைமையின் பாதை இதில் உள்ளது
+
+settings-import-note-no-renderer = { $arg1 } இங்கே நிறுவப்படவில்லை, எனவே libass பயன்படுத்தப்படுகிறது
+
+settings-import-note-yours-kept = இறக்குமதியைத் தேர்ந்தெடுக்காவிட்டால் உங்கள் தற்போதைய மதிப்பே இருக்கும்
+
+settings-import-note-changed-since = கடைசி இறக்குமதிக்குப் பிறகு மாற்றப்பட்டது, எனவே உங்கள் மதிப்பே இருக்கும்
+
+settings-import-note-set-again = { $arg1 } இல் மீண்டும் அமைக்கப்பட்டது; கடைசியானதே செல்லும்
+
+settings-import-note-audio-reset = AudioConfig.txt இல்லாததால் அல்லது வேறு பதிப்பைச் சேர்ந்ததால், பழைய பதிப்பு ஆடியோ இயல்புநிலைகளைப் பயன்படுத்தியது
+
+settings-import-note-not-in-files = பழைய பதிப்பின் கோப்புகளில் இல்லை; உங்கள் தற்போதைய மதிப்பு அப்படியே இருக்கும்
+
+settings-import-note-blank-keys = விசைகள் அமைக்கப்படவில்லை; இது வேண்டுமென்றே நீக்கப்பட்டது என்பதற்குச் சான்று அல்ல
+
+settings-import-note-bad-macro-name = இது எந்த ஸ்கிரிப்டின் எந்த மேக்ரோ என்று இந்தப் பெயர் கூறவில்லை
+
+settings-import-note-macro-later = ஸ்கிரிப்டுகள் ஏற்றப்படும்போது அதன் ஸ்கிரிப்டுடன் பொருத்தப்படும்
+
+settings-import-note-macro-taken = வேறொரு மேக்ரோ ஏற்கனவே இந்த விசைகளைப் பயன்படுத்துகிறது
+
+settings-import-note-exit-closes = Alt+F4 மூலம் வெளியேறுவது இங்கே “சாளரத்தை மூடு” போல அதன் சாளரத்தை மட்டுமே மூடும்
+
+settings-import-note-no-panel-letter = இந்தக் குறுக்குவழி எந்தப் பலகத்துக்கானது என்று குறிப்பிடப்படவில்லை
+
+settings-import-note-no-such-key = HikariSub-இல் “{ $arg1 }” என்ற விசை இல்லை
+
+settings-import-note-keys-as-text = இந்த விசைகளுக்கு இங்கே இணை இல்லை; உரையாகவே வைக்கப்படுகின்றன
+
+settings-import-note-default-not-listed = பழைய பதிப்பின் கோப்பில் இல்லை, அது அப்போது { $arg1 } ஐப் பயன்படுத்தியது; குறுக்குவழியை நீக்க இதைத் தேர்ந்தெடுக்கவும்
+
+settings-import-note-legacy-unbound = பழைய பதிப்பின் கோப்பில் இல்லை, எனவே அங்கே விசைகள் இல்லை; குறுக்குவழியை நீக்க இதைத் தேர்ந்தெடுக்கவும்
+
+settings-import-note-your-keys = { $arg1 } க்கான உங்கள் குறுக்குவழி இந்த விசைகளைப் பயன்படுத்துகிறது; இறக்குமதிக்கு முன் சரிபார்க்கவும்
+
+settings-import-note-default-keys = { $arg1 } க்கான இயல்புநிலை குறுக்குவழி இந்த விசைகளைப் பயன்படுத்துகிறது
+
+settings-import-note-keys-go-to = இதன் விசைகள் { $arg1 } க்குச் செல்கின்றன
+
+settings-import-note-aegisub-unbound = இந்தப் பலகத்தில் இதற்கு Aegisub-இல் விசைகள் இல்லை; குறுக்குவழியை நீக்க இதைத் தேர்ந்தெடுக்கவும்
+
+settings-import-note-indexing = அட்டவணையிடல் தானாகவே நடக்கிறது
+
+settings-import-note-macros-panel = மேக்ரோக்களும் அவற்றின் குறுக்குவழிகளும் தானியங்கு பலகத்தில் உள்ளன
+
+settings-import-note-dummy-audio = போலி வீடியோவுக்கு அதன் சொந்த அமைதியான ஆடியோ உள்ளது
+
+settings-import-note-save-as = “எனச் சேமி” ASS ஆக மாற்றுகிறது
+
+settings-import-note-export-as = “என ஏற்றுமதி செய்” அந்த வடிவத்தில் ஒரு நகலை எழுதுகிறது
+
+settings-import-note-aegisub-hotkeys = படிக்கப்பட்ட Aegisub குறுக்குவழிகள்: { $arg1 }
+
+settings-import-note-aegisub-invalid = இது சரியான Aegisub குறுக்குவழிக் கோப்பு அல்ல, எனவே இதிலிருந்து எதுவும் படிக்கப்படாது
+
+settings-import-note-no-command = HikariSub-இல் இந்தக் கட்டளை இல்லை
+
+settings-import-note-recent-menu = இது சமீபத்திய கோப்புகளின் பட்டி, கட்டளை அல்ல
+
+settings-import-note-mac-window = macOS சாளரக் கட்டளை; கணினியின் சொந்தக் குறுக்குவழி இதைச் செய்கிறது
+
+settings-import-note-audio-setting = இதை அமைப்புகள் › ஆடியோ பகுதியில் அமைக்கவும்
+
+settings-import-note-language = மொழி அமைப்புகள் › பொது பகுதியில் அமைக்கப்படுகிறது
+
+settings-import-note-new-window = புதிய சாளரத்தைத் திறக்க ஒரு தாவலை வெளியே நகர்த்தவும்
+
+settings-import-note-karaoke = ஆடியோ பலகத்தில் உள்ள கரோக்கி நிலைமாற்றியைப் பயன்படுத்தவும்
+
+settings-import-note-charset = கோப்பின் குறியாக்கத்தை HikariSub தானாகவே கண்டறிகிறது
+
+settings-import-note-select-all = கட்டத்தில் அனைத்தையும் தேர்ந்தெடுக்க எப்போதும் Ctrl+A பயன்படுகிறது
+
+settings-import-note-aspect = பதிலாக “தோற்ற விகிதத்தை மாற்று” என்பதைப் பயன்படுத்தவும்
+
+settings-import-note-detach = வீடியோ பலகத்தை நகர்த்தத் தளவமைப்பை மாற்றவும்
+
+settings-import-note-no-panel = “{ $arg1 }” க்கான பலகம் HikariSub-இல் இல்லை
+
+settings-import-note-one-key = ஒவ்வொரு பலகமும் ஒரு கட்டளைக்கு ஒரு குறுக்குவழியை மட்டுமே வைக்கும்; { $arg1 } இறக்குமதி செய்யப்படுகிறது
+
+settings-import-note-keys-taken = இந்த விசைகள் முதலில் வரும் { $arg1 } க்குச் செல்கின்றன
+
+settings-import-note-copied = மாற்றமின்றி நகலெடுக்கப்பட்டது
+
+settings-import-note-dictionary-pair = ஓர் அகராதிக்கு .dic, .aff ஆகிய இரண்டு கோப்புகளும் தேவை
+
+settings-import-note-bundled = HikariSub உடன் வரும் அதே பெயருள்ள அகராதிக்குப் பதிலாக இது பயன்படுத்தப்படும்

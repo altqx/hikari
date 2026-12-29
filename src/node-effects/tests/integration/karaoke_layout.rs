@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::karaoke_layout::{
-    ExtentsCache, Layout, LineOptions, MacroDialogueLine, MacroInfoLine, MacroStyleLine,
+    CharSplit, ExtentsCache, Layout, LineOptions, MacroDialogueLine, MacroInfoLine, MacroStyleLine,
+    number_text, parse_karaoke_syllables, written_script_resolution_info,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Record, SectionKind};
@@ -88,6 +89,72 @@ fn syllables_sit_where_karaskel_puts_them() {
     assert_eq!(l.syls[2].left, 315.0);
     assert_eq!(l.syls[3].left, 335.0);
     assert!(problems.is_empty());
+}
+
+#[test]
+fn ass_escapes_are_single_blank_characters() {
+    let doc = sample_doc();
+    let line = MacroDialogueLine {
+        text: "{\\k20}ab\\Ncd{\\k20}\\h".to_owned(),
+        ..MacroDialogueLine::from_doc_line(doc.lines().next().unwrap())
+    };
+    for split in [CharSplit::Graphemes, CharSplit::CodePoints] {
+        let port = CodePointMeasure::new();
+        let mut extents = ExtentsCache::new(&port);
+        let mut layout = Layout::from_document(&doc, &mut extents, None);
+        let options = LineOptions {
+            chars: true,
+            split,
+            ..LineOptions::default()
+        };
+        let laid = layout.line(&line, 10.0, options, &mut Vec::new());
+        let start = laid.syls[1].left;
+        let chars: Vec<(&str, f64, bool)> = laid.chars[1]
+            .iter()
+            .map(|c| (c.text.as_str(), c.left - start, c.blank))
+            .collect();
+        assert_eq!(
+            chars,
+            [
+                ("a", 0.0, false),
+                ("b", 10.0, false),
+                ("\\N", 20.0, true),
+                ("c", 20.0, false),
+                ("d", 30.0, false),
+            ]
+        );
+        assert_eq!(laid.chars[2].len(), 1);
+        assert!(laid.chars[2][0].blank && laid.syls[2].blank);
+    }
+}
+
+#[test]
+fn oversized_script_numbers_clamp() {
+    for written in ["4294967295", "99999999999999999999"] {
+        let syls = parse_karaoke_syllables(&format!("{{\\k{written}}}a{{\\k20}}b"), 0, 1000);
+        assert_eq!(syls[1].duration, i32::MAX);
+        assert_eq!((syls[2].start, syls[2].end), (i32::MAX, i32::MAX));
+        let info = [MacroInfoLine {
+            key: "PlayResX".to_owned(),
+            value: written.to_owned(),
+        }];
+        assert_eq!(written_script_resolution_info(&info).width, i32::MAX);
+    }
+}
+
+#[test]
+fn number_text_takes_the_exponent_after_rounding() {
+    for (value, text) in [
+        (0.0003 - 0.0002, "0.0001"),
+        (99999999999999.5, "1e+14"),
+        (-99999999999999.5, "-1e+14"),
+        (99999999999999.0, "99999999999999"),
+        (0.1 + 0.2, "0.3"),
+        (0.00001, "1e-05"),
+        (1200.0, "1200"),
+    ] {
+        assert_eq!(number_text(value), text);
+    }
 }
 
 #[test]

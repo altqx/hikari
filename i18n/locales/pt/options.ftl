@@ -319,6 +319,8 @@ options-glossary = Glossário
 
 options-change-the-active-line-when = Alterar a linha ativa ao adicionar à seleção
 
+options-do-not-centre-the-active = Não centralizar a linha ativa ao ir até ela
+
 options-keep-the-selection-when-duplicating = Manter a seleção ao duplicar linhas
 
 options-find-the-visible-line-after = Localizar a linha visível após sair da tela cheia

@@ -135,3 +135,5 @@ project-show-name = Show name
 project-an-empty-line-uses-yours = Leave empty to use yours. Your own presence shows until you trust this folder.
 
 project-what-shows-stays-yours-a = Visibility settings stay yours: a project can’t reveal file or project names.
+
+project-keys-not-written = Couldn’t save the keys to { $arg1 }. Check that the file is valid and its folder isn’t read-only.

@@ -23,6 +23,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
 
+use crate::catalogue_text;
 use crate::column::SECTION_TOP;
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -511,6 +512,10 @@ impl SettingsPanelView {
     }
 
     fn step_number(&mut self, setting: &str, spec: NumberSpec, delta: i64, cx: &mut Context<Self>) {
+        let unsaved = self.inputs.get(setting).and_then(|i| i.unsaved(cx));
+        if let Some((save, typed)) = unsaved {
+            save(self, &typed, cx);
+        }
         let value = self.settings.read(cx).value(setting, WindowId::YOURS);
         let current = number_shown(setting, &value);
         let next = step_number_setting(setting, spec, current, delta);
@@ -825,7 +830,7 @@ impl SettingsPanelView {
 
     pub(crate) fn setting_name(&self, id: &str, cx: &App) -> SharedString {
         let i18n = self.i18n.read(cx);
-        catalogue_label(id, &|ftl| i18n.runtime().get(ftl)).into()
+        catalogue_label(id, &|ftl| catalogue_text(i18n.runtime(), ftl)).into()
     }
 
     pub(crate) fn render_control(
@@ -1406,6 +1411,16 @@ mod tests {
             assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 9);
             panel.update(cx, |panel, cx| panel.save_typed_fields(cx));
             assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 12);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let kept = field(&panel, kept, cx);
+            kept.update(cx, |input, cx| input.set_value("50", window, cx));
+            let spec = number_spec(ids::AUTOSAVE_MAX_FILES).expect("kept files spec");
+            panel.update(cx, |panel, cx| {
+                panel.step_number(ids::AUTOSAVE_MAX_FILES, spec, 1, cx);
+            });
+            assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 51);
         });
 
         let font_spec = number_spec(ids::TEXT_EDITOR_FONT_SIZE).expect("editor font size spec");

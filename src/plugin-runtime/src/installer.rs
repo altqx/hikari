@@ -639,6 +639,11 @@ impl Installer {
             } else {
                 old.previous.clone()
             };
+            entry.previous_key = if other_version {
+                old.key.clone()
+            } else {
+                old.previous_key.clone()
+            };
             entry.held = if !old.held.is_empty()
                 && compare_versions(&old.held, &manifest.version) == Ordering::Greater
             {
@@ -663,6 +668,11 @@ impl Installer {
         if entry.previous.is_empty() || !previous.is_dir() {
             return Err(format!("no earlier version of {id} is kept"));
         }
+        let restored_key = entry.previous_key.clone().or_else(|| {
+            let manifest = self.previous_manifest(id).ok()?;
+            let key = entry.key.clone()?;
+            keeps_its_key(Some(key.as_str()), &manifest).then_some(key)
+        });
         let swapping = self.folders.plugins.join(format!(".rollback-{id}"));
         let _ = remove_path_all(&swapping);
         fs::rename(&previous, &swapping)
@@ -676,6 +686,7 @@ impl Installer {
         self.clear_caches(id);
         let left = entry.version.clone();
         std::mem::swap(&mut entry.version, &mut entry.previous);
+        entry.previous_key = std::mem::replace(&mut entry.key, restored_key);
         entry.skip = if skip_left {
             left.clone()
         } else {

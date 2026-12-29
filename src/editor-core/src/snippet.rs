@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Half-open UTF-16 code-unit range `[from, to)` inside a snippet expansion or field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -47,7 +47,13 @@ fn is_digit(c: u16) -> bool {
     (u16::from(b'0')..=u16::from(b'9')).contains(&c)
 }
 
-fn parse(input: &[u16], i: &mut usize, in_default: bool, out: &mut Vec<Node>) -> bool {
+fn parse(
+    input: &[u16],
+    i: &mut usize,
+    in_default: bool,
+    unclosed: &mut BTreeSet<usize>,
+    out: &mut Vec<Node>,
+) -> bool {
     let literal = |out: &mut Vec<Node>, c: u16| {
         if out.last().is_none_or(|n| n.number >= 0) {
             out.push(Node {
@@ -71,11 +77,14 @@ fn parse(input: &[u16], i: &mut usize, in_default: bool, out: &mut Vec<Node>) ->
             *i += 1;
             return true;
         }
-        if c == u16::from(b'$')
-            && let Some(stop) = stop_at(input, i)
-        {
-            out.push(stop);
-            continue;
+        if c == u16::from(b'$') && !unclosed.contains(i) {
+            if let Some(stop) = stop_at(input, i, unclosed) {
+                out.push(stop);
+                continue;
+            }
+            if in_default && unclosed.contains(i) {
+                return false;
+            }
         }
         literal(out, c);
         *i += 1;
@@ -83,7 +92,7 @@ fn parse(input: &[u16], i: &mut usize, in_default: bool, out: &mut Vec<Node>) ->
     !in_default
 }
 
-fn stop_at(input: &[u16], i: &mut usize) -> Option<Node> {
+fn stop_at(input: &[u16], i: &mut usize, unclosed: &mut BTreeSet<usize>) -> Option<Node> {
     let mut j = *i + 1;
     let braced = j < input.len() && input[j] == u16::from(b'{');
     if braced {
@@ -108,7 +117,8 @@ fn stop_at(input: &[u16], i: &mut usize) -> Option<Node> {
         if j < input.len() && input[j] == u16::from(b':') {
             j += 1;
             node.has_default = true;
-            if !parse(input, &mut j, true, &mut node.children) {
+            if !parse(input, &mut j, true, unclosed, &mut node.children) {
+                unclosed.insert(*i);
                 return None;
             }
         } else if j < input.len() && input[j] == u16::from(b'}') {
@@ -260,7 +270,7 @@ pub fn expand(insert: &str) -> Expansion {
     let units: Vec<u16> = insert.encode_utf16().collect();
     let mut nodes = Vec::new();
     let mut i = 0;
-    parse(&units, &mut i, false, &mut nodes);
+    parse(&units, &mut i, false, &mut BTreeSet::new(), &mut nodes);
     Renderer::new(&nodes).run(&nodes)
 }
 

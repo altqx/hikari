@@ -49,7 +49,8 @@ use crate::catalogue_text::{
 };
 use crate::field_values::{
     TagFieldMeta, active_tag_spec, field_json, field_refusal, kind_name, meta_for_tag,
-    node_name_refusal, range_text, tag_field_meta, tag_kind_name, unit_text,
+    node_name_refusal, point_slots, range_text, tag_field_meta, tag_kind_name, unit_text,
+    with_own_slots,
 };
 
 const RECENT_LIMIT: usize = 5;
@@ -1003,7 +1004,10 @@ impl NodeEffectsController {
     }
 
     pub fn set_video_resolution(&mut self, res: Option<Resolution>) {
-        self.video_resolution = res;
+        if self.video_resolution != res {
+            self.video_resolution = res;
+            self.schedule_preview();
+        }
     }
 
     pub fn set_url_opener(&mut self, opener: UrlOpener) {
@@ -1090,6 +1094,10 @@ impl NodeEffectsController {
         self.preview = None;
         self.cache.clear();
         self.seen_active = None;
+        self.choices.clear();
+        self.targets.clear();
+        self.last_apply = None;
+        self.dropped_apply.clear();
     }
 
     /// Shows no graphs: the document closed and no other took its place.
@@ -2830,7 +2838,7 @@ impl NodeEffectsController {
         let placeholder = if nodes[0].node_type == "tags.move" && f.name == "path" {
             Some(summary.clone())
         } else if nodes[0].node_type == "tags.move" && f.name == "path_expression" {
-            Some("Lua, e.g. u.x + t * 80, u.y".to_owned())
+            Some(words(self.i18n.as_ref(), "node-effects-lua-e-g-u-x", &[]))
         } else {
             None
         };
@@ -2886,12 +2894,17 @@ impl NodeEffectsController {
         let feed = (nodes.len() == 1)
             .then(|| feeding(graph, &nodes[0].id, &f.name))
             .flatten();
+        let value = match (mixed, f.kind) {
+            (false, _) => Some(first),
+            (true, FieldKind::Point) => Some(shared_point(nodes, &f.name)),
+            (true, _) => None,
+        };
 
         FormFieldRow {
             name: f.name.clone(),
             label: None,
             kind,
-            value: (!mixed).then_some(first),
+            value,
             mixed,
             choices,
             choice_items,
@@ -2927,7 +2940,10 @@ impl NodeEffectsController {
             .iter()
             .filter_map(|id| v.nodes.iter().find(|n| n.id == *id))
             .collect();
-        field_refusal(&nodes, field, value).map(|refusal| refusal.text(self.i18n.as_ref()))
+        nodes
+            .iter()
+            .find_map(|n| field_refusal(&nodes, field, &with_own_slots(n, field, value)))
+            .map(|refusal| refusal.text(self.i18n.as_ref()))
     }
 
     pub fn node_field_refusal(&self, node_id: &str, field: &str, value: &Value) -> Option<String> {
@@ -2943,6 +2959,30 @@ impl NodeEffectsController {
     pub fn node_name_refusal(&self, from: &str, to: &str) -> Option<String> {
         node_name_refusal(self.view().as_ref(), from, to)
             .map(|refusal| refusal.text(self.i18n.as_ref()))
+    }
+
+    pub(crate) fn selected_field_values(&self, field: &str) -> Vec<(String, Option<Value>)> {
+        let nodes = self.view().map(|v| v.nodes).unwrap_or_default();
+        self.selection
+            .iter()
+            .filter_map(|id| nodes.iter().find(|n| n.id == *id))
+            .map(|n| (n.id.clone(), n.fields.get(field).cloned()))
+            .collect()
+    }
+
+    pub(crate) fn restore_field_values(
+        &mut self,
+        field: &str,
+        values: &[(String, Option<Value>)],
+        session: &DocumentSession,
+    ) {
+        let Some(v) = self.view() else {
+            return;
+        };
+        let restored = values.iter().fold(v.clone(), |graph, (node, value)| {
+            with_field_on_nodes(graph, std::slice::from_ref(node), field, value.as_ref())
+        });
+        self.edit_view_if_changed(&v, restored, session);
     }
 
     pub fn set_selected_field(
@@ -2971,24 +3011,35 @@ impl NodeEffectsController {
         let Some(f) = field_spec(&spec, field) else {
             return false;
         };
-        if field_refusal(&nodes, field, value).is_some() {
-            return false;
+        let own_values = nodes.iter().map(|n| with_own_slots(n, field, value));
+        let mut written: Vec<Value> = Vec::with_capacity(nodes.len());
+        for value in own_values {
+            if field_refusal(&nodes, field, &value).is_some() {
+                return false;
+            }
+            let mut j = field_json(Some(f), &value);
+            if let Some(ts) = active_tag_spec(&nodes)
+                && f.name == "value"
+                && ts.kind == TagValueKind::Integer
+                && let Some(d) = j.as_f64()
+            {
+                j = Value::from(d.round() as i64);
+            }
+            written.push(j);
         }
-        let mut j = field_json(Some(f), value);
-        if let Some(ts) = active_tag_spec(&nodes)
-            && f.name == "value"
-            && ts.kind == TagValueKind::Integer
-            && let Some(d) = j.as_f64()
+        if nodes
+            .iter()
+            .zip(&written)
+            .all(|(n, j)| n.fields.get(&f.name) == Some(j))
         {
-            j = Value::from(d.round() as i64);
-        }
-        if nodes.iter().all(|n| n.fields.get(&f.name) == Some(&j)) {
             return true;
         }
         let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
         let first_type = first.node_type.clone();
         let field_key = f.name.clone();
-        let mut next = with_field_on_nodes(v, &ids, &field_key, Some(&j));
+        let mut next = ids.iter().zip(&written).fold(v, |graph, (id, j)| {
+            with_field_on_nodes(graph, std::slice::from_ref(id), &field_key, Some(j))
+        });
         if first_type == "tags.tags" && field_key == "tags" {
             for id in &ids {
                 if let Some(node) = next.nodes.iter().find(|n| n.id == *id)
@@ -4692,9 +4743,9 @@ impl NodeEffectsController {
             || job.owners_progress.stop.load(Ordering::Relaxed);
         let outcome = job.result.lock().ok().and_then(|mut g| g.take());
         let mut edited = false;
-        if stopped {
+        if stopped || session.serial() != job.session_serial {
             self.last_apply = None;
-        } else if session.serial() != job.session_serial || session.revision() != job.revision {
+        } else if session.revision() != job.revision {
             self.last_apply = Some(LastApplySummary {
                 failed: true,
                 changed_meanwhile: true,
@@ -4754,6 +4805,18 @@ fn same_json(a: &Value, b: &Value) -> bool {
     } else {
         a == b
     }
+}
+
+fn shared_point(nodes: &[&GraphNode], field: &str) -> Value {
+    let mut shared = point_slots(&node_field(nodes[0], field));
+    for node in &nodes[1..] {
+        for (slot, own) in shared.iter_mut().zip(point_slots(&node_field(node, field))) {
+            if !same_json(slot, &own) {
+                *slot = Value::Null;
+            }
+        }
+    }
+    Value::Array(shared.to_vec())
 }
 
 fn shared_label(nodes: &[&GraphNode], field: &str) -> String {
@@ -4890,16 +4953,15 @@ fn node_value_text(i18n: Option<&I18n>, v: &NodeValue) -> String {
 
 fn strip_override_blocks(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut depth = 0usize;
-    for ch in text.chars() {
-        if ch == '{' {
-            depth += 1;
-        } else if ch == '}' && depth > 0 {
-            depth -= 1;
-        } else if depth == 0 {
-            out.push(ch);
-        }
+    let mut rest = text;
+    while let Some((shown, block)) = rest.split_once('{') {
+        let Some((_, after)) = block.split_once('}') else {
+            break;
+        };
+        out.push_str(shown);
+        rest = after;
     }
+    out.push_str(rest);
     out
 }
 
@@ -4925,7 +4987,7 @@ fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hikari_ass::load_ass;
+    use hikari_ass::{SaveOptions, encode_ass, load_ass};
     use hikari_seams::{NoopLuaNodeExecutor, TextExtents, TextMeasureStyle};
     use serde_json::json;
 
@@ -5162,6 +5224,64 @@ mod tests {
         let graph = document_graphs(doc.document()).remove(0);
         assert_eq!(graph.style, "Sign; top");
         assert_eq!(graph.graph.expect("it reads").sources.len(), 1);
+    }
+
+    #[test]
+    fn a_copy_of_a_file_with_moved_lines_keeps_its_own_chosen_line() {
+        let mut signs = DocumentSession::from_loaded(load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,{\\b1{note}one\n\
+              Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,two\n",
+        ));
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.refresh(&signs);
+        let first = signs.document().lines().next().expect("two Lines").id;
+        c.targets = BTreeSet::from([first]);
+        assert!(c.add_typesetting_graph(0, "Sign", &mut signs));
+
+        let file = encode_ass(signs.document().parts(), SaveOptions::default());
+        let file = String::from_utf8(file).expect("text");
+        let mut lines: Vec<&str> = file.lines().collect();
+        let at = |text: &str| lines.iter().position(|line| line.ends_with(text));
+        let (one, two) = (at("one").expect("kept"), at("two").expect("kept"));
+        lines.swap(one, two);
+        let moved = lines.join("\n");
+        for file in [&file, &moved] {
+            let copy = DocumentSession::from_loaded(load_ass(file.as_bytes()));
+            c.refresh(&copy);
+            let rows = c.sources(copy.document()).into_iter();
+            let chosen: Vec<String> = rows.filter(|r| r.chosen).map(|r| r.text).collect();
+            assert_eq!(chosen, ["one"]);
+        }
+    }
+
+    #[test]
+    fn an_apply_never_goes_to_another_file() {
+        let mut song = DocumentSession::from_loaded(load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        ));
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.set_measure(Some(Arc::new(SquareLetters)));
+        c.refresh(&song);
+        assert!(c.new_graph(&mut song));
+        let file = encode_ass(song.document().parts(), SaveOptions::default());
+        let mut copy = DocumentSession::from_loaded(load_ass(&file));
+
+        assert!(c.apply(false, &mut song));
+        c.refresh(&copy);
+        c.finish_apply_blocking(&mut copy);
+        assert!(!c.apply_again(&mut copy));
+
+        c.refresh(&song);
+        assert!(c.apply(false, &mut song));
+        add_graph(&mut song, "other", "Default", &NodeGraph::default(), None).expect("adds");
+        c.finish_apply_blocking(&mut song);
+        assert!(c.last_apply().is_some_and(|last| last.changed_meanwhile));
+        c.refresh(&copy);
+        assert!(!c.apply_again(&mut copy));
     }
 
     #[test]

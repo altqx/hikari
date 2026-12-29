@@ -131,3 +131,137 @@ settings-import-the-import-could-not-be = Tidak dapat menyiapkan impor. Pengatur
 settings-import-there-is-no-earlier-generation = Tidak ada cadangan pengaturan sebelumnya yang dapat dipulihkan.
 
 settings-import-the-settings-before-the-import = Pengaturan sebelumnya akan berlaku pada mulai ulang berikutnya.
+
+settings-import-note-file-encoding = Dibaca sebagai { $arg1 }
+
+settings-import-note-file-records = Entri terbaca: { $arg1 }
+
+settings-import-note-file-not-text = Ini bukan teks yang valid, jadi tidak ada yang dibaca darinya
+
+settings-import-note-file-choose-encoding = Ini bukan UTF-8. Tidak ada yang dibaca darinya sampai Anda memilih enkode
+
+settings-import-note-file-too-large = Lebih besar dari 16 MB, jadi tidak ada yang dibaca darinya
+
+settings-import-note-old-names = Dari versi yang lebih lama: nama lama dibaca sebagai nama barunya
+
+settings-import-note-unclosed-block = Blok tanpa penutup “{ "}" }” dilewati
+
+settings-import-note-short-config = Versi lama tidak memakai berkas dengan 10 entri atau kurang
+
+settings-import-note-hotkeys-outdated = Versi lama menganggap berkas ini usang dan memakai pintasan bawaannya
+
+settings-import-note-hotkeys-recovered = Versi lama memakai pintasan bawaannya, bukan berkas ini; di sini pintasan dari berkas itu yang dibaca
+
+settings-import-note-personal-dictionary = Kamus pribadi Anda
+
+settings-import-note-fix-minor-errors = HikariSub tidak lagi memiliki fitur Perbaiki kesalahan kecil
+
+settings-import-note-themes = Tema dan warna tema versi lama tidak diimpor
+
+settings-import-note-renamed = Diganti namanya dari { $arg1 }
+
+settings-import-note-no-toolbar = HikariSub tidak memiliki bilah alat utama
+
+settings-import-note-updater = Nilai bawaan HikariSub yang dipakai
+
+settings-import-note-editor-always = Editor selalu ditampilkan; tata letak menggantikan sakelarnya
+
+settings-import-note-layouts = Prasetel dan tata letak tersimpan menggantikan susunan Tampilan
+
+settings-import-note-old-name = Nama lama yang sudah tidak dibaca oleh versi lama
+
+settings-import-note-unknown-option = HikariSub tidak mengenali pengaturan ini
+
+settings-import-note-read-as = Bukan nilai yang valid; versi lama membacanya sebagai “{ $arg1 }”
+
+settings-import-note-not-settled = Disimpan untuk ditinjau: HikariSub mungkin tidak memakainya
+
+settings-import-note-foreign-path = Berisi jalur dari sistem operasi lain
+
+settings-import-note-no-renderer = { $arg1 } tidak terpasang di sini, jadi libass yang dipakai
+
+settings-import-note-yours-kept = Nilai Anda saat ini dipertahankan kecuali Anda memilih untuk mengimpor
+
+settings-import-note-changed-since = Berubah sejak impor terakhir, jadi nilai Anda dipertahankan
+
+settings-import-note-set-again = Diatur lagi di { $arg1 }; yang terakhir yang berlaku
+
+settings-import-note-audio-reset = Versi lama memakai nilai bawaan audio karena AudioConfig.txt tidak ada atau berasal dari versi lain
+
+settings-import-note-not-in-files = Tidak ada dalam berkas lama; nilai Anda saat ini tetap
+
+settings-import-note-blank-keys = Tidak ada tombol yang diatur; ini belum tentu berarti sengaja dikosongkan
+
+settings-import-note-bad-macro-name = Nama ini tidak menunjukkan skrip dan makro pemiliknya
+
+settings-import-note-macro-later = Dicocokkan dengan skripnya saat skrip dimuat
+
+settings-import-note-macro-taken = Makro lain sudah memakai tombol ini
+
+settings-import-note-exit-closes = Keluar dengan Alt+F4 di sini hanya menutup jendelanya, seperti Tutup jendela
+
+settings-import-note-no-panel-letter = Tidak disebutkan pintasan ini untuk panel mana
+
+settings-import-note-no-such-key = HikariSub tidak memiliki tombol bernama “{ $arg1 }”
+
+settings-import-note-keys-as-text = Tombol ini tidak memiliki padanan di sini dan disimpan sebagai teks
+
+settings-import-note-default-not-listed = Tidak ada dalam berkas lama, sehingga versi lama memakai { $arg1 }; pilih untuk mengosongkannya
+
+settings-import-note-legacy-unbound = Tidak ada dalam berkas lama, jadi di sana tidak memiliki tombol; pilih untuk mengosongkannya
+
+settings-import-note-your-keys = Pintasan Anda untuk { $arg1 } memakai tombol ini; tinjau sebelum mengimpor
+
+settings-import-note-default-keys = Pintasan bawaan untuk { $arg1 } memakai tombol ini
+
+settings-import-note-keys-go-to = Tombolnya dialihkan ke { $arg1 }
+
+settings-import-note-aegisub-unbound = Aegisub tidak memiliki tombol untuk ini di panel ini; pilih untuk mengosongkannya
+
+settings-import-note-indexing = Pengindeksan berjalan otomatis
+
+settings-import-note-macros-panel = Makro dan pintasannya ada di panel Otomatisasi
+
+settings-import-note-dummy-audio = Video tiruan memiliki audio senyapnya sendiri
+
+settings-import-note-save-as = Simpan sebagai mengonversi ke ASS
+
+settings-import-note-export-as = Ekspor sebagai menulis salinan dalam format itu
+
+settings-import-note-aegisub-hotkeys = Pintasan Aegisub terbaca: { $arg1 }
+
+settings-import-note-aegisub-invalid = Ini bukan berkas pintasan Aegisub yang valid, jadi tidak ada yang dibaca darinya
+
+settings-import-note-no-command = HikariSub tidak memiliki perintah ini
+
+settings-import-note-recent-menu = Menu berkas terkini, bukan perintah
+
+settings-import-note-mac-window = Perintah jendela macOS; pintasan sistem sendiri yang melakukannya
+
+settings-import-note-audio-setting = Diatur di Pengaturan › Audio
+
+settings-import-note-language = Bahasa diatur di Pengaturan › Umum
+
+settings-import-note-new-window = Pindahkan tab ke luar untuk membuka jendela baru
+
+settings-import-note-karaoke = Gunakan sakelar karaoke di panel audio
+
+settings-import-note-charset = HikariSub mendeteksi sendiri enkode berkas
+
+settings-import-note-select-all = Kisi selalu memakai Ctrl+A untuk Pilih semua
+
+settings-import-note-aspect = Gunakan Ubah rasio aspek…
+
+settings-import-note-detach = Ubah tata letak untuk memindahkan panel video
+
+settings-import-note-no-panel = HikariSub tidak memiliki panel untuk “{ $arg1 }”
+
+settings-import-note-one-key = Setiap panel menyimpan satu pintasan per perintah; { $arg1 } yang diimpor
+
+settings-import-note-keys-taken = Tombol ini dipakai { $arg1 }, yang lebih dulu
+
+settings-import-note-copied = Disalin tanpa perubahan
+
+settings-import-note-dictionary-pair = Kamus memerlukan berkas .dic dan .aff
+
+settings-import-note-bundled = Ini akan menggantikan kamus bernama sama yang disertakan dengan HikariSub

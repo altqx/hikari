@@ -48,7 +48,7 @@ pub use import_options::{
 };
 pub use legacy_autosaves::{
     LegacyAutosaveFile, LegacyAutosaveVersion, LocalTime, list_legacy_autosaves,
-    list_legacy_autosaves_with_clock, system_local_time,
+    list_legacy_autosaves_with_clock, local_day_start, system_local_time,
 };
 pub use legacy_dir::LegacyDirFlags;
 pub use project::{

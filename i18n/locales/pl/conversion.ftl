@@ -175,7 +175,7 @@ conversion-value-s-could-not-be =
        *[other] Nie udało się przeskalować { $count } wartości.
     }
 
-conversion-line-was-only-scaled-it = Linijka { $arg1 } została tylko przeskalowana: porusza się, zmienia kształt w czasie lub nie da się jej zmierzyć.
+conversion-line-was-only-scaled-it = Linijka { $arg1 } została tylko przeskalowana: porusza się, układa się w stos z inną linijką, zmienia kształt w czasie lub nie da się jej zmierzyć.
 
 conversion-rotated-line-s-could-not =
     { $count ->

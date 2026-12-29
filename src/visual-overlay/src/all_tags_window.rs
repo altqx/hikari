@@ -307,7 +307,8 @@ fn active_line_text(shell: WindowId, cx: &App) -> String {
         Some(id) => document.line(id),
         None => document.lines().next(),
     };
-    line.map(|l| line_text(l)).unwrap_or_default()
+    line.map(|l| line_text(Some(document), l))
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -52,6 +52,7 @@ enum Changes {
 pub(super) struct Files {
     changes: Changes,
     picked: Option<usize>,
+    picked_path: Option<String>,
     pub view: Option<Entity<ChangesView>>,
     /// Where the Lines of outdated threads are now, by thread.
     moved: HashMap<String, TextLine>,
@@ -188,7 +189,6 @@ impl PullRequestView {
         if !is_wanted {
             return;
         }
-        let before = self.files.picked_file().map(|file| file.path.clone());
         self.files.changes = match read {
             Ok(changes) => Changes::Read(changes),
             Err(failure) => {
@@ -198,7 +198,7 @@ impl PullRequestView {
         };
         if let Changes::Read(changes) = &self.files.changes {
             let mut files = changes.files.iter();
-            let again = files.position(|file| Some(&file.path) == before.as_ref());
+            let again = files.position(|file| Some(&file.path) == self.files.picked_path.as_ref());
             let first = (!changes.files.is_empty()).then_some(0);
             if let Some(index) = again.or(first) {
                 self.pick_file(index, cx);
@@ -253,6 +253,7 @@ impl PullRequestView {
             is_stashed: false,
         };
         self.files.picked = Some(index);
+        self.files.picked_path = Some(file.path.clone());
         self.files.scroll.scroll_to_item(index);
         match &self.files.view {
             Some(view) => view.update(cx, |view, cx| view.show(shown, cx)),

@@ -17,9 +17,10 @@ use crate::sidecar_host::{
     SessionAdmission, SessionAdmit, SessionWithdraw, SidecarError, SidecarRequest, SidecarResult,
     SidecarState, WeakSidecarHost, rpc,
 };
+use crate::swarm::swarm_scopes_overlap;
 use crate::tasks::{
     AgentTask, MAX_RUNNING_CHILDREN, TaskAsk, TaskRefusal, TaskScope, TaskStatus, check_task,
-    child_system, outside_scope, task_refusal_id, task_status_id,
+    child_system, outside_scope, task_refusal_id, task_status_id, worker_system,
 };
 use crate::thread::{
     AgentThread, EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode,
@@ -27,7 +28,7 @@ use crate::thread::{
     derive_preview, is_group_tucked, is_valid_group_id, plan_episode_auto_grouping,
 };
 use crate::{AiApiHost, ApiCaller, ApiError, SettledCall, api_errors};
-use hikari_document::DocumentId;
+use hikari_document::{DocumentId, LineId};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -41,6 +42,8 @@ pub const ESTIMATE_FROM: usize = 3;
 pub const TASK_RESULT_CHARS: usize = 12_000;
 
 const TASK_REQUEST: &str = "_hikari/task.request";
+mod swarm_turns;
+
 const TASK_CAPABILITIES: &str = "_hikari/task.capabilities";
 const TASK_STATUS: &str = "_hikari/task.status";
 const TASK_WAIT: &str = "_hikari/task.wait";
@@ -182,6 +185,7 @@ pub type HostProvider = Arc<dyn Fn() -> Option<WeakSidecarHost> + Send + Sync>;
 pub type ConfigProvider = Arc<dyn Fn() -> Option<Config> + Send + Sync>;
 pub type DefaultsProvider = Arc<dyn Fn() -> AgentDefaults + Send + Sync>;
 pub type BeginTurnFn = Arc<dyn Fn(&str, &str, u64) -> u64 + Send + Sync>;
+pub type ReviewChangeFn = Arc<dyn Fn(DocumentId, &str) -> Option<u64> + Send + Sync>;
 pub type EditingTargetFn = Arc<dyn Fn() -> Option<DocumentId> + Send + Sync>;
 pub type DocumentTitleFn = Arc<dyn Fn(DocumentId) -> String + Send + Sync>;
 pub type SafeFoldersFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
@@ -198,6 +202,7 @@ pub type ThreadsChangedCb = Arc<dyn Fn() + Send + Sync>;
 pub type AskedCb = Arc<dyn Fn(u64) + Send + Sync>;
 pub type SummarisedCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub type SwarmEventCb = Arc<dyn Fn(&Value) + Send + Sync>;
+pub type SwarmsLostCb = Arc<dyn Fn() + Send + Sync>;
 type ModelsDoneBox = Box<dyn FnOnce(AgentModelsResult) + Send + 'static>;
 type WithdrawBox = Box<dyn FnOnce() + Send + 'static>;
 
@@ -209,6 +214,7 @@ pub struct AgentWiring {
     pub api: Option<Arc<dyn AiApiHost>>,
     pub defaults: Option<DefaultsProvider>,
     pub begin_turn: Option<BeginTurnFn>,
+    pub review_change: Option<ReviewChangeFn>,
     pub editing_target: Option<EditingTargetFn>,
     pub document_title: Option<DocumentTitleFn>,
     pub safe_folders: Option<SafeFoldersFn>,
@@ -260,9 +266,56 @@ struct TaskWait {
     done: Arc<(Mutex<bool>, Condvar)>,
 }
 
+type EstimateAnswer = Box<dyn FnOnce(bool) + Send + 'static>;
+
+struct Held {
+    request: Arc<SidecarRequest>,
+    answered: EstimateAnswer,
+}
+
+struct EstimatedTask {
+    worker: Option<swarm_turns::WorkerKey>,
+    tokens: usize,
+    cost: Option<f64>,
+    held: Option<Held>,
+}
+
 struct Estimate {
     parent: String,
-    answered: Option<Box<dyn FnOnce(bool) + Send + 'static>>,
+    for_workers: bool,
+    tasks: Vec<EstimatedTask>,
+}
+
+impl Estimate {
+    fn is_held(&self) -> bool {
+        self.tasks.iter().any(|task| task.held.is_some())
+    }
+
+    fn join(&mut self, tasks: impl IntoIterator<Item = EstimatedTask>) {
+        for task in tasks {
+            match self.tasks.iter_mut().find(|t| t.worker == task.worker) {
+                Some(known) if task.held.is_some() => *known = task,
+                Some(_) => {}
+                None => self.tasks.push(task),
+            }
+        }
+    }
+
+    fn into_answers(self) -> impl Iterator<Item = EstimateAnswer> {
+        let held = self.tasks.into_iter().filter_map(|task| task.held);
+        held.map(|held| held.answered)
+    }
+
+    fn write_to(&self, item: &mut Value) {
+        item["children"] = json!(self.tasks.len());
+        item["tokens"] = json!(self.tasks.iter().map(|task| task.tokens).sum::<usize>());
+        let cost: Option<f64> = self.tasks.iter().map(|task| task.cost).sum();
+        if let Some(cost) = cost {
+            item["cost"] = json!(cost);
+        } else if let Some(fields) = item.as_object_mut() {
+            fields.remove("cost");
+        }
+    }
 }
 
 struct Inner {
@@ -273,8 +326,11 @@ struct Inner {
     asks: BTreeMap<u64, AgentAsk>,
     waiting: HashMap<u64, SessionAdmit>,
     compact_after: HashMap<String, String>,
+    prompt_extras: HashMap<String, Vec<Value>>,
     task_waits: Vec<TaskWait>,
     estimates: BTreeMap<u64, Estimate>,
+    worker_turns: HashMap<String, swarm_turns::WorkerTurn>,
+    approved_workers: HashSet<swarm_turns::WorkerKey>,
     results: HashMap<String, Vec<String>>,
     estimated_turn: HashMap<String, u64>,
     declined_turns: BTreeSet<String>,
@@ -291,6 +347,7 @@ struct Inner {
     on_asked: Option<AskedCb>,
     on_summarised: Option<SummarisedCb>,
     on_swarm_event: Option<SwarmEventCb>,
+    on_swarms_lost: Option<SwarmsLostCb>,
     on_ui_focus: Option<UiFocusCb>,
 }
 
@@ -366,6 +423,54 @@ fn clipped(text: &str, limit: usize) -> String {
         cut -= 1;
     }
     text[..cut].to_owned()
+}
+
+fn is_batch_edit_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "document_script" | "document.script" | "hss_patch" | "hss.patch"
+    )
+}
+
+fn clipped_batch_output(output: &str) -> String {
+    if output.len() <= OUTPUT_CHARS {
+        return output.to_owned();
+    }
+    let Ok(Value::Object(mut fields)) = serde_json::from_str(output) else {
+        return clipped(output, OUTPUT_CHARS);
+    };
+    for unshown in ["logs", "returnValue", "inserted", "diagnostics"] {
+        fields.remove(unshown);
+    }
+    let mut kept = Value::Object(fields);
+    for list in ["sample", "warnings"] {
+        while kept.to_string().len() > OUTPUT_CHARS
+            && kept
+                .get_mut(list)
+                .and_then(Value::as_array_mut)
+                .is_some_and(|entries| entries.pop().is_some())
+        {}
+    }
+    clipped(&kept.to_string(), OUTPUT_CHARS)
+}
+
+fn running_batch_edit<'a>(items: &'a mut [Value], tool: &str, name: &str) -> Option<&'a mut Value> {
+    let mut running = items.iter_mut().filter(|item| {
+        let input = item.get("input").unwrap_or(&Value::Null);
+        let label = match tool {
+            "document_script" => input
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("Run document_script"),
+            _ => string_at(input, "name"),
+        };
+        string_at(item, "kind") == "tool"
+            && string_at(item, "status") == "running"
+            && string_at(item, "tool").replace('.', "_") == tool
+            && label == name
+    });
+    let found = running.next()?;
+    running.next().is_none().then_some(found)
 }
 
 fn first_line(text: &str) -> String {
@@ -635,17 +740,45 @@ fn current_turn(thread: &AgentThread) -> u64 {
     0
 }
 
-fn history_end_for_turn(history: &[Value], turn_index: usize) -> usize {
-    let mut user_turns = 0usize;
-    for (idx, msg) in history.iter().enumerate() {
-        if string_at(msg, "author") == "user" {
-            if user_turns == turn_index + 1 {
-                return idx;
-            }
-            user_turns += 1;
+fn is_prompt(message: &Value) -> bool {
+    string_at(message, "author") == "user"
+        && !message
+            .get("parts")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|part| matches!(string_at(part, "type"), "toolResult" | "videoReadOutput"))
+            })
+}
+
+fn prompt_positions(history: &[Value]) -> Vec<usize> {
+    history
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| is_prompt(message))
+        .map(|(idx, _)| idx)
+        .collect()
+}
+
+fn history_len_before_turn(
+    user_items: &[(usize, Option<usize>)],
+    history: &[Value],
+    turn_index: usize,
+) -> usize {
+    let next_start_not_summarised = user_items[turn_index..]
+        .iter()
+        .find_map(|&(_, start)| start.filter(|&start| start <= history.len()));
+    next_start_not_summarised.unwrap_or_else(|| {
+        if turn_index == 0 {
+            0
+        } else {
+            prompt_positions(history)
+                .get(turn_index)
+                .copied()
+                .unwrap_or(history.len())
         }
-    }
-    history.len()
+    })
 }
 
 fn slice_thread_up_to_turn(
@@ -672,10 +805,7 @@ fn slice_thread_up_to_turn(
         }
         if turn_index + 1 < user_items.len() {
             let items_end = user_items[turn_index + 1].0;
-            let history_end = user_items[turn_index + 1]
-                .1
-                .filter(|&h| h <= src.history.len())
-                .unwrap_or_else(|| history_end_for_turn(&src.history, turn_index));
+            let history_end = history_len_before_turn(&user_items, &src.history, turn_index + 1);
             return Some((
                 src.items[..items_end].to_vec(),
                 src.history[..history_end].to_vec(),
@@ -684,13 +814,7 @@ fn slice_thread_up_to_turn(
         return Some((src.items.clone(), src.history.clone()));
     }
 
-    let user_hist: Vec<usize> = src
-        .history
-        .iter()
-        .enumerate()
-        .filter(|(_, msg)| string_at(msg, "author") == "user")
-        .map(|(idx, _)| idx)
-        .collect();
+    let user_hist = prompt_positions(&src.history);
     if turn_index >= user_hist.len() {
         return None;
     }
@@ -760,8 +884,11 @@ impl AgentThreads {
                     asks: BTreeMap::new(),
                     waiting: HashMap::new(),
                     compact_after: HashMap::new(),
+                    prompt_extras: HashMap::new(),
                     task_waits: Vec::new(),
                     estimates: BTreeMap::new(),
+                    worker_turns: HashMap::new(),
+                    approved_workers: HashSet::new(),
                     results: HashMap::new(),
                     estimated_turn: HashMap::new(),
                     declined_turns: BTreeSet::new(),
@@ -778,6 +905,7 @@ impl AgentThreads {
                     on_asked: None,
                     on_summarised: None,
                     on_swarm_event: None,
+                    on_swarms_lost: None,
                     on_ui_focus: None,
                 }),
             }),
@@ -794,6 +922,10 @@ impl AgentThreads {
 
     pub fn on_swarm_event(&self, cb: SwarmEventCb) {
         self.state.inner.lock().expect("threads").on_swarm_event = Some(cb);
+    }
+
+    pub fn on_swarms_lost(&self, cb: SwarmsLostCb) {
+        self.state.inner.lock().expect("threads").on_swarms_lost = Some(cb);
     }
 
     pub fn handle_swarm_event(&self, params: &Value) {
@@ -828,6 +960,26 @@ impl AgentThreads {
         )
         .ok_or_else(|| "The AI sidecar is not connected.".to_owned())?;
         Ok(())
+    }
+
+    pub fn request_swarm_command(
+        &self,
+        swarm_id: &str,
+        command: &crate::swarm::SwarmCommand,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        let Some(host) = self.ensure_host(false) else {
+            done(false);
+            return;
+        };
+        host.request(
+            crate::sidecar_host::SWARM_COMMAND_METHOD,
+            json!({
+                "swarmId": swarm_id,
+                "command": command,
+            }),
+            Box::new(move |reply| done(reply.is_ok())),
+        );
     }
 
     pub fn on_ui_focus(&self, cb: UiFocusCb) {
@@ -1044,36 +1196,6 @@ impl AgentThreads {
             .and_then(|t| t.queued_messages.first())
             .map(|m| m.text.clone())
             .unwrap_or_default()
-    }
-
-    pub fn set_queued(&self, id: &str, text: impl Into<String>) {
-        let text = text.into();
-        if text.is_empty() {
-            self.clear_queued(id);
-            return;
-        }
-        let now = self.now_ms();
-        let (snap, cb) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let msg_id = Self::alloc_queued_id(&mut inner);
-            let Some(t) = inner.threads.get_mut(id) else {
-                return;
-            };
-            t.queued_messages.clear();
-            t.queued_messages.push(QueuedMessage {
-                id: msg_id,
-                text,
-                attachments: Vec::new(),
-                mode: QueuedMessageMode::Queue,
-                created_at: now,
-            });
-            t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
-        };
-        self.save_snapshot(&snap);
-        if let Some(cb) = cb {
-            cb(id);
-        }
     }
 
     pub fn push_queued(
@@ -1334,19 +1456,11 @@ impl AgentThreads {
                     (idx, hist)
                 })
                 .collect();
-            let Some(&(items_cut, hist_cut_opt)) = user_positions.get(turn_index) else {
+            let Some(&(items_cut, _)) = user_positions.get(turn_index) else {
                 return Err(RewindError::MissingTurn);
             };
             let prompt = string_at(&t.items[items_cut], "text").to_owned();
-            let history_cut = hist_cut_opt
-                .filter(|&h| h <= t.history.len())
-                .unwrap_or_else(|| {
-                    if turn_index == 0 {
-                        0
-                    } else {
-                        history_end_for_turn(&t.history, turn_index - 1)
-                    }
-                });
+            let history_cut = history_len_before_turn(&user_positions, &t.history, turn_index);
             t.items.truncate(items_cut);
             t.history.truncate(history_cut);
             t.queued_messages.clear();
@@ -1357,6 +1471,7 @@ impl AgentThreads {
             let project = snap.project.clone();
             let was_live = inner.live.remove(thread_id);
             inner.compact_after.remove(thread_id);
+            inner.prompt_extras.remove(thread_id);
             (
                 prompt,
                 snap,
@@ -1815,7 +1930,11 @@ impl AgentThreads {
         let (cancelled_waits, host, model, project, cb_all) = {
             let mut inner = self.state.inner.lock().expect("threads");
             inner.results.remove(id);
+            inner.approved_workers.retain(|worker| !worker.is_of(id));
             let mut waits = Vec::new();
+            if let Some(turn) = inner.worker_turns.remove(id) {
+                waits.push(turn.request);
+            }
             inner.task_waits.retain(|w| {
                 if w.parent == id {
                     let (lock, cv) = &*w.done;
@@ -1835,6 +1954,7 @@ impl AgentThreads {
             inner.live.remove(id);
             inner.attached.remove(id);
             inner.compact_after.remove(id);
+            inner.prompt_extras.remove(id);
             (
                 waits,
                 inner.host.clone(),
@@ -1849,7 +1969,7 @@ impl AgentThreads {
         if let Some(h) = host {
             h.request(
                 "_hikari/session.close",
-                json!({ "sessionId": id }),
+                json!({ "sessionId": id, "discard": true }),
                 Box::new(|_| {}),
             );
             if let (Some(m), Some(req)) = (model, self.requests()) {
@@ -2147,6 +2267,13 @@ impl AgentThreads {
         self.stop_for(id, "stopped");
     }
 
+    pub fn stop_children(&self, id: &str) {
+        for child in self.children(id) {
+            let is_worker = child.task.is_some_and(|task| task.swarm.is_some());
+            self.stop_for(&child.id, if is_worker { "parent" } else { "stopped" });
+        }
+    }
+
     pub fn end_agent(&self, agent: &str) {
         let targets: Vec<(String, bool, bool)> = {
             let mut inner = self.state.inner.lock().expect("threads");
@@ -2358,7 +2485,7 @@ impl AgentThreads {
     }
 
     pub fn retry(&self, id: &str) {
-        let text = {
+        let (text, extra_parts) = {
             let mut inner = self.state.inner.lock().expect("threads");
             if inner.runs.contains_key(id) {
                 return;
@@ -2376,16 +2503,31 @@ impl AgentThreads {
                 return;
             };
             let text = string_at(&user, "text").to_owned();
+            let mut dropped = Vec::new();
             if let Some(index) = user.get("history").and_then(Value::as_i64) {
                 let keep = index.max(0) as usize;
                 if keep < t.history.len() {
-                    t.history.truncate(keep);
+                    dropped = t.history.split_off(keep);
                 }
             }
+            let extras_in_history: Vec<Value> = dropped
+                .first()
+                .and_then(|message| message.get("parts"))
+                .and_then(Value::as_array)
+                .map(|parts| {
+                    let text_parts = usize::from(!text.is_empty());
+                    parts.iter().skip(text_parts).cloned().collect()
+                })
+                .unwrap_or_default();
+            let extra_parts = inner
+                .prompt_extras
+                .entry(id.to_owned())
+                .or_insert(extras_in_history)
+                .clone();
             inner.live.remove(id);
-            text
+            (text, extra_parts)
         };
-        self.start_turn(id, text, Vec::new());
+        self.start_turn(id, text, extra_parts);
     }
 
     pub fn raise_cap(&self, id: &str) {
@@ -2455,7 +2597,7 @@ impl AgentThreads {
                 if answer != AgentAnswer::AllowOnce && answer != AgentAnswer::Deny {
                     return;
                 }
-                let mut est = inner.estimates.remove(&ask_id).expect("estimate");
+                let est = inner.estimates.remove(&ask_id).expect("estimate");
                 if let Some(p) = inner.threads.get_mut(&est.parent)
                     && let Some(item) = item_with_mut(p, "ask", &json!(ask_id))
                     && let Some(obj) = item.as_object_mut()
@@ -2469,13 +2611,19 @@ impl AgentThreads {
                         }),
                     );
                 }
-                est.answered.take()
+                if answer == AgentAnswer::AllowOnce {
+                    let workers = est.tasks.iter().filter_map(|task| task.worker.clone());
+                    inner.approved_workers.extend(workers);
+                }
+                Some(est.into_answers().collect::<Vec<_>>())
             } else {
                 None
             }
         };
-        if let Some(cb) = estimate_done {
-            cb(answer == AgentAnswer::AllowOnce);
+        if let Some(answered) = estimate_done {
+            for cb in answered {
+                cb(answer == AgentAnswer::AllowOnce);
+            }
             return;
         }
 
@@ -2868,11 +3016,20 @@ impl AgentThreads {
             })));
             let weak_lost = Arc::downgrade(&self.state);
             candidate.on_lost(Some(Arc::new(move |_reason| {
-                if let Some(state) = weak_lost.upgrade() {
-                    state.inner.lock().expect("threads").live.clear();
+                let Some(state) = weak_lost.upgrade() else {
+                    return;
+                };
+                let swarms_lost = {
+                    let mut inner = state.inner.lock().expect("threads");
+                    inner.live.clear();
+                    inner.on_swarms_lost.clone()
+                };
+                if let Some(swarms_lost) = swarms_lost {
+                    swarms_lost();
                 }
             })));
             self.bind_task_handlers(&candidate);
+            self.bind_swarm_handlers(&candidate);
         }
         Some(candidate)
     }
@@ -2954,7 +3111,10 @@ impl AgentThreads {
         let mut system = SYSTEM_PROMPT.to_owned();
         if let Some(ref task) = thread.task {
             system.push_str("\n\n");
-            system.push_str(&child_system(task, &task.document_title));
+            system.push_str(&match task.swarm {
+                Some(ref lease) => worker_system(task, lease),
+                None => child_system(task, &task.document_title),
+            });
         }
         if let Some(ref instr) = self.state.wiring.instructions {
             let joined = instr(&thread.project);
@@ -2991,7 +3151,20 @@ impl AgentThreads {
             open.insert("agent".to_owned(), json!(agent));
         }
         if let Some(ref task) = thread.task {
-            if let Some(ref scope) = task.scope {
+            if let Some(ref lease) = task.swarm {
+                open.insert(
+                    "task".to_owned(),
+                    json!({
+                        "parent": task.parent,
+                        "taskId": task.id,
+                        "swarm": {
+                            "swarmId": lease.swarm_id,
+                            "worker": lease.worker,
+                            "scope": lease.scope,
+                        },
+                    }),
+                );
+            } else if let Some(ref scope) = task.scope {
                 let mut scope_obj = Map::new();
                 scope_obj.insert("document".to_owned(), json!(scope.document.0 as i64));
                 if !task.lines.is_empty() {
@@ -3121,7 +3294,11 @@ impl AgentThreads {
             t.items.push(item);
             t.preview = t.effective_preview();
             t.updated = now;
-            (t.clone(), inner.on_thread_changed.clone())
+            let snap = t.clone();
+            inner
+                .prompt_extras
+                .insert(id.to_owned(), extra_parts.clone());
+            (snap, inner.on_thread_changed.clone())
         };
 
         if let Some(open) = self.open_session_payload(&updated_snap, &model, &wire) {
@@ -3165,6 +3342,10 @@ impl AgentThreads {
             );
         }
         prompt_params.insert("mode".to_owned(), json!(agent_mode_id(thread_snap.mode)));
+        if is_results {
+            prompt_params.insert("automatic".to_owned(), json!(true));
+        }
+        self.save_snapshot(&updated_snap);
         let req_id = h
             .request(
                 "session/prompt",
@@ -3176,13 +3357,16 @@ impl AgentThreads {
                 }),
             )
             .unwrap_or(0);
-        {
+        let stopped_before_sent = {
             let mut inner = self.state.inner.lock().expect("threads");
-            if let Some(run) = inner.runs.get_mut(id) {
+            inner.runs.get_mut(id).is_some_and(|run| {
                 run.request = req_id;
-            }
+                !run.finishing && !run.stopped_for.is_empty()
+            })
+        };
+        if stopped_before_sent {
+            Self::cancel_prompt(&h, id, req_id);
         }
-        self.save_snapshot(&updated_snap);
         if let Some(cb) = cb {
             cb(id);
         }
@@ -3371,6 +3555,7 @@ impl AgentThreads {
                     if let Some(cb) = cb_sum {
                         cb(id, &to);
                     }
+                    self.run_queued(id);
                     return;
                 }
                 let now = self.now_ms();
@@ -3533,6 +3718,9 @@ impl AgentThreads {
                 return;
             };
             inner.runs.remove(id);
+            if notice.is_empty() {
+                inner.prompt_extras.remove(id);
+            }
             (is_task, inner.on_thread_changed.clone())
         };
         if let Some(cb) = cb {
@@ -3722,11 +3910,7 @@ impl AgentThreads {
                             run.web_calls.insert(call_id.clone());
                         }
                     }
-                    let keep_batch_edit_tool = matches!(
-                        tool.as_str(),
-                        "document_script" | "document.script" | "hss_patch" | "hss.patch"
-                    );
-                    if string_at(update, "kind") != "edit" || keep_batch_edit_tool {
+                    if string_at(update, "kind") != "edit" || is_batch_edit_tool(&tool) {
                         let input = update.get("rawInput").cloned().unwrap_or(Value::Null);
                         let mut item = json!({
                             "kind": "tool",
@@ -3792,10 +3976,12 @@ impl AgentThreads {
                             if is_web_tool(&tool_str) && status == "done" {
                                 obj.insert("urls".to_owned(), urls_of(&tool_str, &output));
                             } else {
-                                obj.insert(
-                                    "output".to_owned(),
-                                    json!(clipped(&output, OUTPUT_CHARS)),
-                                );
+                                let kept = if is_batch_edit_tool(&tool_str) {
+                                    clipped_batch_output(&output)
+                                } else {
+                                    clipped(&output, OUTPUT_CHARS)
+                                };
+                                obj.insert("output".to_owned(), json!(kept));
                             }
                         }
                     } else if status == "failed" {
@@ -4101,7 +4287,9 @@ impl AgentThreads {
                     None
                 }
             } else if is_write {
-                if let Some(ref scope) = task.scope {
+                if let Some(ref lease) = task.swarm {
+                    self.outside_lease(lease, &caller, operation, params)
+                } else if let Some(ref scope) = task.scope {
                     let target = self.state.wiring.editing_target.as_ref().and_then(|f| f());
                     outside_scope(scope, operation, params, target)
                 } else {
@@ -5054,7 +5242,14 @@ impl AgentThreads {
             };
             self.caller_of(&inner, t)
         };
-        let ran = if operation == "document.apply" {
+        let batch_tool = match operation {
+            "document.apply" => Some("document_script"),
+            "hss.patch" => Some("hss_patch"),
+            _ => None,
+        };
+        let ran = if let Some(batch_tool) = batch_tool {
+            let shows_change = operation == "document.apply";
+            let caller_id = caller.id.clone();
             let document = params
                 .get("document")
                 .and_then(Value::as_u64)
@@ -5070,13 +5265,18 @@ impl AgentThreads {
                 let Ok(val) = result else {
                     return;
                 };
-                if val.get("changed").and_then(Value::as_bool) == Some(false) {
+                let says_no = |key: &str| val.get(key).and_then(Value::as_bool) == Some(false);
+                if says_no("changed") || says_no("applied") {
                     return;
                 }
                 let threads = AgentThreads { state };
                 let title = document
+                    .filter(|_| shows_change)
                     .and_then(|d| threads.state.wiring.document_title.as_ref().map(|f| f(d)))
                     .unwrap_or_default();
+                let change_id = document
+                    .zip(threads.state.wiring.review_change.as_ref())
+                    .and_then(|(d, f)| f(d, &caller_id));
                 let mut item = json!({
                     "kind": "change",
                     "name": name,
@@ -5094,9 +5294,29 @@ impl AgentThreads {
                     let Some(t) = inner.threads.get_mut(&id) else {
                         return;
                     };
-                    t.items.push(item);
+                    let change_id = change_id
+                        .map(|change| json!(change))
+                        .filter(|change| t.items.iter().all(|i| i.get("changeId") != Some(change)));
+                    if let Some(change) = change_id {
+                        if let Some(tool) = running_batch_edit(&mut t.items, batch_tool, &name) {
+                            tool["changeId"] = change.clone();
+                        }
+                        item["changeId"] = change;
+                    }
+                    if shows_change {
+                        t.items.push(item);
+                    }
                     if !title.is_empty() && !t.files.contains(&title) {
                         t.files.push(title);
+                    }
+                    if let Some(lease) = t.task.as_mut().and_then(|task| task.swarm.as_mut())
+                        && let Some(document) = document
+                    {
+                        let inserted = val.get("inserted").and_then(Value::as_array);
+                        let inserted = inserted.into_iter().flatten().filter_map(Value::as_u64);
+                        lease
+                            .owned
+                            .extend(inserted.map(|line| (document, LineId(line))));
                     }
                     if let Some(ref mut task) = t.task
                         && let Some(ref mut scope) = task.scope
@@ -5134,6 +5354,10 @@ impl AgentThreads {
         let cfg = self.config();
         let (model, should_cost) = {
             let mut inner = self.state.inner.lock().expect("threads");
+            if let Some(turn) = inner.worker_turns.get_mut(thread_id) {
+                turn.input_tokens += usage.input_tokens;
+                turn.output_tokens += usage.output_tokens;
+            }
             let Some(t) = inner.threads.get_mut(thread_id) else {
                 return;
             };
@@ -5183,6 +5407,14 @@ impl AgentThreads {
         }
     }
 
+    fn cancel_prompt(host: &WeakSidecarHost, id: &str, request: u64) {
+        if host.state() == SidecarState::Ready {
+            host.notify("session/cancel", json!({ "sessionId": id }));
+        } else {
+            host.cancel(request);
+        }
+    }
+
     fn stop_for(&self, id: &str, why: &str) {
         let is_parent = {
             let inner = self.state.inner.lock().expect("threads");
@@ -5220,11 +5452,7 @@ impl AgentThreads {
             (inner.host.clone(), req_id)
         };
         if let Some(ref h) = host {
-            if h.state() != SidecarState::Ready {
-                h.cancel(req_id);
-                return;
-            }
-            h.notify("session/cancel", json!({ "sessionId": id }));
+            Self::cancel_prompt(h, id, req_id);
         }
         let close_reason = match why {
             "stopped" => "The user stopped the turn.",
@@ -5243,12 +5471,14 @@ impl AgentThreads {
             let est_ids: Vec<u64> = inner
                 .estimates
                 .iter()
-                .filter(|(_, e)| e.parent == thread_id)
+                .filter(|(_, e)| {
+                    e.parent == thread_id && !(e.for_workers && withdrawn_for == "turnEnded")
+                })
                 .map(|(&id, _)| id)
                 .collect();
             let mut estimates = Vec::new();
             for eid in est_ids {
-                if let Some(mut est) = inner.estimates.remove(&eid) {
+                if let Some(est) = inner.estimates.remove(&eid) {
                     if let Some(t) = inner.threads.get_mut(thread_id)
                         && let Some(item) = item_with_mut(t, "ask", &json!(eid))
                         && let Some(obj) = item.as_object_mut()
@@ -5256,9 +5486,7 @@ impl AgentThreads {
                         obj.insert("status".to_owned(), json!("withdrawn"));
                         obj.insert("withdrawnFor".to_owned(), json!(withdrawn_for));
                     }
-                    if let Some(cb) = est.answered.take() {
-                        estimates.push(cb);
-                    }
+                    estimates.extend(est.into_answers());
                 }
             }
             let ask_ids: Vec<u64> = inner
@@ -5366,9 +5594,9 @@ impl AgentThreads {
                 .threads
                 .values()
                 .filter(|c| {
-                    c.task
-                        .as_ref()
-                        .is_some_and(|tk| tk.parent == p.id && tk.status == TaskStatus::Running)
+                    c.task.as_ref().is_some_and(|tk| {
+                        tk.parent == p.id && tk.swarm.is_none() && tk.status == TaskStatus::Running
+                    })
                 })
                 .count();
             (p.clone(), running)
@@ -5542,20 +5770,20 @@ impl AgentThreads {
         let defaults = self.defaults();
         let turn = current_turn(&parent);
         let turn_key = format!("{}:{turn}", parent.id);
-        let (running_count, running_scopes, in_turn, declined, already_estimated) = {
+        let (running_count, running_scopes, leases, in_turn, declined, already_estimated) = {
             let inner = self.state.inner.lock().expect("threads");
             let mut running = 0usize;
             let mut scopes = Vec::new();
+            let mut leases = Vec::new();
             let mut in_turn = Vec::new();
             for c in inner.threads.values() {
                 if let Some(ref tk) = c.task
                     && tk.parent == parent.id
                 {
                     if tk.status == TaskStatus::Running {
-                        running += 1;
-                        if let Some(ref sc) = tk.scope {
-                            scopes.push(sc.clone());
-                        }
+                        running += usize::from(tk.swarm.is_none());
+                        scopes.extend(tk.scope.clone());
+                        leases.extend(tk.swarm.as_ref().map(|lease| lease.scope.clone()));
                     }
                     if tk.parent_turn == turn {
                         in_turn.push(c.clone());
@@ -5565,6 +5793,7 @@ impl AgentThreads {
             (
                 running,
                 scopes,
+                leases,
                 in_turn,
                 inner.declined_turns.contains(&turn_key),
                 inner.estimated_turn.get(&parent.id) == Some(&turn),
@@ -5587,6 +5816,14 @@ impl AgentThreads {
                 return;
             }
         };
+        let wanted = swarm_turns::lease_of(&scope);
+        if leases
+            .iter()
+            .any(|lease| swarm_scopes_overlap(lease, &wanted))
+        {
+            refuse_task(&request, TaskRefusal::ScopeOverlap);
+            return;
+        }
         if declined {
             refuse_task(&request, TaskRefusal::Declined);
             return;
@@ -5605,53 +5842,12 @@ impl AgentThreads {
             return;
         }
 
-        let cfg = self.config();
-        let mut tokens: usize = 0;
-        let mut est_cost: Option<f64> = Some(0.0);
-        let mut add_est = |chars: usize, m: &ModelRef| {
-            let t = (chars / 4 + 1) as i64;
-            tokens += (t * 9 / 2) as usize;
-            let price = price_of(cfg.as_ref(), m);
-            let c = cost_of(
-                &crate::providers::Usage {
-                    input_tokens: t * 3,
-                    output_tokens: t * 3 / 2,
-                    ..Default::default()
-                },
-                price.as_ref(),
-            );
-            est_cost = match (est_cost, c) {
-                (Some(a), Some(b)) => Some(a + b),
-                _ => None,
-            };
+        let next = AgentTask {
+            brief: brief.to_owned(),
+            scope: Some(scope.clone()),
+            ..AgentTask::default()
         };
-        for child in &in_turn {
-            if let (Some(m), Some(sc)) = (
-                self.model_of_thread(child),
-                child.task.as_ref().and_then(|tk| tk.scope.as_ref()),
-            ) {
-                let sc_chars = self
-                    .state
-                    .wiring
-                    .scope_chars
-                    .as_ref()
-                    .map(|f| f(sc))
-                    .unwrap_or(0);
-                add_est(
-                    child.task.as_ref().map_or(0, |tk| tk.brief.len()) + sc_chars,
-                    &m,
-                );
-            }
-        }
-        let sc_chars = self
-            .state
-            .wiring
-            .scope_chars
-            .as_ref()
-            .map(|f| f(&scope))
-            .unwrap_or(0);
-        add_est(brief.len() + sc_chars, &model);
-
+        let (tokens, cost) = self.estimate(&next, &model);
         let weak = Arc::downgrade(&self.state);
         let parent_id = parent.id.clone();
         let params_owned = params.clone();
@@ -5685,42 +5881,25 @@ impl AgentThreads {
             );
         });
 
-        let now = self.now_ms();
-        let (ask_id, snap, cb_changed, cb_asked) = {
-            let mut inner = self.state.inner.lock().expect("threads");
-            let ask_id = inner.next_ask;
-            inner.next_ask += 1;
-            inner.estimates.insert(
-                ask_id,
-                Estimate {
-                    parent: parent.id.clone(),
-                    answered: Some(answered),
-                },
-            );
-            let mut item = json!({
-                "kind": "estimate",
-                "ask": ask_id,
-                "children": (in_turn.len() + 1) as i64,
-                "tokens": tokens as i64,
-                "status": "open",
-            });
-            if let Some(c) = est_cost
-                && let Some(obj) = item.as_object_mut()
-            {
-                obj.insert("cost".to_owned(), json!(c));
-            }
-            let snap = inner.threads.get_mut(&parent.id).map(|p| {
-                p.items.push(item);
-                p.updated = now;
-                p.clone()
-            });
-            (
-                ask_id,
-                snap,
-                inner.on_thread_changed.clone(),
-                inner.on_asked.clone(),
-            )
-        };
+        let mut tasks = self.estimated(&in_turn);
+        tasks.push(EstimatedTask {
+            worker: None,
+            tokens,
+            cost,
+            held: Some(Held {
+                request: Arc::clone(&request),
+                answered,
+            }),
+        });
+        let ask_id = self.open_estimate(Estimate {
+            parent: parent.id.clone(),
+            for_workers: false,
+            tasks,
+        });
+        self.withdraw_with(ask_id, &request);
+    }
+
+    fn withdraw_with(&self, ask_id: u64, request: &SidecarRequest) {
         let weak_cancel = Arc::downgrade(&self.state);
         request.on_cancel(move || {
             let Some(state) = weak_cancel.upgrade() else {
@@ -5752,15 +5931,80 @@ impl AgentThreads {
                 }
             }
         });
+    }
+
+    fn scope_chars(&self, task: &AgentTask) -> usize {
+        let scope = match (&task.scope, &task.swarm) {
+            (Some(scope), _) => Some(scope.clone()),
+            (None, Some(lease)) => swarm_turns::read_scope(&lease.scope),
+            (None, None) => None,
+        };
+        scope
+            .zip(self.state.wiring.scope_chars.as_ref())
+            .map_or(0, |(scope, chars)| chars(&scope))
+    }
+
+    fn estimate(&self, task: &AgentTask, model: &ModelRef) -> (usize, Option<f64>) {
+        let read = ((task.brief.len() + self.scope_chars(task)) / 4 + 1) as i64;
+        let usage = crate::providers::Usage {
+            input_tokens: read * 3,
+            output_tokens: read * 3 / 2,
+            ..Default::default()
+        };
+        let price = price_of(self.config().as_ref(), model);
+        ((read * 9 / 2) as usize, cost_of(&usage, price.as_ref()))
+    }
+
+    fn estimated(&self, started: &[AgentThread]) -> Vec<EstimatedTask> {
+        let with_model = started
+            .iter()
+            .filter_map(|child| Some((child.task.as_ref()?, self.model_of_thread(child)?)));
+        with_model
+            .map(|(task, model)| {
+                let (tokens, cost) = self.estimate(task, &model);
+                EstimatedTask {
+                    worker: None,
+                    tokens,
+                    cost,
+                    held: None,
+                }
+            })
+            .collect()
+    }
+
+    fn open_estimate(&self, estimate: Estimate) -> u64 {
+        let now = self.now_ms();
+        let parent_id = estimate.parent.clone();
+        let mut item = json!({ "kind": "estimate", "status": "open" });
+        estimate.write_to(&mut item);
+        let (ask_id, snap, cb_changed, cb_asked) = {
+            let mut inner = self.state.inner.lock().expect("threads");
+            let ask_id = inner.next_ask;
+            inner.next_ask += 1;
+            inner.estimates.insert(ask_id, estimate);
+            item["ask"] = json!(ask_id);
+            let snap = inner.threads.get_mut(&parent_id).map(|p| {
+                p.items.push(item);
+                p.updated = now;
+                p.clone()
+            });
+            (
+                ask_id,
+                snap,
+                inner.on_thread_changed.clone(),
+                inner.on_asked.clone(),
+            )
+        };
         if let Some(s) = snap {
             self.save_snapshot(&s);
             if let Some(cb) = cb_changed {
-                cb(&parent.id);
+                cb(&parent_id);
             }
         }
         if let Some(cb) = cb_asked {
             cb(ask_id);
         }
+        ask_id
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5822,6 +6066,7 @@ impl AgentThreads {
                 summary: String::new(),
                 target,
                 scope: Some(scope.clone()),
+                swarm: None,
             };
             let child = AgentThread {
                 id: child_id.clone(),
@@ -5857,10 +6102,26 @@ impl AgentThreads {
 
         self.start_turn(&child_id, brief, Vec::new());
 
+        self.end_child_that_never_ran(&child_id);
+        let state_json = {
+            let inner = self.state.inner.lock().expect("threads");
+            inner
+                .threads
+                .get(&child_id)
+                .map(|c| Self::task_state_inner(&inner, c))
+        };
+        if let Some(val) = state_json {
+            request.respond(val);
+        } else {
+            refuse_task(&request, TaskRefusal::NotFound);
+        }
+    }
+
+    fn end_child_that_never_ran(&self, child_id: &str) {
         let failed_immediately = {
             let inner = self.state.inner.lock().expect("threads");
-            if !inner.runs.contains_key(&child_id)
-                && let Some(c) = inner.threads.get(&child_id)
+            if !inner.runs.contains_key(child_id)
+                && let Some(c) = inner.threads.get(child_id)
                 && c.task
                     .as_ref()
                     .is_some_and(|tk| tk.status == TaskStatus::Running)
@@ -5877,19 +6138,7 @@ impl AgentThreads {
             }
         };
         if let Some(n) = failed_immediately {
-            self.child_ended(&child_id, &n, "");
-        }
-        let state_json = {
-            let inner = self.state.inner.lock().expect("threads");
-            inner
-                .threads
-                .get(&child_id)
-                .map(|c| Self::task_state_inner(&inner, c))
-        };
-        if let Some(val) = state_json {
-            request.respond(val);
-        } else {
-            refuse_task(&request, TaskRefusal::NotFound);
+            self.child_ended(child_id, &n, "");
         }
     }
 
@@ -6083,7 +6332,7 @@ impl AgentThreads {
 
     fn child_ended(&self, child_id: &str, notice: &str, detail: &str) {
         let now = self.now_ms();
-        let (child_snap, parent_id, parent_snap, waited_replies, should_deliver, cb) = {
+        let (child_snap, parent_id, parent_snap, waited_replies, worker_turn, should_deliver, cb) = {
             let mut inner = self.state.inner.lock().expect("threads");
             let Some(child) = inner.threads.get_mut(child_id) else {
                 return;
@@ -6159,8 +6408,15 @@ impl AgentThreads {
             }
             inner.task_waits = keep;
 
-            let mut should_deliver = false;
-            if waited_replies.is_empty() && inner.threads.contains_key(&parent_id) {
+            let worker_turn = inner.worker_turns.remove(child_id);
+            let is_worker = child_snap.task.as_ref().is_some_and(|t| t.swarm.is_some());
+            let mut should_deliver = is_worker
+                && (matches!(status, TaskStatus::Done | TaskStatus::Failed)
+                    || child_snap
+                        .task
+                        .as_ref()
+                        .is_some_and(|t| t.stopped_for == "stopped"));
+            if !is_worker && waited_replies.is_empty() && inner.threads.contains_key(&parent_id) {
                 inner
                     .results
                     .entry(parent_id.clone())
@@ -6180,6 +6436,7 @@ impl AgentThreads {
                 parent_id,
                 parent_snap,
                 waited_replies,
+                worker_turn.map(|turn| (turn, answer)),
                 should_deliver,
                 inner.on_thread_changed.clone(),
             )
@@ -6196,6 +6453,9 @@ impl AgentThreads {
         }
         for (req, val) in waited_replies {
             req.respond(val);
+        }
+        if let Some((turn, report)) = worker_turn {
+            turn.answer(&child_snap, &report, detail);
         }
         if should_deliver {
             self.deliver_results(&parent_id);
@@ -6299,6 +6559,40 @@ mod tests {
             now_ms: Some(Arc::new(move || clock.fetch_add(100, Ordering::SeqCst))),
             ..AgentWiring::default()
         }
+    }
+
+    #[test]
+    fn a_long_batch_edit_output_stays_readable_json() {
+        let line = "魔王の城。".repeat(40);
+        let output = json!({
+            "applied": true,
+            "summary": { "updated": 20 },
+            "sample": vec![json!({ "op": "set_line", "after": { "text": line } }); 20],
+            "logs": [line],
+        })
+        .to_string();
+        let kept = clipped_batch_output(&output);
+        assert!(output.len() > OUTPUT_CHARS && kept.len() <= OUTPUT_CHARS);
+        let kept: Value = serde_json::from_str(&kept).expect("whole JSON");
+        assert_eq!(kept["summary"]["updated"], 20);
+        assert_eq!(kept["applied"], true);
+        assert!(!kept["sample"].as_array().expect("sample").is_empty());
+    }
+
+    #[test]
+    fn a_change_id_goes_on_the_one_batch_edit_that_made_it() {
+        let running = |id: &str, summary: &str| {
+            json!({
+                "kind": "tool", "id": id, "tool": "document_script",
+                "status": "running", "input": { "summary": summary }
+            })
+        };
+        let mut items = vec![running("a", "Shift"), running("b", "Trim")];
+        let found = running_batch_edit(&mut items, "document_script", "Trim").expect("one match");
+        assert_eq!(found["id"], "b");
+        items.push(running("c", "Trim"));
+        assert!(running_batch_edit(&mut items, "document_script", "Trim").is_none());
+        assert!(running_batch_edit(&mut items, "hss_patch", "Shift").is_none());
     }
 
     #[test]
@@ -6655,6 +6949,58 @@ mod tests {
             !threads.thread(&id).unwrap().items.is_empty(),
             "attachment-only send when idle must reach start_turn instead of dropping silently"
         );
+    }
+
+    #[test]
+    fn rewind_and_fork_at_a_summarised_turn_drop_every_later_turn_from_history() {
+        let mut thread = AgentThread {
+            id: "folded01".to_owned(),
+            ..AgentThread::default()
+        };
+        for turn in 0..5 {
+            thread.items.push(json!({
+                "kind": "user",
+                "text": format!("ask {turn}"),
+                "history": thread.history.len(),
+            }));
+            thread.history.extend([
+                json!({"author": "user", "parts": [{"type": "text", "text": format!("ask {turn}")}]}),
+                json!({"author": "assistant", "parts": [{"type": "toolCall", "id": "c", "name": "lines_list"}]}),
+                json!({"author": "user", "parts": [{"type": "toolResult", "callId": "c", "content": "[]"}]}),
+                json!({"author": "assistant", "parts": [{"type": "text", "text": format!("reply {turn}")}]}),
+            ]);
+        }
+        apply_compaction(
+            &mut thread,
+            &json!({
+                "headEnd": 1,
+                "keptFrom": 12,
+                "message": {"author": "assistant", "parts": [{"type": "text", "text": "summary"}]},
+            }),
+        );
+        assert_eq!(thread.history.len(), 10);
+        let kept = thread.history[..2].to_vec();
+
+        for turn_index in [1, 2, 3] {
+            let dir = TempDir::new("rewind-folded");
+            let repo = ThreadRepository::open(&dir.0);
+            assert!(repo.save(&thread));
+            let clock = Arc::new(AtomicI64::new(5_000));
+            let threads = AgentThreads::new(deterministic_wiring(clock), Some(repo));
+
+            let child = threads
+                .fork_from_turn("folded01", turn_index - 1)
+                .and_then(|id| threads.thread(&id))
+                .expect("fork");
+            assert_eq!(child.history, kept, "fork before turn {turn_index}");
+            assert_eq!(
+                threads.rewind_before_turn("folded01", turn_index),
+                Ok(format!("ask {turn_index}"))
+            );
+            let rewound = threads.thread("folded01").expect("rewound thread");
+            assert_eq!(rewound.items.len(), turn_index);
+            assert_eq!(rewound.history, kept, "rewind before turn {turn_index}");
+        }
     }
 
     #[test]

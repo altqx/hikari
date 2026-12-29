@@ -55,7 +55,7 @@ impl SyncKind for PluginsSyncKind {
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
         self.bridge
             .read_local_entries(&self.user_root, self.api_version)
-            .map_err(AccountError::Network)
+            .map_err(AccountError::LocalStorage)
     }
 
     fn sanitize_remote(&self, payload: &SyncPayload) -> SyncPayload {
@@ -128,7 +128,7 @@ impl SyncKind for PluginsSyncKind {
                 &tombstones,
             )
             .map(|_| ())
-            .map_err(AccountError::Network)
+            .map_err(AccountError::LocalStorage)
     }
 
     fn on_clear_sync_state(&self) {

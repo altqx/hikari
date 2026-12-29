@@ -129,6 +129,16 @@ fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
     }
 }
 
+fn whole_notches(rest: &mut f64, turned: f64) -> i32 {
+    if turned * *rest < 0.0 {
+        *rest = 0.0;
+    }
+    *rest += turned;
+    let notches = rest.trunc();
+    *rest -= notches;
+    notches as i32
+}
+
 pub(crate) fn set_integer(id: &'static str, value: i64, cx: &mut App) {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |settings, cx| {
@@ -393,6 +403,7 @@ pub struct VideoPanelView {
     stage_grab: bool,
     stage_hovered: bool,
     middle_drag_moved: bool,
+    wheel_rest: f64,
     render_cost_shown: bool,
     jump_to: JumpToField,
     zoom_menu: Option<Subscription>,
@@ -654,6 +665,7 @@ impl VideoPanelView {
             stage_grab: false,
             stage_hovered: false,
             middle_drag_moved: false,
+            wheel_rest: 0.0,
             render_cost_shown: initial_render_cost_visible,
             jump_to: JumpToField::default(),
             zoom_menu: None,
@@ -714,7 +726,7 @@ impl VideoPanelView {
         if (self.volume - prev_volume).abs() > f32::EPSILON
             && let Some(source) = self.active_source(cx)
         {
-            source.on_volume_changed(self.volume);
+            source.on_volume_changed(self.heard_volume());
         }
         if (!prev_snap && self.scroll_settings.snap_enabled())
             || (!prev_always_fit && self.scroll_settings.always_fit)
@@ -2247,11 +2259,14 @@ impl VideoPanelView {
     }
 
     fn apply_volume(&mut self, cx: &mut Context<Self>) {
-        let gain = if self.muted { 0.0 } else { self.volume };
         if let Some(source) = self.active_source(cx) {
-            source.on_volume_changed(gain);
+            source.on_volume_changed(self.heard_volume());
         }
         cx.notify();
+    }
+
+    fn heard_volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.volume }
     }
 
     pub fn is_vsync_scheduled(&self) -> bool {
@@ -2787,14 +2802,14 @@ impl VideoPanelView {
 
     fn handle_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.stage_grab = false;
-        if self.is_zoom_mode(cx) {
-            return;
-        }
         if ev.button == MouseButton::Middle
             && self.middle_drag_anchor.take().is_some()
             && self.middle_drag_moved
         {
             self.middle_drag_moved = false;
+            return;
+        }
+        if self.is_zoom_mode(cx) {
             return;
         }
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
@@ -2909,6 +2924,9 @@ impl VideoPanelView {
     fn release_grab(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.stage_grab {
             self.handle_mouse_up(ev, window, cx);
+        } else if ev.button == MouseButton::Middle {
+            self.middle_drag_anchor = None;
+            self.middle_drag_moved = false;
         }
     }
 
@@ -2939,7 +2957,8 @@ impl VideoPanelView {
         let pos = Point2D::new(f64::from(ev.position.x), f64::from(ev.position.y));
         let (nx, ny) = wheel_notches(ev);
         if self.is_zoom_mode(cx) {
-            self.zoom_frame_wheel(ny, cx);
+            let steps = whole_notches(&mut self.wheel_rest, ny);
+            self.zoom_frame_wheel(steps, cx);
             return;
         }
         let video_used_it = self.handle_wheel_notches(pos, ev.modifiers, nx, ny, window, cx);
@@ -2947,7 +2966,7 @@ impl VideoPanelView {
             let wheel = VideoWheelEvent {
                 position: pos,
                 modifiers: ev.modifiers,
-                steps: ny.round() as i32,
+                steps: whole_notches(&mut self.wheel_rest, ny),
             };
             self.turn_overlay_wheel(&wheel, window, cx);
         }
@@ -2955,14 +2974,14 @@ impl VideoPanelView {
 
     /// The wheel over the controls below the picture, docked or in the full screen strip.
     fn handle_controls_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let notches = wheel_notches(ev).1.round();
-        if notches == 0.0 || !self.has_video(cx) {
+        if !self.has_video(cx) {
             return;
         }
+        let steps = whole_notches(&mut self.wheel_rest, wheel_notches(ev).1);
         if self.is_zoom_mode(cx) {
-            self.zoom_frame_wheel(notches, cx);
+            self.zoom_frame_wheel(steps, cx);
         } else if self.fullscreen || !ev.modifiers.control {
-            self.step_volume_wheel(notches as i32, cx);
+            self.step_volume_wheel(steps, cx);
         }
     }
 
@@ -3343,6 +3362,7 @@ impl VideoPanelView {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::handle_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_grab))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release_grab))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::release_grab))
             .on_hover(cx.listener(Self::handle_hover))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
             .on_pinch(cx.listener(Self::handle_pinch))
@@ -4126,8 +4146,8 @@ mod tests {
 
     use gpui::{
         AnyView, App, AppContext as _, Context, EmptyView, Entity, IntoElement, Modifiers,
-        MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, Styled as _,
-        TestAppContext, VisualTestContext, Window, div, px,
+        MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, ScrollDelta, ScrollEvent,
+        Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
     };
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
@@ -4570,6 +4590,54 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_middle_drag_ends_wherever_the_button_is_released(cx: &mut TestAppContext) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+        });
+        vcx.run_until_parked();
+        let (stage, controls) = view.read_with(vcx, |v, _| {
+            let stage = v.viewport().stage_rect;
+            let middle = point(
+                px((stage.x + stage.width / 2.0) as f32),
+                px((stage.y + stage.height / 2.0) as f32),
+            );
+            let bar = v.seek_bounds.bounds().expect("the seek bar is drawn");
+            (middle, bar.center())
+        });
+        let none = Modifiers::none();
+        vcx.simulate_mouse_down(stage, MouseButton::Middle, none);
+        assert!(view.read_with(vcx, |v, _| v.middle_drag_anchor.is_some()));
+        vcx.simulate_mouse_move(controls, Some(MouseButton::Middle), none);
+        vcx.simulate_mouse_up(controls, MouseButton::Middle, none);
+        assert!(view.read_with(vcx, |v, _| v.middle_drag_anchor.is_none()));
+    }
+
+    #[gpui::test]
+    fn slow_scrolling_over_the_controls_adds_up_to_a_volume_step(cx: &mut TestAppContext) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+        });
+        vcx.run_until_parked();
+        let over_controls = view
+            .read_with(vcx, |v, _| v.seek_bounds.bounds())
+            .expect("the seek bar is drawn")
+            .center();
+        let start = view.read_with(vcx, |v, _| v.volume_steps());
+        let mut scrolled = Vec::new();
+        for _ in 0..4 {
+            vcx.simulate_event(ScrollEvent {
+                position: over_controls,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-10.0))),
+                ..Default::default()
+            });
+            scrolled.push(view.read_with(vcx, |v, _| v.volume_steps()) < start);
+        }
+        assert_eq!(scrolled, [false, false, false, true]);
+    }
+
+    #[gpui::test]
     fn fullscreen_settings_apply_live_and_on_entry(cx: &mut TestAppContext) {
         let (settings, view, vcx) = setup_video_panel_window(cx);
 
@@ -4676,7 +4744,17 @@ mod tests {
                 .as_slice(),
             &[video_volume_gain(-40) as f32]
         );
+        view.update(vcx, |v, cx| v.toggle_mute(cx));
+        for steps in [-30, -40] {
+            settings.update(vcx, |s, cx| {
+                s.set(ids::VIDEO_VOLUME, SettingValue::Int(steps), cx)
+                    .unwrap();
+            });
+            vcx.run_until_parked();
+            assert_eq!(source.volumes.lock().unwrap().last(), Some(&0.0));
+        }
         view.update(vcx, |v, cx| {
+            v.toggle_mute(cx);
             assert!(v.toggle_zoom_mode(cx));
             assert!(v.is_zoom_mode(cx) && (v.zoom() - 2.0).abs() < 1e-3);
             assert!(v.toggle_zoom_mode(cx) && !v.is_zoom_mode(cx));

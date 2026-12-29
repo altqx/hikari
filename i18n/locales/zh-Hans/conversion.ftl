@@ -170,7 +170,7 @@ conversion-in-line-value-cannot-be = 第 { $arg1 } 行：无法缩放标签“{ 
 
 conversion-value-s-could-not-be = 有 { $count } 个数值无法缩放。
 
-conversion-line-was-only-scaled-it = 第 { $arg1 } 行仅做了普通缩放：该行包含移动、随时间变形或无法测量的效果。
+conversion-line-was-only-scaled-it = 第 { $arg1 } 行仅做了普通缩放：该行与其他行堆叠，或包含移动、随时间变形或无法测量的效果。
 
 conversion-rotated-line-s-could-not = 有 { $count } 个旋转字幕行无法保持原有形态。
 

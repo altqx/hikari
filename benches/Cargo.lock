@@ -767,7 +767,6 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
- "hikari-cmath-sys",
  "hikari-document",
  "hikari-helper-framing",
  "hikari-helper-host",

@@ -8,12 +8,12 @@ The tools a model calls to read and edit subtitles ([ADR 0024](adr/0024-hikari-a
 | --- | --- |
 | `src/ai-sidecar/src/tools/api.json` | HA1's reference, as `apiReference()` gives it without `nodes`. |
 | `src/ai-sidecar/src/tools/api.gen.ts` | The TypeScript types of every `$defs` entry, operation and event, generated from `api.json`. |
-| `src/ai-sidecar/tools/gen-api.ts` | The generator: `bun tools/gen-api.ts` rewrites `api.gen.ts`. |
+| `src/ai-sidecar/tools/gen-api.ts` | The generator: `bun tools/gen-api.ts` rewrites `api.json` from `src/api/data/reference-v1.json`, then `api.gen.ts`. |
 | `src/ai-sidecar/src/tools/catalogue.ts` | Where each operation is offered, the groups, and the tool definitions built from HA1's schemas. |
 | `src/ai-sidecar/src/tools/toolset.ts` | `ToolSet`: the tools offered to one conversation, calls, searches, and errors worded for the model. |
 | `src/ai-sidecar/src/tools/web.ts` | `WebSearch`: `web_search` and `web_fetch` through the user's search service. |
 
-HA1 stays the source of truth. `ApiReference.TheSidecarsCopyIsCurrent` in `hikari_api_tests` fails when `api.json` differs from the registry. To fix it, rerun that test with `HIKARI_API_WRITE_SIDECAR_REFERENCE=src/ai-sidecar/src/tools/api.json`, then `bun tools/gen-api.ts` in `src/ai-sidecar`. A bun test then fails when `api.gen.ts` differs from the generator's output.
+HA1 stays the source of truth. `api_reference_sidecars_copy_is_current` in the `hikari-api` crate fails when `api.json` differs from the registry, `src/api/data/reference-v1.json`. To fix it, run `bun tools/gen-api.ts` in `src/ai-sidecar`. A bun test fails when `api.gen.ts` differs from the generator's output.
 
 ## The tools
 

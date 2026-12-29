@@ -65,7 +65,23 @@ impl Default for System {
 
 impl System {
     pub fn current(version: &str, package: &str, screens: i32, scale: f64, layout: &str) -> Self {
-        let (product, raw_os_ver, kernel_type, kernel_ver) = detect_host_os();
+        Self::on_os_version("", version, package, screens, scale, layout)
+    }
+
+    pub(crate) fn on_os_version(
+        known_os_ver: &str,
+        version: &str,
+        package: &str,
+        screens: i32,
+        scale: f64,
+        layout: &str,
+    ) -> Self {
+        let (product, detected_os_ver, kernel_type, kernel_ver) = detect_host_os();
+        let raw_os_ver = if known_os_ver.is_empty() {
+            detected_os_ver
+        } else {
+            known_os_ver.to_owned()
+        };
         let os_version = if matches_os_version(&raw_os_ver) {
             raw_os_ver.clone()
         } else {
@@ -1067,7 +1083,7 @@ fn detect_host_os() -> (String, String, String, String) {
     {
         (
             String::from("Windows"),
-            String::from("11"),
+            String::new(),
             String::from("winnt"),
             String::new(),
         )

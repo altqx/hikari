@@ -15,7 +15,10 @@ use hikari_fonts::{
 };
 use hikari_subtitle::{Document, SharedLine};
 
-use common::{FakeFace, FakeFonts, TempDir, build_ass_script, fixture_base_ttf, load_ass_doc};
+use common::{
+    FakeFace, FakeFonts, TempDir, build_ass_script, fixture_base_bold_ttf, fixture_base_ttf,
+    load_ass_doc,
+};
 
 struct OwnedTab {
     tab: i32,
@@ -200,6 +203,67 @@ fn styles_lines_and_characters_as_legacy_get_ass_fonts() {
     assert!(!arial_chars.contains(&'\\'));
     assert!(!arial_chars.contains(&'N'));
     assert_eq!(s.found["Times"].lines[&1], vec![0]);
+}
+
+#[test]
+fn text_belongs_to_the_font_in_effect_after_other_overrides_and_resets() {
+    let tab = OwnedTab::new(
+        0,
+        build_ass_script(
+            &["Default,Arial,0,0", "Sign,Times,-1,0"],
+            &["Default,{\\fnA}abc{\\c&HFF&}def{\\fnB}ghi{\\rSign}jk{\\r}lm{\\r(Sign)}n"],
+        ),
+    );
+    let s = scan(&[tab.as_doc()], &|_| true);
+    let chars = |family: &str| s.chars[family].iter().collect::<String>();
+    assert_eq!(chars("A"), "abcdef");
+    assert_eq!(chars("B"), "ghi");
+    assert_eq!(chars("Times"), "jkn");
+    assert_eq!(chars("Arial"), "lm");
+    assert!(s.uses.contains_key(&variant_key("Times", 1, 0)));
+    assert!(s.found["Times"].lines.is_empty());
+}
+
+#[test]
+fn real_faces_are_not_called_simulated() {
+    let given_name = "/videos/ep.mkv/weighted.ttf";
+    let mut fonts = arial_and_times();
+    fonts.faces.extend([
+        FakeFace::simple("Trio", 400, false, "/fonts/trio.ttf"),
+        FakeFace::simple("Trio", 700, false, "/fonts/triobd.ttf"),
+        FakeFace::simple("Trio", 700, true, "/fonts/triobi.ttf"),
+    ]);
+    fonts.given = vec![FakeFace::simple(
+        "HikariProbeWeighted",
+        700,
+        false,
+        given_name,
+    )];
+    let given = FontAttachment {
+        name: given_name.to_owned(),
+        bytes: Arc::from(fixture_base_bold_ttf()),
+    };
+    let tab = OwnedTab::new(
+        0,
+        build_ass_script(
+            &["Slanted,Trio,-1,-1", "Given,HikariProbeWeighted,-1,0"],
+            &["Slanted,a", "Given,b"],
+        ),
+    );
+    let review = FontCollector::new(&fonts, None)
+        .prepare(
+            &[tab.as_doc()],
+            CollectorAction::Check,
+            None,
+            vec![given],
+            None,
+        )
+        .expect("prepare");
+    assert_eq!(review.faces.len(), 2);
+    for face in &review.faces {
+        assert_eq!(face.status, UsedFaceStatus::Found, "{}", face.family);
+        assert!(review.found[&face.family].warnings.is_empty());
+    }
 }
 
 #[test]

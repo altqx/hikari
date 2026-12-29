@@ -498,6 +498,12 @@ main-window-you-already-have-the-latest = У вас уже установлен�
 
 main-window-cannot-check-for-updates = Не удалось проверить обновления
 
+main-window-update-skipped-unread = Версия { $arg1 } пропущена: не удалось прочитать манифест обновления ({ $arg2 }).
+
+main-window-update-skipped-signature = Версия { $arg1 } пропущена: не удалось проверить манифест обновления ({ $arg2 }).
+
+main-window-update-skipped-invalid = Версия { $arg1 } пропущена: манифест обновления недействителен.
+
 main-window-a-new-version-is-available = Доступна новая версия
 
 main-window-this-version-needs-windows-or = Для этой версии требуется Windows { $arg1 } или новее.

@@ -323,6 +323,8 @@ options-glossary = Słowniczek
 
 options-change-the-active-line-when = Zmieniaj aktywną linijkę przy dodawaniu do zaznaczenia
 
+options-do-not-centre-the-active = Nie wyśrodkowuj aktywnej linijki przy przechodzeniu do niej
+
 options-keep-the-selection-when-duplicating = Zachowuj zaznaczenie przy duplikowaniu linijek
 
 options-find-the-visible-line-after = Odszukuj widoczną linijkę po wyjściu z pełnego ekranu

@@ -194,6 +194,92 @@ fn srt_save_inserted_cue_gets_the_next_number() {
 }
 
 #[test]
+fn srt_save_inserted_cue_is_separated_and_moves_later_numbers() {
+    let doc_with_insert = |input: &[u8], at: usize| {
+        let mut doc = Document::new(load_srt(input).document);
+        let target = doc.lines().nth(at).expect("cue").clone();
+        let mut added = (*target).clone();
+        added.text = b"New".to_vec();
+        assert!(
+            doc.insert_line_before(target.id, &SharedLine::new(added))
+                .is_some()
+        );
+        String::from_utf8(encode_srt(doc.parts())).expect("utf-8")
+    };
+    let a = "00:00:01,000 --> 00:00:02,000\nA\n";
+    let b = "00:00:03,000 --> 00:00:04,000\nB\n";
+    let new_a = "00:00:01,000 --> 00:00:02,000\nNew\n";
+    let new_b = "00:00:03,000 --> 00:00:04,000\nNew\n";
+    let input = format!("1\n{a}\n2\n{b}\n9\n{b}");
+    assert_eq!(
+        doc_with_insert(input.as_bytes(), 1),
+        format!("1\n{a}\n2\n{new_b}\n3\n{b}\n9\n{b}")
+    );
+    assert_eq!(
+        doc_with_insert(input.as_bytes(), 0),
+        format!("1\n{new_a}\n2\n{a}\n3\n{b}\n9\n{b}")
+    );
+    let unnumbered = format!("{a}\n{b}");
+    assert_eq!(
+        doc_with_insert(unnumbered.as_bytes(), 1),
+        format!("{a}\n{new_b}\n{b}")
+    );
+}
+
+#[test]
+fn srt_save_separates_a_moved_unterminated_cue_from_the_next() {
+    let cue = |n: u8, text: &str| format!("{n}\n00:00:0{n},000 --> 00:00:09,000\n{text}");
+    let (a, b, c, d) = (cue(1, "A"), cue(2, "B"), cue(3, "C"), cue(4, "D"));
+    let input = format!("{a}\n\n{b}\n\n{c}\n\n{d}");
+    let mut doc = Document::new(load_srt(input.as_bytes()).document);
+    let ids: Vec<_> = doc.lines().map(|line| line.id).collect();
+    assert!(doc.move_line(ids[3], Some(ids[1])));
+    assert_eq!(
+        String::from_utf8(encode_srt(doc.parts())).expect("utf-8"),
+        format!("{a}\n\n{d}\n\n{b}\n\n{c}\n\n")
+    );
+    assert!(doc.remove_line(ids[1]));
+    assert_eq!(
+        String::from_utf8(encode_srt(doc.parts())).expect("utf-8"),
+        format!("{a}\n\n{d}\n\n{c}\n\n")
+    );
+}
+
+#[test]
+fn srt_save_edits_an_unterminated_cue_with_the_files_newline() {
+    for nl in ["\n", "\r\n"] {
+        let times = format!("1{nl}00:00:01,000 --> 00:00:02,000{nl}");
+        let mut doc = Document::new(load_srt(format!("{times}A").as_bytes()).document);
+        let mut line = (**doc.lines().next().expect("cue")).clone();
+        line.text = b"B\\NC".to_vec();
+        line.edited = true;
+        assert!(doc.replace_line(SharedLine::new(line)));
+        assert_eq!(
+            encode_srt(doc.parts()),
+            format!("{times}B{nl}C").into_bytes()
+        );
+    }
+}
+
+#[test]
+fn line_format_save_keeps_lines_apart_after_an_unterminated_last_line() {
+    let mut doc = Document::new(load_line_formats(b"[10][20]a\n[30][40]b").document);
+    let first = doc.lines().next().expect("line").clone();
+    let mut last = doc.lines().nth(1).expect("line").id;
+    for text in [b"c", b"d"] {
+        let mut added = (*first).clone();
+        added.text = text.to_vec();
+        last = doc
+            .insert_line_after(last, &SharedLine::new(added))
+            .expect("inserted");
+    }
+    assert_eq!(
+        encode_line_format(doc.parts()),
+        b"[10][20]a\n[30][40]b\n[10][20]c\n[10][20]d"
+    );
+}
+
+#[test]
 fn microdvd_keeps_raw_frames_until_the_document_has_a_rate() {
     let doc = Document::new(load_line_formats(b"{24}{48}Hello|world\n{-5}{}x\n").document);
     assert_eq!(doc.parts().format, SubtitleFormat::MicroDvd);

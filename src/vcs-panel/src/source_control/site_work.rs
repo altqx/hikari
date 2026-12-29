@@ -149,6 +149,7 @@ fn settle_about(
             settled.tell("text", text);
         }
         GitWork::SubmitReview { verdict, text, .. } => {
+            about.require_can_submit(*verdict)?;
             settled.pin("head", &*request.head_commit);
             let what = match verdict {
                 ReviewEvent::Comment => "comments_on",

@@ -5,8 +5,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_api::{AI_EXCLUDE_DEFAULTS, excluded_path};
+use hikari_settings::owned_file::replace_file;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value, json};
+use sha2::{Digest as _, Sha256};
 
 use crate::thread::WorkflowMode;
 
@@ -385,12 +387,30 @@ pub fn slugify_workflow_id(name: &str) -> String {
             break;
         }
     }
-    let trimmed = out.trim_matches(['-', '_']).to_owned();
-    if trimmed.is_empty() || is_windows_reserved_name(&trimmed) {
-        "custom-workflow".to_owned()
-    } else {
-        trimmed
+    let trimmed = out.trim_matches(['-', '_']);
+    let usable = !trimmed.is_empty() && !is_windows_reserved_name(trimmed);
+    if usable && slug_represents_name(name) && !is_builtin_workflow_id(trimmed) {
+        return trimmed.to_owned();
     }
+    let digest = Sha256::digest(name.as_bytes());
+    let tail = format!(
+        "-{:02x}{:02x}{:02x}{:02x}",
+        digest[0], digest[1], digest[2], digest[3]
+    );
+    slug_with_tail(if usable { trimmed } else { "custom-workflow" }, &tail)
+}
+
+fn slug_represents_name(name: &str) -> bool {
+    name.len() <= MAX_WORKFLOW_SLUG_LEN
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '_'))
+}
+
+fn slug_with_tail(base: &str, tail: &str) -> String {
+    let max_prefix = MAX_WORKFLOW_SLUG_LEN.saturating_sub(tail.len());
+    let prefix = truncate_utf8_bytes(base, max_prefix);
+    format!("{}{tail}", prefix.trim_end_matches(['-', '_']))
 }
 
 pub fn is_safe_skill_ref(skill: &str) -> bool {
@@ -479,12 +499,29 @@ fn has_pem_or_pgp_private_key(text: &str) -> bool {
     lower.contains("-----begin ") && lower.contains("private key")
 }
 
+fn contains_cloud_key_id(text: &str) -> bool {
+    let has_key = |prefix: &str, min_len: usize, in_key: fn(u8) -> bool| {
+        text.match_indices(prefix).any(|(at, _)| {
+            text.as_bytes()[at + prefix.len()..]
+                .iter()
+                .take_while(|b| in_key(**b))
+                .count()
+                >= min_len
+        })
+    };
+    let in_aws_key = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+    let in_google_key = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    has_key("AKIA", 16, in_aws_key)
+        || has_key("ASIA", 16, in_aws_key)
+        || has_key("AIza", 15, in_google_key)
+}
+
 pub fn contains_secret_token(text: &str) -> bool {
-    if has_pem_or_pgp_private_key(text) {
+    if has_pem_or_pgp_private_key(text) || contains_cloud_key_id(text) {
         return true;
     }
     let lower = text.to_ascii_lowercase();
-    const PREFIXES: [&str; 18] = [
+    const PREFIXES: [&str; 15] = [
         "sk-ant-",
         "sk-proj-",
         "sk-live-",
@@ -496,15 +533,16 @@ pub fn contains_secret_token(text: &str) -> bool {
         "ghs_",
         "ghr_",
         "github_pat_",
-        "akia",
-        "asia",
-        "aiza",
         "xoxb-",
         "xoxp-",
         "glpat-",
         "npm_",
     ];
-    if PREFIXES.iter().any(|p| lower.contains(p)) {
+    if PREFIXES.iter().any(|p| {
+        lower.match_indices(*p).any(|(at, _)| {
+            !p.starts_with("sk-") || !lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+        })
+    }) {
         return true;
     }
     for raw in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
@@ -534,9 +572,6 @@ pub fn contains_secret_token(text: &str) -> bool {
             }
             if !v_clean.is_empty()
                 && (has_url_secret(v_clean)
-                    || PREFIXES
-                        .iter()
-                        .any(|p| v_clean.to_ascii_lowercase().contains(p))
                     || (v_clean.to_ascii_lowercase().starts_with("sk-") && v_clean.len() >= 15))
             {
                 return true;
@@ -617,6 +652,21 @@ fn looks_like_auth_credential(token: &str, is_bearer: bool) -> bool {
     has_digit || has_cred_symbol || (has_lower && has_inner_upper) || (is_bearer && t.len() >= 16)
 }
 
+fn split_words_with_gaps(line: &str) -> (Vec<(&str, &str)>, &str) {
+    let mut words = Vec::new();
+    let mut rest = line;
+    loop {
+        let tail = rest.trim_start();
+        let gap = &rest[..rest.len() - tail.len()];
+        if tail.is_empty() {
+            return (words, gap);
+        }
+        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+        words.push((gap, &tail[..end]));
+        rest = &tail[end..];
+    }
+}
+
 pub fn scrub_sync_text(input: &str) -> String {
     if has_pem_or_pgp_private_key(input) {
         return String::new();
@@ -628,17 +678,20 @@ pub fn scrub_sync_text(input: &str) -> String {
             out.push('\n');
         }
         first_line = false;
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        let mut words = Vec::with_capacity(tokens.len());
+        let (tokens, trailing) = split_words_with_gaps(line);
+        let indent = tokens.first().map_or("", |(gap, _)| *gap);
+        let mut first_word = true;
         let mut i = 0usize;
         while i < tokens.len() {
-            let word = tokens[i];
+            let (gap, word) = tokens[i];
             let clean = strip_wrappers(word);
             let clean_lower = clean.to_ascii_lowercase();
             if clean_lower == "authorization:"
                 && i + 1 < tokens.len()
                 && matches!(
-                    strip_wrappers(tokens[i + 1]).to_ascii_lowercase().as_str(),
+                    strip_wrappers(tokens[i + 1].1)
+                        .to_ascii_lowercase()
+                        .as_str(),
                     "bearer" | "basic"
                 )
             {
@@ -647,7 +700,7 @@ pub fn scrub_sync_text(input: &str) -> String {
             }
             if matches!(clean_lower.as_str(), "bearer" | "basic")
                 && i + 1 < tokens.len()
-                && looks_like_auth_credential(tokens[i + 1], clean_lower == "bearer")
+                && looks_like_auth_credential(tokens[i + 1].1, clean_lower == "bearer")
             {
                 i += 2;
                 continue;
@@ -656,10 +709,12 @@ pub fn scrub_sync_text(input: &str) -> String {
                 i += 1;
                 continue;
             }
-            words.push(word);
+            out.push_str(if first_word { indent } else { gap });
+            out.push_str(word);
+            first_word = false;
             i += 1;
         }
-        out.push_str(&words.join(" "));
+        out.push_str(trailing);
     }
     out
 }
@@ -888,7 +943,7 @@ fn open_regular_nofollow(path: &Path) -> Result<File, WorkflowStoreError> {
         ))]
         const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
         #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x10000 | 0x800;
+        const NOFOLLOW_NONBLOCK: i32 = 0x8000 | 0x800;
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
         const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
         #[cfg(not(any(
@@ -1052,24 +1107,10 @@ fn write_atomic_confined(target: &Path, payload: &[u8]) -> Result<(), WorkflowSt
         return Err(WorkflowStoreError::Io(err.to_string()));
     }
 
-    if let Err(err) = fs::rename(&tmp_path, target) {
-        #[cfg(windows)]
-        {
-            let _ = err;
-            let _ = fs::remove_file(target);
-            if let Err(err2) = fs::rename(&tmp_path, target) {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(WorkflowStoreError::Io(err2.to_string()));
-            }
-            return Ok(());
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(WorkflowStoreError::Io(err.to_string()));
-        }
-    }
-    Ok(())
+    replace_file(&tmp_path, target).map_err(|err| {
+        let _ = fs::remove_file(&tmp_path);
+        WorkflowStoreError::Io(err.to_string())
+    })
 }
 
 /// Manages built-in, user-scoped (`<user_root>/presets/ai-workflows/`), and project-scoped
@@ -1298,12 +1339,7 @@ impl WorkflowTemplateStore {
         let mut candidate = base_slug.clone();
         let mut suffix = 2u32;
         while self.get(&candidate).is_some() || is_builtin_workflow_id(&candidate) {
-            let tail = format!("-{suffix}");
-            let max_prefix = MAX_WORKFLOW_SLUG_LEN.saturating_sub(tail.len());
-            let prefix = truncate_utf8_bytes(&base_slug, max_prefix)
-                .trim_end_matches(['-', '_'])
-                .to_owned();
-            candidate = format!("{prefix}{tail}");
+            candidate = slug_with_tail(&base_slug, &format!("-{suffix}"));
             suffix = suffix.saturating_add(1);
         }
         let mut copy = source;
@@ -1445,7 +1481,7 @@ mod tests {
         );
 
         assert!(matches!(
-            store.create(WorkflowScope::Project, custom),
+            store.create(WorkflowScope::Project, custom.clone()),
             Err(WorkflowStoreError::AlreadyExists(_))
         ));
 
@@ -1497,6 +1533,25 @@ mod tests {
         assert!(cjk_saved.name.len() <= MAX_WORKFLOW_NAME_LEN);
         let cjk_dup = store.duplicate("cjk-name", WorkflowScope::User).unwrap();
         assert!(cjk_dup.name.len() <= MAX_WORKFLOW_NAME_LEN);
+
+        for name in [
+            "翻訳チェック",
+            "看板",
+            "翻訳 v2",
+            "看板 v2",
+            "v2",
+            "Con",
+            "Audit fix missing fonts",
+            "C++ pass",
+            "C# pass",
+            &format!("{} a", "x".repeat(80)),
+            &format!("{} b", "x".repeat(80)),
+        ] {
+            let mut named = custom.clone();
+            named.id = slugify_workflow_id(name);
+            named.name = name.to_owned();
+            store.create(WorkflowScope::Project, named).unwrap();
+        }
 
         store.delete(WorkflowScope::User, "sign-qc-pass").unwrap();
         assert!(store.get("sign-qc-pass").is_none());
@@ -1713,6 +1768,19 @@ mod tests {
             "-----begin rsa private key-----\nABCDEF\n-----end rsa private key-----",
         );
         assert!(pem_scrubbed.is_empty());
+
+        for kept in [
+            "Follow East Asian line breaking for the Slovakian dub by Aizawa",
+            "ASIA, SLOVAKIAN and Caucasian accents",
+            "A risk-or-reward scene, mode=ask-or-answer",
+            "Steps:\n  - check  signs\n\t- check fonts  \n\nDone",
+        ] {
+            assert_eq!(scrub_sync_text(kept), kept);
+        }
+        assert_eq!(
+            scrub_sync_text("  AKIAIOSFODNN7EXAMPLE - a\n  - b key=ASIAIOSFODNN7EXAMPLE  c"),
+            "  - a\n  - b  c"
+        );
 
         assert_eq!(scrub_sync_text("Basic QC"), "Basic QC");
         assert_eq!(

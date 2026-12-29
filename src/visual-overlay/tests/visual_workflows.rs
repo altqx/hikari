@@ -298,3 +298,46 @@ fn a_handle_beside_the_picture_can_be_dragged_and_keeps_its_clicks() {
     })
     .expect("a handle beside the picture");
 }
+
+#[test]
+fn a_problem_drawn_on_the_video_follows_the_program_language() {
+    const SUBTITLES: &str = "[Script Info]\r\n\
+        ScriptType: v4.00+\r\n\
+        PlayResX: 640\r\n\
+        PlayResY: 480\r\n\
+        \r\n\
+        [Events]\r\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n\
+        Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{\\clip(m 100 300 l 500 300)}sign\r\n";
+
+    hikari_test_support::run_headless_no_gpu(|session| async move {
+        session.update(|cx| setup_shell_with_script(cx, SUBTITLES));
+        let window = session
+            .open_window(size(px(640.0), px(480.0)), |window, cx| {
+                let tools = visual_tools(register_shell_window(window, cx), cx);
+                let rail = cx.new(|_| VisualToolRail::new(tools.clone()));
+                let bar = cx.new(|_| VisualSubBar::new(tools));
+                cx.new(|_| OverlayHarnessRoot { rail, bar })
+            })
+            .await?;
+        let vp = viewport_of(640, 480);
+        session.update_window(window, |_, win, cx| {
+            CommandRegistry::dispatch_global("VIDEO_TOOL_TEXT_ON_PATH", &json!({}), Some(win), cx)
+                .expect("text on path tool");
+            let tools = visual_tools(WindowId(0), cx);
+            for (language, problem) in [
+                ("en", "Text can\u{2019}t be measured here"),
+                ("ja", "ここではテキストを計測できません"),
+            ] {
+                let i18n = cx.global::<I18nHandle>().0.clone();
+                i18n.update(cx, |i18n, cx| i18n.set_language(language, cx));
+                let texts =
+                    tools.update(cx, |tools, cx| tools.active_overlay(&vp, cx).texts.clone());
+                assert_eq!(texts.len(), 1, "{language}");
+                assert_eq!(texts[0].text, problem, "{language}");
+            }
+        })?;
+        Ok(())
+    })
+    .expect("a translated problem on the video");
+}

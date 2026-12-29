@@ -27,21 +27,12 @@ pub struct SkillCheck {
     pub named_as: String,
 }
 
-fn is_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n')
+fn is_js_space(ch: char) -> bool {
+    ch == '\u{FEFF}' || (ch.is_whitespace() && ch != '\u{85}')
 }
 
-fn trim_ascii(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && is_space(bytes[start]) {
-        start += 1;
-    }
-    let mut end = bytes.len();
-    while end > start && is_space(bytes[end - 1]) {
-        end -= 1;
-    }
-    &s[start..end]
+fn trim(s: &str) -> &str {
+    s.trim_matches(is_js_space)
 }
 
 fn split_lines(text: &str) -> Vec<&str> {
@@ -85,9 +76,9 @@ fn parse_block(style: &str, continued: &[&str]) -> String {
         if i > 0 {
             joined.push('\n');
         }
-        joined.push_str(trim_ascii(line));
+        joined.push_str(trim(line));
     }
-    let kept = trim_ascii(&joined);
+    let kept = trim(&joined);
     if style.starts_with('|') {
         return kept.to_owned();
     }
@@ -137,10 +128,10 @@ fn parse_field(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     let rest = &line[colon + 1..];
-    if !rest.is_empty() && !is_space(rest.as_bytes()[0]) {
+    if !rest.is_empty() && !rest.starts_with(is_js_space) {
         return None;
     }
-    Some((&line[..colon], trim_ascii(rest)))
+    Some((&line[..colon], trim(rest)))
 }
 
 fn is_block_style(v: &str) -> bool {
@@ -152,7 +143,7 @@ fn collapse_ws(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut gap = false;
     for ch in s.chars() {
-        if ch.is_ascii() && is_space(ch as u8) {
+        if is_js_space(ch) {
             gap = true;
             continue;
         }
@@ -173,10 +164,10 @@ fn first_code_points(s: &str, count: usize) -> String {
 pub fn parse_skill(raw: &str) -> Option<SkillText> {
     let text = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
     let all = split_lines(text);
-    if all.is_empty() || trim_ascii(all[0]) != "---" {
+    if all.is_empty() || trim(all[0]) != "---" {
         return None;
     }
-    let end = (1..all.len()).find(|&i| trim_ascii(all[i]) == "---")?;
+    let end = (1..all.len()).find(|&i| trim(all[i]) == "---")?;
 
     let mut out = SkillText::default();
     let mut i = 1;
@@ -186,8 +177,7 @@ pub fn parse_skill(raw: &str) -> Option<SkillText> {
                 let mut continued = Vec::new();
                 while i + 1 < end {
                     let next = all[i + 1];
-                    let indented = next.as_bytes().first().is_some_and(|&b| is_space(b));
-                    if indented || trim_ascii(next).is_empty() {
+                    if next.is_empty() || next.starts_with(is_js_space) {
                         i += 1;
                         continued.push(all[i]);
                     } else {
@@ -210,7 +200,7 @@ pub fn parse_skill(raw: &str) -> Option<SkillText> {
         }
         body.push_str(line);
     }
-    out.body = trim_ascii(&body).to_owned();
+    out.body = trim(&body).to_owned();
     Some(out)
 }
 
@@ -268,5 +258,28 @@ mod tests {
 
         let no_desc = check_skill("x", "---\nname: x\n---\nBody");
         assert_eq!(no_desc.problem, SkillProblem::NoDescription);
+    }
+
+    #[test]
+    fn answers_the_cases_shared_with_the_sidecar() {
+        let cases = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/api/scripts/skill_texts.jsonl"
+        );
+        for line in std::fs::read_to_string(cases).unwrap().lines() {
+            let case: serde_json::Value = serde_json::from_str(line).unwrap();
+            let text = |key: &str| case[key].as_str().unwrap_or_default();
+            let checked = check_skill(text("folder"), text("text"));
+            let problem = match checked.problem {
+                SkillProblem::None => "",
+                SkillProblem::NoFrontmatter => "noFrontmatter",
+                SkillProblem::NameMismatch => "nameMismatch",
+                SkillProblem::NoDescription => "noDescription",
+                other => panic!("{other:?}"),
+            };
+            let answered = (problem, &*checked.description, &*checked.named_as);
+            let expected = (text("problem"), text("description"), text("namedAs"));
+            assert_eq!(answered, expected, "{}", text("folder"));
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! The notes that only a `.hss` keeps: every kind, on a Line, a time or the whole file.
 
-use hikari_hss::NoteKind;
+use hikari_hss::{HssId, NoteKind};
 use hikari_hss_session::{
     FileNote, FileNoteText, NoteFor, add_file_note, can_turn_into_note, edit_file_note,
     remove_file_note, turn_into_note,
@@ -68,6 +68,14 @@ impl FileNotes {
 
     pub(super) fn len(&self) -> usize {
         self.list.len()
+    }
+
+    pub(super) fn id_at(&self, index: usize) -> Option<HssId> {
+        self.list.get(index).map(|note| note.id.clone())
+    }
+
+    pub(super) fn place_of(&self, id: &HssId) -> Option<usize> {
+        self.list.iter().position(|note| note.id == *id)
     }
 
     pub(super) fn count(&self, kind: NoteKind) -> usize {
@@ -363,7 +371,7 @@ impl ProblemsPanelView {
             EDIT_STEP
         };
         let held = match editing {
-            QcEditing::FileNote(index) => self.file_notes.list.get(index).map(|n| n.id.clone()),
+            QcEditing::FileNote(index) => self.file_notes.id_at(index),
             _ => None,
         };
         let timed = match editing {
@@ -380,11 +388,7 @@ impl ProblemsPanelView {
                 }
                 match timed {
                     Some(index) => this.edit_qc_note(index, ms, section, text, done, cx),
-                    None => {
-                        let added = this.add_qc_note(ms, section, text, cx);
-                        let open = this.qc.current(false).filter(|_| added && done);
-                        open.map_or(added, |index| this.set_qc_done(index, true, cx))
-                    }
+                    None => this.add_qc_note_as(ms, section, text, done, cx),
                 }
             });
         }
@@ -441,16 +445,13 @@ impl ProblemsPanelView {
     }
 
     pub(super) fn delete_file_note(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let Some(id) = self.file_notes.list.get(index).map(|note| note.id.clone()) else {
+        let Some(id) = self.file_notes.id_at(index) else {
             return false;
         };
         let removed = self.run_note_edit("Delete note", cx, |document| {
             remove_file_note(document, &id).is_ok()
         });
         self.list_wants_focus |= removed;
-        if removed && self.qc_editing == QcEditing::FileNote(index) {
-            self.qc_editing = QcEditing::None;
-        }
         removed
     }
 

@@ -1,3 +1,4 @@
+use futures::channel::oneshot;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
@@ -14,8 +15,8 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
-use super::format_timestamp_ms;
 use super::overview::SwarmOverviewView;
+use super::{format_timestamp_ms, keyboard_button, request_command};
 use crate::agent_panel::threads::chip;
 use crate::agent_panel::{TimelineAction, TimelineActionCb};
 use crate::direction::flow_row;
@@ -31,10 +32,16 @@ pub enum QaFilter {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FixTarget {
+pub(super) struct FixTarget {
     seq: u64,
     artifact_index: usize,
     worker: String,
+}
+
+pub(super) struct SentFix {
+    pub target: FixTarget,
+    pub note: String,
+    pub accepted: oneshot::Receiver<bool>,
 }
 
 pub struct SwarmQaTimelineState {
@@ -82,19 +89,37 @@ impl SwarmQaTimelineState {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let mut args = FluentArgs::new();
-        args.set("worker", worker.as_str());
-        let placeholder = tr_fmt_cx(cx, "agent-swarm-qa-fix-placeholder", &args);
-        self.fix_target = Some(FixTarget {
+        let target = FixTarget {
             seq,
             artifact_index,
             worker,
-        });
+        };
+        self.show_fix(target, String::new(), window, cx);
+        self.fix_input
+            .update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn show_fix(&mut self, target: FixTarget, note: String, window: &mut Window, cx: &mut App) {
+        let mut args = FluentArgs::new();
+        args.set("worker", target.worker.as_str());
+        let placeholder = tr_fmt_cx(cx, "agent-swarm-qa-fix-placeholder", &args);
+        self.fix_target = Some(target);
         self.fix_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
-            input.set_value("", window, cx);
-            input.focus(window, cx);
+            input.set_value(note, window, cx);
         });
+    }
+
+    pub(super) fn put_back_unsent(
+        &mut self,
+        target: FixTarget,
+        note: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.fix_target.is_none() {
+            self.show_fix(target, note, window, cx);
+        }
     }
 
     pub fn cancel_fix(&mut self) -> bool {
@@ -105,28 +130,25 @@ impl SwarmQaTimelineState {
         self.fix_target.as_ref().map(|t| (t.seq, t.artifact_index))
     }
 
-    pub fn submit_fix(
+    pub(super) fn submit_fix(
         &mut self,
         controller: &AgentController,
         swarm_id: &str,
         window: &mut Window,
         cx: &mut App,
-    ) -> bool {
-        let Some(target) = self.fix_target.take() else {
-            return false;
-        };
+    ) -> Option<SentFix> {
+        let target = self.fix_target.take()?;
         let note = self.fix_input.read(cx).value().trim().to_owned();
         self.fix_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
-        Self::dispatch_request_fix(
-            controller,
-            swarm_id,
-            target.seq,
-            target.artifact_index,
-            &note,
-        );
-        true
+        let command = request_fix_command(target.seq, target.artifact_index, &note);
+        let accepted = request_command(controller, swarm_id, command);
+        Some(SentFix {
+            target,
+            note,
+            accepted,
+        })
     }
 
     pub fn dispatch_jump(
@@ -168,16 +190,8 @@ impl SwarmQaTimelineState {
         artifact_index: usize,
         note: &str,
     ) {
-        let trimmed = note.trim();
-        let _ = controller.send_swarm_command(
-            swarm_id,
-            SwarmCommand::SetQaStatus {
-                seq,
-                artifact_index: Some(artifact_index),
-                status: QaStatus::FixRequested,
-                note: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
-            },
-        );
+        let _ =
+            controller.send_swarm_command(swarm_id, request_fix_command(seq, artifact_index, note));
     }
 
     pub fn render(
@@ -235,10 +249,7 @@ impl SwarmQaTimelineState {
                 let border = if active { roles.accent() } else { roles.line() };
                 let label = tr_cx(cx, label_id);
                 row = row.child(
-                    div()
-                        .id(id)
-                        .role(accesskit::Role::Button)
-                        .aria_label(label.clone())
+                    keyboard_button(div().id(id), label.clone(), cx)
                         .px(px(6.0))
                         .py(px(2.0))
                         .rounded(px(ThemeMetrics::RADIUS))
@@ -497,6 +508,16 @@ impl SwarmQaTimelineState {
                     ),
             )
             .into_any_element()
+    }
+}
+
+fn request_fix_command(seq: u64, artifact_index: usize, note: &str) -> SwarmCommand {
+    let note = note.trim();
+    SwarmCommand::SetQaStatus {
+        seq,
+        artifact_index: Some(artifact_index),
+        status: QaStatus::FixRequested,
+        note: (!note.is_empty()).then(|| note.to_owned()),
     }
 }
 

@@ -25,7 +25,7 @@ use crate::commands::refresh_plugin_commands;
 use crate::dev_reload::{asks_for_more, waits_for_review, watch_dev_plugins};
 use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
-use crate::files::serve_files;
+use crate::files::{hold_granted_folders, serve_files};
 use crate::installing::{
     install_dev_folder, install_package_file, pick_dev_folder, pick_plugin_package,
     pick_theme_copy_folder, plugin_installer,
@@ -335,7 +335,8 @@ pub(crate) fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
 pub(crate) fn toast(level: ToastLevel, text: String, cx: &mut App) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
         toasts.update(cx, |host, cx| {
-            host.push(level, text, Some(Duration::from_secs(8)), cx);
+            let fades = level == ToastLevel::Info;
+            host.push(level, text, fades.then_some(Duration::from_secs(8)), cx);
         });
     }
 }
@@ -643,6 +644,9 @@ fn api_call(
     };
     if operation == "status_items.set" {
         return Some(set_status_item(plugin, &params, cx));
+    }
+    if operation == "files.list" {
+        hold_granted_folders(plugin, cx);
     }
     let request = ServiceCall::ApiCall {
         operation,

@@ -5021,7 +5021,7 @@
               "properties": {
                 "id": {
                   "type": "string",
-                  "description": "ass, srt, \u2026 or plugin:<plugin id>/<format id>."
+                  "description": "ass, srt, … or plugin:<plugin id>/<format id>."
                 },
                 "title": {
                   "type": "string"

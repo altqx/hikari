@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_automation::{
@@ -10,30 +9,13 @@ use hikari_hotkeys::{
     accel_of_portable, display_shortcut, hotkey_actions, hotkey_name, is_retired_hotkey,
     legacy_name_of, main_default_hotkeys, same_chord,
 };
-use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{AutomationHotkey, MemoryStorage, Settings, SettingsStorage, ids};
 use hikari_shell::Keymap;
 
-thread_local! {
-    static HOTKEYS_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
+use crate::script_dialog::{tr, tr_2};
 
 fn macro_legacy_name(m: &MacroIdentity) -> String {
     legacy_name_of(script_file_name(&m.script_path), m.ordinal)
-}
-
-fn tr(id: &str) -> String {
-    HOTKEYS_I18N.with(|cell| cell.get_or_init(I18n::bundled).get(id).into_owned())
-}
-
-fn tr_2(id: &str, arg1: &str, arg2: &str) -> String {
-    HOTKEYS_I18N.with(|cell| {
-        let i18n = cell.get_or_init(I18n::bundled);
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg1);
-        args.set("arg2", arg2);
-        i18n.format(id, &args)
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -224,6 +224,32 @@ fn no_network_reaches_no_server() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_profile_with_the_network_reaches_a_server_but_no_unix_socket() {
+    let fx = SandboxFixture::new("net");
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind loopback tcp");
+    let port = server.local_addr().expect("tcp addr").port().to_string();
+    let mut launcher = Launcher::new(Some(fx.profile(Network::Any)));
+    assert!(
+        launcher.coverage().network,
+        "{}",
+        launcher.coverage().missing
+    );
+    let bus_path = ShortBusSocket::new(&fx.path("outside/bus")).expect("short bus path");
+    let _bus = UnixListener::bind(bus_path.path()).expect("bind unix socket");
+    let bus = bus_path.path().to_string_lossy().into_owned();
+    let (lines, ending) = fx.run_probe(
+        &mut launcher,
+        &["tcp", "127.0.0.1", &port, "unix", &bus, "uring", "userns"],
+    );
+    let report = format!("{}{}", lines.join("\n"), ending);
+    assert!(line_ok(&lines, "tcp"), "{report}");
+    for refused in ["unix", "uring", "userns"] {
+        assert!(line_denied(&lines, refused), "{refused}: {report}");
+    }
+}
+
 fn note_skipped(test: &str, why: &str) {
     let line = format!("SKIPPED {test}: this machine can't enforce the sandbox: {why}\n");
     eprint!("{line}");

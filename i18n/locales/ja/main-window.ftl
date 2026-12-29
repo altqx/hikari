@@ -494,6 +494,12 @@ main-window-you-already-have-the-latest = すでに最新バージョンです
 
 main-window-cannot-check-for-updates = アップデートを確認できませんでした
 
+main-window-update-skipped-unread = { $arg1 } をスキップしました: アップデートマニフェストを読み込めませんでした ({ $arg2 })。
+
+main-window-update-skipped-signature = { $arg1 } をスキップしました: アップデートマニフェストを検証できませんでした ({ $arg2 })。
+
+main-window-update-skipped-invalid = { $arg1 } をスキップしました: アップデートマニフェストが無効です。
+
 main-window-a-new-version-is-available = 新しいバージョンがあります
 
 main-window-this-version-needs-windows-or = このバージョンには Windows { $arg1 } 以降が必要です。

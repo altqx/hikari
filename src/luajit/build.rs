@@ -15,12 +15,7 @@ fn main() {
         "savebuffer.c",
         "write.c",
     ];
-    for file in &luabins_sources {
-        println!(
-            "cargo:rerun-if-changed={}",
-            luabins_dir.join(file).display()
-        );
-    }
+    println!("cargo:rerun-if-changed={}", luabins_dir.display());
 
     if std::env::var_os("CARGO_FEATURE_VCPKG").is_none() {
         return;

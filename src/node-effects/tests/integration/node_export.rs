@@ -1,20 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
+use crate::plugin_registry::RegisteredPluginNodes;
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_node_effects::{
     FieldKind, FieldSpec, NodeEffectProblem, NodeGraph, NodeSpec, PluginNode, PortSpec, PortType,
     ProblemSeverity, TemplateFormat, TemplateLine, document_graphs, export_template_lines,
     export_template_lines_session, graph_text, node_graph_presets, parse_graph, plugin_node_type,
-    set_plugin_nodes,
 };
 use hikari_subtitle::LineId;
 use serde_json::json;
-
-static PLUGIN_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn presets_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/backends/karaoke-presets")
@@ -131,19 +128,9 @@ fn raise_plugin_node(code: &str) -> PluginNode {
     }
 }
 
-struct PluginGuard;
-
-impl Drop for PluginGuard {
-    fn drop(&mut self) {
-        set_plugin_nodes(Vec::new(), BTreeMap::new());
-    }
-}
-
 #[test]
 fn a_plugin_node_blocks_the_export() {
-    let _lock = PLUGIN_TEST_LOCK.lock().unwrap();
-    set_plugin_nodes(vec![raise_plugin_node("out = i + by")], BTreeMap::new());
-    let _guard = PluginGuard;
+    let _registered = RegisteredPluginNodes::new(vec![raise_plugin_node("out = i + by")]);
     let raised = r#"{"format": 1, "nodes": [
         {"id": "syl", "type": "units.for_each"},
         {"id": "info", "type": "units.info"},

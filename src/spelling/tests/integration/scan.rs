@@ -107,25 +107,33 @@ fn find_misspells_ignores_case() {
 
 #[test]
 fn replace_misspell_keeps_blocks() {
+    let ass = SubtitleFormat::Ass;
     let mut text = String::from(r"wo{\i1}rd!");
-    assert_eq!(replace_misspell("word", "world", 0..9, &mut text), 10);
+    assert_eq!(replace_misspell("word", "world", 0..9, ass, &mut text), 10);
     assert_eq!(text, r"wo{\i1}rld!");
 
     text = String::from(r"wo{\i1}rd");
-    assert_eq!(replace_misspell("word", "wd", 0..9, &mut text), 7);
+    assert_eq!(replace_misspell("word", "wd", 0..9, ass, &mut text), 7);
     assert_eq!(text, r"wd{\i1}");
 
     text = String::from("a gud day");
-    assert_eq!(replace_misspell("gud", "good", 2..5, &mut text), 6);
+    assert_eq!(replace_misspell("gud", "good", 2..5, ass, &mut text), 6);
     assert_eq!(text, "a good day");
 
     text = String::from("wo{}rd");
-    assert_eq!(replace_misspell("word", "world", 0..6, &mut text), 5);
+    assert_eq!(replace_misspell("word", "world", 0..6, ass, &mut text), 5);
     assert_eq!(text, "world");
 
     text = String::from("x y");
-    assert_eq!(replace_misspell("x", "yz", 0..1, &mut text), 2);
+    assert_eq!(replace_misspell("x", "yz", 0..1, ass, &mut text), 2);
     assert_eq!(text, "yz y");
+
+    text = String::from("wo<i>rd</i>");
+    assert_eq!(
+        replace_misspell("word", "world", 0..7, SubtitleFormat::Srt, &mut text),
+        8
+    );
+    assert_eq!(text, "wo<i>rld</i>");
 }
 
 #[test]

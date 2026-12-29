@@ -43,7 +43,7 @@ A Project can choose the models with `[translation] translator` and `reviewer` i
 
 ## The project folder
 
-The glossary, the characters and the style live in Honya's project files, so Honya and HikariSub share them: `PROJECT.md`, `GLOSSARY.md`, `CHARACTERS.md` and `STYLE.md`. Each file is Markdown over a `<!-- honya:data … honya:data -->` JSON block, and the block is the truth. HikariSub keeps every field it doesn't know, and writes the table above the block again, as Honya does.
+The glossary, the characters and the style live in Honya's project files, so Honya and HikariSub share them: `PROJECT.md`, `GLOSSARY.md`, `CHARACTERS.md` and `STYLE.md`. Each file is Markdown over a `<!-- honya:data … honya:data -->` JSON block, and the block is the truth. HikariSub keeps every field it doesn't know, and writes the table above the block again, as Honya does. A `GLOSSARY.md` or `CHARACTERS.md` with text but no readable block is left as it is, so the run's discoveries aren't saved there.
 
 The folder is:
 

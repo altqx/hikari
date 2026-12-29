@@ -8,6 +8,7 @@ use crate::style::{StyleValues, decode_styles};
 use crate::timebase::LegacyTimebase;
 use crate::tools::{
     Family, Overlay, OverlayCircle, OverlayLine, OverlayPolygon, ToolNotice, VisualHost,
+    shows_translations,
 };
 use crate::view::{PointF, VideoView};
 
@@ -67,12 +68,12 @@ pub fn script_line<'a>(state: &'a ScriptState<'a>, id: LineId) -> Option<&'a Lin
     state.document.and_then(|d| d.line(id).map(|l| &**l))
 }
 
-pub fn edits_translation(line: &Line) -> bool {
-    !line.translation().is_empty()
+pub fn edits_translation(document: Option<&SubtitleDocument>, line: &Line) -> bool {
+    document.is_some_and(shows_translations) && !line.translation().is_empty()
 }
 
-pub fn line_text(line: &Line) -> String {
-    let bytes = if edits_translation(line) {
+pub fn line_text(document: Option<&SubtitleDocument>, line: &Line) -> String {
+    let bytes = if edits_translation(document, line) {
         line.translation()
     } else {
         &line.text
@@ -249,7 +250,7 @@ pub fn line_position(
 ) -> LinePosition {
     let mut out = LinePosition::default();
     let style = line_style(state, &line.style);
-    let txt = line_text(line);
+    let txt = line_text(state.document, line);
     if let Some(m) = find_pos_move(&txt) {
         let (x_str, rest) = match m.args.find(',') {
             Some(c1) => (&m.args[..c1], &m.args[c1 + 1..]),
@@ -322,7 +323,7 @@ fn lines_without_position<'a>(state: &'a ScriptState<'a>, line: &Line) -> Vec<&'
         }
         if time >= start_ms(dial)
             && time < end_ms(dial)
-            && find_pos_move(&line_text(dial)).is_none()
+            && find_pos_move(&line_text(state.document, dial)).is_none()
         {
             out.push(dial);
         }
@@ -370,7 +371,7 @@ pub fn additional_position(
         return result;
     }
     let current_style = line_style(state, &line.style);
-    let curline_an = alignment_of(&current_style, &line_text(line));
+    let curline_an = alignment_of(&current_style, &line_text(state.document, line));
     let clan = (curline_an as f32 / 3.1_f32) as i32;
     let measured = text_size(state, line, Some(&current_style), true, log);
     let size = add_pt(measured.size, measured.border);
@@ -379,7 +380,7 @@ pub fn additional_position(
     let mut places_taken = 0;
     for dial in without {
         let style = line_style(state, &dial.style);
-        let newan = alignment_of(&style, &line_text(dial));
+        let newan = alignment_of(&style, &line_text(state.document, dial));
         let nan = (newan as f32 / 3.1_f32) as i32;
         if nan == clan {
             let other = text_size(state, dial, Some(&style), true, log);
@@ -828,7 +829,7 @@ pub fn text_size(
     ];
     let mut out = TextSize::default();
     let mut result = PointF::new(0.0, 0.0);
-    let text = line_text(line);
+    let text = line_text(state.document, line);
     if text.is_empty() {
         return out;
     }

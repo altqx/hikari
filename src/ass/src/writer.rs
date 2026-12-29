@@ -140,7 +140,7 @@ fn record_span<L: LineFields + Clone>(record: &Record<L>) -> SourceSpan {
     }
 }
 
-fn source_newline(source: &[u8]) -> &'static [u8] {
+pub(crate) fn source_newline(source: &[u8]) -> &'static [u8] {
     match memchr::memchr(b'\n', source) {
         Some(i) if i > 0 && source[i - 1] == b'\r' => b"\r\n",
         _ => b"\n",
@@ -151,7 +151,7 @@ fn starts_with_comment(source: &[u8], span: &SourceSpan) -> bool {
     span.length >= b"Comment".len() && source[span.offset..].starts_with(b"Comment")
 }
 
-fn ends_with_blank_line(out: &[u8]) -> bool {
+pub(crate) fn ends_with_blank_line(out: &[u8]) -> bool {
     matches!(out, [.., b'\n', b'\n'] | [.., b'\n', b'\r', b'\n'])
 }
 
@@ -245,24 +245,26 @@ impl<L: LineFields + Clone> Writer<'_, L> {
         }
     }
 
+    fn end_open_line(&mut self) {
+        if self.newlines.open_end {
+            self.append(self.newlines.newline);
+            self.newlines.open_end = false;
+        }
+    }
+
     fn flush_held(&mut self) {
         self.flush_copy();
         if self.held.is_empty() {
             return;
         }
-        if self.newlines.open_end {
-            self.append(self.newlines.newline);
-        }
+        self.end_open_line();
         let held = std::mem::take(&mut self.held);
         self.out.extend_from_slice(&held);
-        self.newlines.open_end = false;
     }
 
     fn start_appended_section(&mut self) {
         self.flush_copy();
-        if self.newlines.open_end {
-            self.append(self.newlines.newline);
-        }
+        self.end_open_line();
         if !self.out.is_empty() && !ends_with_blank_line(&self.out) {
             self.append(self.newlines.newline);
         }
@@ -429,7 +431,6 @@ pub fn encode_ass<L: LineFields + Clone>(
     let write_added_extradata = |w: &mut Writer<'_, L>| {
         for entry in &plan.added {
             w.wrap(&extradata_line(entry));
-            w.newlines.open_end = false;
         }
     };
     let write_new_extradata_section = |w: &mut Writer<'_, L>| {
@@ -439,7 +440,6 @@ pub fn encode_ass<L: LineFields + Clone>(
         w.start_appended_section();
         let header = [b"[Aegisub Extradata]".as_slice(), w.newlines.newline].concat();
         w.append(&header);
-        w.newlines.open_end = false;
         write_added_extradata(w);
         if before_embedded.is_some() {
             w.append(w.newlines.newline);
@@ -528,7 +528,6 @@ pub fn encode_ass<L: LineFields + Clone>(
         w.start_appended_section();
         let header = [b"[Events]".as_slice(), w.newlines.newline].concat();
         w.append(&header);
-        w.newlines.open_end = false;
         w.flush_held();
     }
     w.flush_copy();
@@ -537,6 +536,7 @@ pub fn encode_ass<L: LineFields + Clone>(
 
 fn write_header<L: LineFields + Clone>(w: &mut Writer<'_, L>, section: &Section<L>, added: bool) {
     if let Some(header_span) = &section.header_span {
+        w.end_open_line();
         w.copy(header_span.offset, header_span.full_len());
         w.newlines.see(header_span);
     } else if added
@@ -548,11 +548,10 @@ fn write_header<L: LineFields + Clone>(w: &mut Writer<'_, L>, section: &Section<
         w.start_appended_section();
         w.append(&section.header);
         w.append(w.newlines.newline);
-        w.newlines.open_end = false;
     } else if added {
         w.newlines.newline = source_newline(&w.document.source);
+        w.end_open_line();
         w.wrap(&section.header);
-        w.newlines.open_end = false;
     }
 }
 
@@ -588,6 +587,9 @@ fn write_record<L: LineFields + Clone>(
 ) -> Finish {
     let options = w.options;
     let span = record_span(record);
+    if span.full_len() > 0 {
+        w.end_open_line();
+    }
     if matches!(record, Record::Line(line) if line.is_plain()) {
         w.newlines.see(&span);
         w.copy(span.offset, span.full_len());
@@ -616,7 +618,6 @@ fn write_record<L: LineFields + Clone>(
     };
     if inserted {
         w.wrap(generated.as_deref().unwrap_or_default());
-        w.newlines.open_end = false;
         return Finish::Early;
     }
     let line = match record {
@@ -658,7 +659,6 @@ fn write_record<L: LineFields + Clone>(
                 if !open_end {
                     sink.extend_from_slice(newline);
                 }
-                w.newlines.open_end = false;
             } else {
                 w.newlines.see(&span);
                 let sink = w.sink();
@@ -692,7 +692,6 @@ fn write_record<L: LineFields + Clone>(
                     &mut original,
                 );
                 w.wrap(&original);
-                w.newlines.open_end = false;
                 w.wrap(&event_text(line, &translated(&v)));
             } else {
                 let single = if !tl.mode.is_empty() && has_translation {
@@ -702,7 +701,6 @@ fn write_record<L: LineFields + Clone>(
                 };
                 w.wrap(&event_text(line, &single));
             }
-            w.newlines.open_end = false;
             return Finish::Early;
         }
     }
@@ -730,11 +728,7 @@ fn write_record<L: LineFields + Clone>(
                 w.append(&original);
                 match v.original_span {
                     Some(original_span) => w.copy_terminator(&original_span),
-                    None => w.append(if span.terminator_length == 1 {
-                        b"\n"
-                    } else {
-                        b"\r\n"
-                    }),
+                    None => w.append(w.newlines.newline),
                 }
                 w.append(&event_text(line, &translated(&v)));
             } else {

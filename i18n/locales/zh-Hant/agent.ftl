@@ -859,10 +859,6 @@ agent-visual-frame-unavailable = 無法顯示影格預覽
 
 agent-clip-preview-title = 內嵌字幕預覽片段
 
-agent-clip-play = 播放
-
-agent-clip-pause = 暫停
-
 agent-clip-open = 開啟預覽
 
 agent-clip-jump = 跳至開頭
@@ -878,6 +874,8 @@ agent-batch-mode-hss = HSS 修補檔
 agent-batch-mode-apply = 批次編輯
 
 agent-batch-dry-run = 模擬執行
+
+agent-batch-not-applied = 未套用
 
 agent-batch-affected-lines = { $count } 列
 
@@ -1027,6 +1025,8 @@ agent-swarm-bible-empty = 未載入術語表或角色手冊。
 
 agent-swarm-bible-lock = 鎖定
 
+agent-swarm-bible-lock-failed = 該術語僅在本次執行中鎖定。無法更新 GLOSSARY.md。
+
 agent-swarm-bible-conflict = 衝突
 
 agent-swarm-bible-policy-locked = 已鎖定
@@ -1090,6 +1090,8 @@ agent-swarm-board-placeholder-all = 在佈告欄留言或 @提及工作代理…
 agent-swarm-board-target-all = 所有成員
 
 agent-swarm-board-send = 傳送
+
+agent-swarm-message-unsent = 無法將訊息傳送到協作團隊。請再試一次。
 
 agent-swarm-board-seq = #{ $seq }
 

@@ -548,6 +548,24 @@ fn synthetic_video_decoder(spec: &str) -> Box<dyn hikari_video::frame::VideoDeco
 }
 
 #[test]
+fn a_line_first_shows_on_the_first_frame_at_or_after_its_start() {
+    let t0 = virtual_clock_origin();
+    let mut video = hikari_video::playback::VideoSession::new(t0);
+    let decoder = synthetic_video_decoder("?dummy:24/1:48:64:48:0:0:0:");
+    video.open_decoder(decoder, t0).expect("open");
+    for (start_ms, frame) in [
+        (0, Some(0)),
+        (1_000, Some(24)),
+        (1_020, Some(25)),
+        (1_041, Some(25)),
+        (1_042, Some(26)),
+        (5_000, None),
+    ] {
+        assert_eq!(video.frame_at_or_after_ms(start_ms), frame, "{start_ms}");
+    }
+}
+
+#[test]
 fn seek_then_play_starts_at_sought_frame_across_direct_grid_and_audio_sources() {
     use hikari_ass::load_ass;
     use hikari_document::DocumentSession;

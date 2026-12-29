@@ -808,6 +808,7 @@ pub fn menu_popup<V: 'static>(
         }
     };
     let mut container = div();
+    let mut level_bounds = Vec::with_capacity(menu.levels.len());
     for level in (0..menu.levels.len()).rev() {
         let entries = menu.entries_at(level);
         let row = menu.levels[level];
@@ -824,7 +825,9 @@ pub fn menu_popup<V: 'static>(
         )
         .occlude()
         .child(hikari_shell::covers_web_views());
-        let mut shown = div().relative().child(rows);
+        let bounds = Rc::new(std::cell::Cell::default());
+        level_bounds.push(Rc::clone(&bounds));
+        let mut shown = div().relative().child(rows).child(bounds_probe(bounds));
         if let Some(at) = row
             && level + 1 < menu.levels.len()
         {
@@ -861,7 +864,13 @@ pub fn menu_popup<V: 'static>(
             .anchor(menu.corner)
             .position(menu.at)
             .snap_to_window_with_margin(px(4.0))
-            .child(container.on_mouse_down_out(move |_, _, cx| {
+            .child(container.on_mouse_down_out(move |event, _, cx| {
+                if level_bounds
+                    .iter()
+                    .any(|bounds| bounds.get().contains(&event.position))
+                {
+                    return;
+                }
                 let _ = close.update(cx, |v, cx| {
                     *slot(v) = None;
                     cx.notify();
@@ -1248,5 +1257,57 @@ mod tests {
             assert_eq!(press("escape"), MenuKey::Handled);
         }
         assert_eq!(press("escape"), MenuKey::Close);
+    }
+
+    #[gpui::test]
+    fn a_press_inside_a_submenu_keeps_the_menu_open(cx: &mut gpui::TestAppContext) {
+        struct Host(Option<Menu>);
+        impl Render for Host {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let pal = Pal::of(cx);
+                let menu = self
+                    .0
+                    .as_ref()
+                    .map(|menu| menu_popup(menu, &pal, window, cx, |v| &mut v.0, |_, _, _, _| {}));
+                div().size_full().children(menu)
+            }
+        }
+        let submenu = |entries| MenuEntry::Submenu {
+            icon: None,
+            text: "Pack".to_owned(),
+            enabled: true,
+            entries,
+        };
+        let library = vec![
+            submenu(vec![MenuItem::new("burst", "Burst").entry()]),
+            MenuItem::new("off", "Off").enabled(false).entry(),
+        ];
+        let origin = gpui::point(px(10.0), px(10.0));
+        let mut menu = Menu::new("graph", vec![submenu(library)], origin);
+        menu.hover(0, 0);
+        cx.update(gpui_component::init);
+        let (host, vcx) = cx.add_window_view(|_, _| Host(Some(menu)));
+        let mut levels_after_press = |x: f32, y: f32| {
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.simulate_mouse_down(
+                origin + gpui::point(px(x), px(y)),
+                gpui::MouseButton::Left,
+                gpui::Modifiers::default(),
+            );
+            host.read_with(vcx, |host, _| host.0.as_ref().map(|m| m.levels.clone()))
+        };
+
+        let in_submenu = MENU_MIN_WIDTH + 50.0;
+        let group_open = Some(vec![Some(0), Some(0), None]);
+        assert_eq!(levels_after_press(in_submenu, 15.0), group_open);
+        assert_eq!(
+            levels_after_press(in_submenu, MENU_ROW_HEIGHT + 15.0),
+            group_open
+        );
+        assert_eq!(levels_after_press(in_submenu, 400.0), None);
     }
 }

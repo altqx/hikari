@@ -450,9 +450,9 @@ pub fn drop_redundant(text: &str) -> String {
     serialize_pieces(&pieces)
 }
 
-/// Byte-for-byte port of `cleantags()` from `cleantags.lua 1.301`.
+/// Byte-for-byte port of `cleantags()` from `cleantags.lua 1.302`.
 pub fn clean_tags(input: &str) -> String {
-    const KTAG: &str = r"\[kK][fo]?%d+";
+    const KTAG: &str = r"\[kK][fo]?[%d.]+";
     let mut text = input.to_owned();
     let has = |s: &str, pat: &str| {
         lua_pattern::find(s, pat, 0)

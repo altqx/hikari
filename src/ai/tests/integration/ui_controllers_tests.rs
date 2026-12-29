@@ -2,16 +2,21 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use hikari_ai::ApiCaller;
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost, model_value};
 use hikari_ai::cited_answer::{CitationSpan, cited_answer_html, site_of};
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
 use hikari_ai::inline_controller::{
     CustomInlineAction, InlineAiController, InlineDocumentHost, InlineFailure, InlineLineEdit,
-    InlineNotice, make_custom_ask, make_rewrite_ask, word_to_replace,
+    InlineNotice, InlineRequestsPort, make_custom_ask, make_rewrite_ask, word_to_replace,
 };
 use hikari_ai::providers::{
-    Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Role, preset_provider,
+    AiError, Config, ConfigStore, ErrorKind, Finished, KeyError, KeyStore, Model, ModelRef, Preset,
+    Role, StreamEvent, StreamId, preset_provider,
 };
+use hikari_ai::requests::{EventSink, TranslateSink};
+use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
+use hikari_ai::updater::SidecarInstall;
 use hikari_ass::load_ass;
 use hikari_document::{Document, DocumentTime, Line, LineId, SharedLine, SubtitleDocument};
 use hikari_settings::{MemoryStorage, SettingValue, ids as setting_ids};
@@ -64,6 +69,7 @@ struct FakeInlineHost {
     applied_turns: Mutex<Vec<(String, String, Vec<InlineLineEdit>)>>,
     spent: Mutex<f64>,
     daily_cap: Mutex<f64>,
+    requests: Option<Arc<dyn InlineRequestsPort>>,
 }
 
 impl FakeInlineHost {
@@ -92,8 +98,48 @@ impl FakeInlineHost {
             applied_turns: Mutex::new(Vec::new()),
             spent: Mutex::new(0.0),
             daily_cap: Mutex::new(0.0),
+            requests: None,
         }
     }
+
+    fn type_into(&self, id: LineId, text: &str) {
+        let mut doc = self.doc.lock().unwrap();
+        let mut line = (**doc.line(id).unwrap()).clone();
+        line.text = text.as_bytes().to_vec();
+        assert!(doc.replace_line(SharedLine::from(line)));
+        *self.revision.lock().unwrap() += 1;
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let doc = self.doc.lock().unwrap();
+        let text = |line: &SharedLine| String::from_utf8(line.text.clone()).unwrap();
+        doc.lines().map(text).collect()
+    }
+}
+
+#[derive(Default)]
+struct FailsTheFirstRequest {
+    asked: AtomicUsize,
+}
+
+impl InlineRequestsPort for FailsTheFirstRequest {
+    fn complete(&self, _: Role, _: serde_json::Value, sink: EventSink, _: &str) -> StreamId {
+        let asked = self.asked.fetch_add(1, Ordering::SeqCst);
+        sink(match asked {
+            0 => StreamEvent::Failed(AiError::new(ErrorKind::Network)),
+            n => StreamEvent::Finished(Finished {
+                text: format!("answer {n}"),
+                ..Finished::default()
+            }),
+        });
+        asked as StreamId
+    }
+
+    fn request_translation(&self, _: serde_json::Value, _: TranslateSink, _: &str) -> StreamId {
+        unreachable!("no translation is asked for")
+    }
+
+    fn cancel(&self, _: StreamId) {}
 }
 
 impl InlineDocumentHost for FakeInlineHost {
@@ -148,6 +194,10 @@ impl InlineDocumentHost for FakeInlineHost {
             edits.to_vec(),
         ));
         true
+    }
+
+    fn requests_override(&self) -> Option<Arc<dyn InlineRequestsPort>> {
+        self.requests.clone()
     }
 
     fn spend(&self, dollars: f64) {
@@ -328,6 +378,110 @@ fn inline_notice_trims_trailing_stop_before_next_sentence() {
             "Line 3 failed: the provider refused the key. This project’s translator and reviewer models are used once you trust its folder; your own ran instead."
         );
     }
+}
+
+#[test]
+fn retry_in_manual_mode_keeps_the_results_that_wait() {
+    let (ai, settings) = new_ai_features(true, false);
+    settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_AGENT_MODE, "manual")
+        .unwrap();
+    let host = Arc::new(FakeInlineHost {
+        requests: Some(Arc::new(FailsTheFirstRequest::default())),
+        ..FakeInlineHost::new(&[("one", 0, 2000), ("two", 2000, 4000), ("three", 4000, 6000)])
+    });
+    let inline_host: Arc<dyn InlineDocumentHost> = Arc::<FakeInlineHost>::clone(&host);
+    let ctrl = InlineAiController::new(ai, settings, inline_host);
+    let rows = || -> Vec<usize> { ctrl.results().iter().map(|row| row.row).collect() };
+
+    assert!(ctrl.start(&make_rewrite_ask("tighter"), false, None, None, None));
+    assert_eq!(rows(), [2, 3]);
+    assert!(ctrl.retry());
+    assert_eq!(rows(), [1, 2, 3]);
+
+    let keys: Vec<u64> = ctrl.results().iter().map(|row| row.key).collect();
+    assert!(ctrl.apply(&keys));
+    assert_eq!(host.texts(), ["answer 3", "answer 1", "answer 2"]);
+}
+
+fn ai_with_a_model_that_never_answers() -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
+    let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
+    settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_OFF, false)
+        .unwrap();
+    let fake = std::path::PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar"));
+    let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
+    provider.models = vec![Model {
+        id: "hang".to_owned(),
+        name: "hang".to_owned(),
+        ..Model::default()
+    }];
+    let mut cfg = Config::default();
+    cfg.providers.push(provider);
+    cfg.roles
+        .insert(Role::Chat, ModelRef::new("openai", "hang"));
+    let runtime = fake.clone();
+    let ports = AiFeaturePorts {
+        config_store: Some(Arc::new(move || {
+            Box::new(MemConfigStore {
+                cfg: Mutex::new(cfg.clone()),
+            })
+        })),
+        key_store: Some(Arc::new(|| {
+            Box::new(MemKeyStore {
+                keys: HashMap::from([("openai".to_owned(), "sk-test".to_owned())]),
+            })
+        })),
+        sidecar_host: Some(Arc::new(move |_| {
+            let options = SidecarOptions {
+                program: runtime.clone(),
+                working_directory: Some(std::env::temp_dir()),
+                ..SidecarOptions::default()
+            };
+            Some(AiSidecarHost::new(
+                options,
+                None,
+                ApiCaller::new("ai", "AI", false),
+            ))
+        })),
+        local_sidecar: Some(SidecarInstall {
+            version: "1.0.0-local".to_owned(),
+            runtime: fake,
+            bundle: std::path::PathBuf::new(),
+            packages: std::collections::BTreeMap::new(),
+        }),
+        working_dir: Some(std::env::temp_dir()),
+        ..AiFeaturePorts::default()
+    };
+    (AiFeatures::new(Arc::clone(&settings), ports), settings)
+}
+
+#[test]
+fn editing_the_last_waiting_line_ends_the_inline_run() {
+    let (ai, settings) = ai_with_a_model_that_never_answers();
+    let host = Arc::new(FakeInlineHost::new(&[("Hello there", 0, 2000)]));
+    let inline_host: Arc<dyn InlineDocumentHost> = Arc::<FakeInlineHost>::clone(&host);
+    let ctrl = InlineAiController::new(ai, settings, inline_host);
+    assert!(ctrl.start(&make_rewrite_ask("tighter"), false, None, None, None));
+    assert!(ctrl.progress().running);
+
+    let edited = host.active.lock().unwrap().unwrap();
+    host.type_into(edited, "typed by the user");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let on_ui = ctrl.clone();
+    std::thread::spawn(move || {
+        on_ui.refreshed();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("refreshed() must return");
+    assert!(!ctrl.progress().running);
+    assert_eq!(ctrl.notice().edited, [1]);
+    assert_eq!(host.texts(), ["typed by the user"]);
 }
 
 #[test]

@@ -14,8 +14,8 @@ use hikari_shell::controls::{
     Button, ControlColours, TextField, ToolButton, icon_element, label_height, rgba,
 };
 use hikari_shell::{
-    CommandRegistry, LocaleDirectionExt as _, OpenProject, active_theme, load_project_tier,
-    program_direction, tell_unreadable_settings, window_project,
+    CommandRegistry, I18nHandle, LocaleDirectionExt as _, OpenProject, ToastHandle, ToastLevel,
+    active_theme, load_project_tier, program_direction, tell_unreadable_settings, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -207,6 +207,9 @@ fn create_credentials(root: &Path) -> bool {
 fn move_keys_to_credentials(root: &Path) -> bool {
     let mut file = ProjectFile::open(root);
     let credentials = ProjectCredentials::new(root);
+    if credentials.keys().1.is_some() {
+        return false;
+    }
     let mut ok = true;
     for value in file.ai_key_values() {
         if !credentials.put(&value.provider, &value.key) {
@@ -227,6 +230,22 @@ fn move_keys_to_credentials(root: &Path) -> bool {
         ok = moved && ok;
     }
     ok
+}
+
+fn tell_credentials_not_written(root: &Path, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let mut args = FluentArgs::new();
+    let path = ProjectCredentials::new(root).path();
+    args.set("arg1", path.display().to_string());
+    let text = i18n.read(cx).format("project-keys-not-written", &args);
+    toasts.update(cx, |host, cx| {
+        host.push(ToastLevel::Warning, text, None, cx);
+    });
 }
 
 fn inline_bar(
@@ -422,7 +441,9 @@ impl SettingsPanelView {
                 self.keys_tr("project-move-to-credentials-file", cx),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                move_keys_to_credentials(&root);
+                if !move_keys_to_credentials(&root) {
+                    tell_credentials_not_written(&root, cx);
+                }
                 this.reload_keys(cx);
             }));
             column = column.child(inline_bar(
@@ -649,7 +670,9 @@ impl SettingsPanelView {
                     for id in &ids {
                         this.apply_typed_names(id, cx);
                     }
-                    create_credentials(&root);
+                    if !create_credentials(&root) {
+                        tell_credentials_not_written(&root, cx);
+                    }
                     this.reload_keys(cx);
                 })),
             ),
@@ -715,6 +738,15 @@ mod tests {
         let trusted = keys_state(&project(true), &providers);
         assert_eq!(trusted.rows[0].used, KeyUsed::NotFound);
         assert_eq!(trusted.rows[2].used, KeyUsed::NoFile);
+
+        let credentials = root.join(".hikari/credentials.toml");
+        fs::write(&credentials, "version = 1\n[keys\n").unwrap();
+        assert!(!move_keys_to_credentials(&root));
+        assert_eq!(
+            keys_state(&project(true), &providers).values_found,
+            ["gemini"]
+        );
+        fs::remove_file(&credentials).unwrap();
 
         assert!(move_keys_to_credentials(&root));
         let moved = keys_state(&project(true), &providers);

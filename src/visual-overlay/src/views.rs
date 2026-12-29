@@ -259,19 +259,7 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
             translate(cx, id).to_string()
         }
         ToolNotice::TextOnPathProblem(p) => {
-            let id = match p {
-                hikari_visual_tools::TextOnPathProblem::NoPath => {
-                    "visual-tools-draw-a-path-or-give"
-                }
-                hikari_visual_tools::TextOnPathProblem::NoText => "visual-tools-no-text-to-place",
-                hikari_visual_tools::TextOnPathProblem::NoMeasure => {
-                    "visual-tools-text-can-t-be-measured"
-                }
-                hikari_visual_tools::TextOnPathProblem::NoFrames => {
-                    "visual-tools-slide-needs-the-video-s"
-                }
-            };
-            translate(cx, id).to_string()
+            translate(cx, hikari_visual_tools::text_on_path_problem_id(*p)).to_string()
         }
     }
 }

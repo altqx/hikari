@@ -173,6 +173,7 @@ mod tests {
         for text in [
             "שלום Alice",
             "10 مرحبا",
+            "\u{1E900}\u{1E901}",
             "\u{200F}\u{202E}[~Find]\u{202C}\u{200F}",
         ] {
             assert_eq!(text_direction(text), LayoutDirection::Rtl, "{text:?}");

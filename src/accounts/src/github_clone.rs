@@ -159,6 +159,7 @@ pub struct GitHubRepository {
 pub struct GitHubRepoList {
     pub repositories: Vec<GitHubRepository>,
     pub includes_private: bool,
+    pub public_error: Option<AccountError>,
 }
 
 /// Validation error for a repository clone URL.
@@ -544,11 +545,12 @@ impl GitHubCloneClient {
     }
 
     /// Redeems a verified loopback callback via `POST /v1/github-app/exchange` and stores the
-    /// `ghu_`/`ghr_` grant in the local non-roaming keychain.
+    /// `ghu_`/`ghr_` grant in the local non-roaming keychain unless the flow is cancelled first.
     pub fn exchange_install_code(
         &self,
         callback: &AuthCallback,
     ) -> Result<GitHubAppGrant, AccountError> {
+        callback.ensure_not_cancelled()?;
         let session_epoch_before = self.accounts.session_epoch();
         let grant_epoch_before = self.grant_epoch.load(Ordering::Acquire);
         let resp: GitHubAppTokenResponse = self.accounts.post_json_authed(
@@ -560,7 +562,12 @@ impl GitHubCloneClient {
             },
         )?;
         let grant = grant_from_response(resp)?;
+        callback.ensure_not_cancelled()?;
         self.save_grant_if_current(session_epoch_before, grant_epoch_before, &grant)?;
+        if let Err(cancelled) = callback.ensure_not_cancelled() {
+            self.clear_grant_if_current(grant_epoch_before);
+            return Err(cancelled);
+        }
         Ok(grant)
     }
 
@@ -667,18 +674,21 @@ impl GitHubCloneClient {
     pub fn list_repositories(&self, github_login: &str) -> Result<GitHubRepoList, AccountError> {
         if self.is_connected()? {
             let private_repos = self.list_installation_repositories()?;
-            let public_repos = self
-                .list_public_repositories(github_login)
-                .unwrap_or_default();
+            let (public_repos, public_error) = match self.list_public_repositories(github_login) {
+                Ok(repos) => (repos, None),
+                Err(err) => (Vec::new(), Some(err)),
+            };
             Ok(GitHubRepoList {
                 repositories: merge_repositories(private_repos, public_repos),
                 includes_private: true,
+                public_error,
             })
         } else {
             let repositories = self.list_public_repositories(github_login)?;
             Ok(GitHubRepoList {
                 repositories,
                 includes_private: false,
+                public_error: None,
             })
         }
     }
@@ -1409,6 +1419,46 @@ mod tests {
 
         accounts_server.finish();
         github_server.finish();
+    }
+
+    #[test]
+    fn refused_public_listing_keeps_installation_repositories_and_reports_the_error() {
+        let server = MockHttpServer::spawn(3, |req| {
+            let path = req.path.split('?').next().unwrap();
+            match path {
+                "/user/installations" => (200, br#"{"installations":[{"id":42}]}"#.to_vec()),
+                "/user/installations/42/repositories" => (
+                    200,
+                    serde_json::to_vec(&json!({
+                        "repositories": [{
+                            "full_name": "octocat/secret-subs",
+                            "clone_url": "https://github.com/octocat/secret-subs.git",
+                            "private": true
+                        }]
+                    }))
+                    .unwrap(),
+                ),
+                "/users/octocat/repos" => (403, br#"{"message":"rate limited"}"#.to_vec()),
+                other => panic!("unexpected GitHub API request: {other}"),
+            }
+        });
+        let (account_client, _) = signed_in_account_client("http://127.0.0.1:9");
+        let clone_client =
+            GitHubCloneClient::with_github_api_base_url(account_client, &server.base_url).unwrap();
+        clone_client
+            .save_grant(&GitHubAppGrant::new(
+                "ghu_live".to_owned(),
+                3600,
+                "ghr_live".to_owned(),
+                None,
+            ))
+            .unwrap();
+
+        let list = clone_client.list_repositories("octocat").unwrap();
+        assert_eq!(list.repositories.len(), 1);
+        assert!(list.includes_private);
+        assert!(list.public_error.is_some());
+        server.finish();
     }
 
     #[test]

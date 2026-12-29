@@ -226,28 +226,21 @@ pub fn add_recent_selection(mut recent: Vec<Vec<u8>>, text: &[u8]) -> Vec<Vec<u8
     recent
 }
 
-/// Builds an anchored alternation over style names, escaping only `\ | [ ] ( ) * + .`.
+/// A regular expression that matches only the whole given style names.
 pub fn styles_pattern(styles: &[Vec<u8>]) -> Vec<u8> {
-    let mut joined = Vec::new();
+    let mut out = b"^(?:".to_vec();
     for (i, style) in styles.iter().enumerate() {
         if i > 0 {
-            joined.push(b',');
+            out.push(b'|');
         }
-        joined.extend_from_slice(style);
-    }
-    let mut out = Vec::with_capacity(joined.len() + 2);
-    out.push(b'^');
-    for &b in &joined {
-        match b {
-            b',' => out.push(b'|'),
-            b'\\' | b'|' | b'[' | b']' | b'(' | b')' | b'*' | b'+' | b'.' => {
+        for &b in style {
+            if br"\|[](){}*+.?^$".contains(&b) {
                 out.push(b'\\');
-                out.push(b);
             }
-            _ => out.push(b),
+            out.push(b);
         }
     }
-    out.push(b'$');
+    out.extend_from_slice(b")$");
     out
 }
 

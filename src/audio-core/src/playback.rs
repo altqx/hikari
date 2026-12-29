@@ -93,27 +93,27 @@ pub fn legacy_play_range(
     start_ms: i32,
     end_ms: i32,
 ) -> PlayRange {
-    let mut start = (i64::from(start_ms) * i64::from(sample_rate) / 1000) as i32;
+    let mut start = i64::from(start_ms) * i64::from(sample_rate) / 1000;
     let mut end = if end_ms != -1 {
-        (i64::from(end_ms) * i64::from(sample_rate) / 1000) as i32
+        i64::from(end_ms) * i64::from(sample_rate) / 1000
     } else {
-        (num_samples - 1) as i32
+        num_samples - 1
     };
     if start < 0 {
         start = 0;
     }
-    if i64::from(start) >= num_samples {
-        start = (num_samples - 1) as i32;
+    if start >= num_samples {
+        start = num_samples - 1;
     }
-    if i64::from(end) >= num_samples {
-        end = (num_samples - 1) as i32;
+    if end >= num_samples {
+        end = num_samples - 1;
     }
     if end < start {
         end = start;
     }
     PlayRange {
-        start: i64::from(start),
-        count: i64::from(end) - i64::from(start),
+        start,
+        count: end - start,
     }
 }
 
@@ -240,9 +240,8 @@ impl<P: AudioPlayerPort> AudioPlayback<P> {
         if position > self.player.start_position() && position < self.player.end_position() {
             let pos_x = view.x_at_sample(position) as i32;
             if follow && (pos_x < Self::EDGE || pos_x > view.width() - Self::EDGE) {
-                let go_to =
-                    (position - i64::from(Self::EDGE) * i64::from(view.samples())).max(0) as i32;
-                view.update_position(i64::from(go_to), true, scrollbar_thickness);
+                let go_to = (position - i64::from(Self::EDGE) * i64::from(view.samples())).max(0);
+                view.update_position(go_to, true, scrollbar_thickness);
                 return Redraw::Image;
             }
             self.x = view.x_at_sample(position);
@@ -632,6 +631,13 @@ mod tests {
             PlayRange {
                 start: 48_000,
                 count: 0
+            }
+        );
+        assert_eq!(
+            legacy_play_range(48_000, 3_456_000_000, 46_800_000, 46_801_000),
+            PlayRange {
+                start: 2_246_400_000,
+                count: 48_000
             }
         );
     }

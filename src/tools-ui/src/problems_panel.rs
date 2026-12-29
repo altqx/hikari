@@ -39,13 +39,13 @@ use hikari_shell::controls::{
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
     DocumentSessionEntity, EditedCaret, EditorFocusEntity, EmptyStateView, GeneratedLinesChanged,
-    GeneratedLinesStore, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
-    LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
-    MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
-    ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window, active_theme,
-    edited_caret, file_drop_area, panel_padding_px, panel_statuses, post_notice, show_context_menu,
-    show_line_in_grid, show_panel,
+    GeneratedLinesReady, GeneratedLinesStore, I18nEntity, I18nHandle, LocaleChanged,
+    LocaleDirectionExt as _, LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor,
+    PanelHost, PanelRegistration, ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity,
+    SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_shell_window,
+    active_theme, edited_caret, file_drop_area, panel_padding_px, panel_statuses, post_notice,
+    show_context_menu, show_line_in_grid, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
 use hikari_theme::{Colour, TypeRole, UiFontStyled as _};
@@ -1100,7 +1100,7 @@ pub struct ProblemsPanelView {
     synced_documents: (Option<DocumentId>, Vec<ReadKey>),
     shown_markers: Vec<ProblemMarker>,
     follow_queued: bool,
-    /// How often the generated Lines of a Document changed.
+    /// How often the generated Lines of a Document changed or were finished.
     made_changes: u64,
     session_subs: HashMap<DocumentId, Subscription>,
     listed: RefCell<Option<Rc<Listed>>>,
@@ -1113,6 +1113,7 @@ pub struct ProblemsPanelView {
     _external_sub: Subscription,
     _workspace_sub: Subscription,
     _made_sub: Subscription,
+    _ready_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for ProblemsPanelView {}
@@ -1169,6 +1170,10 @@ impl ProblemsPanelView {
             this.made_changes += 1;
             cx.notify();
         });
+        let _ready_sub = cx.subscribe(&made, |this, _, _: &GeneratedLinesReady, cx| {
+            this.made_changes += 1;
+            cx.notify();
+        });
         let qc_messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
@@ -1217,6 +1222,7 @@ impl ProblemsPanelView {
             _external_sub,
             _workspace_sub,
             _made_sub,
+            _ready_sub,
         };
         panel.queue_follow(cx);
         panel
@@ -1687,8 +1693,10 @@ impl ProblemsPanelView {
                     self.file_entry(index, found, file, document, &name, i18n)
                 });
                 let of_blocks = made_problems::entries(id, document, &name, cx);
+                let of_changes = made_problems::lost_change_entries(id, document, &name, cx);
                 let of_groups = made_problems::split_entries(document, &name, i18n);
-                let mut found: Vec<_> = of_text.chain(of_blocks).chain(of_groups).collect();
+                let of_lines = of_blocks.into_iter().chain(of_changes);
+                let mut found: Vec<_> = of_text.chain(of_lines).chain(of_groups).collect();
                 found.sort_by_key(|entry| entry.severity != ProblemSeverity::Error);
                 found.truncate(MOST_PROBLEMS_PER_DOCUMENT);
                 problems = found.len();
@@ -1967,18 +1975,29 @@ impl ProblemsPanelView {
             .as_ref()
             .map(|(id, ent)| (*id, ent.read(cx).session()));
         let target = session.map(|(id, s)| (ReadKey::of(id, s), s.document()));
+        let edited = match self.qc_editing {
+            QcEditing::Note(index) => self.qc.notes().get(index).cloned(),
+            _ => None,
+        };
+        let edited_file_note = match self.qc_editing {
+            QcEditing::FileNote(index) => self.file_notes.id_at(index),
+            _ => None,
+        };
+        let same_document = self.qc.document() == target.map(|(key, _)| key.document());
+        let adding = self.qc_add_editor.as_ref();
+        let adds_to_hss = adding.is_some_and(|editor| editor.read(cx).has_choice());
         self.qc.read(target);
         self.file_notes.read(target);
-        if let QcEditing::Note(index) = self.qc_editing
-            && index >= self.qc.total()
-        {
-            self.qc_editing = QcEditing::None;
-        }
-        if let QcEditing::FileNote(index) = self.qc_editing
-            && index >= self.file_notes.len()
-        {
-            self.qc_editing = QcEditing::None;
-        }
+        self.qc_editing = match self.qc_editing {
+            QcEditing::New if same_document || !adds_to_hss => QcEditing::New,
+            QcEditing::Note(index) if same_document => edited
+                .and_then(|note| self.qc.place_of(&note, index))
+                .map_or(QcEditing::None, QcEditing::Note),
+            QcEditing::FileNote(_) if same_document => edited_file_note
+                .and_then(|id| self.file_notes.place_of(&id))
+                .map_or(QcEditing::None, QcEditing::FileNote),
+            _ => QcEditing::None,
+        };
     }
 
     pub fn qc_editable(&self, cx: &App) -> bool {
@@ -2120,10 +2139,21 @@ impl ProblemsPanelView {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.add_qc_note_as(ms, section, text, false, cx)
+    }
+
+    fn add_qc_note_as(
+        &mut self,
+        ms: i64,
+        section: &str,
+        text: &str,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let note = normalised_qc_note(QcNote {
             ms: ms.max(0),
             section: section.as_bytes().to_vec(),
-            done: false,
+            done,
             text: text.as_bytes().to_vec(),
         });
         if note.text.is_empty() {
@@ -2184,9 +2214,10 @@ impl ProblemsPanelView {
             return false;
         }
         notes.remove(index);
+        let edited = self.qc_editing == QcEditing::Note(index);
         let ok = self.write_qc_notes(notes, "Delete QC note", None, cx);
         self.list_wants_focus |= ok;
-        if ok && self.qc_editing == QcEditing::Note(index) {
+        if ok && edited {
             self.qc_editing = QcEditing::None;
         }
         ok
@@ -2401,8 +2432,11 @@ impl ProblemsPanelView {
                 choice,
             } => {
                 if let Some(choice) = choice {
+                    let editing = self.qc_editing;
                     if self.save_chosen_note(*ms, section, text, *done, choice, cx) {
                         self.stop_editing(cx);
+                    } else {
+                        self.qc_editing = editing;
                     }
                     return;
                 }
@@ -4152,24 +4186,130 @@ mod tests {
         file: &str,
         cx: &mut TestAppContext,
     ) -> (Entity<ProblemsPanelView>, Entity<WorkspaceEntity>) {
+        let staged = StagedOpen {
+            path: "ep.hss".into(),
+            loaded: open_hss(file.as_bytes(), None),
+            file_bytes: file.as_bytes().to_vec(),
+            replaces: None,
+        };
+        panel_of(staged, cx)
+    }
+
+    fn panel_of(
+        staged: StagedOpen,
+        cx: &mut TestAppContext,
+    ) -> (Entity<ProblemsPanelView>, Entity<WorkspaceEntity>) {
         cx.update(|cx| {
             let workspace = cx.new(|_| WorkspaceEntity::new());
             let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
             let i18n = cx.new(|_| I18nEntity::bundled());
             let problems = cx.new(|_| ProblemsEntity::new());
             let focus = cx.new(|_| EditorFocusEntity::new());
-            let staged = StagedOpen {
-                path: "ep.hss".into(),
-                loaded: open_hss(file.as_bytes(), None),
-                file_bytes: file.as_bytes().to_vec(),
-                replaces: None,
-            };
             workspace.update(cx, |ws, cx| ws.activate_staged(staged, cx).unwrap());
             let shared = workspace.clone();
             let panel =
                 cx.new(|cx| ProblemsPanelView::new(shared, settings, i18n, problems, focus, cx));
             (panel, workspace)
         })
+    }
+
+    #[gpui::test]
+    fn an_open_note_editor_and_a_chosen_section_stay_with_their_own_notes(cx: &mut TestAppContext) {
+        let staged = |path: &str, section: &str, notes: &[&str]| {
+            let mut file = String::from("[Script Info]\nScriptType: v4.00+\n");
+            for (at, text) in (1..).zip(notes) {
+                file.push_str(&format!(
+                    "Hikari QC {at}: 0:00:0{at}.00,{section},open,{text}\n"
+                ));
+            }
+            StagedOpen {
+                path: path.into(),
+                loaded: hikari_ass::load_ass(file.as_bytes()),
+                file_bytes: file.into_bytes(),
+                replaces: None,
+            }
+        };
+        let texts = |panel: &ProblemsPanelView| -> Vec<String> {
+            let notes = panel.qc.notes().iter();
+            notes
+                .map(|note| String::from_utf8_lossy(&note.text).into_owned())
+                .collect()
+        };
+        let save = |text: &str| QcEditorEvent::Save {
+            ms: 3000,
+            section: "Timing".to_owned(),
+            text: text.to_owned(),
+            done: false,
+            choice: None,
+        };
+
+        let first = staged("a.ass", "Timing", &["a1", "a2", "a3", "a4"]);
+        let (panel, workspace) = panel_of(first, cx);
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        cx.run_until_parked();
+        panel.update(cx, |panel, cx| {
+            panel.qc_editing = QcEditing::Note(2);
+            assert!(panel.remove_qc_note(0, cx));
+            panel.on_editor_event(false, &save("a3 edited"), cx);
+            assert_eq!(texts(panel), ["a2", "a3 edited", "a4"]);
+
+            panel.qc_editing = QcEditing::Note(1);
+            panel.qc.section = "Timing".to_owned();
+        });
+
+        let second = staged("b.ass", "Typo", &["b1", "b2", "b3"]);
+        workspace.update(cx, |workspace, cx| {
+            let id = workspace.activate_staged(second, cx).unwrap();
+            workspace.set_active(id, cx);
+        });
+        cx.run_until_parked();
+        panel.update(cx, |panel, cx| {
+            assert_eq!(panel.qc.rows(false).len(), 3);
+            panel.on_editor_event(false, &save("a3 again"), cx);
+            assert_eq!(texts(panel), ["b1", "b2", "b3"]);
+        });
+    }
+
+    #[gpui::test]
+    fn a_done_note_given_a_time_and_a_hidden_section_stays_done(cx: &mut TestAppContext) {
+        const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+
+[note n7c4k2pd] 1.5
+kind: qc
+section: Timing
+> Late
+
+[note m2k4q7za]
+line: k3m5x2qa
+kind: qc
+section: Timing
+done
+> Teh
+";
+        let (panel, workspace) = hss_panel(FILE, cx);
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        cx.run_until_parked();
+        panel.update(cx, |panel, cx| {
+            panel.qc.section = "Timing".to_owned();
+            panel.qc_editing = QcEditing::FileNote(0);
+            let choice = NoteChoice {
+                kind: NoteKind::Qc,
+                about: NoteAbout::Time,
+                line: None,
+                row: 0,
+            };
+            assert!(panel.save_chosen_note(3000, "Typo", "Teh", true, &choice, cx));
+            let done: Vec<bool> = panel.qc.notes().iter().map(|note| note.done).collect();
+            assert_eq!(done, [false, true]);
+        });
     }
 
     #[gpui::test]
@@ -4292,6 +4432,59 @@ section: Timing
         panel.read_with(cx, |panel, cx| {
             assert!(panel.listed(cx).entries.is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn a_change_whose_line_is_gone_is_listed_on_its_source_until_it_is_removed(
+        cx: &mut TestAppContext,
+    ) {
+        const FILE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+> Hello
+
+[change c3p6m2qa]
+source: k3m5x2qa
+by: e2b3c4d5
+at: loop 2
+was-actor: a
+actor: by hand
+";
+        let (panel, workspace) = hss_panel(FILE, cx);
+        cx.run_until_parked();
+        let session = workspace.read_with(cx, |ws, _| ws.active_session_entity().unwrap());
+        let source = session.read_with(cx, |session, _| {
+            session.document().lines().next().unwrap().id
+        });
+        panel.update(cx, |panel, cx| panel.turn_to(Page::Problems, cx));
+        let told = |panel: &ProblemsPanelView, cx: &App| {
+            let listed = panel.listed(cx);
+            let mut entries = listed.entries.iter();
+            entries
+                .find(|entry| entry.key == "hss-file:change:c3p6m2qa")
+                .cloned()
+        };
+        let lost = panel.read_with(cx, |panel, cx| told(panel, cx)).unwrap();
+        assert_eq!(lost.line_id, Some(source));
+        assert!(lost.place.ends_with(" · actor: by hand"), "{}", lost.place);
+        assert_eq!(lost.repairs[0].args, json!({ "change": "c3p6m2qa" }));
+
+        session.update(cx, |session, cx| {
+            let revision = session.session().revision();
+            let id = hikari_hss::HssId::parse("c3p6m2qa").unwrap();
+            let remove = |document: &mut SubtitleDocument| {
+                hikari_hss_session::remove_changes(document, &[id]).unwrap() == 1
+            };
+            let command = Command::new("Remove", revision, BTreeSet::new(), true, remove);
+            session.run(command, cx).unwrap();
+        });
+        cx.run_until_parked();
+        assert!(panel.read_with(cx, |panel, cx| told(panel, cx).is_none()));
     }
 
     #[test]

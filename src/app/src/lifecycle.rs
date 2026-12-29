@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,6 +8,7 @@ use hikari_automation::AutomationReset;
 use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig};
 use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, GuideSurface, open_guide};
 use hikari_updates::ExitAction;
+use hikari_webview_core::xwayland_relaunch_command;
 use serde_json::{Value, json};
 
 mod ai_files;
@@ -99,11 +101,16 @@ impl Global for Lifecycle {}
 struct Exit {
     install: Box<dyn FnOnce() -> ExitAction + Send>,
     update_restarts: bool,
+    on_xwayland: Option<PathBuf>,
 }
 
 struct AskedToQuit;
 
 impl Global for AskedToQuit {}
+
+struct RestartOnXWayland(PathBuf);
+
+impl Global for RestartOnXWayland {}
 
 static EXIT: Mutex<Option<Exit>> = Mutex::new(None);
 
@@ -327,6 +334,9 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
             let exit = updates(cx).filter(|_| asked).map(|u| Exit {
                 update_restarts: u.read(cx).installer.restart_requested,
                 install: Box::new(u.read(cx).install_at_exit()),
+                on_xwayland: cx
+                    .try_global::<RestartOnXWayland>()
+                    .map(|restart| restart.0.clone()),
             });
             *EXIT.lock().unwrap_or_else(|e| e.into_inner()) = exit;
             async {}
@@ -416,11 +426,12 @@ pub(crate) fn first_frame(cx: &mut App) {
 /// Installs a downloaded update after the event loop, then runs the installer's hand-off: deb/rpm
 /// relaunch or a restarted AppImage. The installer may start HikariSub again before this process
 /// ends, so the app's files must be written and its place as the running app given up.
-/// Without one, `again` starts the app for launches that came while it closed.
+/// Without one, the app starts again on XWayland if the user asked for that, or for the launches in
+/// `again`, which came while it closed.
 pub(crate) fn exec_exit_action(again: Option<StartAgain>) {
     let exit = EXIT.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let (mut action, update_restarts) = exit.map_or_else(Default::default, |exit| {
-        ((exit.install)(), exit.update_restarts)
+    let (mut action, update_restarts, on_xwayland) = exit.map_or_else(Default::default, |exit| {
+        ((exit.install)(), exit.update_restarts, exit.on_xwayland)
     });
     let handed_on = again.is_some();
     let StartAgain {
@@ -430,11 +441,20 @@ pub(crate) fn exec_exit_action(again: Option<StartAgain>) {
     } = again.unwrap_or_default();
     action.arguments.extend(files);
     if action.program.is_empty() {
-        if handed_on
+        if let Some(program) = on_xwayland {
+            let arguments = std::env::args_os().skip(1);
+            let arguments: Vec<OsString> = arguments
+                .chain(action.arguments.into_iter().map(OsString::from))
+                .collect();
+            let command = xwayland_relaunch_command(&program, &arguments);
+            start_detached(command, &activation_token);
+        } else if handed_on
             && !restarts_by_itself(update_restarts, &action.arguments)
             && let Some(program) = program
         {
-            start_detached(&program, &action.arguments, &activation_token);
+            let mut command = std::process::Command::new(program);
+            command.args(&action.arguments);
+            start_detached(command, &activation_token);
         }
         return;
     }
@@ -470,11 +490,9 @@ fn restarts_by_itself(update_restarts: bool, files: &[String]) -> bool {
     update_restarts && files.is_empty()
 }
 
-fn start_detached(program: &Path, files: &[String], activation_token: &str) {
-    use std::process::{Command, Stdio};
-    let mut command = Command::new(program);
+fn start_detached(mut command: std::process::Command, activation_token: &str) {
+    use std::process::Stdio;
     command
-        .args(files)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -487,6 +505,7 @@ fn start_detached(program: &Path, files: &[String], activation_token: &str) {
         command.process_group(0);
     }
     if let Err(err) = command.spawn() {
-        eprintln!("cannot start {}: {err}", program.display());
+        let program = Path::new(command.get_program()).display();
+        eprintln!("cannot start {program}: {err}");
     }
 }

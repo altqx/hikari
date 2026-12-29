@@ -664,11 +664,35 @@ fn texture_exports_give_the_engine_lines_through_every_templater() {
                        Dialogue: 0,0:00:20.00,0:00:22.00,Romaji,,0,0,0,,{\\k25}a{\\k25}ri{\\k40}ga{\\k30}to\n";
     let karaok_extra = "Dialogue: 0,0:00:17.00,0:00:19.00,Romaji,,0,0,0,,{\\k33}ha{\\k17}#{\\k29}na\n\
                         Dialogue: 0,0:00:20.00,0:00:22.00,Romaji,,0,0,0,,{\\k25}a{\\k25}ri{\\k40}ga{\\k30}to\n";
-    let pristine = pristine_script();
     let graphs = TEXTURE_CASES
         .iter()
         .map(|c| (c.label, texture_case_graph(c)))
         .chain(TEXTURE_GRAPHS.iter().map(|&(l, g)| (l, g.to_owned())));
+    exports_give_the_engine_lines(graphs, stock_extra, karaok_extra);
+}
+
+#[test]
+fn character_build_exports_keep_ass_escapes_whole() {
+    let graph = r#"{"format": 1, "nodes": [
+    {"id": "units", "type": "units.for_each", "fields": {"unit": "char", "skip_blank": true}},
+    {"id": "info", "type": "units.info"},
+    {"id": "left", "type": "tags.tag", "fields": {"tag": "fscx"}},
+    {"id": "b", "type": "output.build", "fields": {"per": "line"}},
+    {"id": "e", "type": "output.emit"}],
+  "wires": [
+    {"from": "units.units", "to": "b.units"}, {"from": "info.left", "to": "left.value"},
+    {"from": "left.tags", "to": "b.tags"}, {"from": "b.units", "to": "e.units"}]}"#;
+    let extra =
+        "Dialogue: 0,0:00:20.00,0:00:22.00,Romaji,,0,0,0,,{\\k25}a\\Nri{\\k25}ga\\hto{\\k40}\\n\n";
+    exports_give_the_engine_lines([("characters", graph.to_owned())], extra, extra);
+}
+
+fn exports_give_the_engine_lines(
+    graphs: impl IntoIterator<Item = (&'static str, String)>,
+    stock_extra: &str,
+    karaok_extra: &str,
+) {
+    let pristine = pristine_script();
     for (case, json) in graphs {
         let graph = parse_graph(&json).unwrap_or_else(|e| panic!("{case}: {}", e.message));
         for kara_ok in [false, true] {

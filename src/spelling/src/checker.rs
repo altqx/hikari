@@ -3,8 +3,8 @@ use crate::scripts::{Script, Scripts, scripts_of_dictionary, word_scripts};
 use crate::segment::SpellingText;
 use crate::user_dict::{
     append_to_project_words, append_user_word, available_dictionaries_in_folders,
-    read_user_dictionary, read_word_list, remove_user_words, user_dictionary_entries,
-    user_dictionary_words, write_user_dictionary,
+    read_dictionary_text, read_user_dictionary, read_word_list, remove_user_words,
+    user_dictionary_entries, user_dictionary_words, write_user_dictionary,
 };
 use hashbrown::HashMap;
 use hikari_subtitle::SubtitleFormat;
@@ -620,8 +620,17 @@ impl SpellChecker {
     }
 
     /// Adds `word` to `UserDic.udic` and all loaded dictionaries; works even before initialization.
+    /// Returns `false` and changes nothing when the file cannot be read or saved.
     pub fn add_user_word(&mut self, word: &str) -> bool {
         if word.is_empty() || legacy_is_number(word) {
+            return false;
+        }
+        let user_path = self.user_dictionary();
+        let Ok(existing) = read_dictionary_text(&user_path) else {
+            return false;
+        };
+        let text = append_user_word(existing.as_deref(), word);
+        if !write_user_dictionary(&user_path, &text) {
             return false;
         }
         for dict in &mut self.dictionaries {
@@ -631,10 +640,6 @@ impl SpellChecker {
         }
         self.user_generation += 1;
         self.results.clear();
-        let user_path = self.user_dictionary();
-        let existing = read_user_dictionary(&user_path);
-        let text = append_user_word(existing.as_deref(), word);
-        write_user_dictionary(&user_path, &text);
         self.bump_generation();
         true
     }
@@ -659,7 +664,8 @@ impl SpellChecker {
         true
     }
 
-    /// Removes `words` from `UserDic.udic` and all loaded dictionaries; returns `false` if none matched.
+    /// Removes `words` from `UserDic.udic` and all loaded dictionaries; returns `false` if none matched
+    /// or the file cannot be saved.
     pub fn remove_words<S: AsRef<str>>(&mut self, words: &[S]) -> bool {
         let user_path = self.user_dictionary();
         if words.is_empty() || !user_path.exists() {
@@ -669,7 +675,7 @@ impl SpellChecker {
             return false;
         };
         let removed = remove_user_words(&content, words);
-        if removed.removed.is_empty() {
+        if removed.removed.is_empty() || !write_user_dictionary(&user_path, &removed.content) {
             return false;
         }
         for dict in &mut self.dictionaries {
@@ -681,7 +687,6 @@ impl SpellChecker {
         }
         self.user_generation += 1;
         self.results.clear();
-        write_user_dictionary(&user_path, &removed.content);
         self.bump_generation();
         true
     }

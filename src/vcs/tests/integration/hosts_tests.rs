@@ -1527,6 +1527,13 @@ fn a_review_reaches_each_site_in_one_piece_and_a_merge_names_the_commit_that_was
                 comment(line(Some(6), None)),
             ],
         };
+        if kind == HostKind::GitLab {
+            let refused = NewReview {
+                event: ReviewEvent::RequestChanges,
+                ..review.clone()
+            };
+            assert!(client.submit_review(&repo, &about, &refused).is_err());
+        }
         assert_eq!(client.submit_review(&repo, &about, &review), Ok(None));
         client.merge(&repo, &about, MergeMethod::Squash).unwrap();
         let requests: Vec<_> = requests

@@ -8,7 +8,8 @@ use crate::script_resolution::{
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_subtitle::{
-    IntField, LineId, Record, SharedLine, SubtitleFormat, decode_styles, style_raw_fields,
+    DocumentTime, IntField, Line, LineId, Record, SharedLine, SubtitleFormat, decode_styles,
+    style_raw_fields,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -897,6 +898,35 @@ struct Turned {
     before: LineState,
 }
 
+#[derive(Clone, Copy)]
+struct Stacking {
+    id: LineId,
+    layer: i64,
+    band: i32,
+    start: DocumentTime,
+    end: DocumentTime,
+}
+
+impl Stacking {
+    fn of(line: &Line, tags: &LineState) -> Option<Self> {
+        (tags.stacks && line.start.value < line.end.value).then(|| Self {
+            id: line.id,
+            layer: line.layer.value,
+            band: (tags.transform.an - 1) / 3,
+            start: line.start.value,
+            end: line.end.value,
+        })
+    }
+
+    fn may_push(&self, other: &Self) -> bool {
+        self.id != other.id
+            && self.layer == other.layer
+            && self.band == other.band
+            && self.start < other.end
+            && other.start < self.end
+    }
+}
+
 fn turned_lines(
     d: &SubtitleDocument,
     from: Resolution,
@@ -911,7 +941,8 @@ fn turned_lines(
         time_ms: None,
         measure: Some(&mut options.measure),
     };
-    let mut out = Vec::new();
+    let mut stacking = Vec::new();
+    let mut reached = Vec::new();
     let mut row = 0i32;
     for line in d.lines() {
         row += 1;
@@ -919,10 +950,16 @@ fn turned_lines(
             continue;
         }
         let tags = perspective::read_tags(&reader, line, &styles);
-        if !rotation.reaches(&tags) {
-            continue;
+        let own = Stacking::of(line, &tags);
+        stacking.extend(own);
+        if rotation.reaches(&tags) {
+            reached.push((row, line, tags.has_move, own));
         }
-        let read = if tags.has_move {
+    }
+    let mut out = Vec::new();
+    for (row, line, has_move, own) in reached {
+        let pushed = own.is_some_and(|own| stacking.iter().any(|other| own.may_push(other)));
+        let read = if has_move || pushed {
             None
         } else {
             perspective::read_line(&mut reader, line, &styles)

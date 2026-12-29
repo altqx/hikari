@@ -202,6 +202,27 @@ fn ai_folder_links_count_as_the_file_behind_them() {
             .unwrap();
         assert_eq!(listed["entries"], json!([]));
 
+        dir.write("top.txt", "unfinished");
+        for (glob, path) in [("/drafts/", "drafts/ep1.txt"), ("**/top.txt", "top.txt")] {
+            let mut settings = ExcludeSetting(json!([glob]));
+            let mut host = ApiHost {
+                files: Some(&mut files),
+                settings: Some(&mut settings),
+                review: Some(&mut review),
+                ..Default::default()
+            };
+            let params = json!({ "folder": "project", "path": path });
+            let read = api.call(&mut host, &caller, "files.read", &params);
+            assert_eq!(read.unwrap_err().data["reason"], "excluded", "{glob}");
+        }
+
+        let mut settings = ExcludeSetting(json!(["drafts/"]));
+        let mut host = ApiHost {
+            files: Some(&mut files),
+            settings: Some(&mut settings),
+            review: Some(&mut review),
+            ..Default::default()
+        };
         let project = dir.write(".hikari/project.toml", "kept");
         std::os::unix::fs::symlink(&project, dir.path.join("notes.txt")).unwrap();
         api.call(
@@ -400,6 +421,24 @@ fn skills_reads_only_listed_files_and_stops_at_limit() {
     assert_eq!(folder.read("s", "ref.md", 4).as_deref(), Some(&b"abcd"[..]));
     assert!(folder.read("s", ".hidden", 100).is_none());
     assert!(folder.read("s", "../other", 100).is_none());
+
+    dir.write("big/SKILL.md", "---\ndescription: ok\n---\n");
+    dir.write("big/a-notes.md", "notes");
+    for i in 0..99 {
+        dir.write(&format!("big/a/{i:02}.md"), "part");
+    }
+    let skills = folder.skills();
+    let listed = &skills[0].files;
+    assert!(listed.iter().any(|file| file == "a-notes.md"));
+    for i in 0..99 {
+        let name = format!("a/{i:02}.md");
+        assert_eq!(
+            folder.read("big", &name, 100).is_some(),
+            listed.contains(&name),
+            "{name}"
+        );
+    }
+    assert!(folder.read("big", "a-notes.md", 100).is_some());
 }
 
 #[test]

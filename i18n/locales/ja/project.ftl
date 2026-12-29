@@ -135,3 +135,5 @@ project-show-name = 作品名
 project-an-empty-line-uses-yours = 空欄にすると個人設定を使用します。このフォルダーを信頼するまでは個人のアクティビティが表示されます。
 
 project-what-shows-stays-yours-a = 表示範囲は個人設定のまま維持されます。プロジェクト側からファイル名やプロジェクト名を公開することはできません。
+
+project-keys-not-written = { $arg1 } にキーを保存できませんでした。ファイルの内容が正しいか、フォルダーが読み取り専用でないかを確認してください。

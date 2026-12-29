@@ -166,6 +166,92 @@ fn lpeg_luabins_unicode_and_lfs_preloads_work() {
     assert_eq!(result.4, "directory");
 }
 
+#[cfg(unix)]
+const CHILD: &str = "HIKARI_LUAJIT_TEST_CHILD";
+
+#[cfg(unix)]
+fn run_in_child(test: &str, shell_setup: &str) -> std::process::Output {
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{shell_setup} exec \"$0\" --exact {test}"))
+        .arg(std::env::current_exe().expect("this test binary"))
+        .env(CHILD, "1")
+        .output()
+        .expect("run the child")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_a_script_starts_does_not_hold_the_protocol_pipe() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+
+    if std::env::var_os(CHILD).is_some() {
+        let mut protocol = hikari_luajit::protect_protocol_stdout().expect("protocol channel");
+        let fd = protocol.as_raw_fd();
+        let lua = new_lua().expect("new_lua");
+        lua.load(format!("os.execute('echo leaked >&{fd}')"))
+            .exec()
+            .expect("os.execute");
+        protocol.write_all(b"a frame").expect("write the protocol");
+        return;
+    }
+    let child = run_in_child(
+        "a_program_a_script_starts_does_not_hold_the_protocol_pipe",
+        "",
+    );
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success(), "{stdout}");
+    assert!(stdout.contains("a frame"), "{stdout}");
+    assert!(!stdout.contains("leaked"), "{stdout}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_memory_limit_holds_under_a_finite_hard_limit() {
+    if std::env::var_os(CHILD).is_some() {
+        hikari_luajit::limit_memory(4 << 30);
+        let limits = std::fs::read_to_string("/proc/self/limits").expect("limits");
+        let data = limits
+            .lines()
+            .find_map(|line| line.strip_prefix("Max data size"))
+            .expect("the data limit");
+        let data: Vec<&str> = data.split_whitespace().take(2).collect();
+        assert_eq!(data, ["4294967296", "8589934592"]);
+        return;
+    }
+    let child = run_in_child(
+        "the_memory_limit_holds_under_a_finite_hard_limit",
+        "ulimit -d 8388608 &&",
+    );
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn file_calls_take_utf8_paths() {
+    let folder = std::env::temp_dir().join(format!("hikari-luajit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("folder");
+    let (made, renamed) = (folder.join("ไทย.txt"), folder.join("日本語.txt"));
+    let lua = new_lua().expect("new_lua");
+    let run = |code: &str| {
+        lua.load(code)
+            .call::<()>((made.to_str().unwrap(), renamed.to_str().unwrap()))
+            .expect(code);
+    };
+    run("local f = assert(io.open(..., 'wb')) f:write('text') f:close()");
+    assert_eq!(std::fs::read(&made).expect("the made file"), b"text");
+    run("assert(os.rename(...))");
+    assert_eq!(std::fs::read(&renamed).expect("the renamed file"), b"text");
+    run("assert(os.remove((select(2, ...))))");
+    assert!(!renamed.exists());
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
 #[test]
 fn sandboxed_lua_locks_string_metatable_and_excludes_unsafe_libs() {
     let lua = new_sandboxed_lua().expect("sandboxed lua");

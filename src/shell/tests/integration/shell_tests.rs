@@ -457,6 +457,13 @@ fn launch_args_app_links_and_crash_records() {
         Some(PathBuf::from("C:/Users/alice/ep 01.ass"))
     );
     assert_eq!(parse_file_url("file://remote.host/tmp/ep.ass"), None);
+    for (url, path) in [
+        ("file:///tmp/ep.ass#t=10", "/tmp/ep.ass"),
+        ("file:///tmp/ep.ass?x=/y", "/tmp/ep.ass"),
+        ("file:///tmp/%23ep%3F.ass", "/tmp/#ep?.ass"),
+    ] {
+        assert_eq!(parse_file_url(url), Some(PathBuf::from(path)));
+    }
 
     let files = launch_files(
         [
@@ -689,24 +696,31 @@ impl Render for Notices {
 
 #[gpui::test]
 fn a_notice_posted_before_the_first_draw_fades_only_after_it(cx: &mut gpui::TestAppContext) {
-    let fade = std::time::Duration::from_secs(5);
     let i18n = cx.new(|_| I18nEntity::bundled());
-    let host = cx.new(|_| ToastHost::new(i18n));
-    let (id, later) = host.update(cx, |h, cx| {
-        let id = h.push(ToastLevel::Info, "notice", None, cx);
-        let later = std::time::Instant::now() + 2 * fade;
-        assert_eq!(h.prune_expired(later, cx), 0);
-        (id, later)
-    });
-    let before_draw = std::time::Instant::now();
-    let shown = host.clone();
-    cx.add_window(|_, _| Notices(shown));
-    cx.run_until_parked();
-    host.update(cx, |h, cx| {
-        let ends = h.toast(id).and_then(|toast| toast.expires_at).unwrap();
-        assert!(ends >= before_draw + fade && ends < later + fade);
-        assert_eq!(h.prune_expired(ends, cx), 1);
-    });
+    for (ttl, seconds) in [(None, 5), (Some(8), 8)] {
+        let fade = std::time::Duration::from_secs(seconds);
+        let ttl = ttl.map(std::time::Duration::from_secs);
+        let host = cx.new(|_| ToastHost::new(i18n.clone()));
+        let (id, later) = host.update(cx, |h, cx| {
+            let id = h.push(ToastLevel::Info, "notice", ttl, cx);
+            let later = std::time::Instant::now() + 2 * fade;
+            assert_eq!(h.prune_expired(later, cx), 0);
+            (id, later)
+        });
+        let before_draw = std::time::Instant::now();
+        let shown = host.clone();
+        cx.add_window(|_, _| Notices(shown));
+        cx.run_until_parked();
+        host.update(cx, |h, cx| {
+            let ends = h.toast(id).and_then(|toast| toast.expires_at).unwrap();
+            assert!(ends >= before_draw + fade && ends < later + fade);
+            h.set_hovered(Some(id), cx);
+            h.set_hovered(None, cx);
+            let ends_after_hover = h.toast(id).and_then(|toast| toast.expires_at).unwrap();
+            assert!(ends_after_hover >= ends && ends_after_hover < later + fade);
+            assert_eq!(h.prune_expired(ends_after_hover, cx), 1);
+        });
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

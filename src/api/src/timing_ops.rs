@@ -4,7 +4,9 @@ use hikari_ass::ass_time_text;
 use hikari_document::{
     Command, CommandRefusal, DocumentId, DocumentSession, DocumentTime, SubtitleDocument,
 };
-use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat, TimeField};
+use hikari_subtitle::{
+    FrameRate, Line, LineId, Rounding, SharedLine, SubtitleFormat, TimeField, mul_div,
+};
 use hikari_tools::shift_times::change_tag_times;
 use serde_json::{Value, json};
 
@@ -23,6 +25,18 @@ fn ms_of(field: &TimeField) -> i64 {
 
 fn snap_cs(ms: i64) -> i64 {
     (ms.max(0) / 10) * 10
+}
+
+fn next_cs(ms: i64) -> i64 {
+    snap_cs(ms + 9)
+}
+
+fn moved_by(ms: i64, delta_ms: i64) -> i64 {
+    if delta_ms == 0 {
+        ms
+    } else {
+        snap_cs(ms + delta_ms)
+    }
 }
 
 fn time_field(ms: i64) -> TimeField {
@@ -216,23 +230,23 @@ fn check_writable_and_revision(
     Ok((doc_id, rev))
 }
 
-fn micro_dvd_fps(document: &SubtitleDocument) -> Option<f64> {
-    if document.parts().format != SubtitleFormat::MicroDvd {
-        return None;
-    }
-    let Some(rate) = document.parts().frame_rate else {
-        return Some(0.0);
-    };
-    Some(rate.numerator as f64 / rate.denominator as f64)
+fn micro_dvd_rate(document: &SubtitleDocument) -> Option<FrameRate> {
+    document
+        .parts()
+        .frame_rate
+        .filter(|rate| document.parts().format == SubtitleFormat::MicroDvd && rate.numerator > 0)
 }
 
-fn apply_frame_for_microdvd(ms: i64, fps: Option<f64>) -> Option<i64> {
-    let fps = fps?;
-    if fps > 0.0 {
-        Some(((ms.max(0) as f32) * ((fps as f32) / 1000.0)).ceil() as i64)
-    } else {
-        None
-    }
+fn apply_frame_for_microdvd(ms: i64, rate: Option<FrameRate>) -> Option<i64> {
+    let rate = rate?;
+    mul_div(
+        ms.max(0),
+        rate.numerator,
+        rate.denominator,
+        1000,
+        Rounding::Ceil,
+    )
+    .ok()
 }
 
 fn commit_timing_edits(
@@ -294,7 +308,7 @@ fn commit_timing_edits(
 
         let before = caller.reviewed.then(|| session.document().clone());
         let previous = session.content_id();
-        let fps = micro_dvd_fps(session.document());
+        let rate = micro_dvd_rate(session.document());
         let version = session.next_change_version();
         let touches: BTreeSet<LineId> = active_edits.iter().map(|e| e.line).collect();
 
@@ -312,21 +326,17 @@ fn commit_timing_edits(
                     let mut updated = (**existing).clone();
                     let mut line_changed = false;
 
-                    let new_start = time_field(edit.after_start_ms);
-                    if updated.start.value != new_start.value
-                        || updated.start.lexeme != new_start.lexeme
-                    {
-                        updated.start = new_start;
-                        if let Some(frame) = apply_frame_for_microdvd(edit.after_start_ms, fps) {
+                    if edit.before_start_ms != edit.after_start_ms {
+                        updated.start = time_field(edit.after_start_ms);
+                        if let Some(frame) = apply_frame_for_microdvd(edit.after_start_ms, rate) {
                             updated.set_start_frame(Some(frame));
                         }
                         line_changed = true;
                     }
 
-                    let new_end = time_field(edit.after_end_ms);
-                    if updated.end.value != new_end.value || updated.end.lexeme != new_end.lexeme {
-                        updated.end = new_end;
-                        if let Some(frame) = apply_frame_for_microdvd(edit.after_end_ms, fps) {
+                    if edit.before_end_ms != edit.after_end_ms {
+                        updated.end = time_field(edit.after_end_ms);
+                        if let Some(frame) = apply_frame_for_microdvd(edit.after_end_ms, rate) {
                             updated.set_end_frame(Some(frame));
                         }
                         line_changed = true;
@@ -791,12 +801,12 @@ pub(crate) fn op_timing_fix_overlaps(
                     let target_end = snap_cs(next.start - min_gap_ms);
                     prev.end = target_end.max(min_prev_end).min(prev.end);
                     if prev.end + min_gap_ms > next.start {
-                        let pushed = snap_cs(prev.end + min_gap_ms);
+                        let pushed = next_cs(prev.end + min_gap_ms);
                         next.start = pushed.min(max_next_start).max(next.start);
                     }
                 }
                 "trim_next" => {
-                    let target_start = snap_cs(prev.end + min_gap_ms);
+                    let target_start = next_cs(prev.end + min_gap_ms);
                     next.start = target_start.min(max_next_start).max(next.start);
                     if prev.end + min_gap_ms > next.start {
                         prev.end = snap_cs(next.start - min_gap_ms)
@@ -809,14 +819,14 @@ pub(crate) fn op_timing_fix_overlaps(
                     let half_gap = min_gap_ms / 2;
                     let target_prev_end = snap_cs(mid - half_gap);
                     prev.end = target_prev_end.max(min_prev_end).min(prev.end);
-                    let target_next_start = snap_cs(prev.end + min_gap_ms);
+                    let target_next_start = next_cs(prev.end + min_gap_ms);
                     next.start = target_next_start.min(max_next_start).max(next.start);
                 }
                 "shift_next" => {
-                    let delta = snap_cs(violation);
-                    let delta = if delta < violation { delta + 10 } else { delta };
-                    next.start = snap_cs(next.start + delta);
-                    next.end = snap_cs(next.end + delta).max(next.start + next_min);
+                    let shifted = next_cs(next.start + violation);
+                    let delta = shifted - next.start;
+                    next.start = shifted;
+                    next.end = snap_cs(next.end + delta).max(snap_cs(next.start + next_min));
                 }
                 _ => {}
             }
@@ -969,10 +979,10 @@ pub(crate) fn op_timing_apply_lead(
         let orig_start = ms_of(&line.start);
         let orig_end = ms_of(&line.end);
         let min_dur = min_duration_ms.min((orig_end - orig_start).max(10));
-        let shifted_start = snap_cs(orig_start + shift_ms);
-        let shifted_end = snap_cs(orig_end + shift_ms).max(shifted_start + min_dur);
-        let mut start = snap_cs(shifted_start - lead_in_ms);
-        let mut end = snap_cs(shifted_end + lead_out_ms).max(start + min_dur);
+        let shifted_start = moved_by(orig_start, shift_ms);
+        let shifted_end = moved_by(orig_end, shift_ms).max(snap_cs(shifted_start + min_dur));
+        let mut start = moved_by(shifted_start, -lead_in_ms);
+        let mut end = moved_by(shifted_end, lead_out_ms).max(snap_cs(start + min_dur));
 
         let mut immutable_next_start = None;
         if let Some(neighbors) = immutable_by_layer.get(&line.layer.value) {
@@ -997,9 +1007,9 @@ pub(crate) fn op_timing_apply_lead(
                     && start < p_end + required_gap
                     && (start < shifted_start || min_gap_ms.is_some())
                 {
-                    start = snap_cs(p_end + required_gap)
-                        .max(start)
-                        .min(snap_cs(end - min_dur));
+                    start = next_cs(p_end + required_gap)
+                        .min(snap_cs(end - min_dur))
+                        .max(start);
                 }
                 if let Some(n_start) = next_bound
                     && end + required_gap > n_start
@@ -1062,38 +1072,42 @@ pub(crate) fn op_timing_apply_lead(
                             .max(min_prev_end);
                     } else if cand_prev > prev_wanted {
                         prev.end = prev_wanted;
-                        next.start = snap_cs(prev.end + required_gap)
-                            .max(next_wanted)
-                            .min(max_next_start);
+                        next.start = next_cs(prev.end + required_gap)
+                            .min(max_next_start)
+                            .max(next_wanted);
                     } else {
                         prev.end = cand_prev.min(prev_wanted).max(min_prev_end);
-                        next.start = snap_cs(prev.end + required_gap)
-                            .max(next_wanted)
-                            .min(max_next_start);
+                        next.start = next_cs(prev.end + required_gap)
+                            .min(max_next_start)
+                            .max(next_wanted);
                     }
                 } else if prev_expanded {
                     prev.end = snap_cs(next.start - required_gap)
                         .min(prev_wanted)
                         .max(min_prev_end);
                 } else if next_expanded {
-                    next.start = snap_cs(prev.end + required_gap)
-                        .max(next_wanted)
-                        .min(max_next_start);
+                    next.start = next_cs(prev.end + required_gap)
+                        .min(max_next_start)
+                        .max(next_wanted);
                 } else {
                     prev.end = snap_cs(next.start - required_gap)
                         .min(prev_wanted)
                         .max(min_prev_end);
                 }
             }
+        }
 
-            if let Some(close_max) = max_gap_close_ms {
-                let bound_start = match prev.immutable_next_start {
-                    Some(imm) if imm < next.start => imm,
-                    _ => next.start,
+        if let Some(close_max) = max_gap_close_ms {
+            for i in 0..track.len() {
+                let next_start = track.get(i + 1).map(|next| next.start);
+                let line = &mut track[i];
+                let bounds = next_start.into_iter().chain(line.immutable_next_start);
+                let Some(bound_start) = bounds.min() else {
+                    continue;
                 };
-                let gap = bound_start - prev.end;
+                let gap = bound_start - line.end;
                 if gap > required_gap && gap <= close_max {
-                    prev.end = snap_cs(bound_start - required_gap);
+                    line.end = snap_cs(bound_start - required_gap).max(line.end);
                 }
             }
         }
@@ -1155,13 +1169,14 @@ pub(crate) fn op_timing_apply_lead(
     }))
 }
 
-fn strip_ass_text(raw: &[u8]) -> String {
+pub(crate) fn strip_ass_text(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let mut out = String::with_capacity(text.len());
     let mut in_block = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '{' {
+    let last_close = text.rfind('}');
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == '{' && last_close.is_some_and(|close| at < close) {
             in_block = true;
             continue;
         }
@@ -1173,7 +1188,7 @@ fn strip_ass_text(raw: &[u8]) -> String {
             continue;
         }
         if c == '\\'
-            && let Some(&next) = chars.peek()
+            && let Some(&(_, next)) = chars.peek()
             && matches!(next, 'N' | 'n' | 'h')
         {
             chars.next();

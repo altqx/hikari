@@ -33,12 +33,12 @@ const EDITOR_MODE_OF: [i32; EDITOR_MODES] = [
     VectorEditor::DELETE,
 ];
 
-pub fn text_on_path_problem_text(problem: TextOnPathProblem) -> &'static str {
+pub const fn text_on_path_problem_id(problem: TextOnPathProblem) -> &'static str {
     match problem {
-        TextOnPathProblem::NoPath => "Draw a path, or give the line a vector clip",
-        TextOnPathProblem::NoText => "No text to place",
-        TextOnPathProblem::NoMeasure => "Text can\u{2019}t be measured here",
-        TextOnPathProblem::NoFrames => "Slide needs the video\u{2019}s frames",
+        TextOnPathProblem::NoPath => "visual-tools-draw-a-path-or-give",
+        TextOnPathProblem::NoText => "visual-tools-no-text-to-place",
+        TextOnPathProblem::NoMeasure => "visual-tools-text-can-t-be-measured",
+        TextOnPathProblem::NoFrames => "visual-tools-slide-needs-the-video-s",
     }
 }
 
@@ -604,14 +604,15 @@ impl VisualTool for TextOnPathTool {
         let notice = if let Some(problem) = self.problem
             && problem != TextOnPathProblem::NoPath
         {
-            Some(text_on_path_problem_text(problem))
+            Some(text_on_path_problem_id(problem))
         } else if self.overflow >= 0.5 {
-            Some("The text is longer than the path. The last graphemes continue along its end.")
+            Some("visual-tools-the-text-is-longer-than")
         } else {
             None
         };
         if let Some(notice) = notice {
-            let (w, h) = host.measure_label(notice);
+            let text = host.message(notice);
+            let (w, h) = host.measure_label(&text);
             let margin = (12.0 * out.unit) as i32;
             out.texts.push(OverlayText {
                 rect: IntRect::new(
@@ -620,7 +621,7 @@ impl VisualTool for TextOnPathTool {
                     video.left + margin + w,
                     video.bottom - margin,
                 ),
-                text: notice.to_owned(),
+                text,
                 argb: NOTICE_TEXT,
                 outline: true,
                 pixel_size: 0,

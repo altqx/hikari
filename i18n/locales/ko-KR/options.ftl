@@ -322,6 +322,8 @@ options-glossary = 용어집
 
 options-change-the-active-line-when = 선택에 추가할 때 활성 줄 변경
 
+options-do-not-centre-the-active = 활성 줄로 이동할 때 가운데에 맞추지 않기
+
 options-keep-the-selection-when-duplicating = 줄 복제 시 선택 유지
 
 options-find-the-visible-line-after = 전체 화면 종료 후 보이는 줄 찾기

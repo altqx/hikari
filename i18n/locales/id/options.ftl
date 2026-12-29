@@ -313,6 +313,8 @@ options-glossary = Glosarium
 
 options-change-the-active-line-when = Ubah baris aktif saat menambah ke pilihan
 
+options-do-not-centre-the-active = Jangan pusatkan baris aktif saat berpindah ke baris itu
+
 options-keep-the-selection-when-duplicating = Pertahankan pilihan saat menduplikat baris
 
 options-find-the-visible-line-after = Temukan baris terlihat setelah keluar dari layar penuh

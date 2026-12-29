@@ -1064,6 +1064,10 @@ pub fn find_misspells(
     if check_buf.len() != offsets.len() {
         return Vec::new();
     }
+    let lower = |s: &str| -> String { s.chars().map(|c| cases.to_lower(c)).collect() };
+    if !lower(&check_buf).contains(&lower(find)) {
+        return Vec::new();
+    }
     let same_no_case = |a: &str, b: &str| {
         let mut ia = a.chars();
         let mut ib = b.chars();
@@ -1099,12 +1103,13 @@ pub fn find_misspells(
     out
 }
 
-/// Replaces `text[range]` with `replacement`, preserving `{...}` blocks inside the word.
+/// Replaces `text[range]` with `replacement`, preserving the tag blocks of `format` inside the word.
 /// Returns the byte offset immediately after the replacement.
 pub fn replace_misspell(
     misspell: &str,
     replacement: &str,
     range: Range<usize>,
+    format: SubtitleFormat,
     text: &mut String,
 ) -> usize {
     if range.start > range.end || range.start > text.len() || !text.is_char_boundary(range.start) {
@@ -1122,17 +1127,18 @@ pub fn replace_misspell(
     }
     let mut new_replace = String::with_capacity(span_len.max(replacement.len()));
     let mut rep_chars = replacement.chars();
+    let syntax = syntax_of(format);
     let mut block = false;
     for ch in text[range.start..end].chars() {
         if block {
             new_replace.push(ch);
-        } else if ch == '{' {
+        } else if ch == syntax.open {
             block = true;
             new_replace.push(ch);
         } else if let Some(rc) = rep_chars.next() {
             new_replace.push(rc);
         }
-        if ch == '}' {
+        if ch == syntax.close {
             block = false;
         }
     }

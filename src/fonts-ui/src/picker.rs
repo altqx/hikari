@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
@@ -25,12 +25,12 @@ use hikari_shell::{
 };
 use hikari_subtitle::{StyleValues, SubtitleFormat};
 
-use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent};
+use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent, moved_choice};
 use crate::style_font_values;
 use crate::widgets::{
-    SMALL_TEXT_PX, below, body_input, check_glyph, chip, font_preview_style, font_sample,
-    font_sample_preview, menu_row, menu_separator, popup_frame, radio_mark, resolution_note,
-    small_label, tr_arg,
+    SMALL_TEXT_PX, body_input, check_glyph, chip, font_preview_style, font_sample,
+    font_sample_preview, menu_row, menu_separator, popup_below, popup_frame, radio_mark,
+    resolution_note, small_label, tr_arg,
 };
 
 /// Source of the text displayed and resolved in the Font Picker preview.
@@ -74,6 +74,7 @@ pub struct FontPickerState {
     search: String,
     character_filter: String,
     catalog_choice: usize,
+    chosen_catalog: String,
     resolve_request: u64,
     resolution: Option<PickerResolution>,
     _sub: Subscription,
@@ -111,12 +112,9 @@ impl FontPickerState {
                 FontCatalogsEvent::CatalogsChanged
                 | FontCatalogsEvent::FacesUpdated
                 | FontCatalogsEvent::PreviewChanged { .. } => {
-                    if this.visible {
-                        let max_choice = catalogs.read(cx).catalog_names().len() + 1;
-                        if this.catalog_choice > max_choice {
-                            this.catalog_choice = 0;
-                        }
-                    }
+                    let names = catalogs.read(cx).catalog_names();
+                    let choice = moved_choice(this.catalog_choice, &this.chosen_catalog, &names);
+                    this.choose_catalog_of(&names, choice);
                     cx.notify();
                 }
                 _ => {}
@@ -145,6 +143,7 @@ impl FontPickerState {
             search: String::new(),
             character_filter: String::new(),
             catalog_choice: 0,
+            chosen_catalog: String::new(),
             resolve_request: 0,
             resolution: None,
             _sub: sub,
@@ -404,10 +403,19 @@ impl FontPickerState {
     }
 
     pub fn choose_catalog(&mut self, choice: usize, cx: &mut Context<Self>) {
-        let max_choice = self.catalogs.read(cx).catalog_names().len() + 1;
-        self.catalog_choice = choice.min(max_choice);
+        let names = self.catalogs.read(cx).catalog_names();
+        self.choose_catalog_of(&names, choice);
         cx.emit(FontPickerEvent::Changed);
         cx.notify();
+    }
+
+    fn choose_catalog_of(&mut self, names: &[String], choice: usize) {
+        self.catalog_choice = choice.min(names.len() + 1);
+        self.chosen_catalog = self
+            .catalog_choice
+            .checked_sub(2)
+            .map(|at| names[at].clone())
+            .unwrap_or_default();
     }
 
     pub fn set_family(&mut self, family: impl Into<String>, cx: &mut Context<Self>) {
@@ -623,6 +631,7 @@ impl FontPickerView {
         cx: &mut Context<Self>,
     ) -> Self {
         let tr = |id: &str, cx: &App| crate::collector_view::tr(cx, id);
+        state.update(cx, |st, cx| st.set_search("", cx));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("fonts-search-fonts", cx)));
         let size_text = state.read(cx).size_text();
@@ -810,7 +819,7 @@ fn same_name_index(list: &[String], name: &str) -> Option<usize> {
 }
 
 impl FontPickerView {
-    fn catalogue_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn catalogue_menu(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let st = self.state.read(cx);
         let choices = st.choices(cx);
         let chosen = st.catalog_choice();
@@ -842,29 +851,26 @@ impl FontPickerView {
                     })),
             );
         }
-        menu.child(menu_separator(cx))
-            .child(
-                menu_row("font-picker-catalogue-manage", true, cx)
-                    .pl(px(32.0))
-                    .when_some(
-                        icon_element("font-catalogs", 16.0, c.text, false, window, cx),
-                        |el, i| el.child(i),
-                    )
-                    .child(crate::collector_view::tr(
-                        cx,
-                        "fonts-manage-font-catalogues",
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_popup(cx);
-                        let family = this.state.read(cx).family();
-                        crate::catalog_window_view::open_font_catalogs(Some(family), cx);
-                    })),
-            )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .into_any_element()
+        menu.child(menu_separator(cx)).child(
+            menu_row("font-picker-catalogue-manage", true, cx)
+                .pl(px(32.0))
+                .when_some(
+                    icon_element("font-catalogs", 16.0, c.text, false, window, cx),
+                    |el, i| el.child(i),
+                )
+                .child(crate::collector_view::tr(
+                    cx,
+                    "fonts-manage-font-catalogues",
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_popup(cx);
+                    let family = this.state.read(cx).family();
+                    crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+                })),
+        )
     }
 
-    fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let st = self.state.read(cx);
         let family = st.family();
         let catalogs = st.catalogs().clone();
@@ -947,11 +953,9 @@ impl FontPickerView {
                     crate::from_subtitles_view::open_fonts_from_subtitles(catalogue, cx);
                 })),
             )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .into_any_element()
     }
 
-    fn characters_popover(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn characters_popover(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = ControlColours::active(cx);
         let focused = self.characters.read(cx).focus_handle(cx).is_focused(window);
         popup_frame("font-picker-characters", cx)
@@ -1010,8 +1014,6 @@ impl FontPickerView {
                         })),
                     ),
             )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .into_any_element()
     }
 
     fn render_list(
@@ -1328,10 +1330,22 @@ impl Render for FontPickerView {
             .items_center()
             .gap(px(6.0))
             .child(search)
-            .child(below(catalogue_chip.into_any_element(), catalogue_menu))
-            .child(below(characters_chip.into_any_element(), characters_menu))
+            .child(popup_below(
+                catalogue_chip.into_any_element(),
+                catalogue_menu,
+                cx.listener(|this, _, _, cx| this.close_popup(cx)),
+            ))
+            .child(popup_below(
+                characters_chip.into_any_element(),
+                characters_menu,
+                cx.listener(|this, _, _, cx| this.close_popup(cx)),
+            ))
             .child(div().flex_1())
-            .child(below(add_button.into_any_element(), add_menu));
+            .child(popup_below(
+                add_button.into_any_element(),
+                add_menu,
+                cx.listener(|this, _, _, cx| this.close_popup(cx)),
+            ));
 
         let style_ids = [
             "font-picker-bold",

@@ -226,15 +226,13 @@ fn parse_pax_path(data: &[u8]) -> Option<String> {
         let space = data[pos..].iter().position(|&b| b == b' ')?;
         let len_str = std::str::from_utf8(&data[pos..pos + space]).ok()?;
         let rec_len: usize = len_str.parse().ok()?;
-        if rec_len == 0 || pos + rec_len > data.len() {
-            return None;
-        }
-        let rec = &data[pos + space + 1..pos + rec_len];
+        let end = pos.checked_add(rec_len)?;
+        let rec = data.get(pos + space + 1..end)?;
         let body = rec.strip_suffix(b"\n").unwrap_or(rec);
         if let Some(val) = body.strip_prefix(b"path=") {
             return std::str::from_utf8(val).ok().map(str::to_owned);
         }
-        pos += rec_len;
+        pos = end;
     }
     None
 }
@@ -268,13 +266,11 @@ fn skip_padding(r: &mut impl Read, size: u64) -> Result<(), UnpackProblem> {
 
 /// Unpacks a gzip-compressed tar archive into `into`, refusing traversal, links, collisions, and bombs.
 pub fn unpack_tar_gz(
-    archive: &Path,
+    archive: impl Read,
     into: &Path,
     limits: UnpackLimits,
 ) -> Result<(), UnpackProblem> {
-    let file =
-        File::open(archive).map_err(|_| UnpackProblem::new(UnpackProblemKind::NotAnArchive, ""))?;
-    let mut gz = GzDecoder::new(file);
+    let mut gz = GzDecoder::new(archive);
     if gz.header().is_none() {
         return Err(UnpackProblem::new(UnpackProblemKind::NotAnArchive, ""));
     }
@@ -468,7 +464,7 @@ pub fn unpack_tar_gz(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::GzEncoder;
@@ -477,7 +473,7 @@ mod tests {
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
-    struct TestEntry {
+    pub(crate) struct TestEntry {
         path: String,
         data: Vec<u8>,
         kind: u8,
@@ -486,7 +482,7 @@ mod tests {
     }
 
     impl TestEntry {
-        fn file(path: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
+        pub(crate) fn file(path: impl Into<String>, data: impl Into<Vec<u8>>) -> Self {
             Self {
                 path: path.into(),
                 data: data.into(),
@@ -526,7 +522,7 @@ mod tests {
         h
     }
 
-    fn build_tar(entries: &[TestEntry], end_blocks: bool) -> Vec<u8> {
+    pub(crate) fn build_tar(entries: &[TestEntry], end_blocks: bool) -> Vec<u8> {
         let mut out = Vec::new();
         for e in entries {
             out.extend_from_slice(&tar_header(e));
@@ -540,7 +536,7 @@ mod tests {
         out
     }
 
-    fn gzip_bytes(data: &[u8]) -> Vec<u8> {
+    pub(crate) fn gzip_bytes(data: &[u8]) -> Vec<u8> {
         let mut enc = GzEncoder::new(Vec::new(), Compression::default());
         enc.write_all(data).unwrap();
         enc.finish().unwrap()
@@ -575,9 +571,7 @@ mod tests {
             let into = self.root.join("into");
             let _ = fs::remove_dir_all(&into);
             fs::create_dir_all(&into).unwrap();
-            let arc = self.root.join("a.tar.gz");
-            fs::write(&arc, bytes).unwrap();
-            unpack_tar_gz(&arc, &into, limits)
+            unpack_tar_gz(bytes, &into, limits)
         }
 
         fn fail_kind(&self, bytes: &[u8], limits: UnpackLimits) -> UnpackProblemKind {
@@ -594,7 +588,7 @@ mod tests {
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
             names.sort();
-            assert_eq!(names, vec!["a.tar.gz", "into"]);
+            assert_eq!(names, vec!["into"]);
         }
     }
 
@@ -677,6 +671,24 @@ mod tests {
                 .mode();
             assert_ne!(tool_mode & 0o100, 0);
             assert_eq!(readme_mode & 0o100, 0);
+        }
+    }
+
+    #[test]
+    fn a_pax_record_with_a_wrong_length_names_nothing() {
+        let f = ArchiveFixture::new("pax-length");
+        for record in [
+            "0 path=x",
+            "1 path=x",
+            "99 path=x",
+            "6 a=b\n1 path=x",
+            "6 a=b\n18446744073709551615 path=x",
+        ] {
+            let mut pax = TestEntry::file("PaxHeaders/x", record);
+            pax.kind = b'x';
+            let tar = build_tar(&[pax, TestEntry::file("named", "data")], true);
+            f.unpack(&gzip_bytes(&tar), DEFAULT_LIMITS).unwrap();
+            assert_eq!(f.read("named"), "data", "{record}");
         }
     }
 

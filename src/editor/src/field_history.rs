@@ -46,6 +46,10 @@ impl FieldHistory {
         }
     }
 
+    pub(crate) fn cancel_composition(&mut self) -> Option<State> {
+        self.composing.take().map(|(before, _)| before)
+    }
+
     pub(crate) fn record(&mut self, before: State, replaced: &Range<usize>, new_text: &str) {
         if self.composing.is_some() {
             self.end_composition(new_text);

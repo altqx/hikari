@@ -139,3 +139,137 @@ settings-import-the-import-could-not-be = 가져오기를 준비하지 못했습
 settings-import-there-is-no-earlier-generation = 복원할 이전 설정 백업이 없습니다.
 
 settings-import-the-settings-before-the-import = 이전 설정은 다음 재시작 시 적용됩니다.
+
+settings-import-note-file-encoding = { $arg1 }(으)로 읽음
+
+settings-import-note-file-records = 읽은 항목 수: { $arg1 }
+
+settings-import-note-file-not-text = 올바른 텍스트가 아니므로 아무것도 읽지 않습니다
+
+settings-import-note-file-choose-encoding = UTF-8이 아닙니다. 인코딩을 선택할 때까지 아무것도 읽지 않습니다
+
+settings-import-note-file-too-large = 16MB보다 커서 아무것도 읽지 않습니다
+
+settings-import-note-old-names = 더 오래된 버전의 파일: 옛 이름을 새 이름으로 읽습니다
+
+settings-import-note-unclosed-block = 닫는 “{ "}" }”가 없는 블록은 건너뜁니다
+
+settings-import-note-short-config = 이전 버전은 항목이 10개 이하인 파일을 사용하지 않았습니다
+
+settings-import-note-hotkeys-outdated = 이전 버전은 이 파일을 오래된 것으로 보고 기본 단축키를 사용했습니다
+
+settings-import-note-hotkeys-recovered = 이전 버전은 이 파일 대신 기본 단축키를 사용했지만, 여기서는 파일의 단축키를 읽습니다
+
+settings-import-note-personal-dictionary = 개인 사전
+
+settings-import-note-fix-minor-errors = HikariSub에는 더 이상 ‘사소한 오류 수정’ 기능이 없습니다
+
+settings-import-note-themes = 이전 버전의 테마와 테마 색은 가져오지 않습니다
+
+settings-import-note-renamed = { $arg1 }에서 이름이 바뀜
+
+settings-import-note-no-toolbar = HikariSub에는 기본 도구 모음이 없습니다
+
+settings-import-note-updater = 대신 HikariSub의 기본값을 사용합니다
+
+settings-import-note-editor-always = 편집기는 항상 표시되며, 레이아웃이 표시 전환을 대신합니다
+
+settings-import-note-layouts = 레이아웃 프리셋과 저장된 레이아웃이 보기 배치를 대신합니다
+
+settings-import-note-old-name = 이전 버전에서도 더 이상 읽지 않던 옛 이름입니다
+
+settings-import-note-unknown-option = HikariSub가 모르는 설정입니다
+
+settings-import-note-read-as = 올바른 값이 아닙니다. 이전 버전은 “{ $arg1 }”(으)로 읽었습니다
+
+settings-import-note-not-settled = 검토용으로 남겨 둠: HikariSub에서 사용하지 않을 수 있습니다
+
+settings-import-note-foreign-path = 다른 운영 체제의 경로가 들어 있습니다
+
+settings-import-note-no-renderer = { $arg1 }이(가) 설치되어 있지 않아 libass를 사용합니다
+
+settings-import-note-yours-kept = 가져오기를 선택하지 않으면 현재 값이 유지됩니다
+
+settings-import-note-changed-since = 마지막 가져오기 이후 변경되어 현재 값을 유지합니다
+
+settings-import-note-set-again = { $arg1 }에서 다시 설정됨. 마지막 설정이 적용됩니다
+
+settings-import-note-audio-reset = AudioConfig.txt가 없거나 다른 버전의 파일이어서 이전 버전은 소리 기본값을 사용했습니다
+
+settings-import-note-not-in-files = 이전 버전 파일에 없으므로 현재 값이 유지됩니다
+
+settings-import-note-blank-keys = 키가 설정되어 있지 않지만, 일부러 해제했다고 볼 수는 없습니다
+
+settings-import-note-bad-macro-name = 이 이름으로는 어느 스크립트의 어느 매크로인지 알 수 없습니다
+
+settings-import-note-macro-later = 스크립트를 불러올 때 해당 스크립트와 연결됩니다
+
+settings-import-note-macro-taken = 다른 매크로가 이미 이 키를 사용합니다
+
+settings-import-note-exit-closes = 여기서 Alt+F4 종료는 창 닫기처럼 해당 창만 닫습니다
+
+settings-import-note-no-panel-letter = 어느 패널의 단축키인지 나와 있지 않습니다
+
+settings-import-note-no-such-key = HikariSub에는 “{ $arg1 }” 키가 없습니다
+
+settings-import-note-keys-as-text = 대응하는 키가 없어 텍스트로 유지합니다
+
+settings-import-note-default-not-listed = 이전 버전 파일에 없어 당시 { $arg1 }을(를) 사용했습니다. 해제하려면 선택하세요
+
+settings-import-note-legacy-unbound = 이전 버전 파일에 없어 당시 키가 없었습니다. 해제하려면 선택하세요
+
+settings-import-note-your-keys = 직접 설정한 { $arg1 } 단축키가 이 키를 사용합니다. 가져오기 전에 확인하세요
+
+settings-import-note-default-keys = { $arg1 }의 기본 단축키가 이 키를 사용합니다
+
+settings-import-note-keys-go-to = 이 키는 { $arg1 }에 할당됩니다
+
+settings-import-note-aegisub-unbound = 이 패널에서 Aegisub에는 키가 없습니다. 해제하려면 선택하세요
+
+settings-import-note-indexing = 인덱싱은 자동으로 실행됩니다
+
+settings-import-note-macros-panel = 매크로와 단축키는 자동화 패널에 있습니다
+
+settings-import-note-dummy-audio = 더미 비디오에는 자체 무음 오디오가 있습니다
+
+settings-import-note-save-as = ‘다른 이름으로 저장’으로 ASS로 변환합니다
+
+settings-import-note-export-as = ‘다른 형식으로 내보내기’로 해당 형식의 사본을 만듭니다
+
+settings-import-note-aegisub-hotkeys = 읽은 Aegisub 단축키 수: { $arg1 }
+
+settings-import-note-aegisub-invalid = 올바른 Aegisub 단축키 파일이 아니므로 아무것도 읽지 않습니다
+
+settings-import-note-no-command = HikariSub에는 이 명령이 없습니다
+
+settings-import-note-recent-menu = 명령이 아니라 최근 파일 메뉴입니다
+
+settings-import-note-mac-window = macOS 창 명령으로, 시스템 단축키가 처리합니다
+
+settings-import-note-audio-setting = 설정 › 소리에서 설정합니다
+
+settings-import-note-language = 언어는 설정 › 일반에서 설정합니다
+
+settings-import-note-new-window = 탭을 밖으로 옮기면 새 창이 열립니다
+
+settings-import-note-karaoke = 소리 패널의 가라오케 스위치를 사용하세요
+
+settings-import-note-charset = HikariSub가 파일의 인코딩을 자동으로 감지합니다
+
+settings-import-note-select-all = 그리드의 모두 선택은 항상 Ctrl+A입니다
+
+settings-import-note-aspect = 대신 ‘가로 세로 비율 변경’을 사용하세요
+
+settings-import-note-detach = 비디오 패널을 옮기려면 레이아웃을 변경하세요
+
+settings-import-note-no-panel = HikariSub에는 “{ $arg1 }”에 해당하는 패널이 없습니다
+
+settings-import-note-one-key = 패널마다 명령당 단축키를 하나만 유지합니다. { $arg1 }을(를) 가져옵니다
+
+settings-import-note-keys-taken = 이 키는 먼저 나오는 { $arg1 }에 할당됩니다
+
+settings-import-note-copied = 변경 없이 복사됨
+
+settings-import-note-dictionary-pair = 사전에는 .dic 파일과 .aff 파일이 모두 필요합니다
+
+settings-import-note-bundled = HikariSub에 포함된 같은 이름의 사전을 대체하게 됩니다

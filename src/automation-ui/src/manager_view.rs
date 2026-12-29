@@ -1139,15 +1139,15 @@ fn shown_error(script: &ScriptRow) -> String {
 }
 
 fn duration_text(ms: i64) -> String {
-    let s = ms as f64 / 1000.0;
-    if s < 60.0 {
-        if s < 10.0 {
-            format!("{s:.1} s")
-        } else {
-            format!("{} s", s.round())
-        }
+    let seconds = ms as f64 / 1000.0;
+    if seconds < 10.0 {
+        return format!("{seconds:.1} s");
+    }
+    let whole = seconds.round() as i64;
+    if whole < 60 {
+        format!("{whole} s")
     } else {
-        format!("{} min {} s", (s / 60.0).floor(), (s % 60.0).round())
+        format!("{} min {} s", whole / 60, whole % 60)
     }
 }
 

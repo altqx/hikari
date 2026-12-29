@@ -319,6 +319,8 @@ options-glossary = Глоссарий
 
 options-change-the-active-line-when = Менять активную строку при добавлении к выделению
 
+options-do-not-centre-the-active = Не центрировать активную строку при переходе к ней
+
 options-keep-the-selection-when-duplicating = Сохранять выделение при дублировании строк
 
 options-find-the-visible-line-after = Находить видимую строку после выхода из полного экрана

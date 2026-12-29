@@ -8,7 +8,7 @@ use hikari_document::{Selection, SubtitleDocument};
 use hikari_grid_core::{
     GridColumn, LineFilterModel, LineTableModel, MeasureOptions, legacy_cps, measure_line,
 };
-use hikari_subtitle::{LineId, SubtitleFormat};
+use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine, SubtitleFormat};
 
 fn load(text: &str) -> SubtitleDocument {
     common::load(text)
@@ -587,4 +587,46 @@ fn a_document_opened_after_closing_the_last_one_keeps_its_spell_marks() {
     assert_eq!(model.row_count(), 0);
     model.set_document(&doc, None);
     assert_eq!(model.spell_marks_at(0), [(0, 6)]);
+}
+
+#[test]
+fn a_folded_generated_run_follows_edits_inside_it() {
+    let mut doc = load(
+        "[Events]\n\
+         Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,fx 光,a\n\
+         Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,fx Sparkle (2),b\n\
+         Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,fx karaoke,c\n",
+    );
+    let mut model = LineTableModel::new();
+    model.set_fold_generated(true);
+    model.set_document(&doc, None);
+    assert_eq!(model.display_text(0, GridColumn::Number), "1–2");
+    assert_eq!(model.display_text(2, GridColumn::Number), "3");
+
+    let edits: [fn(&mut Line); 4] = [
+        |line| line.start.value = DocumentTime::from_microseconds(1_000_000),
+        |line| line.end.value = DocumentTime::from_microseconds(2_000_000),
+        |line| line.style = b"Sign".into(),
+        |line| line.effect = b"fx Glow".to_vec(),
+    ];
+    let mut edited = common::line_at(&doc, 1).clone();
+    for edit in edits {
+        edit(&mut edited);
+        assert!(doc.replace_line(SharedLine::new(edited.clone())));
+        model.set_document(&doc, None);
+        let mut reloaded = LineTableModel::new();
+        reloaded.set_fold_generated(true);
+        reloaded.set_document(&doc, None);
+        for column in [
+            GridColumn::Start,
+            GridColumn::End,
+            GridColumn::Style,
+            GridColumn::Effect,
+        ] {
+            assert_eq!(
+                model.display_text(0, column),
+                reloaded.display_text(0, column)
+            );
+        }
+    }
 }

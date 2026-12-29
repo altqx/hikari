@@ -32,7 +32,7 @@ use hikari_webview_core::{
     DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PageQuestion,
     PageTextCommand, PageTextMenu, PanelLifecycleState, SessionEvent, ViewRequest, WebViewBackend,
     WebViewCallbacks, WebViewHandle, WebViewPanelSession, WebViewStart, current_os_release,
-    detect_support, xwayland_relaunch_command,
+    detect_support,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
@@ -1081,14 +1081,16 @@ impl WebViewPanelView {
                     .child(
                         Button::new("webview-restart-xwayland", relaunch)
                             .primary()
-                            .on_click(cx.listener(|_this, _ev, _window, cx| {
-                                if let Ok(exe) = std::env::current_exe() {
-                                    let args: Vec<_> = std::env::args_os().skip(1).collect();
-                                    if xwayland_relaunch_command(&exe, &args).spawn().is_ok() {
-                                        cx.quit();
-                                    }
-                                }
-                            })),
+                            .on_click(|_, _, cx| {
+                                cx.defer(|cx| {
+                                    let _ = CommandRegistry::dispatch_global(
+                                        "app.restart_on_xwayland",
+                                        &Value::Null,
+                                        None,
+                                        cx,
+                                    );
+                                });
+                            }),
                     )
             }
             PanelLifecycleState::DisabledAlmaLinux9 => {

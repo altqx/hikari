@@ -193,7 +193,7 @@ impl Render for FontsFromSubtitlesView {
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             );
             if self.popup_open
                 && let Some(anchor) = self.combo_bounds.get()

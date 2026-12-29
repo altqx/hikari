@@ -13,7 +13,21 @@ on:
       - vcpkg-configuration.json
       - ports/**
       - triplets/**
+      - .config/nextest.toml
+      - .github/ISSUE_TEMPLATE/**
+      - Automation/automation/**
+      - Thirdparty/**
+      - assets/**
+      - docs/api-reference.md
+      - docs/fixtures/**
+      - docs/schemas/**
+      - docs/types/**
+      - packaging/*
+      - packaging/dictionaries/**
+      - packaging/icons/**
       - packaging/linux/floor/almalinux9.sh
+      - packaging/linux/icons/**
+      - packaging/windows/hikarisub.nsi
       - src/**
       - benches/**
       - fuzz/**
@@ -22,8 +36,13 @@ on:
       - i18n/text-style-allow.tsv
       - i18n/ui-strings-allow.tsv
       - i18n/locales/**
+      - tests/api/**
+      - tests/application/**
+      - tests/backends/**
       - tests/fixtures/**
+      - tests/references/**
       - tests/rust/fixtures/**
+      - tests/themes/**
       - tests/tools/apt_install_tests.py
       - tests/tools/oauth_apps_tests.py
       - tests/tools/provision_vcpkg_tests.py
@@ -44,7 +63,21 @@ on:
       - vcpkg-configuration.json
       - ports/**
       - triplets/**
+      - .config/nextest.toml
+      - .github/ISSUE_TEMPLATE/**
+      - Automation/automation/**
+      - Thirdparty/**
+      - assets/**
+      - docs/api-reference.md
+      - docs/fixtures/**
+      - docs/schemas/**
+      - docs/types/**
+      - packaging/*
+      - packaging/dictionaries/**
+      - packaging/icons/**
       - packaging/linux/floor/almalinux9.sh
+      - packaging/linux/icons/**
+      - packaging/windows/hikarisub.nsi
       - src/**
       - benches/**
       - fuzz/**
@@ -53,8 +86,13 @@ on:
       - i18n/text-style-allow.tsv
       - i18n/ui-strings-allow.tsv
       - i18n/locales/**
+      - tests/api/**
+      - tests/application/**
+      - tests/backends/**
       - tests/fixtures/**
+      - tests/references/**
       - tests/rust/fixtures/**
+      - tests/themes/**
       - tests/tools/apt_install_tests.py
       - tests/tools/oauth_apps_tests.py
       - tests/tools/provision_vcpkg_tests.py
@@ -122,6 +160,13 @@ jobs:
           python3 -m unittest discover -s tools/rust -p "test_*.py"
           python3 tools/rust/check-ui-strings.py
           python3 tools/rust/check-fluent-ids.py
+
+      - name: TTML and DFXP goldens match the TTML1 and IMSC1 schemas
+        run: |
+          set -euo pipefail
+          tools/ci/apt-install.sh libxml2-utils
+          xmllint --nonet --noout --schema tests/fixtures/export/ttml-schemas/validate.xsd \
+            tests/fixtures/export/golden/*.ttml tests/fixtures/export/golden/*.dfxp
 
       - name: Crate layer boundaries
         run: |
@@ -330,7 +375,7 @@ jobs:
             libxcb1-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig1-dev libfreetype-dev libegl-dev libgl-dev \
             libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
-            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers
+            xvfb xauth dbus libvulkan1 mesa-vulkan-drivers ffmpeg mkvtoolnix
 
       - name: Restore vcpkg tool cache
         id: vcpkg-tool
@@ -438,6 +483,7 @@ jobs:
           RUST_BACKTRACE: '1'
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
+          HIKARI_REQUIRE_MKVTOOLNIX: '1'
         run: '"$NEXTEST" nextest run --workspace --features hikari-app/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast'
 
       - name: Media helper conformance and goldens (vcpkg FFMS2 + FFmpeg 7.1.2)
@@ -759,7 +805,9 @@ jobs:
             echo "::error::hikari-lua-helper depends on GLIBCXX_ symbols"
             exit 1
           fi
+          native_so_count=0
           while IFS= read -r -d '' so; do
+            native_so_count=$((native_so_count + 1))
             so_ver=$(readelf -V "$so")
             bad_so_glibc=$({ grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$so_ver" || true; } | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)')
             if [ -n "$bad_so_glibc" ]; then
@@ -772,6 +820,10 @@ jobs:
               exit 1
             fi
           done < <(find target/release/automation-native -name '*.so' -print0)
+          if [ "$native_so_count" -eq 0 ]; then
+            echo "::error::target/release/automation-native contains no .so modules"
+            exit 1
+          fi
 
       - name: sccache stats and stop server
         if: always()

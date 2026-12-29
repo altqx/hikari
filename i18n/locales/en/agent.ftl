@@ -923,10 +923,6 @@ agent-visual-frame-unavailable = Frame preview unavailable
 
 agent-clip-preview-title = Burned preview clip
 
-agent-clip-play = Play
-
-agent-clip-pause = Pause
-
 agent-clip-open = Open preview
 
 agent-clip-jump = Jump to start
@@ -942,6 +938,8 @@ agent-batch-mode-hss = HSS patch
 agent-batch-mode-apply = Batch edit
 
 agent-batch-dry-run = Dry run
+
+agent-batch-not-applied = Not applied
 
 agent-batch-affected-lines =
     { $count ->
@@ -1111,6 +1109,8 @@ agent-swarm-bible-empty = No glossary or character bible loaded.
 
 agent-swarm-bible-lock = Lock
 
+agent-swarm-bible-lock-failed = The term is locked for this run only. GLOSSARY.md couldn’t be updated.
+
 agent-swarm-bible-conflict = Conflict
 
 agent-swarm-bible-policy-locked = Locked
@@ -1174,6 +1174,8 @@ agent-swarm-board-placeholder-all = Message the board or @mention a worker…
 agent-swarm-board-target-all = All
 
 agent-swarm-board-send = Send
+
+agent-swarm-message-unsent = Couldn’t send your message to the swarm. Try again.
 
 agent-swarm-board-seq = #{ $seq }
 

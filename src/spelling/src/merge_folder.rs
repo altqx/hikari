@@ -1,4 +1,4 @@
-use crate::user_dict::{read_user_dictionary, replace_file, user_dictionary_entries};
+use crate::user_dict::{read_dictionary_text, replace_file, user_dictionary_entries};
 use hashbrown::HashSet;
 use std::collections::BTreeSet;
 use std::fs;
@@ -47,10 +47,10 @@ fn merge_words(old: &Path, current: &Path) -> io::Result<()> {
     if read_if_present(current)?.is_none() {
         return replace_file(current, &old_bytes);
     }
-    let mut text = read_user_dictionary(current).unwrap_or_default();
+    let mut text = read_dictionary_text(current)?.unwrap_or_default();
     let mut known: HashSet<String> = user_dictionary_entries(&text).into_iter().collect();
     let mut added = false;
-    for word in user_dictionary_entries(&read_user_dictionary(old).unwrap_or_default()) {
+    for word in user_dictionary_entries(&read_dictionary_text(old)?.unwrap_or_default()) {
         if word.is_empty() || !known.insert(word.clone()) {
             continue;
         }

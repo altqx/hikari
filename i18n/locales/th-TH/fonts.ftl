@@ -176,7 +176,7 @@ fonts-move-to-project = ย้ายไปยังโปรเจกต์
 
 fonts-choose-font-catalogue-file = เลือกไฟล์แคตตาล็อกแบบอักษร
 
-fonts-text-files-txt = ไฟล์ข้อความ (*.txt)
+fonts-font-catalogue-files = ไฟล์แคตตาล็อกแบบอักษร (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = เลือกโฟลเดอร์ปลายทางสำหรับแบบอักษรที่คัดลอก
 

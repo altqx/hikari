@@ -11,17 +11,20 @@ use hikari_fonts::subset::{
     renamed_script,
 };
 use hikari_matroska::ffmpeg::{
-    CutSegmentParams, FfmpegError, cut_segment_ffmpeg, find_ffmpeg, format_ms_timestamp,
-    probe_media,
+    CutSegmentParams, FfmpegError, FfmpegTools, cut_segment_ffmpeg, find_ffmpeg,
+    format_ms_timestamp, probe_media,
 };
 use hikari_matroska::mux::chapters::{parse_chapters_xml, write_chapters_xml};
 use hikari_matroska::mux::picks::free_name;
+use hikari_matroska::mux::queue::MuxJobState;
 use hikari_matroska::mux::runner::{GuiMessage, MuxRunOutcome, run_mkvmerge};
-use hikari_matroska::mux::split::{FlacSplitMode, build_ffmpeg_stream_maps, plan_flac_split_mode};
+use hikari_matroska::mux::split::{
+    FlacSplitMode, build_ffmpeg_stream_maps, is_unsplittable_split_codec, plan_flac_split_mode,
+};
 use hikari_matroska::mux::{
     ChapterSourceChoice, MatroskaPart, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError,
-    MuxPlan, SourceTrack, TrackType, extract_to_files, font_mime_type, is_same_file, read_chapters,
-    read_source,
+    MuxPlan, MuxTrackPlan, SourceAttachmentPlan, SourceTrack, TrackType, deterministic_seed,
+    extract_to_files, font_mime_type, is_same_file, read_chapters, read_source,
 };
 
 use super::fonts::{Font, FontProof, Text};
@@ -381,6 +384,106 @@ fn shift_delay(delay_ms: Option<i64>, offset_ms: i64) -> Option<i64> {
     }
 }
 
+fn not_cut(err: FfmpegError) -> MuxError {
+    match err {
+        FfmpegError::Cancelled => MuxError::Cancelled,
+        other => MuxError::ToolFailed {
+            tool: "ffmpeg".to_owned(),
+            said: other.to_string(),
+        },
+    }
+}
+
+fn cut_added_track(
+    tools: &MkvToolNixTools,
+    ff: &FfmpegTools,
+    plan: &MuxPlan,
+    track: MuxTrackPlan,
+    staged: &Path,
+    end_ms: i64,
+    cancel: &AtomicBool,
+) -> Result<(MuxTrackPlan, Vec<String>), MuxError> {
+    let needs_ffmpeg = is_unsplittable_split_codec(&track.codec);
+    let end = format_ms_timestamp(end_ms).map_err(not_cut)?;
+    let left_out = plan
+        .source_attachments
+        .iter()
+        .filter(|attachment| attachment.source_file == track.source_file)
+        .map(|attachment| SourceAttachmentPlan {
+            keep: false,
+            ..attachment.clone()
+        });
+    let name = staged.file_name().unwrap_or_default().to_string_lossy();
+    let seed = plan.deterministic_seed;
+    let seed = seed.map(|seed| deterministic_seed(&seed.to_string(), &name));
+    let alone = MuxPlan {
+        output_path: staged.to_path_buf(),
+        deterministic_seed: seed,
+        source_attachments: left_out.collect(),
+        tracks: vec![MuxTrackPlan {
+            tags_file: None,
+            ..track.clone()
+        }],
+        chapters_choice: ChapterSourceChoice::None,
+        split: (!needs_ffmpeg).then(|| format!("parts:00:00:00.000-{end}")),
+        ..MuxPlan::default()
+    };
+    let outcome = run_mkvmerge(
+        tools,
+        &alone,
+        &MayReplace::default(),
+        Some(cancel),
+        |_| {},
+        |_| Ok(Vec::new()),
+    )?;
+    let failed = |said: &[String]| MuxError::ToolFailed {
+        tool: "mkvmerge".to_owned(),
+        said: said.join("\n"),
+    };
+    if outcome.state() == MuxJobState::Failed {
+        return Err(failed(match outcome.errors.is_empty() {
+            true => &outcome.log_lines,
+            false => &outcome.errors,
+        }));
+    }
+    let mut cut_path = staged.to_path_buf();
+    if needs_ffmpeg {
+        cut_path = staged.with_extension("cut.mkv");
+        cut_segment_ffmpeg(
+            ff,
+            &CutSegmentParams {
+                input: staged.to_path_buf(),
+                output: cut_path.clone(),
+                start_ms: 0,
+                end_ms,
+                stream_maps: vec!["0:a:0".to_owned()],
+            },
+            Some(cancel),
+            |_| {},
+        )
+        .map_err(not_cut)?;
+    }
+    let cut_source = read_source(tools, &cut_path, Some(cancel))?;
+    let cut_track = cut_source
+        .tracks
+        .first()
+        .ok_or_else(|| failed(&outcome.log_lines))?;
+    let track = MuxTrackPlan {
+        source_file: cut_path,
+        source_track_id: cut_track.id,
+        codec: cut_track.codec.clone(),
+        source_bytes: cut_track.bytes,
+        delay_ms: None,
+        stretch_by: None,
+        default_duration: None,
+        timestamps_file: None,
+        charset: None,
+        additional_options: Vec::new(),
+        ..track
+    };
+    Ok((track, outcome.warnings))
+}
+
 fn stage_flac_cut(
     tools: &MkvToolNixTools,
     plan: &mut MuxPlan,
@@ -415,13 +518,7 @@ fn stage_flac_cut(
         Some(cancel),
         |pct| report(&GuiMessage::Progress(pct / 2)),
     )
-    .map_err(|err| match err {
-        FfmpegError::Cancelled => MuxError::Cancelled,
-        other => MuxError::ToolFailed {
-            tool: "ffmpeg".to_owned(),
-            said: other.to_string(),
-        },
-    })?;
+    .map_err(not_cut)?;
 
     let cut_source = read_source(tools, &cut_path, Some(cancel))?;
     let kept_source_ids: BTreeSet<u64> = plan
@@ -480,6 +577,12 @@ fn stage_flac_cut(
         .map(|ns| ((ns + 500_000) / 1_000_000) as i64)
         .unwrap_or(offset_ms);
 
+    let track_files: Vec<PathBuf> = plan
+        .track_files()
+        .into_iter()
+        .map(Path::to_path_buf)
+        .collect();
+    let mut warnings = Vec::new();
     let mut rewritten_tracks = Vec::with_capacity(plan.tracks.len());
     for (idx, mut track) in std::mem::take(&mut plan.tracks).into_iter().enumerate() {
         if track.from_source {
@@ -516,6 +619,12 @@ fn stage_flac_cut(
                 let staged_ass = stage.path.join(format!("sub_{idx}.ass"));
                 fs::write(&staged_ass, trimmed).map_err(not_writable(&staged_ass))?;
                 track.source_file = staged_ass;
+            } else {
+                let staged = stage.path.join(format!("added_{idx}.mkv"));
+                let (cut, said) =
+                    cut_added_track(tools, &ff, plan, track, &staged, end_ms, cancel)?;
+                track = cut;
+                warnings.extend(said);
             }
             track.delay_ms = shift_delay(track.delay_ms, offset_ms);
         }
@@ -523,19 +632,27 @@ fn stage_flac_cut(
     }
     plan.tracks = rewritten_tracks;
 
-    let kept_source_atts: Vec<_> = plan
-        .source_attachments
-        .iter()
-        .filter(|a| a.keep)
-        .cloned()
-        .collect();
-    if !kept_source_atts.is_empty() {
-        let mut extract_pairs = Vec::with_capacity(kept_source_atts.len());
-        let mut extracted_plans = Vec::with_capacity(kept_source_atts.len());
-        for (idx, att) in kept_source_atts.iter().enumerate() {
+    let mut extracted_plans = Vec::new();
+    for file in &track_files {
+        let kept: Vec<_> = plan
+            .source_attachments
+            .iter()
+            .filter(|a| a.keep && a.source_file == *file)
+            .collect();
+        if kept.is_empty() {
+            continue;
+        }
+        let in_file = if *file == video_path {
+            source.attachments.clone()
+        } else {
+            read_source(tools, file, Some(cancel))?.attachments
+        };
+        let mut extract_pairs = Vec::with_capacity(kept.len());
+        for att in kept {
             let ext = safe_stage_extension(&att.name, "bin");
-            let dest = stage.path.join(format!("src_att_{idx}.{ext}"));
-            let meta = source.attachments.iter().find(|s| s.id == att.id);
+            let number = extracted_plans.len();
+            let dest = stage.path.join(format!("src_att_{number}.{ext}"));
+            let meta = in_file.iter().find(|s| s.id == att.id);
             extract_pairs.push((att.id, dest.clone()));
             extracted_plans.push(MuxAttachmentPlan {
                 path: dest,
@@ -553,13 +670,13 @@ fn stage_flac_cut(
         }
         extract_to_files(
             tools,
-            &video_path,
+            file,
             MatroskaPart::Attachments,
             &extract_pairs,
             Some(cancel),
         )?;
-        plan.attachments.extend(extracted_plans);
     }
+    plan.attachments.extend(extracted_plans);
     plan.source_attachments.clear();
 
     let offset_ns = u64::try_from(offset_ms.max(0))
@@ -621,7 +738,8 @@ fn stage_flac_cut(
         "FLAC audio track detected: cut via ffmpeg stream copy instead of mkvmerge --split."
             .to_owned()
     };
-    Ok((stage, vec![warning]))
+    warnings.push(warning);
+    Ok((stage, warnings))
 }
 
 pub(super) fn run(

@@ -79,6 +79,15 @@ fn an_app_with_a_crash_monitor_always_ends_and_its_monitor_with_it() {
         ("fault", false, 1, true, Some(fault)),
         ("abort", false, 1, true, Some("SIGABRT")),
         ("panic", false, 0, true, Some(RUST_PANIC_TYPE)),
+        (
+            "abort-while-panicking",
+            false,
+            1,
+            true,
+            Some(RUST_PANIC_TYPE),
+        ),
+        ("fault-after-a-caught-panic", false, 1, true, Some(fault)),
+        ("exit-after-a-caught-panic", true, 0, true, None),
         ("fault-after-monitor-ended", false, 0, false, None),
         ("exit", true, 0, true, None),
     ] {

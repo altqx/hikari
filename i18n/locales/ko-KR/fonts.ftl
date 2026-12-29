@@ -160,7 +160,7 @@ fonts-move-to-project = 프로젝트로 이동
 
 fonts-choose-font-catalogue-file = 글꼴 목록 파일 선택
 
-fonts-text-files-txt = 텍스트 파일 (*.txt)
+fonts-font-catalogue-files = 글꼴 목록 파일 (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = 복사한 글꼴을 저장할 폴더를 선택하십시오
 

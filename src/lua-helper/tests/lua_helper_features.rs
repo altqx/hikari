@@ -212,6 +212,114 @@ fn scripts_see_each_lines_raw_text_unchanged() {
     assert_eq!(h.logs().concat(), expected);
 }
 
+const SCRIPT_VALUES: &str = r#"
+script_name = "Script values"
+
+aegisub.register_macro("Numbers", "", function(subs)
+    for i = 1, #subs do
+        local line = subs[i]
+        if line.class == "style" then
+            line.scale_x = 100 * 1.1
+            subs[i] = line
+        end
+    end
+    local plain = subs[#subs - 1]
+    plain.text = 1e15
+    subs[#subs - 1] = plain
+    local with_extra = subs[#subs]
+    with_extra.text = 0.1 + 0.2
+    with_extra.effect = 1e15
+    with_extra.extra = { third = 1 / 3 }
+    subs[#subs] = with_extra
+    aegisub.log(3, 0.1 + 0.2)
+end)
+
+aegisub.register_macro("Cut text", "", function()
+    local cut = ("ก"):sub(1, 2)
+    aegisub.progress.task(cut)
+    aegisub.log("%s|", cut)
+end)
+
+aegisub.register_macro("Lazy copies", "", function(subs)
+    local last = #subs
+    local function lazy()
+        return setmetatable({ class = "dialogue" }, {
+            __index = function(_, key) return subs[last][key] end,
+        })
+    end
+    subs.append(lazy())
+    subs.insert(last, lazy(), lazy())
+    subs[last - 1] = lazy()
+end)
+
+aegisub.register_macro("NaN limits", "", function()
+    aegisub.dialog.display({
+        { class = "floatedit", name = "low", value = 1, min = 0 / 0, max = 2 },
+        { class = "floatedit", name = "high", value = 1, min = 0, max = "nan" },
+        { class = "edit", name = "text", text = 0.1 + 0.2 },
+    })
+end)
+"#;
+
+#[test]
+fn script_values_reach_the_host_as_aegisub_reads_them() {
+    let dir = TempDir::new("script-values");
+    let script = dir.join("script-values.lua");
+    std::fs::write(&script, SCRIPT_VALUES).unwrap();
+    let h = Harness::load(script.to_string_lossy().into_owned());
+    assert_eq!(
+        h.host.state(),
+        ScriptHostState::Ready,
+        "{}",
+        h.host.last_error()
+    );
+    let shown = Arc::new(Mutex::new(None));
+    let shown_cb = Arc::clone(&shown);
+    h.host.set_dialog_handler(Some(Arc::new(
+        move |req: DialogRequest, reply: DialogReply| {
+            let result = initial_dialog_result(&req);
+            *shown_cb.lock().unwrap() = Some(req);
+            reply(result);
+        },
+    )));
+    let mut session = macro_session();
+    let snapshot = snapshot_for_macro(&mut session).unwrap();
+    let run = |name: &str| {
+        assert!(h.run_snapshot(name, &snapshot, false));
+        assert_eq!(h.outcome(), Some(RunOutcome::Ok), "{name}: {}", h.message());
+    };
+
+    run("Numbers");
+    let result = h.host.last_result().unwrap();
+    assert_eq!(result.styles[0].fields[11], "110");
+    assert_eq!(result.dialogues[1].text, "1e+15");
+    let with_extra = &result.dialogues[2];
+    assert_eq!(with_extra.text, "0.3");
+    assert_eq!(with_extra.effect, "1e+15");
+    assert_eq!(
+        with_extra.extra,
+        [("third".to_owned(), "0.33333333333333".to_owned())]
+    );
+    assert_eq!(h.logs().concat(), "0.3");
+
+    run("Cut text");
+    assert_eq!(h.tasks(), ["\u{FFFD}"]);
+    assert_eq!(h.logs().concat(), "\u{FFFD}|");
+
+    run("Lazy copies");
+    let result = h.host.last_result().unwrap();
+    let texts: Vec<_> = result.dialogues.iter().map(|d| d.text.as_str()).collect();
+    assert_eq!(texts, ["one", "three", "three", "three", "three", "three"]);
+
+    run("NaN limits");
+    let dialog = shown.lock().unwrap().take().expect("dialog");
+    for control in &dialog.controls[..2] {
+        assert_eq!(control.number, 1.0);
+        assert!(control.number_min < control.number_max);
+    }
+    assert_eq!(dialog.controls[2].text, "0.3");
+}
+
 #[test]
 fn undo_points_split_the_run_into_named_steps() {
     let mut session = macro_session();

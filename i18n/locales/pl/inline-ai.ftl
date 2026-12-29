@@ -195,6 +195,13 @@ inline-ai-line-failed =
        *[other] Błąd w linijkach { $arg1 }: { $arg2 }.
     }
 
+inline-ai-answer-not-written =
+    { $count ->
+        [one] Nie udało się zapisać odpowiedzi w linijce { $arg1 }.
+        [few] Nie udało się zapisać odpowiedzi w linijkach { $arg1 }.
+       *[other] Nie udało się zapisać odpowiedzi w linijkach { $arg1 }.
+    }
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
         [one] Recenzent nie zatwierdził linijki { $arg1 }; oznaczono ją jako niepewną.

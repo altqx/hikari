@@ -987,6 +987,13 @@ fn push_video_codec_args(args: &mut Vec<String>, format: VideoClipFormat, includ
     }
 }
 
+fn even_scale_filter(max_height: Option<u32>) -> String {
+    match max_height {
+        Some(h) => format!("scale=-2:'trunc(min(ih,{h})/2)*2'"),
+        None => "scale=trunc(iw/2)*2:trunc(ih/2)*2".to_owned(),
+    }
+}
+
 /// Builds the fast-path `ffmpeg` argv using constant ASCII-relative `ass=filename=sub.ass:fontsdir=fonts`.
 pub fn build_fast_burn_args(
     params: &FastBurnParams,
@@ -1005,12 +1012,8 @@ pub fn build_fast_burn_args(
     let mut vf = format!(
         "setpts=PTS+{start_secs}/TB,ass=filename=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS"
     );
-    if let Some(h) = max_h {
-        vf.push_str(&format!(",scale=-2:'min(ih,{h})'"));
-    } else {
-        // yuv420p encoders require even dimensions.
-        vf.push_str(",scale=trunc(iw/2)*2:trunc(ih/2)*2");
-    }
+    vf.push(',');
+    vf.push_str(&even_scale_filter(max_h));
 
     let mut args = vec![
         "-hide_banner".to_owned(),
@@ -1147,14 +1150,8 @@ pub fn build_piped_burn_args(
         args.extend(["-map".to_owned(), "0:v:0".to_owned()]);
     }
 
-    if let Some(h) = max_h {
-        args.extend(["-vf".to_owned(), format!("scale=-2:'min(ih,{h})'")]);
-    } else if !params.width.is_multiple_of(2) || !params.height.is_multiple_of(2) {
-        // yuv420p encoders require even dimensions.
-        args.extend([
-            "-vf".to_owned(),
-            "scale=trunc(iw/2)*2:trunc(ih/2)*2".to_owned(),
-        ]);
+    if max_h.is_some() || !params.width.is_multiple_of(2) || !params.height.is_multiple_of(2) {
+        args.extend(["-vf".to_owned(), even_scale_filter(max_h)]);
     }
 
     push_video_codec_args(&mut args, params.format, has_audio_input);
@@ -1436,7 +1433,13 @@ impl TempDir {
         for _ in 0..1000 {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
-            match fs::create_dir(&path) {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => {
@@ -1613,6 +1616,15 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn staging_folder_is_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::create("hikari-ffmpeg-private").unwrap();
+        let mode = fs::metadata(&dir.path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+
     #[test]
     fn fast_burn_filtergraph_never_interpolates_user_paths() {
         let dir = TempDir::create("hikari-ffmpeg-test").unwrap();
@@ -1638,7 +1650,7 @@ mod tests {
         let vf_pos = args.iter().position(|a| a == "-vf").unwrap();
         assert_eq!(
             args[vf_pos + 1],
-            "setpts=PTS+1.000/TB,ass=filename=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS,scale=-2:'min(ih,720)'"
+            "setpts=PTS+1.000/TB,ass=filename=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS,scale=-2:'trunc(min(ih,720)/2)*2'"
         );
         assert!(!args.iter().any(|a| a == "-copyts" || a == "-start_at_zero"));
         let mut unscaled = params;
@@ -1791,6 +1803,33 @@ mod tests {
         let piped_probe = probe_media(&tools, &piped_out, None).unwrap();
         assert!(piped_probe.streams.iter().any(|s| s.codec_type == "video"));
         assert!(piped_probe.streams.iter().any(|s| s.codec_type == "audio"));
+
+        let odd_out = work.path.join("odd.mp4");
+        burn_clip_piped_bgra(
+            &tools,
+            &PipedBurnParams {
+                output: odd_out.clone(),
+                width: 161,
+                height: 91,
+                fps_num: 24,
+                fps_den: 1,
+                duration_ms: 500,
+                audio_input: None,
+                audio_start_ms: 0,
+                format: VideoClipFormat::Mp4,
+                max_height: Some(720),
+                include_audio: false,
+            },
+            |idx, buf| {
+                buf.resize(161 * 91 * 4, 0);
+                Ok(idx < 12)
+            },
+            None,
+            |_| {},
+        )
+        .unwrap();
+        let odd_probe = probe_media(&tools, &odd_out, None).unwrap();
+        assert_eq!(odd_probe.streams[0].height, Some(90));
 
         let cancel = AtomicBool::new(true);
         let cancelled = burn_clip_piped_bgra(

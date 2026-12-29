@@ -87,7 +87,15 @@ pub fn remove_user_words<S: AsRef<str>>(content: &str, words: &[S]) -> RemovedUs
 /// Reads `UserDic.udic` honoring platform text-mode rules, BOM detection (UTF-16/UTF-8),
 /// and ISO-8859-1 fallback. Returns `None` when unreadable or empty.
 pub fn read_user_dictionary(file: &Path) -> Option<String> {
-    let raw = fs::read(file).ok()?;
+    read_dictionary_text(file).ok().flatten()
+}
+
+pub(crate) fn read_dictionary_text(file: &Path) -> io::Result<Option<String>> {
+    let raw = match fs::read(file) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
     #[cfg(windows)]
     let bytes = {
         let mut folded = Vec::with_capacity(raw.len());
@@ -137,7 +145,7 @@ pub fn read_user_dictionary(file: &Path) -> Option<String> {
         }
     };
 
-    if text.is_empty() { None } else { Some(text) }
+    Ok((!text.is_empty()).then_some(text))
 }
 
 /// Writes `text` to `file` with a UTF-8 BOM, creating parent directories if needed.
@@ -166,9 +174,12 @@ pub(crate) fn replace_file(file: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Reads a newline-delimited project word list (`.hikari/dictionary.txt`), trimmed and deduplicated.
 pub fn read_word_list(file: &Path) -> Vec<String> {
-    let Some(content) = file.exists().then(|| read_user_dictionary(file)).flatten() else {
-        return Vec::new();
-    };
+    read_user_dictionary(file)
+        .map(|content| listed_words(&content))
+        .unwrap_or_default()
+}
+
+fn listed_words(content: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
     for raw in content.split('\n') {
@@ -182,7 +193,8 @@ pub fn read_word_list(file: &Path) -> Vec<String> {
 
 /// Appends `word` to a word list if not already present, creating parent directories.
 pub fn append_to_word_list(file: &Path, word: &str) -> bool {
-    with_word(file, word).is_none_or(|text| replace_file(file, text.as_bytes()).is_ok())
+    with_word(file, word)
+        .is_ok_and(|text| text.is_none_or(|text| replace_file(file, text.as_bytes()).is_ok()))
 }
 
 /// [`append_to_word_list`] for the `.hikari/dictionary.txt` of a project. Refuses a list that a link
@@ -194,17 +206,21 @@ pub fn append_to_project_words(file: &Path, word: &str) -> bool {
     if fs::symlink_metadata(file).is_ok_and(|meta| !meta.is_file()) {
         return false;
     }
-    with_word(file, word).is_none_or(|text| write_in_project(root, file, text.as_bytes()).is_ok())
+    with_word(file, word).is_ok_and(|text| {
+        text.is_none_or(|text| write_in_project(root, file, text.as_bytes()).is_ok())
+    })
 }
 
 /// The text of the word list with `word` added; `None` when it is there already.
-fn with_word(file: &Path, word: &str) -> Option<String> {
-    let mut words = read_word_list(file);
+fn with_word(file: &Path, word: &str) -> io::Result<Option<String>> {
+    let mut words = read_dictionary_text(file)?
+        .map(|content| listed_words(&content))
+        .unwrap_or_default();
     if words.iter().any(|w| w == word) {
-        return None;
+        return Ok(None);
     }
     words.push(word.to_owned());
-    Some(words.join("\n") + "\n")
+    Ok(Some(words.join("\n") + "\n"))
 }
 
 #[cfg(windows)]

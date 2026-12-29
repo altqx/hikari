@@ -1,9 +1,6 @@
-use std::sync::Arc;
-
-use hikari_ass::{ass_line_text, ass_time_text, legacy, load_ass};
+use hikari_ass::{ass_line_text, ass_time_text, legacy, load_ass, load_srt};
 use hikari_subtitle::{
-    Chunked, Document, DocumentParts, DocumentTime, Line, LineFields, LineVisibility, Record,
-    Section, SectionKind, Sections, SharedLine, SubtitleFormat, TextEncoding, same_line,
+    Document, DocumentTime, Line, LineFields, LineVisibility, SharedLine, SubtitleFormat, same_line,
 };
 
 /// Legacy Matroska subtitle codec class ("ass" → `Ass`, "ssa" → `Ssa`, anything else → `Text`).
@@ -666,106 +663,6 @@ fn copy_fields(to: &mut Line, from: &Line) {
     to.set_translation(from.translation().to_vec());
 }
 
-/// Loads an SRT byte buffer into a [`Document<SharedLine>`] with [`SubtitleFormat::Srt`].
-pub fn load_srt(bytes: &[u8]) -> Document<SharedLine> {
-    let (encoding, body) = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        Some(rest) => (TextEncoding::Utf8WithBom, rest),
-        None => (TextEncoding::Utf8, bytes),
-    };
-
-    let mut raw_lines = Vec::new();
-    let mut i = 0usize;
-    while i < body.len() {
-        let start = i;
-        while i < body.len() && body[i] != b'\n' {
-            i += 1;
-        }
-        let mut end = i;
-        if end > start && body[end - 1] == b'\r' {
-            end -= 1;
-        }
-        raw_lines.push(&body[start..end]);
-        if i < body.len() {
-            i += 1;
-        }
-    }
-
-    let mut records = Chunked::default();
-    let mut idx = 0usize;
-    let mut next_id = 1u64;
-    while idx < raw_lines.len() {
-        while idx < raw_lines.len() && trim(raw_lines[idx]).is_empty() {
-            idx += 1;
-        }
-        if idx >= raw_lines.len() {
-            break;
-        }
-        let line = raw_lines[idx];
-        let timing_idx = if line.windows(5).any(|w| w == b" --> ") {
-            idx
-        } else if idx + 1 < raw_lines.len() && raw_lines[idx + 1].windows(5).any(|w| w == b" --> ")
-        {
-            idx + 1
-        } else {
-            idx += 1;
-            continue;
-        };
-        let timing = raw_lines[timing_idx];
-        let mut text_lines = Vec::new();
-        idx = timing_idx + 1;
-        while idx < raw_lines.len() && !trim(raw_lines[idx]).is_empty() {
-            text_lines.push(raw_lines[idx]);
-            idx += 1;
-        }
-        let mut cue_raw = timing.to_vec();
-        for tl in text_lines {
-            cue_raw.push(b'\n');
-            cue_raw.extend_from_slice(tl);
-        }
-        let mut parsed = parse_legacy_dialogue(&cue_raw).line;
-        parsed.id = hikari_subtitle::LineId(next_id);
-        next_id += 1;
-        records.push(Record::Line(SharedLine::new(parsed)));
-    }
-
-    let mut sections = Sections::default();
-    sections.push(Section {
-        kind: SectionKind::Cues,
-        header: Vec::new(),
-        header_span: None,
-        records,
-    });
-    let parts = DocumentParts {
-        source: Arc::from(bytes),
-        encoding,
-        format: SubtitleFormat::Srt,
-        sections,
-        extradata: Vec::new(),
-        next_line_id: next_id,
-        frame_rate: None,
-        native: None,
-    };
-    Document::new(parts)
-}
-
-/// Encodes a [`Document<SharedLine>`]'s dialogue lines as numbered CRLF SRT cues.
-pub fn encode_srt(document: &Document<SharedLine>) -> Vec<u8> {
-    let mut out = Vec::new();
-    for (index, line) in document.lines().enumerate() {
-        out.extend_from_slice((index + 1).to_string().as_bytes());
-        out.extend_from_slice(b"\r\n");
-        let start_ms = line.start.value.microseconds() / 1_000;
-        let end_ms = line.end.value.microseconds() / 1_000;
-        out.extend_from_slice(&srt_time_text(start_ms));
-        out.extend_from_slice(b" --> ");
-        out.extend_from_slice(&srt_time_text(end_ms));
-        out.extend_from_slice(b"\r\n");
-        out.extend_from_slice(&replace_all_bytes(&line.text, b"\\N", b"\r\n"));
-        out.extend_from_slice(b"\r\n\r\n");
-    }
-    out
-}
-
 /// Builds a [`Document<SharedLine>`] from Matroska `CodecPrivate` bytes and packet lines converted by [`matroska_line`].
 pub fn matroska_document(
     codec_private: &[u8],
@@ -860,16 +757,17 @@ MarginL, MarginR, MarginV, Encoding\r\n",
         text.extend_from_slice(&d.raw);
     }
 
-    let mut document = if srt {
+    let loaded = if srt {
         load_srt(&text)
     } else {
-        Document::new(load_ass(&text).document)
+        load_ass(&text)
     };
+    let mut document = Document::new(loaded.document);
 
     let loaded_ids: Vec<_> = document.lines().map(|l| l.id).collect();
     if loaded_ids.len() == dialogues.len() {
         let mut updates = Vec::new();
-        for (id, d) in loaded_ids.into_iter().zip(dialogues.iter()) {
+        for (id, d) in loaded_ids.iter().copied().zip(dialogues.iter()) {
             if let Some(existing) = document.line(id)
                 && !same_line(&**existing, &d.line)
             {
@@ -882,12 +780,20 @@ MarginL, MarginR, MarginV, Encoding\r\n",
             document.restore_line(patched);
         }
     } else {
-        document.remove_lines_if(|_| true);
         let lines: Vec<_> = dialogues
             .iter()
             .map(|d| SharedLine::new(d.line.clone()))
             .collect();
-        document.append_lines(&lines);
+        match loaded_ids.first() {
+            Some(&first) if srt => {
+                document.insert_lines_before(first, &lines);
+                document.remove_lines_if(|line| !line.inserted);
+            }
+            _ => {
+                document.remove_lines_if(|_| true);
+                document.append_lines(&lines);
+            }
+        }
     }
     document
 }

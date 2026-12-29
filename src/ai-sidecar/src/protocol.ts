@@ -1,4 +1,5 @@
-import type { Citation, Message, Part, SearchService, Usage, WebAction } from "./providers/types";
+import type { Citation, Message, Part, ReasoningEffort, SearchService, Usage, WebAction } from "./providers/types";
+import type { QueuedWorker, SwarmScope } from "./swarm/types";
 import type { Reference } from "./tools/catalogue";
 import type { SearchFailure } from "./tools/toolset";
 
@@ -78,6 +79,10 @@ export const Method = {
     taskCancel: "_hikari/task.cancel",
     swarmEvent: "_hikari/swarm.event",
     swarmCommand: "_hikari/swarm.command",
+    swarmTurn: "_hikari/swarm.turn",
+    swarmTurnStop: "_hikari/swarm.turn_stop",
+    swarmReport: "_hikari/swarm.report",
+    swarmQueued: "_hikari/swarm.queued",
     swarmSnapshot: "_hikari/swarm.snapshot",
     uiFocus: "_hikari/ui.focus",
 } as const;
@@ -141,7 +146,7 @@ export interface SessionNewParams {
     /** The workflow mode active for this session ("ask" | "edit" | "plan" | "honya" | "swarm"). */
     workflowMode?: string;
     /** Reasoning effort override for models that support configurable reasoning effort. */
-    reasoningEffort?: "low" | "medium" | "high";
+    reasoningEffort?: ReasoningEffort;
     /** The thread's permission mode ceiling for delegated work and swarms. */
     mode?: AgentModeId;
     /** The session is a sub-agent's. */
@@ -157,7 +162,40 @@ export interface Scope {
 export interface SessionTask {
     parent: string;
     taskId: string;
-    scope: Scope;
+    scope?: Scope;
+    /** Set in place of `scope` when the session is a swarm's worker. */
+    swarm?: SwarmMembership;
+}
+
+export interface SwarmMembership {
+    swarmId: string;
+    worker: string;
+    scope: SwarmScope;
+}
+
+export interface SwarmTurnParams {
+    sessionId: string;
+    swarmId: string;
+    worker: string;
+    role: string;
+    prompt: string;
+    model: SessionModel;
+    mode: AgentModeId;
+    scope: SwarmScope;
+    /** The member whose conversation a new worker starts from. */
+    fork?: string;
+    /** Workers that will ask next, for the estimate. */
+    queued: QueuedWorker[];
+}
+
+export interface SwarmTurnResult {
+    childSessionId: string;
+    status: TaskStatus;
+    stoppedFor: string;
+    text: string;
+    detail: string;
+    usage: { inputTokens: number; outputTokens: number };
+    costUsd: number;
 }
 
 export type TargetRef = { agent: string } | { providerId: string; model: string };
@@ -215,8 +253,15 @@ export interface SessionPromptParams {
     mode?: AgentModeId;
     contextTokens?: number;
     autoCompact?: boolean;
+    /** The app wrote the prompt, from results that came in; the user didn't. */
+    automatic?: boolean;
     workflowMode?: string;
-    reasoningEffort?: "low" | "medium" | "high";
+    /** Switches the reasoning effort from this turn on; a prompt with a model and no effort clears it. */
+    reasoningEffort?: ReasoningEffort;
+}
+
+export function promptEffort(params: SessionPromptParams, current: ReasoningEffort | undefined): ReasoningEffort | undefined {
+    return params.reasoningEffort ?? (params.model ? undefined : current);
 }
 
 /** ACP's stop reasons. */
@@ -229,6 +274,11 @@ export interface SessionPromptResult {
 
 export interface SessionIdParams {
     sessionId: string;
+}
+
+export interface SessionCloseParams extends SessionIdParams {
+    /** The thread is gone for good, so nothing kept for it is needed again. */
+    discard?: boolean;
 }
 
 /** A message for the running turn; it joins at the turn's next tool call. */
@@ -526,12 +576,18 @@ export interface McpAdmitParams {
 }
 
 /** Lightweight focus hint emitted while the AI inspects or edits project targets. */
-export type UiFocusHint =
-    | { kind: "seekVideo"; timeMs: number; frame?: number; label: string; worker?: string }
-    | { kind: "highlightLines"; lineIds: number[]; scrollTo?: number; label: string; worker?: string }
-    | { kind: "focusAudioRange"; startMs: number; endMs: number; label: string; worker?: string }
-    | { kind: "focusNodeGraph"; graphId: string; nodeId?: string; label: string; worker?: string }
-    | { kind: "focusStyle"; styleName: string; label: string; worker?: string };
+export type UiFocusHint = (
+    | { kind: "seekVideo"; timeMs: number; frame?: number }
+    | { kind: "highlightLines"; lineIds: number[]; scrollTo?: number }
+    | { kind: "focusAudioRange"; startMs: number; endMs: number }
+    | { kind: "focusNodeGraph"; graphId: string; nodeId?: string }
+    | { kind: "focusStyle"; styleName: string }
+) & {
+    label: string;
+    worker?: string;
+    /** The Document the tool call named, when it named one. */
+    document?: number;
+};
 
 export interface UiFocusParams {
     sessionId?: string;

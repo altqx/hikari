@@ -135,3 +135,5 @@ project-show-name = 이름 표시
 project-an-empty-line-uses-yours = 비워 두면 내 설정을 사용합니다. 이 폴더를 신뢰하기 전까지는 내 활동 상태가 표시됩니다.
 
 project-what-shows-stays-yours-a = 표시 여부 설정은 내 설정을 따릅니다. 프로젝트가 파일이나 프로젝트 이름을 노출할 수는 없습니다.
+
+project-keys-not-written = { $arg1 }에 키를 저장할 수 없습니다. 파일 내용이 올바른지, 폴더가 읽기 전용이 아닌지 확인하세요.

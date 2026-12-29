@@ -194,10 +194,17 @@ struct HeldFrame {
     frame: Arc<VideoFrame>,
 }
 
+type Question = Rc<()>;
+
+fn close_question(open: &mut Option<Question>, asked: &Question) -> bool {
+    open.take_if(|question| Rc::ptr_eq(question, asked))
+        .is_some()
+}
+
 #[derive(Default)]
 struct RouterState {
-    picker_open: bool,
-    resolution_open: bool,
+    open_picker: Option<Question>,
+    open_resolution: Option<Question>,
     frames: Vec<HeldFrame>,
 }
 
@@ -508,7 +515,7 @@ impl<'a> AutomationServiceRouter<'a> {
                 None => reply(HostServiceReply::unavailable()),
             },
             HostService::OpenFiles | HostService::SaveFile => {
-                let already_open = self.state.borrow().picker_open;
+                let already_open = self.state.borrow().open_picker.is_some();
                 let Some(picker) = self.picker.as_deref_mut() else {
                     reply(HostServiceReply::unavailable());
                     return;
@@ -538,17 +545,15 @@ impl<'a> AutomationServiceRouter<'a> {
                 } else {
                     picker_req.must_exist = integer(request, 1) != 0;
                 }
-                self.state.borrow_mut().picker_open = true;
+                let asked = Question::default();
+                self.state.borrow_mut().open_picker = Some(Rc::clone(&asked));
                 let state = Rc::clone(&self.state);
                 picker.pick(
                     picker_req,
                     Box::new(move |paths| {
-                        let mut guard = state.borrow_mut();
-                        if !guard.picker_open {
+                        if !close_question(&mut state.borrow_mut().open_picker, &asked) {
                             return;
                         }
-                        guard.picker_open = false;
-                        drop(guard);
                         match paths {
                             Some(p) if !p.is_empty() => reply(strings_reply(p)),
                             _ => reply(HostServiceReply::unavailable()),
@@ -647,7 +652,7 @@ impl<'a> AutomationServiceRouter<'a> {
                 None => reply(HostServiceReply::unavailable()),
             },
             HostService::ScriptResolution => {
-                let already_open = self.state.borrow().resolution_open;
+                let already_open = self.state.borrow().open_resolution.is_some();
                 let Some(port) = self.resolution.as_deref_mut() else {
                     reply(HostServiceReply::unavailable());
                     return;
@@ -663,17 +668,15 @@ impl<'a> AutomationServiceRouter<'a> {
                         height: integer(request, 1) as i32,
                     },
                 };
-                self.state.borrow_mut().resolution_open = true;
+                let asked = Question::default();
+                self.state.borrow_mut().open_resolution = Some(Rc::clone(&asked));
                 let state = Rc::clone(&self.state);
                 port.resolve(
                     q,
                     Box::new(move |chosen| {
-                        let mut guard = state.borrow_mut();
-                        if !guard.resolution_open {
+                        if !close_question(&mut state.borrow_mut().open_resolution, &asked) {
                             return;
                         }
-                        guard.resolution_open = false;
-                        drop(guard);
                         match chosen {
                             Some(res) if res.width >= 1 && res.height >= 1 => {
                                 reply(integers_reply(vec![
@@ -748,11 +751,10 @@ impl<'a> AutomationServiceRouter<'a> {
         let (withdraw_resolution, withdraw_picker) = {
             let mut guard = self.state.borrow_mut();
             guard.frames.clear();
-            let res = guard.resolution_open;
-            guard.resolution_open = false;
-            let pick = guard.picker_open;
-            guard.picker_open = false;
-            (res, pick)
+            (
+                guard.open_resolution.take().is_some(),
+                guard.open_picker.take().is_some(),
+            )
         };
         if withdraw_resolution && let Some(port) = self.resolution.as_deref_mut() {
             port.withdraw();

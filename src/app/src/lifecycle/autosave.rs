@@ -45,7 +45,7 @@ use super::dialog_window::{
 use crate::background_save::{Awaited, are_over, drain_to_quit, is_given_up};
 use crate::panels::tab_layouts::layout_for_file;
 
-use super::local_time::{local, short_date, short_time};
+use super::local_time::{day_start_ms, local, short_date, short_time};
 
 const DIALOG: &str = "autosaves";
 const PRUNE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -54,7 +54,6 @@ const STATUS_TIME: Duration = Duration::from_secs(5);
 /// How long a close or an exit waits for autosaves; their folder may be on a drive that doesn't answer.
 const PATIENCE: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Qt's `m_recovery` / `m_earlierSaves` pair plus the per-document autosave timers.
 struct Autosave {
@@ -831,16 +830,6 @@ fn days_from_civil(y: i32, m: u8, d: u8) -> i64 {
 fn local_day(ms: i64) -> i64 {
     let t = local(ms);
     days_from_civil(t.year, t.month, t.day)
-}
-
-/// Midnight (local) that starts the day `days` before today.
-fn day_start_ms(days_back: i64, now: i64) -> i64 {
-    let today = local(now);
-    let since_midnight = i64::from(today.hour) * 3_600_000
-        + i64::from(today.minute) * 60_000
-        + i64::from(today.second) * 1000
-        + now.rem_euclid(1000);
-    now - since_midnight - days_back * DAY_MS
 }
 
 /// Qt's `whenText`: "Today <short time>", "Yesterday <short time>", else the short date.

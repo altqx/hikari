@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { kRoot } from "./bundle";
 
+const kRegistryFile = join(kRoot, "..", "api", "data", "reference-v1.json");
 export const kReferenceFile = join(kRoot, "src", "tools", "api.json");
 export const kTypesFile = join(kRoot, "src", "tools", "api.gen.ts");
 
@@ -65,6 +66,8 @@ export function type(schema: Schema, indent = ""): string {
         return JSON.stringify(schema.const);
     if (Array.isArray(schema.enum))
         return union(schema.enum.map((value) => JSON.stringify(value)));
+    if (schema.type === "object" && schema.properties)
+        return objectType(schema, indent);
     for (const key of ["oneOf", "anyOf"] as const)
         if (Array.isArray(schema[key]))
             return union((schema[key] as Schema[]).map((alternative) => type(alternative, indent)));
@@ -106,5 +109,8 @@ export function readReference(): Reference {
     return JSON.parse(readFileSync(kReferenceFile, "utf8")) as Reference;
 }
 
-if (import.meta.main)
-    writeFileSync(kTypesFile, generate(readReference()));
+if (import.meta.main) {
+    const { nodes, ...reference } = JSON.parse(readFileSync(kRegistryFile, "utf8")) as Reference & { nodes: unknown };
+    writeFileSync(kReferenceFile, JSON.stringify(reference, null, 2) + "\n");
+    writeFileSync(kTypesFile, generate(reference));
+}

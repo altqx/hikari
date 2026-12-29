@@ -27,6 +27,12 @@ test("errors inside the stream fail the request", async () => {
     run = await h.stream("responses");
     expect(run.error!.kind).toBe("rateLimited");
 
+    for (const [code, kind] of [["rate_limit_exceeded", "rateLimited"], ["server_error", "server"]] as const) {
+        h.mock.replies.push({ chunks: [sse("response.failed", { type: "response.failed", response: { status: "failed", error: { code, message: "failed" } } })] });
+        run = await h.stream("responses");
+        expect(run.error).toEqual({ kind, httpStatus: 0, detail: "failed" });
+    }
+
     h.mock.replies.push({ chunks: [sse("error", { type: "error", error: { type: "overloaded_error", message: "Overloaded" } })] });
     run = await h.stream("anthropic-messages");
     expect(run.error).toEqual({ kind: "server", httpStatus: 0, detail: "Overloaded" });

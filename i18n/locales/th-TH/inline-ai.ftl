@@ -178,6 +178,12 @@ inline-ai-line-failed =
        *[other] บรรทัด { $arg1 } ล้มเหลว: { $arg2 }
     }
 
+inline-ai-answer-not-written =
+    { $count ->
+        [1] เขียนคำตอบลงในบรรทัด { $arg1 } ไม่ได้
+       *[other] เขียนคำตอบลงในบรรทัด { $arg1 } ไม่ได้
+    }
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 =
     { $count ->
         [1] ผู้ตรวจทานไม่อนุมัติบรรทัด { $arg1 } และทำเครื่องหมายว่ายังไม่ยืนยัน

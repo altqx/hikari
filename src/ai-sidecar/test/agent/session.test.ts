@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { AgentSessions, kMaxTurnRequests, type Complete } from "../../src/agent/session";
 import { ErrorCode, Method, type SessionUpdate, type SessionUpdateParams } from "../../src/protocol";
 import { ProviderError } from "../../src/providers/errors";
-import type { CompleteParams, Finished, Message, ToolCall, Usage } from "../../src/providers/types";
+import type { CompleteParams, Finished, Message, ProviderState, ToolCall, Usage } from "../../src/providers/types";
 import { RpcError } from "../../src/rpc";
 import type { OperationName, Operations } from "../../src/tools/api.gen";
 import { kDefaultImageBudget, kImageBudgets } from "../../src/tools/images";
@@ -24,7 +24,8 @@ class FakeHa1 implements HikariCalls {
     }
 }
 
-type Step = { text?: string; calls?: [string, unknown][]; reason?: Finished["reason"]; fail?: ProviderError; hang?: boolean };
+type Step = { text?: string; calls?: [string, unknown][]; reason?: Finished["reason"]; fail?: ProviderError; hang?: boolean;
+    state?: ProviderState };
 
 /** A model that answers each request with the next step and keeps every request it got. */
 class ScriptedModel {
@@ -44,7 +45,8 @@ class ScriptedModel {
             emit(params.stream, { kind: "text", text: piece });
         const toolCalls: ToolCall[] = (step.calls ?? []).map(([name, args], i) =>
             ({ type: "toolCall", id: `c${this.requests.length}-${i}`, name, argumentsJson: JSON.stringify(args) }));
-        return { reason: step.reason ?? (toolCalls.length ? "toolUse" : "end"), text: step.text ?? "", toolCalls, usage: kUsage };
+        return { reason: step.reason ?? (toolCalls.length ? "toolUse" : "end"), text: step.text ?? "", toolCalls, usage: kUsage,
+            ...(step.state ? { providerState: step.state } : {}) };
     };
 }
 
@@ -99,6 +101,25 @@ describe("AgentSession", () => {
         expect(second.at(-1)).toEqual({ author: "user", parts: [{ type: "toolResult", callId: "c1-0",
             content: JSON.stringify({ lines: [{ id: 3, text: "kept" }] }) }] });
         expect(history(h.updates).map((m) => m.author)).toEqual(["user", "assistant", "user", "assistant", "user", "assistant"]);
+    });
+
+    test("the provider's own search results go back with the message that cited them", async () => {
+        const state: ProviderState = { type: "providerState", wire: "anthropic-messages", json: '[{"type":"text","text":"Found."}]' };
+        const h = harness([{ text: "Found.", calls: [["lines_find", { query: "a" }]], state }, { text: "Done." }]);
+        await h.prompt("Search");
+        const kept = h.model.requests[1]!.request.messages[1]!;
+        expect(kept.parts.map((p) => p.type)).toEqual(["text", "toolCall", "providerState"]);
+        expect(kept.parts[2]).toEqual(state);
+        expect(history(h.updates)[1]).toEqual(kept);
+    });
+
+    test("each request carries the prompt's reasoning effort, which a model without one clears", async () => {
+        const h = harness([{ text: "ok" }], true);
+        const turn = (more: object) => h.sessions.prompt({ sessionId: "t1", prompt: [{ type: "text", text: "Go" }], ...more });
+        await turn({ reasoningEffort: "high" });
+        await turn({});
+        await turn({ model: { providerId: "p", model: "plain" } });
+        expect(h.model.requests.map((r) => r.request.reasoningEffort)).toEqual(["high", "high", undefined]);
     });
 
     test("a call with broken arguments or an unknown tool fails for the model, not the turn", async () => {

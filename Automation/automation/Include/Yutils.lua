@@ -3120,44 +3120,39 @@ Yutils = {
 			local downscale = 1 / upscale
 			-- Body by operation system
 			if ffi.os == "Windows" then
-				-- Create device context and set light resources deleter
-				local resources_deleter
-				--aegisub.log("dc created")
-				local dc = ffi.C.CreateCompatibleDC(nil)---ffi.gc(ffi.C.CreateCompatibleDC(nil), function() resources_deleter() end)
-				-- Set context coordinates mapping mode
-				ffi.C.SetMapMode(dc, ffi.C.MM_TEXT)
-				-- Set context backgrounds to transparent
-				ffi.C.SetBkMode(dc, ffi.C.TRANSPARENT)
 				-- Convert family from utf8 to utf16
 				family = utf8_to_utf16(family)
 				if ffi.C.wcslen(family) > 31 then
 					error("family name to long", 2)
 				end
-				-- Create font handle
-				local font = ffi.C.CreateFontW(
-					size * upscale,	-- nHeight
-					0,	-- nWidth
-					0,	-- nEscapement
-					0,	-- nOrientation
-					bold and ffi.C.FW_BOLD or ffi.C.FW_NORMAL,	-- fnWeight
-					italic and 1 or 0,	-- fdwItalic
-					underline and 1 or 0,	--fdwUnderline
-					strikeout and 1 or 0,	-- fdwStrikeOut
-					ffi.C.DEFAULT_CHARSET,	-- fdwCharSet
-					ffi.C.OUT_TT_PRECIS,	-- fdwOutputPrecision
-					ffi.C.CLIP_DEFAULT_PRECIS,	-- fdwClipPrecision
-					ffi.C.ANTIALIASED_QUALITY,	-- fdwQuality
-					ffi.C.DEFAULT_PITCH + ffi.C.FF_DONTCARE,	-- fdwPitchAndFamily
-					family
-				)
-				-- Set new font to device context
-				local old_font = ffi.C.SelectObject(dc, font)
-				-- Define light resources deleter
-				resources_deleter = function()
-					--aegisub.log("garbage collector dc")
+				local function with_font_dc(use)
+					local dc = ffi.C.CreateCompatibleDC(nil)
+					ffi.C.SetMapMode(dc, ffi.C.MM_TEXT)
+					ffi.C.SetBkMode(dc, ffi.C.TRANSPARENT)
+					local font = ffi.C.CreateFontW(
+						size * upscale,	-- nHeight
+						0,	-- nWidth
+						0,	-- nEscapement
+						0,	-- nOrientation
+						bold and ffi.C.FW_BOLD or ffi.C.FW_NORMAL,	-- fnWeight
+						italic and 1 or 0,	-- fdwItalic
+						underline and 1 or 0,	--fdwUnderline
+						strikeout and 1 or 0,	-- fdwStrikeOut
+						ffi.C.DEFAULT_CHARSET,	-- fdwCharSet
+						ffi.C.OUT_TT_PRECIS,	-- fdwOutputPrecision
+						ffi.C.CLIP_DEFAULT_PRECIS,	-- fdwClipPrecision
+						ffi.C.ANTIALIASED_QUALITY,	-- fdwQuality
+						ffi.C.DEFAULT_PITCH + ffi.C.FF_DONTCARE,	-- fdwPitchAndFamily
+						family
+					)
+					local old_font = ffi.C.SelectObject(dc, font)
+					local ok, err = pcall(use, dc)
 					ffi.C.SelectObject(dc, old_font)
 					ffi.C.DeleteObject(font)
 					ffi.C.DeleteDC(dc)
+					if not ok then
+						error(err, 0)
+					end
 				end
 				-- Return font object
 				return {
@@ -3165,7 +3160,7 @@ Yutils = {
 					metrics = function()
 						-- Get font metrics from device context
 						local metrics = ffi.new("TEXTMETRICW[1]")
-						ffi.C.GetTextMetricsW(dc, metrics)
+						with_font_dc(function(dc) ffi.C.GetTextMetricsW(dc, metrics) end)
 						return {
 							height = metrics[0].tmHeight * downscale * yscale,
 							ascent = metrics[0].tmAscent * downscale * yscale,
@@ -3185,7 +3180,7 @@ Yutils = {
 						local text_len = ffi.C.wcslen(text)
 						-- Get text extents with this font
 						local size = ffi.new("SIZE[1]")
-						ffi.C.GetTextExtentPoint32W(dc, text, text_len, size)
+						with_font_dc(function(dc) ffi.C.GetTextExtentPoint32W(dc, text, text_len, size) end)
 						return {
 							width = (size[0].cx * downscale + hspace * text_len) * xscale,
 							height = size[0].cy * downscale * yscale
@@ -3203,27 +3198,34 @@ Yutils = {
 						text = utf8_to_utf16(text)
 						--local text_len = ffi.C.wcslen(text)
 						local text_len = tonumber( ffi.C.wcslen(text) ) --fixed: june 19th 2020
-						-- Add path to device context
 						if text_len > 8192 then
 							error("text too long", 2)
 						end
-						local char_widths
-						if hspace ~= 0 then
-							char_widths = ffi.new("INT[?]", text_len)
-							local size, space = ffi.new("SIZE[1]"), hspace * upscale
-							for i=0, text_len-1 do
-								ffi.C.GetTextExtentPoint32W(dc, text+i, 1, size)
-								char_widths[i] = size[0].cx + space
+						local points_n, points, types = 0
+						with_font_dc(function(dc)
+							local char_widths
+							if hspace ~= 0 then
+								char_widths = ffi.new("INT[?]", text_len)
+								local size, space = ffi.new("SIZE[1]"), hspace * upscale
+								for i=0, text_len-1 do
+									ffi.C.GetTextExtentPoint32W(dc, text+i, 1, size)
+									char_widths[i] = size[0].cx + space
+								end
 							end
-						end
-						ffi.C.BeginPath(dc)
-						ffi.C.ExtTextOutW(dc, 0, 0, 0x0, nil, text, text_len, char_widths)
-						ffi.C.EndPath(dc)
-						-- Get path data
-						local points_n = ffi.C.GetPath(dc, nil, nil, 0)
+							-- Add path to device context
+							ffi.C.BeginPath(dc)
+							ffi.C.ExtTextOutW(dc, 0, 0, 0x0, nil, text, text_len, char_widths)
+							ffi.C.EndPath(dc)
+							-- Get path data
+							points_n = ffi.C.GetPath(dc, nil, nil, 0)
+							if points_n > 0 then
+								points, types = ffi.new("POINT[?]", points_n), ffi.new("BYTE[?]", points_n)
+								ffi.C.GetPath(dc, points, types, points_n)
+							end
+							-- Clear device context path
+							ffi.C.AbortPath(dc)
+						end)
 						if points_n > 0 then
-							local points, types = ffi.new("POINT[?]", points_n), ffi.new("BYTE[?]", points_n)
-							ffi.C.GetPath(dc, points, types, points_n)
 							-- Convert points to shape
 							local i, last_type, cur_type, cur_point = 0
 							while i < points_n do
@@ -3271,9 +3273,6 @@ Yutils = {
 								end
 							end
 						end
-						-- Clear device context path
-						ffi.C.AbortPath(dc)
-						resources_deleter()
 						-- Return shape as string
 						return table.concat(shape, " ")
 					end

@@ -1382,19 +1382,21 @@ fn network_target(path: &str) -> Option<&str> {
 }
 
 fn network_hosts(session: &SessionJson) -> Vec<String> {
-    let mut hosts: Vec<String> = Vec::new();
-    for tab in &session.tabs {
+    let files = session.tabs.iter().flat_map(|tab| {
         let optional = [&tab.audio, &tab.keyframes, &tab.timecodes];
-        let paths = [&tab.subtitles, &tab.video]
+        [&tab.subtitles, &tab.video]
             .into_iter()
-            .chain(optional.into_iter().flatten());
-        for host in paths.filter_map(|path| network_target(path)) {
-            if !hosts
-                .iter()
-                .any(|h| h.to_lowercase() == host.to_lowercase())
-            {
-                hosts.push(host.to_owned());
-            }
+            .chain(optional.into_iter().flatten())
+            .map(String::as_str)
+    });
+    let projects = session.windows.iter().filter_map(|w| w["project"].as_str());
+    let mut hosts: Vec<String> = Vec::new();
+    for host in files.chain(projects).filter_map(network_target) {
+        if !hosts
+            .iter()
+            .any(|h| h.to_lowercase() == host.to_lowercase())
+        {
+            hosts.push(host.to_owned());
         }
     }
     hosts
@@ -2364,10 +2366,11 @@ mod tests {
             ..TabJson::default()
         };
         let session = SessionJson {
+            windows: vec![json!({ "project": r"\\attacker\share" }), json!({})],
             tabs: vec![tab(r"\\NAS\a.mkv", ""), tab("/a.mkv", r"\\nas\a.flac")],
             ..SessionJson::default()
         };
-        assert_eq!(network_hosts(&session), ["NAS"]);
+        assert_eq!(network_hosts(&session), ["NAS", "attacker"]);
     }
 
     #[gpui::test]

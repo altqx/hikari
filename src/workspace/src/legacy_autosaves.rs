@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 
 use crate::legacy_dir::{self, LegacyDirFlags};
 
@@ -52,6 +52,18 @@ pub fn system_local_time(time: SystemTime) -> LocalTime {
         minute: zoned.minute() as u8,
         second: zoned.second() as u8,
     }
+}
+
+pub fn local_day_start(time: SystemTime, days_back: i64) -> Option<SystemTime> {
+    day_start_in(TimeZone::system(), time, days_back)
+}
+
+fn day_start_in(zone: TimeZone, time: SystemTime, days_back: i64) -> Option<SystemTime> {
+    let now = Timestamp::try_from(time).ok()?;
+    let today = now.to_zoned_datetime(zone.clone()).date();
+    let back = Span::new().try_days(days_back).ok()?;
+    let day = today.checked_sub(back).ok()?;
+    day.to_zoned_datetime(zone).ok()?.try_into().ok()
 }
 
 /// Read-only listing of legacy autosaves in `folder` using the system local timezone.
@@ -130,4 +142,23 @@ pub fn list_legacy_autosaves_with_clock(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_day_starts_at_midnight_across_a_clock_change() {
+        let at = |text: &str| SystemTime::try_from(text.parse::<Timestamp>().unwrap()).unwrap();
+        for (now, days_back, start) in [
+            ("2026-11-02T09:00:00Z", 0, "2026-11-01T23:00:00Z"),
+            ("2026-11-02T09:00:00Z", 31, "2026-10-01T22:00:00Z"),
+            ("2026-04-02T09:00:00Z", 6, "2026-03-26T23:00:00Z"),
+        ] {
+            let berlin = TimeZone::posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+            let found = day_start_in(berlin, at(now), days_back);
+            assert_eq!(found, Some(at(start)), "{days_back} days before {now}");
+        }
+    }
 }

@@ -132,6 +132,12 @@ explorer-text-reload-confirm-title = Recarregar do disco
 
 explorer-text-reload-confirm-message = Descartar alterações não salvas em "{ $file }" e recarregar do disco?
 
+explorer-text-changed-on-disk-title = O arquivo mudou no disco
+
+explorer-text-changed-on-disk-message = "{ $file }" mudou no disco desde que foi aberto ou salvo. Sobrescrever com a sua versão ou recarregar e perder suas edições?
+
+explorer-text-overwrite = Sobrescrever
+
 explorer-text-cannot-open-title = Não foi possível abrir o arquivo
 
 explorer-text-binary-file = "{ $file }" é um arquivo binário e não pode ser editado como texto.

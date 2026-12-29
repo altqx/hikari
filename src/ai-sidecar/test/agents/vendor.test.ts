@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { IntegrityError, kClaudeAgentSdk, lockedPackage, sha512, tarballUrl, untar, vendor } from "../../src/agents/vendor";
+import { kProtocolVersion, Method } from "../../src/protocol";
+import type { Relay } from "../../src/providers/relay";
+import { Peer } from "../../src/rpc";
+import { Sidecar } from "../../src/sidecar";
 
 function tarEntry(name: string, data: string, type = "0"): Uint8Array {
     const body = new TextEncoder().encode(data);
@@ -59,6 +63,27 @@ describe("the vendored Claude Agent SDK", () => {
         await expect(vendor(pkg, serving(archive).fetchFn, root)).rejects.toBeInstanceOf(IntegrityError);
         expect(existsSync(join(root, "1.2.3"))).toBe(false);
         expect(existsSync(join(root, "1.2.3.part"))).toBe(false);
+    });
+
+    test("a failed download is tried again on the next use", async () => {
+        let requests = 0;
+        const relay: Relay = { send: async () => {
+            if (++requests === 1)
+                throw new Error("offline");
+            return { status: 200, headers: [], body: new Response(tgz()).body! };
+        } };
+        let sidecarPeer!: Peer;
+        const encoder = new TextEncoder();
+        const hostPeer = new Peer((line) => sidecarPeer.feed(encoder.encode(line)), () => {});
+        sidecarPeer = new Peer((line) => hostPeer.feed(encoder.encode(line)), () => {});
+        new Sidecar(sidecarPeer, { buildId: "test", hikariApiVersion: 1, version: "0.0.0", packages: {} }, { relay },
+            { vendor: mkdtempSync(join(tmpdir(), "vendor-")) });
+        await hostPeer.request(Method.initialize, { protocolVersion: kProtocolVersion });
+        await hostPeer.request(Method.sessionNew, { sessionId: "t1", agent: "claude", model: { providerId: "", model: "" } });
+        const models = () => hostPeer.request(Method.sessionModels, { sessionId: "t1" });
+        await expect(models()).rejects.toThrow("offline");
+        await expect(models()).rejects.toThrow("doesn't match bun.lock");
+        expect(requests).toBe(2);
     });
 
     test("links and paths outside the package are refused", () => {

@@ -8,6 +8,7 @@ use crate::format::{atoi_bytes, formatted_2dp};
 use crate::script::default_position;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
 use crate::style::StyleValues;
+use crate::tools::translation_mode;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
@@ -164,6 +165,43 @@ fn each_tag(
     }
 }
 
+fn tag_at(text: &[u8], name: &[u8], at: usize) -> Option<Tag> {
+    let v = at + 1 + name.len();
+    if text.get(at + 1..v) != Some(name) || !starts_value(name, &text[v..]) {
+        return None;
+    }
+    if takes_parentheses(name) {
+        let close = closing_parenthesis(text, v);
+        return Some(Tag {
+            begin: at,
+            end: (close + 1).min(text.len()),
+            value: v + 1,
+            value_end: close,
+        });
+    }
+    let end = plain_value_end(text, v);
+    Some(Tag {
+        begin: at,
+        end,
+        value: v,
+        value_end: end,
+    })
+}
+
+fn plain_value_end(text: &[u8], from: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, &b) in text.iter().enumerate().skip(from) {
+        match b {
+            b'\\' | b'}' => return i,
+            b'(' => depth += 1,
+            b')' if depth == 0 => return i,
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    text.len()
+}
+
 fn find_tag(
     text: &[u8],
     name: &[u8],
@@ -173,46 +211,20 @@ fn find_tag(
 ) -> Option<Tag> {
     let mut found = None;
     each_tag(text, from, to, skip_transforms, |at| {
-        if text.get(at + 1..at + 1 + name.len()) != Some(name) {
-            return true;
-        }
-        let v = at + 1 + name.len();
-        if v > text.len() || !starts_value(name, &text[v..]) {
-            return true;
-        }
-        let t = if takes_parentheses(name) {
-            let close = closing_parenthesis(text, v);
-            Tag {
-                begin: at,
-                end: (close + 1).min(text.len()),
-                value: v + 1,
-                value_end: close,
-            }
-        } else {
-            let mut e = v;
-            while e < text.len() && text[e] != b'\\' && text[e] != b'}' {
-                e += 1;
-            }
-            Tag {
-                begin: at,
-                end: e,
-                value: v,
-                value_end: e,
-            }
-        };
-        found = Some(t);
-        false
+        found = tag_at(text, name, at);
+        found.is_none()
     });
     found
 }
 
 fn all_tags(text: &[u8], name: &[u8]) -> Vec<Tag> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(t) = find_tag(text, name, from, text.len(), false) {
-        from = t.end;
-        out.push(t);
-    }
+    let mut out: Vec<Tag> = Vec::new();
+    each_tag(text, 0, text.len(), false, |at| {
+        if out.last().is_none_or(|t| at >= t.end) {
+            out.extend(tag_at(text, name, at));
+        }
+        true
+    });
     out
 }
 
@@ -1043,6 +1055,21 @@ fn same_line_fields(a: &Line, b: &Line) -> bool {
         && a.margin_vertical.value == b.margin_vertical.value
 }
 
+fn without_hidden_translation(session: &DocumentSession, line: &Line) -> Line {
+    let mut copy = line.clone();
+    if !translation_mode(session) {
+        copy.clear_translation();
+    }
+    copy
+}
+
+fn with_hidden_translation(session: &DocumentSession, mut edited: Line, original: &Line) -> Line {
+    if !translation_mode(session) {
+        edited.set_translation(original.translation().to_vec());
+    }
+    edited
+}
+
 fn shown_selected<'a>(
     session: &'a DocumentSession,
     visible: Option<&dyn Fn(LineId) -> bool>,
@@ -1101,8 +1128,9 @@ fn each_selected(
     }
     let mut changed = Vec::new();
     for line in &lines {
-        let mut copy = line.clone();
+        let mut copy = without_hidden_translation(session, line);
         edit(&mut copy);
+        let copy = with_hidden_translation(session, copy, line);
         if !same_line_fields(&copy, line) {
             changed.push(copy);
         }
@@ -1158,7 +1186,7 @@ pub fn align(
             .selection()
             .active
             .and_then(|id| session.document().line(id))
-            .and_then(|l| line_box(l, g))
+            .and_then(|l| line_box(&without_hidden_translation(session, l), g))
     };
     let Some(reference) = reference else {
         return Err(CommandRefusal::Invalid);
@@ -1203,7 +1231,7 @@ pub fn distribute(
     let mut placed: Vec<(Line, f64)> = shown_selected(session, visible)
         .into_iter()
         .filter_map(|l| {
-            let b = line_box(l, g)?;
+            let b = line_box(&without_hidden_translation(session, l), g)?;
             let centre = if axis == Axis::Horizontal {
                 (b.left + b.right) / 2.0
             } else {
@@ -1222,13 +1250,14 @@ pub fn distribute(
     let mut changed = Vec::new();
     for (i, (line, centre)) in placed.iter().enumerate().take(placed.len() - 1).skip(1) {
         let d = first + step * (i as f64) - centre;
-        let mut copy = line.clone();
+        let mut copy = without_hidden_translation(session, line);
         let next = if axis == Axis::Horizontal {
             shifted_text(&copy, d, 0.0, g, ShiftParts::default())
         } else {
             shifted_text(&copy, 0.0, d, g, ShiftParts::default())
         };
         set_edited(&mut copy, next);
+        let copy = with_hidden_translation(session, copy, line);
         if !same_line_fields(&copy, line) {
             changed.push(copy);
         }
@@ -1272,9 +1301,10 @@ pub fn phantom(
     let Some(line) = session.document().line(active).map(|l| (**l).clone()) else {
         return Err(CommandRefusal::Invalid);
     };
-    let mut copy = line.clone();
-    let src = String::from_utf8_lossy(edited(&line)).into_owned();
+    let mut copy = without_hidden_translation(session, &line);
+    let src = String::from_utf8_lossy(edited(&copy)).into_owned();
     set_edited(&mut copy, phantom_text(&src, keep, selection).into_bytes());
+    let copy = with_hidden_translation(session, copy, &line);
     let changed = if same_line_fields(&copy, &line) {
         Vec::new()
     } else {

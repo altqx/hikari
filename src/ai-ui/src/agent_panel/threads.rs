@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::{AgentController, ThreadListItem};
-use hikari_ai::thread::{ThreadFilter, ThreadKind, ThreadSearchHit, iso_day_of_ms};
+use hikari_ai::thread::{ThreadFilter, ThreadKind, ThreadSearchHit};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{ScrollBar, TextField, ToolButton, follow_rows, theme_icon};
 use hikari_shell::{
@@ -20,13 +20,15 @@ use hikari_shell::{
     active_theme, colour_to_rgba, panel_padding_px, program_direction, show_context_menu,
 };
 use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled as _};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 use super::AgentPanelView;
 use crate::direction::flow_row;
 use crate::widgets::hairline;
 use crate::{tr_cx, tr_fmt_cx};
 
-const DAY_MS: i64 = 86_400_000;
 const RAIL_OVERSCAN_PX: f32 = 200.0;
 const RAIL_ROW_HEIGHT_PX: f32 = 46.0;
 
@@ -55,15 +57,28 @@ enum ThreadDay {
     Date(String),
 }
 
-fn thread_day(thread: &ThreadListItem, now_ms: i64) -> ThreadDay {
+fn thread_day(thread: &ThreadListItem, now_ms: i64, zone: &TimeZone) -> ThreadDay {
     if thread.in_active_project {
-        return ThreadDay::Project;
+        ThreadDay::Project
+    } else {
+        local_day(thread.updated_ms, now_ms, zone)
     }
-    match now_ms.div_euclid(DAY_MS) - thread.updated_ms.div_euclid(DAY_MS) {
+}
+
+fn local_day(updated_ms: i64, now_ms: i64, zone: &TimeZone) -> ThreadDay {
+    let updated = local_date(updated_ms, zone);
+    match (local_date(now_ms, zone) - updated).get_days() {
         0 => ThreadDay::Today,
         1 => ThreadDay::Yesterday,
-        _ => ThreadDay::Date(iso_day_of_ms(thread.updated_ms)),
+        _ => ThreadDay::Date(updated.to_string()),
     }
+}
+
+fn local_date(ms: i64, zone: &TimeZone) -> Date {
+    Timestamp::from_millisecond(ms)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned_datetime(zone.clone())
+        .date()
 }
 
 fn now_ms() -> i64 {
@@ -481,6 +496,7 @@ impl ThreadRailView {
         }
 
         let now = now_ms();
+        let zone = TimeZone::system();
         let mut last_day: Option<ThreadDay> = None;
         let remaining: Vec<ThreadListItem> = matching
             .into_iter()
@@ -504,7 +520,7 @@ impl ThreadRailView {
             }
         } else {
             for item in remaining {
-                let day = thread_day(&item, now);
+                let day = thread_day(&item, now, &zone);
                 if last_day.as_ref() != Some(&day) {
                     let (id, label) = match &day {
                         ThreadDay::Project => {
@@ -1241,5 +1257,41 @@ impl Render for ThreadRailView {
             )
             .child(hairline(cx))
             .child(list_body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thread_days_follow_the_local_calendar() {
+        let ms = |stamp: &str| {
+            let stamp: Timestamp = stamp.parse().expect("timestamp");
+            stamp.as_millisecond()
+        };
+        for (hours, updated, now, day) in [
+            (
+                9,
+                "2026-05-09T11:00:00Z",
+                "2026-05-09T23:00:00Z",
+                ThreadDay::Yesterday,
+            ),
+            (
+                -8,
+                "2026-05-09T23:00:00Z",
+                "2026-05-10T01:00:00Z",
+                ThreadDay::Today,
+            ),
+            (
+                9,
+                "2026-05-07T20:00:00Z",
+                "2026-05-09T23:00:00Z",
+                ThreadDay::Date("2026-05-08".to_owned()),
+            ),
+        ] {
+            let zone = TimeZone::fixed(jiff::tz::offset(hours));
+            assert_eq!(local_day(ms(updated), ms(now), &zone), day, "{updated}");
+        }
     }
 }

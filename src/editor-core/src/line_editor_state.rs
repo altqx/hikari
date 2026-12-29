@@ -45,8 +45,8 @@ use crate::tag_transfer::{
     shift_placements, suggest_placements,
 };
 use crate::text_projection::{
-    MapRefusal, display_offset, grapheme_boundaries_utf16, mapped_replace, project, raw_offset,
-    to_utf8, to_utf16,
+    MapRefusal, Projection, display_offset, grapheme_boundaries_utf16, mapped_replace, project,
+    raw_offset, to_utf8, to_utf16,
 };
 use crate::typing_steps::TypingSteps;
 use crate::word_diff::{DiffKind, DiffPart, word_diff};
@@ -383,6 +383,59 @@ pub struct SelectionRequest {
 }
 
 #[derive(Clone)]
+struct HeldDraft {
+    line: LineId,
+    change: DraftChange,
+    own: DraftChange,
+}
+
+impl HeldDraft {
+    fn of(session: &DocumentSession) -> Option<Self> {
+        let (line, change) = session.draft_change()?;
+        Some(Self {
+            line,
+            change: change.clone(),
+            own: session.draft_own_fields()?.clone(),
+        })
+    }
+
+    fn restore(&self, session: &mut DocumentSession) {
+        if session.edit_draft(self.line, &self.change) {
+            session.keep_draft_fields_to_its_line(&self.own);
+        }
+    }
+}
+
+fn step_since_open(session: &DocumentSession) -> usize {
+    session.dropped_steps() + session.history_cursor()
+}
+
+fn raw_selection(projection: &Projection, start: usize, end: usize) -> (isize, isize) {
+    let raw_start = raw_offset(projection, start, true) as isize;
+    let raw_end = if start == end {
+        raw_start
+    } else {
+        raw_offset(projection, end, false) as isize
+    };
+    (raw_start, raw_end)
+}
+
+fn selected_units(state: &EditorText) -> Range<usize> {
+    let len = state.text.len();
+    let start = (state.selection_start.max(0) as usize).min(len);
+    let end = (state.selection_end.max(0) as usize).clamp(start, len);
+    start..end
+}
+
+fn replace_units(mut state: EditorText, span: Range<usize>, with: &[u16]) -> EditorText {
+    let caret = (span.start + with.len()) as isize;
+    state.text.splice(span, with.iter().copied());
+    state.selection_start = caret;
+    state.selection_end = caret;
+    state
+}
+
+#[derive(Clone)]
 struct DialogSession {
     role: EditorTextRole,
     several: bool,
@@ -390,9 +443,9 @@ struct DialogSession {
     format: NonAssFormat,
     state: EditorText,
     position: isize,
-    had_draft: bool,
+    held_draft: Option<HeldDraft>,
     opened: EditorText,
-    history_cursor: usize,
+    opened_step: usize,
     actual_font: FontValues,
     edited_font: FontValues,
     number: i32,
@@ -425,6 +478,7 @@ pub struct LineEditorState {
     translation_mode: bool,
     shown_text: [String; 2],
     raw_text: [String; 2],
+    carried_bytes: (usize, usize),
     /// The original of a `.hss` karaoke block; `raw_text` is then its syllable text.
     syllables: Option<SyllableText>,
     syntax_runs: [Vec<SyntaxRun>; 2],
@@ -437,7 +491,6 @@ pub struct LineEditorState {
 
     time_texts: EditorTimeTexts,
     time_warnings: [bool; 3],
-    time_warned: [bool; 3],
     stepped_time: [Option<String>; 3],
     stepped_number: [Option<String>; 4],
     attempted: String,
@@ -507,6 +560,7 @@ impl LineEditorState {
             translation_mode: false,
             shown_text: [String::new(), String::new()],
             raw_text: [String::new(), String::new()],
+            carried_bytes: (0, 0),
             syllables: None,
             syntax_runs: [Vec::new(), Vec::new()],
             text_state: TextState::Dialogue,
@@ -522,7 +576,6 @@ impl LineEditorState {
             chars_warning: false,
             time_texts: EditorTimeTexts::default(),
             time_warnings: [false; 3],
-            time_warned: [false; 3],
             stepped_time: [None, None, None],
             stepped_number: [None, None, None, None],
             attempted: String::new(),
@@ -771,14 +824,9 @@ impl LineEditorState {
         let raw = if self.show_tags {
             shown
         } else {
-            let projection = project(self.raw_text(role));
-            let start = raw_offset(&projection, shown.start, true);
-            let end = if shown.is_empty() {
-                start
-            } else {
-                raw_offset(&projection, shown.end, false)
-            };
-            start..end
+            let projection = project(self.field_text(role));
+            let (start, end) = raw_selection(&projection, shown.start, shown.end);
+            start as usize..end as usize
         };
         if let Some(syllables) = self.syllables_in(role) {
             return syllables.to_karaoke(raw.start)..syllables.to_karaoke(raw.end);
@@ -798,15 +846,35 @@ impl LineEditorState {
             None => raw,
         };
         let lead = self.carried_lead_utf16(session, role);
-        let text = self.raw_text(role);
-        let len = text.encode_utf16().count();
-        let start = raw.start.saturating_sub(lead).min(len);
-        let end = raw.end.saturating_sub(lead).min(len);
-        if self.show_tags {
-            return start..end;
+        let shown = |raw: usize| self.field_to_shown(role, raw.saturating_sub(lead));
+        shown(raw.start)..shown(raw.end)
+    }
+
+    fn field_text(&self, role: EditorTextRole) -> &str {
+        let raw = self.raw_text(role);
+        match role {
+            EditorTextRole::Original => raw,
+            EditorTextRole::Translation => {
+                &raw[self.carried_bytes.0..raw.len() - self.carried_bytes.1]
+            }
         }
-        let projection = project(text);
-        display_offset(&projection, start)..display_offset(&projection, end)
+    }
+
+    fn field_to_shown(&self, role: EditorTextRole, offset: usize) -> usize {
+        let text = self.field_text(role);
+        let offset = offset.min(text.encode_utf16().count());
+        if self.show_tags {
+            offset
+        } else {
+            display_offset(&project(text), offset)
+        }
+    }
+
+    pub fn stored_text_after_lead(&self, role: EditorTextRole) -> &str {
+        match role {
+            EditorTextRole::Original => self.stored_text(role),
+            EditorTextRole::Translation => &self.raw_text[1][self.carried_bytes.0..],
+        }
     }
 
     pub fn syntax_runs(&self, role: EditorTextRole) -> &[SyntaxRun] {
@@ -1494,7 +1562,6 @@ impl LineEditorState {
             self.dismissed_runs.clear();
             self.saved_run_order_draft = None;
             self.time_warnings = [false; 3];
-            self.time_warned = [false; 3];
             self.drop_stepped();
             self.attempted.clear();
             self.problem = unfinished_edit_problem(session);
@@ -1568,6 +1635,7 @@ impl LineEditorState {
             self.shown_text[1].clear();
             self.raw_text[0].clear();
             self.raw_text[1].clear();
+            self.carried_bytes = (0, 0);
             self.syntax_runs[0].clear();
             self.syntax_runs[1].clear();
             self.measures = LineMeasures {
@@ -1622,6 +1690,10 @@ impl LineEditorState {
             None => String::from_utf8_lossy(&line.text).into_owned(),
         };
         self.raw_text[1] = String::from_utf8_lossy(line.translation()).into_owned();
+        self.carried_bytes = (!line.translation().is_empty())
+            .then(|| self.carry_for_line(&line))
+            .flatten()
+            .map_or((0, 0), |carry| (carry.leading.len(), carry.trailing.len()));
         let committed_effect = session
             .document()
             .line(line.id)
@@ -1631,15 +1703,11 @@ impl LineEditorState {
 
         for role in [EditorTextRole::Original, EditorTextRole::Translation] {
             let idx = role.index();
-            let field_raw = if role == EditorTextRole::Translation {
-                self.inner_translation(&line)
-            } else {
-                self.raw_text[idx].clone()
-            };
+            let field_text = self.field_text(role);
             self.shown_text[idx] = if self.show_tags {
-                field_raw
+                field_text.to_owned()
             } else {
-                project(&field_raw).text
+                project(field_text).text
             };
             self.update_syntax_runs(role);
         }
@@ -2684,11 +2752,8 @@ impl LineEditorState {
             let end_ms = line.end.value.microseconds() / 1000;
             if self.has_end() && start_ms > end_ms {
                 self.time_warnings[focused] = true;
-                self.time_warned[focused] = true;
-            } else if self.time_warned[0] {
-                self.time_warnings[0] = false;
-            } else if self.time_warned[1] {
-                self.time_warnings[1] = false;
+            } else {
+                self.clear_time_warnings();
             }
         }
     }
@@ -2750,11 +2815,7 @@ impl LineEditorState {
         if self.show_tags {
             (start as isize, end as isize)
         } else {
-            let proj = project(&self.raw_text[role.index()]);
-            (
-                raw_offset(&proj, start, true) as isize,
-                raw_offset(&proj, end, false) as isize,
-            )
+            raw_selection(&project(&self.raw_text[role.index()]), start, end)
         }
     }
 
@@ -2794,14 +2855,15 @@ impl LineEditorState {
         start: isize,
         end: isize,
     ) -> (usize, usize) {
-        let s = start.max(0) as usize;
-        let e = end.max(0) as usize;
-        if self.show_tags {
-            (s, e)
-        } else {
-            let proj = project(&self.raw_text[role.index()]);
-            (display_offset(&proj, s), display_offset(&proj, e))
-        }
+        let lead = match role {
+            EditorTextRole::Original => 0,
+            EditorTextRole::Translation => self.raw_text[1][..self.carried_bytes.0]
+                .encode_utf16()
+                .count(),
+        };
+        let shown =
+            |raw: isize| self.field_to_shown(role, (raw.max(0) as usize).saturating_sub(lead));
+        (shown(start), shown(end))
     }
 
     fn apply_raw_edit(
@@ -2829,11 +2891,7 @@ impl LineEditorState {
                 let (s, e) = if self.show_tags {
                     (selection_start as isize, selection_end as isize)
                 } else {
-                    let proj = project(&inner);
-                    (
-                        raw_offset(&proj, selection_start, true) as isize,
-                        raw_offset(&proj, selection_end, false) as isize,
-                    )
+                    raw_selection(&project(&inner), selection_start, selection_end)
                 };
                 (inner, s, e)
             } else {
@@ -2988,9 +3046,10 @@ impl LineEditorState {
                         } else {
                             let proj = project(&cur_utf8);
                             let vis_len = to_utf16(&proj.text).len();
-                            (
-                                raw_offset(&proj, selection_start.min(vis_len), true) as isize,
-                                raw_offset(&proj, selection_end.min(vis_len), false) as isize,
+                            raw_selection(
+                                &proj,
+                                selection_start.min(vis_len),
+                                selection_end.min(vis_len),
                             )
                         };
                         let state = EditorText::from_str(&cur_utf8, s, e);
@@ -3070,44 +3129,18 @@ impl LineEditorState {
         end_utf16: usize,
         replacement: &str,
     ) -> bool {
-        let Some(active) = session.selection().active else {
-            return false;
-        };
-        let (raw_start_s, raw_end_s) = self.display_to_raw_span(role, start_utf16, end_utf16);
-        let mut raw = to_utf16(&self.raw_text[role.index()]);
-        let s = (raw_start_s.max(0) as usize).min(raw.len());
-        let e = (raw_end_s.max(0) as usize).clamp(s, raw.len());
-        let repl_u16 = to_utf16(replacement);
-        raw.splice(s..e, repl_u16.iter().copied());
-        let next_utf8 = to_utf8(&raw);
-        let bytes = next_utf8.into_bytes();
-        let ok = match role {
-            EditorTextRole::Original => self.edit_original(session, active, bytes),
-            EditorTextRole::Translation => {
-                let dc = DraftChange {
-                    translation: Some(bytes),
-                    ..Default::default()
-                };
-                session.edit_draft(active, &dc)
-            }
-        };
-        if !ok {
+        let replacement = to_utf16(replacement);
+        let edited = self.apply_raw_edit(session, role, start_utf16, end_utf16, |state| {
+            let word = selected_units(&state);
+            replace_units(state, word, &replacement)
+        });
+        if !edited {
             return false;
         }
         let committed = session.commit_draft_as(b"Correcting spelling errors in the text field");
         self.typing_step = None;
         self.last_typed = None;
         self.reload_from_session(session);
-        let (ds, _) = self.raw_to_display_span(
-            role,
-            (s + repl_u16.len()) as isize,
-            (s + repl_u16.len()) as isize,
-        );
-        self.pending_selection = Some(SelectionRequest {
-            role,
-            start: ds,
-            end: ds,
-        });
         committed
     }
 
@@ -3119,64 +3152,22 @@ impl LineEditorState {
         selection_start: usize,
         selection_end: usize,
     ) -> bool {
-        let Some(active) = session.selection().active else {
-            return false;
-        };
-        let (raw_start_signed, raw_end_signed) =
-            self.display_to_raw_span(role, selection_start, selection_end);
-        let mut raw = to_utf16(&self.raw_text[role.index()]);
-        let mut raw_start = (raw_start_signed.max(0) as usize).min(raw.len());
-        let mut raw_end = (raw_end_signed.max(0) as usize).clamp(raw_start, raw.len());
-        if raw_start > 0 && raw[raw_start - 1] == u16::from(b' ') {
-            raw_start -= 1;
-        }
-        if raw_end < raw.len() && raw[raw_end] == u16::from(b' ') {
-            raw_end += 1;
-        }
-        let brk = if self.options.soft_line_break {
+        let brk = to_utf16(if self.options.soft_line_break {
             "\\n"
         } else {
             "\\N"
-        };
-        let brk_u16 = to_utf16(brk);
-        raw.splice(raw_start..raw_end, brk_u16.iter().copied());
-        let caret_raw = raw_start + brk_u16.len();
-        let next_utf8 = to_utf8(&raw);
-        let bytes = next_utf8.clone().into_bytes();
-        let ok = match role {
-            EditorTextRole::Original => self.edit_original(session, active, bytes),
-            EditorTextRole::Translation => {
-                let dc = DraftChange {
-                    translation: Some(bytes),
-                    ..Default::default()
-                };
-                session.edit_draft(active, &dc)
-            }
-        };
-        if !ok {
-            return false;
-        }
-        let idx = role.index();
-        self.raw_text[idx] = next_utf8;
-        let caret_display = if self.show_tags {
-            self.shown_text[idx] = self.raw_text[idx].clone();
-            caret_raw
-        } else {
-            let proj = project(&self.raw_text[idx]);
-            let disp = display_offset(&proj, caret_raw);
-            self.shown_text[idx] = proj.text;
-            disp
-        };
-        self.pending_selection = Some(SelectionRequest {
-            role,
-            start: caret_display,
-            end: caret_display,
         });
-        self.update_syntax_runs(role);
-        self.update_measures_for_times(self.active_start_ms, self.active_end_ms);
-        self.cached_version = session.version();
-        self.problem = EditorProblem::None;
-        true
+        self.apply_raw_edit(session, role, selection_start, selection_end, |state| {
+            let space = u16::from(b' ');
+            let mut span = selected_units(&state);
+            if span.start > 0 && state.text[span.start - 1] == space {
+                span.start -= 1;
+            }
+            if state.text.get(span.end) == Some(&space) {
+                span.end += 1;
+            }
+            replace_units(state, span, &brk)
+        })
     }
 
     /// Inserts `\h` hard space at the selection.
@@ -3720,11 +3711,7 @@ impl LineEditorState {
                 let (s, e) = if self.show_tags {
                     (selection_start as isize, selection_end as isize)
                 } else {
-                    let proj = project(&inner);
-                    (
-                        raw_offset(&proj, selection_start, true) as isize,
-                        raw_offset(&proj, selection_end, false) as isize,
-                    )
+                    raw_selection(&project(&inner), selection_start, selection_end)
                 };
                 (inner, s, e, c.leading, c.trailing)
             } else {
@@ -3765,8 +3752,8 @@ impl LineEditorState {
             opened: state.clone(),
             state,
             position,
-            had_draft: session.draft_line().is_some(),
-            history_cursor: session.history_cursor(),
+            held_draft: HeldDraft::of(session),
+            opened_step: step_since_open(session),
             actual_font: actual_font.clone(),
             edited_font: actual_font.clone(),
             number: 1,
@@ -3827,11 +3814,7 @@ impl LineEditorState {
                 let (s, e) = if self.show_tags {
                     (selection_start as isize, selection_end as isize)
                 } else {
-                    let proj = project(&inner);
-                    (
-                        raw_offset(&proj, selection_start, true) as isize,
-                        raw_offset(&proj, selection_end, false) as isize,
-                    )
+                    raw_selection(&project(&inner), selection_start, selection_end)
                 };
                 (inner, s, e, c.leading, c.trailing)
             } else {
@@ -3870,8 +3853,8 @@ impl LineEditorState {
             opened: state.clone(),
             state,
             position,
-            had_draft: session.draft_line().is_some(),
-            history_cursor: session.history_cursor(),
+            held_draft: HeldDraft::of(session),
+            opened_step: step_since_open(session),
             actual_font: FontValues::default(),
             edited_font: FontValues::default(),
             number,
@@ -4010,7 +3993,10 @@ impl LineEditorState {
         if accepted {
             if !d.several {
                 let caret = caret_after_dialog(&d.state.text, d.position);
-                let (ds, _) = self.raw_to_display_span(d.role, caret, caret);
+                let lead = String::from_utf8_lossy(&d.carry_leading)
+                    .encode_utf16()
+                    .count() as isize;
+                let (ds, _) = self.raw_to_display_span(d.role, lead + caret, lead + caret);
                 self.pending_selection = Some(SelectionRequest {
                     role: d.role,
                     start: ds,
@@ -4018,9 +4004,14 @@ impl LineEditorState {
                 });
             }
         } else if d.several {
-            session.go_to(d.history_cursor);
+            if step_since_open(session) != d.opened_step
+                && session.go_to(d.opened_step.saturating_sub(session.dropped_steps()))
+                && let Some(draft) = d.held_draft
+            {
+                draft.restore(session);
+            }
             self.reload_from_session(session);
-        } else if d.had_draft {
+        } else if d.held_draft.is_some() {
             if let Some(active) = session.selection().active {
                 let inner_bytes = d.opened.text_utf8().into_bytes();
                 let bytes = if d.carry_leading.is_empty() && d.carry_trailing.is_empty() {

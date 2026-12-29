@@ -291,18 +291,24 @@ fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-/// Atomically writes `light\n` or `dark\n` to `path`, refusing symlink targets.
+/// Atomically writes `light\n` or `dark\n` to `path`, or removes it for `Unknown`, refusing symlink
+/// targets.
 pub fn write_cached_scheme(path: &Path, scheme: SystemColorScheme) -> bool {
-    let payload: &[u8] = match scheme {
-        SystemColorScheme::Light => b"light\n",
-        SystemColorScheme::Dark => b"dark\n",
-        SystemColorScheme::Unknown => return false,
-    };
     if let Ok(meta) = fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
         return false;
     }
+    let payload: &[u8] = match scheme {
+        SystemColorScheme::Light => b"light\n",
+        SystemColorScheme::Dark => b"dark\n",
+        SystemColorScheme::Unknown => {
+            return match fs::remove_file(path) {
+                Ok(()) => true,
+                Err(err) => err.kind() == io::ErrorKind::NotFound,
+            };
+        }
+    };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && fs::create_dir_all(parent).is_err()

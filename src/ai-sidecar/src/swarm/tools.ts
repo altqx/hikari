@@ -35,13 +35,16 @@ const kTaskStatuses: readonly SwarmTaskStatus[] = [
     "failed",
 ];
 
+const kModes: readonly AgentModeId[] = ["manual", "auto", "full"];
+
 const kModelSchema = {
     type: "object",
+    description: "A target as agent_capabilities lists it: a providerId and a model, or an agent.",
     properties: {
         providerId: { type: "string", minLength: 1 },
         model: { type: "string", minLength: 1 },
+        agent: { type: "string", minLength: 1 },
     },
-    required: ["providerId", "model"],
     additionalProperties: false,
 };
 
@@ -114,13 +117,13 @@ export const kSwarmTools: Tool[] = [
     ),
     tool(
         "swarm_add",
-        "Spawns a specialist worker (or sharded <name>-1..k via n or tasks) with a typed SwarmScope lease and posts its brief to the shared board.",
+        "Spawns a specialist worker (or sharded <name>-1..k via n or tasks) with a typed SwarmScope lease and posts its brief to the shared board. Workers run in the background: end your turn, and what they post arrives as a message when they mention you or all of them wait. Don't poll.",
         {
             name: { type: "string", minLength: 1, maxLength: 24 },
             role: { type: "string", maxLength: 80 },
             brief: { type: "string", minLength: 1 },
             model: kModelSchema,
-            mode: { type: "string", enum: ["manual", "auto", "full"] },
+            mode: { type: "string", enum: [...kModes] },
             scope: kScopeSchema,
             scopes: { type: "array", items: kScopeSchema, minItems: 1, maxItems: 32 },
             channels: { type: "array", items: { type: "string" } },
@@ -241,9 +244,11 @@ function fail(message: string): CallToolResult {
 }
 
 function parseModel(value: unknown): SessionModel {
+    if (isObject(value) && typeof value.agent === "string" && value.agent)
+        return { providerId: `agent:${value.agent}`, model: typeof value.model === "string" ? value.model : "" };
     if (!isObject(value) || typeof value.providerId !== "string" || typeof value.model !== "string"
         || !value.providerId || !value.model) {
-        throw new Error("model must have non-empty providerId and model strings.");
+        throw new Error("model needs a providerId and a model, or an agent.");
     }
     return { providerId: value.providerId, model: value.model };
 }
@@ -353,18 +358,72 @@ function parseGoal(value: unknown): SwarmGoal {
     return { title: value.title, line: value.line };
 }
 
+function parseMode(value: unknown): AgentModeId {
+    const mode = kModes.find((m) => m === value);
+    if (!mode)
+        throw new Error(`mode must be one of: ${kModes.join(", ")}.`);
+    return mode;
+}
+
+function parseWorkItem(value: unknown, label: string): { id: string; title: string; status: SwarmTaskStatus } {
+    if (!isObject(value) || typeof value.id !== "string" || !value.id || typeof value.title !== "string" || !value.title)
+        throw new Error(`Each ${label} needs non-empty id and title strings.`);
+    const status = kTaskStatuses.find((s) => s === value.status);
+    if (!status)
+        throw new Error(`${label} "${value.id}" needs a status from: ${kTaskStatuses.join(", ")}.`);
+    return { id: value.id, title: value.title, status };
+}
+
+function parseGroup(value: unknown): SwarmGroup {
+    const item = parseWorkItem(value, "group");
+    const { taskIds } = value as Record<string, unknown>;
+    if (!Array.isArray(taskIds) || !taskIds.every((id) => typeof id === "string"))
+        throw new Error(`group "${item.id}" needs taskIds, an array of task ids.`);
+    return { ...item, taskIds: taskIds as string[] };
+}
+
+function parseTask(value: unknown): SwarmTaskItem {
+    const task: SwarmTaskItem = parseWorkItem(value, "task");
+    for (const key of ["owner", "groupId", "note"] as const) {
+        const text = (value as Record<string, unknown>)[key];
+        if (text === undefined || text === null)
+            continue;
+        if (typeof text !== "string")
+            throw new Error(`task "${task.id}": ${key} must be a string.`);
+        task[key] = text;
+    }
+    return task;
+}
+
+function parseList<T>(value: unknown, label: string, parse: (item: unknown) => T): T[] {
+    if (!Array.isArray(value))
+        throw new Error(`${label} must be an array.`);
+    return value.map((item) => parse(item));
+}
+
 /** Sidecar-native coordinator & worker tools for `$swarm` orchestration. */
+export type SwarmUse = "read" | "change" | "create";
+
+const kUses: Record<string, SwarmUse> = {
+    swarm_add: "create",
+    swarm_title: "create",
+    swarm_plan_update: "create",
+    swarm_post: "change",
+    swarm_model: "change",
+};
+
 export class SwarmTools implements ToolSource {
     readonly group = "swarm";
     readonly description = "Swarm orchestration: shared #seq board, specialist workers, live model switching, and plan matrix.";
-    readonly offered: boolean;
 
     constructor(
-        private readonly resolveRuntime: () => SwarmRuntime,
+        private readonly resolveRuntime: (use: SwarmUse) => SwarmRuntime,
         private readonly callerName = "coordinator",
-        offered = false,
-    ) {
-        this.offered = offered;
+        private readonly isOffered: () => boolean = () => false,
+    ) {}
+
+    get offered(): boolean {
+        return this.isOffered();
     }
 
     tools(): Tool[] {
@@ -373,7 +432,7 @@ export class SwarmTools implements ToolSource {
 
     async call(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
         try {
-            const swarm = this.resolveRuntime();
+            const swarm = this.resolveRuntime(kUses[name] ?? "read");
             switch (name) {
             case "swarm_title": {
                 if (typeof args.title !== "string")
@@ -396,7 +455,7 @@ export class SwarmTools implements ToolSource {
                     brief: args.brief,
                     ...(typeof args.role === "string" ? { role: args.role } : {}),
                     ...(args.model !== undefined ? { model: parseModel(args.model) } : {}),
-                    ...(typeof args.mode === "string" ? { mode: args.mode as AgentModeId } : {}),
+                    ...(args.mode != null ? { mode: parseMode(args.mode) } : {}),
                     ...(args.scope !== undefined ? { scope: parseScope(args.scope) } : {}),
                     ...(scopes !== undefined ? { scopes } : {}),
                     ...(Array.isArray(args.channels) ? { channels: args.channels.map(String) } : {}),
@@ -416,6 +475,8 @@ export class SwarmTools implements ToolSource {
                 const messages = since !== undefined || channel !== undefined
                     ? swarm.board.read({ since, channel })
                     : snap.board.slice(-20);
+                if (this.callerName === "coordinator")
+                    swarm.coordinatorRead(messages);
                 return ok({
                     swarmId: snap.swarmId,
                     title: snap.title,
@@ -471,10 +532,10 @@ export class SwarmTools implements ToolSource {
                 const patch: PlanUpdatePatch = {};
                 if (args.goal !== undefined)
                     patch.goal = parseGoal(args.goal);
-                if (Array.isArray(args.groups))
-                    patch.groups = args.groups as SwarmGroup[];
-                if (Array.isArray(args.tasks))
-                    patch.tasks = args.tasks as SwarmTaskItem[];
+                if (args.groups != null)
+                    patch.groups = parseList(args.groups, "groups", parseGroup);
+                if (args.tasks != null)
+                    patch.tasks = parseList(args.tasks, "tasks", parseTask);
                 const plan = swarm.updatePlan(patch);
                 return ok({ swarmId: swarm.swarmId, plan });
             }

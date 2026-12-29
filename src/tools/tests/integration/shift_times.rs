@@ -1,8 +1,9 @@
-use hikari_ass::load_ass;
-use hikari_document::{DocumentSession, LineId, Selection};
+use hikari_ass::{apply_frame_rate, load_ass, load_line_formats};
+use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
+use hikari_subtitle::{FrameRate, Provenance};
 use hikari_tools::{
     LegacyTimebase, ShiftContext, ShiftFailure, ShiftPreview, ShiftProblem, ShiftTimesSettings,
-    change_tag_times, plan_shift, shift_times,
+    TimingEdge, change_tag_times, nudge_edge_by_ms, plan_shift, shift_times,
 };
 use std::collections::BTreeSet;
 
@@ -90,6 +91,31 @@ fn all_lines_forward_and_backward_as_one_step() {
     assert!(session.undo());
     assert!(session.undo());
     assert_eq!(times(&session)[0], (1000, 2000));
+}
+
+#[test]
+fn microdvd_frames_are_the_exact_ceiling_of_the_new_time() {
+    let mut document = SubtitleDocument::new(load_line_formats(b"{0}{0}a\n").document);
+    let rate = FrameRate::make(24_000, 1_001, Provenance::Exact).unwrap();
+    apply_frame_rate(&mut document, rate);
+    let frames = |session: &DocumentSession| {
+        let line = session.document().lines().next().unwrap();
+        (line.start_frame(), line.end_frame())
+    };
+
+    let mut shifted = DocumentSession::new(document.clone(), false);
+    let s = ShiftTimesSettings {
+        time_ms: 1_369_660,
+        ..Default::default()
+    };
+    let context = ShiftContext::default();
+    shift_times(&mut shifted, &s, &context, None, b"Shifting times").unwrap();
+    assert_eq!(frames(&shifted), (Some(32_840), Some(32_840)));
+
+    let mut nudged = DocumentSession::new(document, false);
+    select_rows(&mut nudged, &[0], 0);
+    nudge_edge_by_ms(&mut nudged, TimingEdge::End, 1_369_660, false).unwrap();
+    assert_eq!(frames(&nudged), (Some(0), Some(32_840)));
 }
 
 #[test]

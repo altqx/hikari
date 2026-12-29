@@ -139,6 +139,31 @@ fn typing_while_provider_rows_show_asks_again_and_a_late_answer_is_dropped() {
 }
 
 #[test]
+fn accepting_a_provider_row_replaces_what_was_typed_since_its_query() {
+    let row = || provider_row("smile", "smile", "", "", 1, 2, false);
+    let expected = Some(TagListPut {
+        text: "{smile}".into(),
+        caret: 6,
+        snippet: None,
+        snippet_at: None,
+    });
+    for answered_before_typing in [true, false] {
+        let mut c = TagListController::new();
+        let (_, query) = c.typed("{:}", 2, ':', EditorField::Text, true, &[':']);
+        let request_id = query.unwrap().request_id;
+        if answered_before_typing {
+            assert!(c.deliver_completions(request_id, vec![row()]));
+        }
+        c.typed("{:s}", 3, 's', EditorField::Text, true, &[]);
+        if !answered_before_typing {
+            assert!(c.deliver_completions(request_id, vec![row()]));
+        }
+        assert!(c.pointer_at(c.tag_rows() as isize));
+        assert_eq!(c.put("{:s}", 3), expected);
+    }
+}
+
+#[test]
 fn trigger_opens_the_tag_list_on_a_tag_word_and_asks_every_provider() {
     let mut c = TagListController::new();
     let (opened, q0) = c.trigger("{\\fa", 4, EditorField::Text, true);

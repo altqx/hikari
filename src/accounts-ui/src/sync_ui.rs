@@ -20,14 +20,14 @@ use hikari_accounts::sync::{
     fetch_history_version, list_history,
 };
 use hikari_accounts::{AccountClient, AccountError, SyncBadgeStatus};
-use hikari_settings::WindowId;
+use hikari_settings::{SettingsFile, WindowId};
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, ScrollBar, Segment, SegmentedButtons, rgba,
 };
 use hikari_shell::{
     BarCommand, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     InlineBarAction, InlineBarSeverity, InlineBarSpec, LocaleDirectionExt as _, Modality,
-    PushButtonKind, active_theme, colour_to_rgba, open_dialog_window,
+    PushButtonKind, SettingsHandle, active_theme, colour_to_rgba, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -224,6 +224,29 @@ pub fn sync_controller(cx: &App) -> Option<Entity<SyncController>> {
     cx.try_global::<SyncHandle>().map(|h| h.0.clone())
 }
 
+fn kinds_with_file_set_aside(cx: &App) -> Vec<SyncKindId> {
+    let Some(settings) = cx.try_global::<SettingsHandle>() else {
+        return Vec::new();
+    };
+    let Some(store) = settings.0.read(cx).file_store() else {
+        return Vec::new();
+    };
+    [
+        (SettingsFile::Settings, SyncKindId::Settings),
+        (SettingsFile::Hotkeys, SyncKindId::Shortcuts),
+    ]
+    .into_iter()
+    .filter(|(file, _)| {
+        let path = store.files().path(*file);
+        store
+            .problems()
+            .iter()
+            .any(|problem| problem.file == path && problem.kept_as.is_some())
+    })
+    .map(|(_, kind)| kind)
+    .collect()
+}
+
 /// Installs [`SyncController`], registers the 6 Stream (c) adapters, wires account menu / Settings › Account
 /// hooks, and registers sync commands.
 pub fn install_sync_controller(
@@ -234,6 +257,9 @@ pub fn install_sync_controller(
 ) -> Entity<SyncController> {
     let client = account.read(cx).client();
     let mut engine = SyncEngine::new(client, cache_dir);
+    for kind in kinds_with_file_set_aside(cx) {
+        let _ = engine.forget_baseline(kind);
+    }
     for adapter in default_sync_kinds(user_root) {
         engine.register_kind(adapter);
     }
@@ -465,6 +491,14 @@ impl SyncController {
         }
     }
 
+    fn status_in_settings(&self, cx: &App) -> SyncBadgeStatus {
+        match self.account.read(cx).state().sync_status() {
+            SyncBadgeStatus::SessionExpired => SyncBadgeStatus::SessionExpired,
+            SyncBadgeStatus::Offline if self.preferences.enabled => SyncBadgeStatus::Offline,
+            _ => self.badge_status(),
+        }
+    }
+
     /// Persists the user's one-time opt-in choice and triggers the initial sync when enabled.
     pub fn complete_opt_in(
         &mut self,
@@ -584,15 +618,8 @@ impl SyncController {
                         this.last_error = None;
                         this.update_account_badge(cx);
                     }
-                    Err(AccountError::Unauthorized) => {
-                        this.account.update(cx, |acc, cx| {
-                            acc.set_sync_status(SyncBadgeStatus::SessionExpired, cx);
-                        });
-                    }
-                    Err(AccountError::Network(_)) | Err(AccountError::Timeout) => {
-                        this.account.update(cx, |acc, cx| {
-                            acc.set_sync_status(SyncBadgeStatus::Offline, cx);
-                        });
+                    Err(err) if connection_failure_status(&err).is_some() => {
+                        this.update_account_badge_after(Some(&err), cx);
                     }
                     Err(err) => {
                         let msg = err.to_string();
@@ -648,6 +675,7 @@ impl SyncController {
                 this.syncing = false;
                 this.conflicts = conflicts;
                 this.last_synced_at = last_synced_at;
+                this.update_account_badge_after(result.as_ref().err(), cx);
                 match result {
                     Ok(KindSyncOutcome::Conflict { .. } | KindSyncOutcome::Deferred412) => {
                         this.last_error = None;
@@ -662,7 +690,6 @@ impl SyncController {
                         push_error_toast("accounts-conflict-resolve-failed", &msg, cx);
                     }
                 }
-                this.update_account_badge(cx);
                 notify_banners_changed(cx);
                 cx.notify();
             });
@@ -725,6 +752,7 @@ impl SyncController {
                 let all_resolved = err.is_none() && conflicts.is_empty();
                 this.conflicts = conflicts;
                 this.last_synced_at = last_synced_at;
+                this.update_account_badge_after(err.as_ref(), cx);
                 if let Some(err) = err {
                     let msg = err.to_string();
                     this.last_error = Some(msg.clone().into());
@@ -735,7 +763,6 @@ impl SyncController {
                         push_info_toast("accounts-conflict-resolved", String::new(), cx);
                     }
                 }
-                this.update_account_badge(cx);
                 notify_banners_changed(cx);
                 cx.notify();
             });
@@ -778,6 +805,7 @@ impl SyncController {
                 this.syncing = false;
                 this.conflicts = conflicts;
                 this.last_synced_at = last_synced_at;
+                this.update_account_badge_after(result.as_ref().err(), cx);
                 match result {
                     Ok(_) => {
                         this.last_error = None;
@@ -789,7 +817,6 @@ impl SyncController {
                         push_error_toast("accounts-sync-reset-failed", &msg, cx);
                     }
                 }
-                this.update_account_badge(cx);
                 notify_banners_changed(cx);
                 cx.notify();
             });
@@ -869,7 +896,7 @@ impl SyncController {
                 this.syncing = false;
                 this.conflicts = conflicts;
                 this.last_synced_at = last_synced_at;
-                this.update_account_badge(cx);
+                this.update_account_badge_after(result.as_ref().err(), cx);
                 notify_banners_changed(cx);
                 cx.notify();
                 result
@@ -940,7 +967,10 @@ impl SyncController {
             return;
         };
         let controller = cx.entity();
-        let view = cx.new(|_| SyncConflictCompareDialog::new(controller.clone(), conflict));
+        let view = cx.new(|cx: &mut Context<SyncConflictCompareDialog>| {
+            cx.observe(&controller, |_, _, cx| cx.notify()).detach();
+            SyncConflictCompareDialog::new(controller.clone(), conflict)
+        });
         let mut spec = DialogWindowSpec::titled("syncConflictCompare", "accounts-compare-title");
         spec.modality = Modality::Window;
         spec.resizable = true;
@@ -1085,7 +1115,13 @@ impl SyncController {
     }
 
     fn update_account_badge(&self, cx: &mut App) {
-        let badge = self.badge_status();
+        self.update_account_badge_after(None, cx);
+    }
+
+    fn update_account_badge_after(&self, failure: Option<&AccountError>, cx: &mut App) {
+        let badge = failure
+            .and_then(connection_failure_status)
+            .unwrap_or_else(|| self.badge_status());
         self.account.update(cx, |acc, cx| {
             acc.set_sync_status(badge, cx);
         });
@@ -1205,7 +1241,7 @@ impl Render for SyncSettingsSection {
         let dir = cx.global::<I18nHandle>().0.read(cx).direction();
         let prefs = self.controller.read(cx).preferences().clone();
         let syncing = self.controller.read(cx).is_syncing();
-        let badge = self.controller.read(cx).badge_status();
+        let badge = self.controller.read(cx).status_in_settings(cx);
         let last_error = self.controller.read(cx).last_error().cloned();
         let status_text = if badge == SyncBadgeStatus::Off {
             tr(cx, "accounts-status-sync-off")
@@ -1382,6 +1418,9 @@ impl SyncConflictCompareDialog {
     }
 
     fn apply_resolution(&mut self, resolution: ConflictResolution, cx: &mut Context<Self>) {
+        if self.controller.read(cx).is_syncing() {
+            return;
+        }
         let kind = self.conflict.kind;
         self.controller
             .update(cx, |ctrl, cx| ctrl.resolve_conflict(kind, resolution, cx));
@@ -1579,6 +1618,7 @@ impl DialogContent for SyncConflictCompareDialog {
                 .into_any_element(),
             Button::new("sync-compare-apply", tr(cx, "accounts-compare-apply"))
                 .primary()
+                .disabled(self.controller.read(cx).is_syncing())
                 .on_click(cx.listener(|this, _, _, cx| {
                     let choices = this.choices.clone();
                     this.apply_resolution(ConflictResolution::PerEntry(choices), cx);
@@ -1613,10 +1653,14 @@ impl SyncHistoryDialog {
         initial_kind: SyncKindId,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut dialog = Self {
+        let dialog = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = dialog.update(cx, |this, cx| this.load_kind(initial_kind, cx));
+        });
+        Self {
             controller,
             selected_kind: initial_kind,
-            loading_list: false,
+            loading_list: true,
             history: None,
             list_error: None,
             selected_version: None,
@@ -1629,9 +1673,7 @@ impl SyncHistoryDialog {
             _list_task: None,
             _snapshot_task: None,
             _restore_task: None,
-        };
-        dialog.load_kind(initial_kind, cx);
-        dialog
+        }
     }
 
     fn load_kind(&mut self, kind: SyncKindId, cx: &mut Context<Self>) {
@@ -1675,6 +1717,7 @@ impl SyncHistoryDialog {
         self.selected_version = Some(version_id.clone());
         self.loading_snapshot = true;
         self.snapshot = None;
+        self.list_error = None;
         cx.notify();
 
         let kind = self.selected_kind;
@@ -2061,6 +2104,16 @@ fn install_sync_commands(cx: &mut App) {
             Ok(Value::Null)
         });
     });
+}
+
+fn connection_failure_status(err: &AccountError) -> Option<SyncBadgeStatus> {
+    match err {
+        AccountError::Unauthorized | AccountError::SignedOut => {
+            Some(SyncBadgeStatus::SessionExpired)
+        }
+        AccountError::Network(_) | AccountError::Timeout => Some(SyncBadgeStatus::Offline),
+        _ => None,
+    }
 }
 
 fn kind_from_args(args: &Value) -> Option<SyncKindId> {

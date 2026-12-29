@@ -141,7 +141,7 @@ fn short_length(text: &str) -> io::Result<u8> {
 }
 
 fn percent_decoded(text: &str) -> String {
-    let pairs = format!("v={}", text.replace('+', "%2B"));
+    let pairs = format!("v={}", text.replace('+', "%2B").replace('&', "%26"));
     let decoded = url::form_urlencoded::parse(pairs.as_bytes()).next();
     decoded.map_or_else(String::new, |(_, value)| value.into_owned())
 }
@@ -213,10 +213,10 @@ mod tests {
 
     #[test]
     fn a_socks_proxy_gets_the_name_and_sign_in() {
-        let first = connect_through("socks5://ana:pw@PROXY", |mut stream| {
+        let first = connect_through("socks5://ana:p&+w@PROXY", |mut stream| {
             expect(stream, &[5, 2, 0, 2]);
             stream.write_all(&[5, 2]).unwrap();
-            expect(stream, b"\x01\x03ana\x02pw");
+            expect(stream, b"\x01\x03ana\x04p&+w");
             stream.write_all(&[1, 0]).unwrap();
             expect(stream, b"\x05\x01\x00\x03\x0fgit.example.org\x01\xbb");
             stream.write_all(&[5, 0, 0, 1, 10, 0, 0, 1, 0, 80]).unwrap();

@@ -132,7 +132,11 @@ fn replace_all_by_char(
         let ch = cur_units[i];
         if ch == b'{' as u16 {
             block = true;
-            last_tag_block_start = i;
+            if i == 0 || cur_units[i - 1] != b'}' as u16 {
+                last_tag_block_start = i;
+            }
+        } else if ch == b'}' as u16 && cur_units.get(i + 1) == Some(&(b'{' as u16)) {
+            block = false;
         } else if ch == b'}' as u16 {
             block = false;
             let tags_block = mid_u16(
@@ -1207,10 +1211,11 @@ impl AllTagsTool {
             };
             let count = items.len();
             let mut staged = Vec::with_capacity(count);
+            let document = host.session().map(DocumentSession::document);
             for (id, line) in items {
-                let mut txt = line_text(&line);
+                let mut txt = line_text(document, &line);
                 self.change_visual_line(&mut txt, count);
-                staged.push((id, txt.into_bytes(), edits_translation(&line)));
+                staged.push((id, txt.into_bytes(), edits_translation(document, &line)));
             }
             if let Some(g) = host.gesture_mut() {
                 for (id, bytes, is_tl) in staged {

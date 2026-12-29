@@ -1265,8 +1265,16 @@ mod tests {
     }
 
     #[gpui::test]
-    fn locale_change_reloads_loaded_scripts(cx: &mut TestAppContext) {
+    fn locale_change_reloads_loaded_scripts_and_translates_panel_texts(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
+        let mut repeat = AutomationRepeatController::new();
+        let request = DialogRequest::default();
+        let pressed_ok = DialogResult {
+            pressed: 0,
+            values: Vec::new(),
+        };
+        let answer = RecordedDialogAnswer::from_answer("/a.lua", request, pressed_ok);
+        repeat.record_completed_run("/a.lua", 0, "Prefix", "a.lua-0", vec![answer], false);
         let (i18n, world, script, gen_before) = cx.update(|cx| {
             let i18n = cx.new(|_| I18nEntity::bundled());
             cx.set_global(I18nHandle(i18n.clone()));
@@ -1275,6 +1283,10 @@ mod tests {
             });
 
             let world = World::new("locale-reload", cx);
+            assert_eq!(
+                repeat.repeat_text(),
+                "เรียกใช้ครั้งล่าสุดซ้ำ: Prefix, เป็น ตกลง ด้วยคำตอบเดิม"
+            );
             let script = world.write("user/automation/Autoload/fsp.lua", "script_name = 'x'\n");
             world.runtime.update(cx, |rt, cx| rt.autoload(cx));
 
@@ -1296,6 +1308,10 @@ mod tests {
             });
         });
         cx.run_until_parked();
+        assert_eq!(
+            repeat.repeat_text(),
+            "Repeat last run: Prefix, as OK with the same answers"
+        );
 
         cx.read(|cx| {
             let gen_after = world

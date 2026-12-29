@@ -130,13 +130,14 @@ COSMETIC_CHROME_RE = re.compile(
 
 RENDER_SMOKE_NAME_RE = re.compile(r"(?:renders_cleanly|screenshots)$", re.IGNORECASE)
 
-HIGH_SIGNAL_TERM_RE = re.compile(
-    r"\b(?:sandbox|traversal|escape|symlink|confin|signature|minisign|"
-    r"redact|scrub|secret|token|api_key|capabilit|fuel|overflow|"
-    r"malformed|corrupt|truncat|untrusted|atomic|crash|recovery|checksum|"
-    r"roundtrip|round_trip|utf16|utf8|bom|shift_jis|encoding|undo|redo)\b",
-    re.IGNORECASE,
+HIGH_SIGNAL_TERM = (
+    r"(?:sandbox|traversal|escape|symlink|confin[a-z]*|signature|minisign|"
+    r"redact|scrub|secret|token|api_key|capabilit[a-z]*|fuel|overflow|"
+    r"malformed|corrupt|truncat[a-z]*|untrusted|atomic|crash|recovery|checksum|"
+    r"roundtrip|round_trip|utf16|utf8|bom|shift_jis|encoding|undo|redo)"
 )
+HIGH_SIGNAL_NAME_RE = re.compile(rf"(?:^|_){HIGH_SIGNAL_TERM}(?:s|ed)?(?:_|$)", re.IGNORECASE)
+HIGH_SIGNAL_BODY_RE = re.compile(rf"\b{HIGH_SIGNAL_TERM}\b", re.IGNORECASE)
 
 TEST_ATTR_RE = re.compile(
     r"^#\[\s*(?:[a-zA-Z0-9_]+::)*test(?:\s*\([^]]*\))?\s*\]$"
@@ -690,7 +691,7 @@ def score_tests(
             if t.crate in SECURITY_CRATES:
                 score -= 60
                 keeps.append(("SECURITY_CRATE", -60))
-            elif HIGH_SIGNAL_TERM_RE.search(t.name) or len(HIGH_SIGNAL_TERM_RE.findall(t.body)) >= 3:
+            elif HIGH_SIGNAL_NAME_RE.search(t.name) or len(HIGH_SIGNAL_BODY_RE.findall(t.body)) >= 3:
                 score -= 30
                 keeps.append(("SECURITY_OR_INTEGRITY_INVARIANT", -30))
 
@@ -1012,6 +1013,7 @@ fn roundtrip_ass_utf8_preserves_bom() {
         assert "NO_ASSERT" in dict(by_name["hover_shows_tooltip"].reasons)
         assert "UNUSED_GPUI_CX" in dict(by_name["hover_shows_tooltip"].reasons)
         assert by_name["roundtrip_ass_utf8_preserves_bom"].score < 0
+        assert "SECURITY_OR_INTEGRITY_INVARIANT" in dict(by_name["roundtrip_ass_utf8_preserves_bom"].keep_reasons)
         stats = apply_purge(tmp, crates_tmp, tests, threshold=50, dry_run=False)
         assert stats["files_deleted"] == 1
         assert stats["tests_deleted"] == 1

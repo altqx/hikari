@@ -216,6 +216,8 @@ styles-hidden-by-the-project-s-3e498633 = ถูกซ่อนโดยสำ�
 
 styles-this-catalogue-comes-with-a = มาจากปลั๊กอินและเป็นแบบอ่านอย่างเดียว
 
+styles-this-catalogue-could-not-be-read = ไม่สามารถอ่านไฟล์ของแค็ตตาล็อกนี้ได้ จึงแก้ไขไม่ได้ เลือกแค็ตตาล็อกอีกครั้งเพื่อลองใหม่
+
 styles-copy-to-my-catalogues = คัดลอกไปยังแคตตาล็อกของฉัน
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = คัดลอกสไตล์ในแคตตาล็อกที่เลือกไปยังไฟล์นี้
@@ -272,7 +274,7 @@ styles-130-johab = 130 - โยฮาบ
 
 styles-134-chinese-gb2312 = 134 - จีน GB2312
 
-styles-135-chinese-big5 = 135 - จีน BIG5
+styles-136-chinese-big5 = 136 - จีน BIG5
 
 styles-161-greek = 161 - กรีก
 

@@ -612,6 +612,16 @@ fn adding_gemini_tests_typed_key_then_stores_it_and_models() {
         Some("sk-gem")
     );
     assert_eq!(e.ctrl.providers()[0].model_count, tested.models);
+    assert_eq!(e.ctrl.providers()[0].status.state, "ok");
+}
+
+#[test]
+fn a_key_typed_after_the_test_is_not_saved_as_tested() {
+    let e = Env::new("key-after-test", true);
+    e.ctrl.open_draft();
+    assert_eq!(e.ctrl.test_draft(&gemini_form("sk-gem")).state, "ok");
+    e.ctrl.save_draft(&gemini_form("sk-other")).unwrap();
+    assert_eq!(e.ctrl.providers()[0].status.state, "");
 }
 
 #[test]

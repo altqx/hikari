@@ -1898,6 +1898,17 @@ fn sorted_unique_families(faces: &[SystemFace]) -> Vec<String> {
     names
 }
 
+pub(crate) fn moved_choice(choice: usize, name: &str, names: &[String]) -> usize {
+    if choice < 2 {
+        return choice;
+    }
+    match names.iter().position(|n| n == name) {
+        Some(at) => at + 2,
+        None if choice < names.len() + 2 => choice,
+        None => 0,
+    }
+}
+
 fn one_per_name(catalogs: Vec<Catalog>) -> Vec<Catalog> {
     let mut out = Vec::<Catalog>::new();
     for catalog in catalogs {

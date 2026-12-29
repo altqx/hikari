@@ -462,7 +462,11 @@ pub fn compute_plugin_sync_diff(
                     let next_settings = local_manifests
                         .get(id)
                         .map(|m| filter_non_secret_settings(m, &entry.settings))
-                        .unwrap_or_else(|| installed.settings.clone());
+                        .unwrap_or_else(|| {
+                            let mut settings = installed.settings.clone();
+                            settings.extend(entry.settings.clone());
+                            settings
+                        });
                     let settings_changed = next_settings != installed.settings;
                     if enabled_change.is_some() || auto_update_change.is_some() || settings_changed
                     {
@@ -522,6 +526,7 @@ pub struct ClearToken {
 pub struct PluginSyncBridge {
     state_path: Option<PathBuf>,
     state: Mutex<PluginSyncLocalState>,
+    unreadable: Mutex<BTreeSet<String>>,
     io_lock: Mutex<()>,
     applied_changes: Mutex<AppliedPluginSyncChanges>,
     revision: AtomicU64,
@@ -536,6 +541,7 @@ impl PluginSyncBridge {
         Self {
             state_path: Some(state_path),
             state: Mutex::new(state),
+            unreadable: Mutex::default(),
             io_lock: Mutex::new(()),
             applied_changes: Mutex::new(AppliedPluginSyncChanges::default()),
             revision: AtomicU64::new(0),
@@ -548,6 +554,7 @@ impl PluginSyncBridge {
         Self {
             state_path: None,
             state: Mutex::new(PluginSyncLocalState::default()),
+            unreadable: Mutex::default(),
             io_lock: Mutex::new(()),
             applied_changes: Mutex::new(AppliedPluginSyncChanges::default()),
             revision: AtomicU64::new(0),
@@ -594,7 +601,8 @@ impl PluginSyncBridge {
     }
 
     /// Reads local installed non-dev plugins as sanitized sync entries, excluding `.dev/` shadows,
-    /// paths, keys, grants, secrets, and plugins queued for deferred remote uninstall.
+    /// paths, keys, grants, secrets, and plugins queued for deferred remote uninstall. A plugin whose
+    /// manifest can't be read is left out too, and [`Self::preserves_uninstalled_key`] keeps it.
     pub fn read_local_entries(
         &self,
         user_root: &Path,
@@ -609,6 +617,7 @@ impl PluginSyncBridge {
             .pending_uninstalls
             .clone();
         let mut out = BTreeMap::new();
+        let mut unreadable = BTreeSet::new();
         for (id, installed) in &registry {
             if !is_valid_synced_plugin_id(id)
                 || installed.source == Source::Dev
@@ -616,31 +625,27 @@ impl PluginSyncBridge {
             {
                 continue;
             }
-            let manifest = read_non_dev_manifest(&folders, id, api_version);
-            let name = manifest
-                .as_ref()
-                .map(|m| m.name.trim().to_owned())
+            let Some(manifest) = read_non_dev_manifest(&folders, id, api_version) else {
+                unreadable.insert(id.clone());
+                continue;
+            };
+            let name = Some(manifest.name.trim())
                 .filter(|n| is_valid_plugin_name(n))
-                .unwrap_or_else(|| id.clone());
+                .unwrap_or(id)
+                .to_owned();
             if !is_valid_synced_version(&installed.version) {
                 continue;
             }
             let entry = match installed.source {
-                Source::Marketplace => {
-                    let settings = manifest
-                        .as_ref()
-                        .map(|m| filter_non_secret_settings(m, &installed.settings))
-                        .unwrap_or_default();
-                    SyncedPluginEntry {
-                        source: SyncedPluginSource::Marketplace,
-                        name,
-                        version: installed.version.clone(),
-                        enabled: installed.enabled,
-                        auto_update: installed.auto_update,
-                        source_url: None,
-                        settings,
-                    }
-                }
+                Source::Marketplace => SyncedPluginEntry {
+                    source: SyncedPluginSource::Marketplace,
+                    name,
+                    version: installed.version.clone(),
+                    enabled: installed.enabled,
+                    auto_update: installed.auto_update,
+                    source_url: None,
+                    settings: filter_non_secret_settings(&manifest, &installed.settings),
+                },
                 Source::File => SyncedPluginEntry {
                     source: SyncedPluginSource::File,
                     name,
@@ -656,11 +661,24 @@ impl PluginSyncBridge {
                 out.insert(id.clone(), val);
             }
         }
+        *self
+            .unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = unreadable;
         Ok(out)
     }
 
-    /// Returns whether an uninstalled key from the sync baseline should be preserved rather than tombstoned.
+    /// Returns whether a sync baseline key that [`Self::read_local_entries`] left out should be
+    /// preserved rather than tombstoned.
     pub fn preserves_uninstalled_key(&self, id: &str) -> bool {
+        if self
+            .unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(id)
+        {
+            return true;
+        }
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         st.pending_approval.contains_key(id)
             || st.skipped.contains(id)
@@ -1326,6 +1344,54 @@ mod tests {
 
         let _ = fs::remove_dir_all(&user_root);
         let _ = fs::remove_dir_all(&cache_dir);
+    }
+
+    #[test]
+    fn a_plugin_with_an_unreadable_manifest_keeps_what_was_synced_before() {
+        let user_root = temp_root("unreadable");
+        let bridge = PluginSyncBridge::in_memory();
+        let extra = r#", "contributes": {"settings": [
+            {"id": "prefix", "title": "Prefix", "type": "string", "default": "a"},
+            {"id": "suffix", "title": "Suffix", "type": "string", "default": "a"}
+        ]}"#;
+        let (installer, _) =
+            install_test_plugin(&user_root, MARKET_ID, Source::Marketplace, extra, None);
+        for setting in ["prefix", "suffix"] {
+            installer
+                .set_setting(MARKET_ID, setting, json!("local"))
+                .unwrap();
+        }
+        let before = bridge.read_local_entries(&user_root, 1).unwrap();
+        assert!(!bridge.preserves_uninstalled_key(MARKET_ID));
+
+        let folder = installer.folders().plugins.join(MARKET_ID);
+        let file = folder.join(MANIFEST_NAME);
+        let readable = fs::read_to_string(&file).unwrap();
+        let newer = readable.replace(r#""api": 1"#, r#""api": 2"#);
+        for broken in [newer.as_str(), "{"] {
+            fs::write(&file, broken).unwrap();
+            let local = bridge.read_local_entries(&user_root, 1).unwrap();
+            assert!(local.is_empty(), "{broken}");
+            assert!(bridge.preserves_uninstalled_key(MARKET_ID), "{broken}");
+        }
+
+        let mut remote = validate_synced_plugin_entry(MARKET_ID, &before[MARKET_ID]).unwrap();
+        remote.settings = Map::from_iter([("prefix".to_owned(), json!("synced"))]);
+        let remote_active = BTreeMap::from([(MARKET_ID.to_owned(), remote)]);
+        bridge
+            .apply_synced_entries(&user_root, 1, "9.0.0", &remote_active, &BTreeSet::new())
+            .unwrap();
+        fs::write(&file, &readable).unwrap();
+        let local = bridge.read_local_entries(&user_root, 1).unwrap();
+        assert_eq!(
+            local[MARKET_ID]["settings"],
+            json!({"prefix": "synced", "suffix": "local"})
+        );
+
+        installer.uninstall(MARKET_ID, false).unwrap();
+        bridge.read_local_entries(&user_root, 1).unwrap();
+        assert!(!bridge.preserves_uninstalled_key(MARKET_ID));
+        let _ = fs::remove_dir_all(&user_root);
     }
 
     #[test]

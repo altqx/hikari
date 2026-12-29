@@ -357,7 +357,7 @@ fn newline_tokens(text: &[u8]) -> Vec<&[u8]> {
 fn pasted_entries(text: &[u8], extension: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let all = newline_tokens(text);
-    if extension == b"srt" {
+    if extension.eq_ignore_ascii_case(b"srt") {
         let mut block: Vec<u8> = Vec::new();
         for &tok in all.iter().skip(1) {
             let line = trim_right_ws(tok);
@@ -371,10 +371,13 @@ fn pasted_entries(text: &[u8], extension: &[u8]) -> Vec<Vec<u8>> {
                 block.extend_from_slice(b"\r\n");
             }
         }
+        if !block.is_empty() {
+            out.push(trim_right_ws(&block).to_vec());
+        }
         return out;
     }
     for tok in all {
-        if extension == b"ass" && !tok.starts_with(b"Dialogue") {
+        if extension.eq_ignore_ascii_case(b"ass") && !tok.starts_with(b"Dialogue") {
             continue;
         }
         out.push(tok.to_vec());

@@ -23,7 +23,7 @@ export {
     type SwarmRuntimeOptions,
     type SwitchModelSpec,
 } from "./runtime";
-export { SwarmTools, kSwarmTools } from "./tools";
+export { SwarmTools, kSwarmTools, type SwarmUse } from "./tools";
 export {
     agentModeRank,
     defaultSwarmClock,
@@ -60,3 +60,4 @@ export {
     type WorkerTurnResult,
     type WorkerTurnRunner,
 } from "./types";
+export { appWorkerTurns } from "./worker_turns";

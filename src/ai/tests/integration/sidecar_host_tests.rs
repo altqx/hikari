@@ -253,6 +253,53 @@ fn sidecar_crash_mid_call_fails_every_request_in_flight() {
 }
 
 #[test]
+fn a_request_made_while_a_lost_sidecar_is_torn_down_is_answered_by_the_next_one() {
+    let dir = temp_dir("teardown-request");
+    let host = AiSidecarHost::new(base_options(&dir), None, ApiCaller::new("ai", "AI", false));
+    let weak = host.weak();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let first_loss = Mutex::new(Some(tx));
+    host.on_process_ended(Arc::new(move || {
+        if let Some(tx) = first_loss.lock().expect("first loss").take() {
+            weak.request(
+                "echo",
+                json!("late"),
+                Box::new(move |res| {
+                    let _ = tx.send(res);
+                }),
+            );
+        }
+    }));
+    host.request("crash", Value::Null, Box::new(|_| {}));
+
+    let reply = rx.recv_timeout(Duration::from_secs(10)).expect("a reply");
+    assert_eq!(reply.expect("echo"), json!("late"));
+    host.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_sidecar_that_never_reads_its_input_is_lost_at_the_handshake_deadline() {
+    let dir = temp_dir("never-reads");
+    let mut opts = base_options(&dir);
+    opts.arguments = vec!["--mode".to_owned(), "sleep".to_owned()];
+    opts.hikari_api = Some(json!({ "operations": "x".repeat(4 << 20) }));
+    opts.handshake_ms = 200;
+    opts.crash_limit = 1;
+    let host = AiSidecarHost::new(opts, None, ApiCaller::new("ai", "AI", false));
+
+    let failure = host
+        .request_sync("echo", Value::Null, Duration::from_secs(10))
+        .expect_err("no handshake");
+    assert_eq!(
+        failure.message,
+        "the sidecar didn't answer initialize in time"
+    );
+    assert_eq!(host.state(), SidecarState::Stopped);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn sidecar_shutdown_kills_stubborn_sidecar_and_children() {
     let dir = temp_dir("ignore-eof");
     let mut opts = base_options(&dir);

@@ -1,3 +1,4 @@
+use crate::dialog::value_as_string;
 use hikari_lua_protocol::{
     NodeCall, NodeColour, NodePoint, NodePortSpec, NodePortType, NodeRows, NodeTags, NodeValue,
     encode_node_rows,
@@ -68,12 +69,7 @@ fn value_of(value: Value, port: &NodePortSpec) -> std::result::Result<NodeValue,
     };
     match port.port_type {
         NodePortType::Text | NodePortType::Tags => {
-            let text = match value {
-                Value::String(s) => s.to_string_lossy(),
-                Value::Integer(i) => i.to_string(),
-                Value::Number(n) => n.to_string(),
-                _ => return Err(wrong()),
-            };
+            let text = value_as_string(&value).ok_or_else(wrong)?;
             if port.port_type == NodePortType::Tags {
                 Ok(NodeValue::Tags(NodeTags { text }))
             } else {

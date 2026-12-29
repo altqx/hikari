@@ -10,17 +10,17 @@ import { connector, mcpAgent, McpClients } from "./mcp/client";
 import { McpServer, type ServerInfo } from "./mcp/server";
 import { ErrorCode, kProtocolVersion, kRequiredApiVersion, Method, type AgentModeId, type ApiCallParams, type InitializeParams,
     type InitializeResult, type McpClosedParams, type McpMessageParams, type McpServerConfig, type McpServersSetParams, type McpMessageResult, type McpVia,
-    type SessionCompactParams, type SessionIdParams, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
+    type SessionCloseParams, type SessionCompactParams, type SessionIdParams, type SessionModel, type SessionModelsResult, type SessionNewParams, type SessionPromptParams, type SessionSteerParams,
     type ToolCallKind, type ToolsCallParams, type ToolsListParams, type UiFocusParams } from "./protocol";
 import { ProviderError } from "./providers/errors";
-import { LinkRelay, relayFetch } from "./providers/relay";
+import { LinkRelay, type Relay, relayFetch } from "./providers/relay";
 import { kSchemas } from "./providers/schema";
 import { checked, InvalidParams, ProviderService, type ServiceOptions } from "./providers/service";
 import type { SearchService, UpdateParams } from "./providers/types";
 import { Peer, RpcError } from "./rpc";
 import type { OperationName, Operations } from "./tools/api.gen";
 import { kReadSkillTool, Skills } from "./skills/skills";
-import { SwarmManager, SwarmTools, type SwarmCommand, type SwarmRuntime } from "./swarm";
+import { appWorkerTurns, SwarmManager, SwarmTools, type SwarmUse, type SwarmCommand, type SwarmRuntime } from "./swarm";
 import { Catalogue, kCatalogue, type Reference } from "./tools/catalogue";
 import { FocusHintEmitter } from "./tools/focus";
 import { ToolSet, type HikariCalls, type ToolSource } from "./tools/toolset";
@@ -32,7 +32,9 @@ const kChannelPrefix = "channel:";
 
 /** A sub-agent's calls retry a stale write inside its scope. */
 export function sessionCalls(calls: HikariCalls, params: SessionNewParams | undefined): HikariCalls {
-    return params?.task ? retryingStaleInScope(calls, params.task.scope) : calls;
+    const task = params?.task;
+    const scope = task?.scope ?? task?.swarm?.scope;
+    return scope ? retryingStaleInScope(calls, scope) : calls;
 }
 
 export interface Build {
@@ -81,7 +83,11 @@ function sessionId(method: string, params: unknown): string {
 }
 
 function isTask(value: unknown): boolean {
-    if (!isObject(value) || typeof value.parent !== "string" || typeof value.taskId !== "string" || !isObject(value.scope))
+    if (!isObject(value) || typeof value.parent !== "string" || typeof value.taskId !== "string")
+        return false;
+    if (isObject(value.swarm))
+        return typeof value.swarm.swarmId === "string" && typeof value.swarm.worker === "string" && isObject(value.swarm.scope);
+    if (!isObject(value.scope))
         return false;
     const { document, lines } = value.scope;
     return typeof document === "number" && (lines === undefined
@@ -169,6 +175,9 @@ export class Sidecar {
     /** Each agent session's private tools channel, by connection. */
     private readonly channels = new Map<string, McpServer>();
     private readonly sessionModes = new Map<string, AgentModeId>();
+    private readonly sessionModels = new Map<string, SessionModel>();
+    private readonly swarmSessions = new Set<string>();
+    private readonly claudeServers = new Map<string, McpServer>();
     private initialized = false;
     /** Some session asked for tools, so a server added now connects at once. */
     private toolsWanted = false;
@@ -189,6 +198,11 @@ export class Sidecar {
         this.swarms = new SwarmManager({
             onEvent: (event) => peer.notify(Method.swarmEvent, event),
             cancelMcpTasks: () => this.cancelAllMcpTasks(),
+            runWorkerTurn: appWorkerTurns((method, params) => peer.request(method, params)),
+            onQueued: (sessionId, swarmId, queued) =>
+                void peer.request(Method.swarmQueued, { sessionId, swarmId, queued }).catch(() => {}),
+            reportToCoordinator: (sessionId, text) =>
+                void peer.request(Method.swarmReport, { sessionId, text }).catch(() => {}),
         });
         this.mcp = new McpServer((connection, client) => new HikariApi(peer, () => ({ connection, client: client() })),
             info, () => this.catalogue, () => [this.pluginTools.readOnlySource()], undefined,
@@ -205,12 +219,9 @@ export class Sidecar {
             (method, params) => peer.notify(method, params),
             (providerId) => this.providers.imageBudget(providerId),
             { claude: (id, params, send) => new ClaudeSession(id, params, {
-                sdk: agents.claudeSdk ?? (() => this.claudeSdk ??= agents.vendor
-                    ? loadClaudeAgentSdk(relayFetch(options.relay, { kind: "npm" }), agents.vendor)
-                    : Promise.reject(new Error("Qt gave the sidecar no vendor folder"))),
+                sdk: agents.claudeSdk ?? (() => this.vendoredClaudeSdk(options.relay, agents.vendor)),
                 spawn: (o) => agentRelay.start("claude", { args: o.args, env: o.env, signal: o.signal }),
-                mcp: new McpServer(() => sessionCalls(new HikariApi(peer, undefined, id), params), info, () => this.catalogue,
-                    () => [...this.taskTools(id, params), this.pluginTools.source(id)]),
+                mcp: this.claudeServer(id, params, info),
                 skills: new Skills(new HikariApi(peer, undefined, id)),
                 kindOf: (tool) => this.kindOf(tool),
                 send,
@@ -236,6 +247,7 @@ export class Sidecar {
         this.handle(Method.sessionNew, (params) => {
             const checked = checkedNew(params);
             this.sessionModes.set(checked.sessionId, checked.mode ?? "manual");
+            this.noteSession(checked);
             const opened = this.sessions.open(checked);
             this.toolsWanted = true;
             if (this.mcpClients.size === 0)
@@ -263,6 +275,9 @@ export class Sidecar {
                     this.sessionModes.set(checked.sessionId, checked.mode);
                     this.swarms.forSession(checked.sessionId)?.setCoordinatorMode(checked.mode);
                 }
+                this.noteSession(checked);
+                if (!checked.automatic)
+                    this.swarms.forSession(checked.sessionId)?.release();
                 return this.sessions.prompt(checked);
             }));
         this.handle(Method.sessionSteer, (params) =>
@@ -296,6 +311,11 @@ export class Sidecar {
             const id = sessionId(Method.sessionClose, params);
             this.sessions.close(id);
             this.sessionModes.delete(id);
+            this.sessionModels.delete(id);
+            this.swarmSessions.delete(id);
+            this.claudeServers.delete(id);
+            if ((params as SessionCloseParams).discard === true)
+                this.swarms.discard(id);
             return null;
         });
         this.handle(Method.providersSet, (params) => wire(() => this.providers.set(params)));
@@ -368,6 +388,15 @@ export class Sidecar {
         });
     }
 
+    private vendoredClaudeSdk(relay: Relay, vendorRoot: string | undefined): Promise<ClaudeAgentSdk> {
+        if (!vendorRoot)
+            return Promise.reject(new Error("Qt gave the sidecar no vendor folder"));
+        return this.claudeSdk ??= loadClaudeAgentSdk(relayFetch(relay, { kind: "npm" }), vendorRoot).catch((error: unknown) => {
+            this.claudeSdk = undefined;
+            throw error;
+        });
+    }
+
     cancelAllMcpTasks(): number {
         let cancelled = this.mcp.cancelAllTasks();
         for (const channel of this.channels.values())
@@ -375,8 +404,30 @@ export class Sidecar {
         return cancelled;
     }
 
-    private swarmForSession(sessionId: string, params: SessionNewParams | undefined): SwarmRuntime {
-        const model = params?.model ?? { providerId: "", model: "" };
+    private noteSession({ sessionId, model, workflowMode }: SessionNewParams | SessionPromptParams): void {
+        if (model) {
+            this.sessionModels.set(sessionId, model);
+            this.swarms.forSession(sessionId)?.setCoordinatorModel(model);
+        }
+        const isSwarm = workflowMode === undefined ? this.swarmSessions.has(sessionId) : workflowMode === "swarm";
+        if (isSwarm === this.swarmSessions.has(sessionId))
+            return;
+        if (isSwarm)
+            this.swarmSessions.add(sessionId);
+        else
+            this.swarmSessions.delete(sessionId);
+        this.claudeServers.get(sessionId)?.toolsChanged();
+        this.channels.get(kChannelPrefix + sessionId)?.toolsChanged();
+    }
+
+    private swarmForSession(sessionId: string, params: SessionNewParams | undefined, use: SwarmUse): SwarmRuntime {
+        const known = this.swarms.forSession(sessionId);
+        const isOver = known?.runState === "stopped" || known?.runState === "done";
+        if (known && (!isOver || use === "read" || known.reopen()))
+            return known;
+        if (use !== "create")
+            throw new Error(known ? "This swarm has ended. Start a new one with swarm_add." : "No swarm yet. Add workers with swarm_add first.");
+        const model = this.sessionModels.get(sessionId) ?? params?.model ?? { providerId: "", model: "" };
         const coordinatorMode = this.sessionModes.get(sessionId) ?? params?.mode ?? "manual";
         return this.swarms.getOrCreate({
             sessionId,
@@ -387,6 +438,13 @@ export class Sidecar {
                 return session && "history" in session && Array.isArray(session.history) ? session.history : [];
             },
         });
+    }
+
+    private claudeServer(id: string, params: SessionNewParams, info: ServerInfo): McpServer {
+        const server = new McpServer(() => sessionCalls(new HikariApi(this.peer, undefined, id), params), info,
+            () => this.catalogue, () => [...this.taskTools(id, params), this.pluginTools.source(id)]);
+        this.claudeServers.set(id, server);
+        return server;
     }
 
     /** A `channel:<session>` connection is that session's agent, and its calls are the session's. */
@@ -409,11 +467,21 @@ export class Sidecar {
     }
 
     private taskTools(sessionId: string, params: SessionNewParams | undefined): ToolSource[] {
+        const membership = params?.task?.swarm;
+        if (membership) {
+            return [new SwarmTools(() => {
+                const swarm = this.swarms.get(membership.swarmId);
+                if (!swarm)
+                    throw new Error("This swarm has ended.");
+                return swarm;
+            }, membership.worker, () => true)];
+        }
         if (!params?.delegate)
             return [];
         return [
             new TaskTools(sessionId, (method, p) => this.peer.request(method, p)),
-            new SwarmTools(() => this.swarmForSession(sessionId, params), "coordinator", false),
+            new SwarmTools((use) => this.swarmForSession(sessionId, params, use), "coordinator",
+                () => this.swarmSessions.has(sessionId)),
         ];
     }
 

@@ -339,20 +339,32 @@ fn extract_channel(pixel: u32, mask: u32) -> u8 {
 }
 
 #[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy)]
+struct PixelLayout {
+    bytes_per_pixel: usize,
+    row_alignment: usize,
+    big_endian: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn decode_masked_patch(
     bytes: &[u8],
-    bytes_per_pixel: usize,
-    big_endian: bool,
+    layout: PixelLayout,
     clamped: ClampedPatch,
     red_mask: u32,
     green_mask: u32,
     blue_mask: u32,
 ) -> [[TagColour; SAMPLE_GRID_SIZE]; SAMPLE_GRID_SIZE] {
+    let PixelLayout {
+        bytes_per_pixel,
+        row_alignment,
+        big_endian,
+    } = layout;
     let mut patch = empty_patch();
     if bytes_per_pixel == 0 || bytes_per_pixel > 4 {
         return patch;
     }
-    let stride = clamped.width * bytes_per_pixel;
+    let stride = (clamped.width * bytes_per_pixel).next_multiple_of(row_alignment.max(1));
     for row in 0..clamped.height {
         for col in 0..clamped.width {
             let offset = row * stride + col * bytes_per_pixel;
@@ -406,7 +418,9 @@ mod linux {
     };
     use x11rb::rust_connection::RustConnection;
 
-    use super::{PortalPickOutcome, clamp_patch_rect, decode_masked_patch, empty_patch};
+    use super::{
+        PixelLayout, PortalPickOutcome, clamp_patch_rect, decode_masked_patch, empty_patch,
+    };
 
     #[derive(Clone)]
     pub struct X11Connection {
@@ -454,13 +468,16 @@ mod linux {
             (0x00FF_0000, 0x0000_FF00, 0x0000_00FF)
         }
 
-        fn bytes_per_pixel(&self, depth: u8) -> usize {
-            self.conn
-                .setup()
-                .pixmap_formats
-                .iter()
-                .find(|fmt| fmt.depth == depth)
-                .map_or(4, |fmt| (fmt.bits_per_pixel as usize) / 8)
+        fn pixel_layout(&self, depth: u8) -> PixelLayout {
+            let setup = self.conn.setup();
+            let format = setup.pixmap_formats.iter().find(|fmt| fmt.depth == depth);
+            let (bits_per_pixel, scanline_pad) =
+                format.map_or((32, 32), |fmt| (fmt.bits_per_pixel, fmt.scanline_pad));
+            PixelLayout {
+                bytes_per_pixel: usize::from(bits_per_pixel) / 8,
+                row_alignment: usize::from(scanline_pad) / 8,
+                big_endian: setup.image_byte_order == ImageOrder::MSB_FIRST,
+            }
         }
 
         pub fn root_geometry(&self) -> ScreenRect {
@@ -573,17 +590,8 @@ mod linux {
                 root_visual
             };
             let (r_mask, g_mask, b_mask) = self.visual_masks(visual_id);
-            let bpp = self.bytes_per_pixel(reply.depth);
-            let big_endian = self.conn.setup().image_byte_order == ImageOrder::MSB_FIRST;
-            decode_masked_patch(
-                &reply.data,
-                bpp,
-                big_endian,
-                clamped,
-                r_mask,
-                g_mask,
-                b_mask,
-            )
+            let layout = self.pixel_layout(reply.depth);
+            decode_masked_patch(&reply.data, layout, clamped, r_mask, g_mask, b_mask)
         }
     }
 
@@ -814,7 +822,8 @@ mod tests {
     use hikari_editor_core::{SAMPLE_GRID_SIZE, ScreenPoint, TagColour};
 
     use super::{
-        ClampedPatch, clamp_patch_rect, decode_bgra_patch, decode_masked_patch, detect_platform,
+        ClampedPatch, PixelLayout, clamp_patch_rect, decode_bgra_patch, decode_masked_patch,
+        detect_platform,
     };
 
     #[test]
@@ -860,8 +869,11 @@ mod tests {
         ];
         let patch = decode_masked_patch(
             &bytes,
-            4,
-            false,
+            PixelLayout {
+                bytes_per_pixel: 4,
+                row_alignment: 4,
+                big_endian: false,
+            },
             clamped,
             0x00FF_0000,
             0x0000_FF00,
@@ -872,6 +884,24 @@ mod tests {
         assert_eq!(patch[3][4], TagColour::rgb(0x40, 0x50, 0x60));
         assert_eq!(patch[4][3], TagColour::rgb(0x70, 0x80, 0x90));
         assert_eq!(patch[4][4], TagColour::rgb(0xA0, 0xB0, 0xC0));
+    }
+
+    #[test]
+    fn rows_of_16_bit_pixels_are_padded_to_the_servers_unit() {
+        let clamped = clamp_patch_rect(ScreenPoint::new(10, 10), 100, 100).unwrap();
+        let mut bytes = [0u8; 16 * SAMPLE_GRID_SIZE];
+        bytes[3 * 16 + 3 * 2..][..2].copy_from_slice(&0xF800_u16.to_le_bytes());
+        let layout = PixelLayout {
+            bytes_per_pixel: 2,
+            row_alignment: 4,
+            big_endian: false,
+        };
+        let patch = decode_masked_patch(&bytes, layout, clamped, 0xF800, 0x07E0, 0x001F);
+        for (at, colour) in patch.into_iter().flatten().enumerate() {
+            let is_centre = at == 3 * SAMPLE_GRID_SIZE + 3;
+            let red = if is_centre { 255 } else { 0 };
+            assert_eq!(colour, TagColour::rgb(red, 0, 0), "{at}");
+        }
     }
 
     #[test]

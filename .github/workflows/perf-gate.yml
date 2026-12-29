@@ -380,13 +380,13 @@ jobs:
           COMPARE: ${{ steps.base.outputs.compare }}
           BASE_NOTE: ${{ steps.base.outputs.note }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           mkdir -p out/gungraun
+          bench=0
           args=(--output-format=json)
           [ "$COMPARE" = true ] && args+=(--baseline=base --callgrind-limits='ir=3%')
           CARGO_TARGET_DIR="$RUNNER_TEMP/target-head" cargo bench --manifest-path benches/Cargo.toml --locked \
-            --bench callgrind -- "${args[@]}" > out/gungraun/results.jsonl
-          bench=$?
+            --bench callgrind -- "${args[@]}" > out/gungraun/results.jsonl || bench=$?
           python3 -I tools/perf/callgrind-summary.py out/gungraun/results.jsonl --base-note "$BASE_NOTE" \
             | tee -a "$GITHUB_STEP_SUMMARY"
           exit $bench

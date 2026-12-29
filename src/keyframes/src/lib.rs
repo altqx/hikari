@@ -179,11 +179,11 @@ fn parse_x264(rest: &[u8]) -> Vec<i32> {
 }
 
 fn parse_divx_chunk(rest: &[u8], keyframes: &mut Vec<i32>, frame: &mut i32) {
-    let finder = memchr::memmem::Finder::new(b"IPB");
     for line in lines(rest) {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if !line.is_empty() && finder.find(line).is_some() {
+        if line.contains(&b'I') {
             keyframes.push(*frame);
+            *frame += 1;
+        } else if line.contains(&b'P') || line.contains(&b'B') {
             *frame += 1;
         }
     }
@@ -386,7 +386,7 @@ mod tests {
     fn stats_count_i_p_and_b_frames_and_list_the_i_frames() {
         assert_eq!(parse(b"# XviD 2pass stat file\ni\np\nb\ni\n"), [0, 3]);
         assert_eq!(parse(b"#options: x\ntype:I\ntype:B\ntype:i\n"), [0, 2]);
-        assert_eq!(parse(b"##map version 2\nIPB\nP frame\nIPB\n"), [0, 1]);
+        assert_eq!(parse(b"##map version 1\nI\nP\nB\nB\nI\nP\n"), [0, 4]);
         assert!(parse(b"unknown\ni\n").is_empty());
     }
 }

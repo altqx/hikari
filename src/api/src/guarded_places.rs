@@ -12,6 +12,8 @@ const PROJECT_PLACES: [&str; 5] = [
 const GIT_NAMES: [&str; 2] = [".git", ".gitconfig"];
 const LUA_APPROVAL_ENDING: &str = ".lua-asks";
 const GIT_FOLDER_PARTS: [&str; 3] = ["HEAD", "objects", "refs"];
+const PROJECT_SETTINGS: &str = ".hikari";
+const MOST_ENTRIES_LOOKED_AT: usize = 20_000;
 
 /// Where the app keeps its settings, the code it runs and the instructions the AI follows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,4 +75,90 @@ pub(crate) fn guarded_path(target: &Path, places: &AppPlaces) -> Option<GuardedP
         real: real.to_string_lossy().into_owned(),
         trusts_lua,
     })
+}
+
+fn has_guarded_name(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        let name = without_case(Path::new(name));
+        name == Path::new(PROJECT_SETTINGS)
+            || GIT_NAMES.iter().any(|git| name == Path::new(git))
+            || name.to_string_lossy().ends_with(LUA_APPROVAL_ENDING)
+    })
+}
+
+fn may_hold_guarded_name(root: &Path) -> bool {
+    let mut left = MOST_ENTRIES_LOOKED_AT;
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        if GIT_FOLDER_PARTS
+            .iter()
+            .all(|part| folder.join(part).exists())
+        {
+            return true;
+        }
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if left == 0 || has_guarded_name(&entry.path()) {
+                return true;
+            }
+            left -= 1;
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn holds_guarded_place(folder: &Path, places: &AppPlaces) -> bool {
+    let real = resolved(folder);
+    let folded = without_case(&real);
+    guarded_path(folder, places).is_some()
+        || has_guarded_name(&real)
+        || places
+            .own
+            .iter()
+            .chain(&places.graph_library)
+            .chain(&places.projects)
+            .any(|place| without_case(&resolved(place)).starts_with(&folded))
+        || may_hold_guarded_name(&real)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_around_a_guarded_place_holds_it() {
+        let dir = std::env::temp_dir().join(format!("hikari-guarded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for made in [
+            "home/settings",
+            "work/show",
+            "shelf/closed/.hikari",
+            "code/repo/.git",
+            "fonts/serif",
+        ] {
+            std::fs::create_dir_all(dir.join(made)).unwrap();
+        }
+        let places = AppPlaces {
+            own: vec![dir.join("home/settings")],
+            projects: vec![dir.join("work/show")],
+            ..AppPlaces::default()
+        };
+        let holds = |folder: &str| holds_guarded_place(&dir.join(folder), &places);
+        for folder in [
+            "home",
+            "home/settings",
+            "work",
+            "work/show",
+            "shelf",
+            "shelf/closed/.hikari",
+            "code",
+            "code/repo/.git",
+        ] {
+            assert!(holds(folder), "{folder}");
+        }
+        assert!(!holds("fonts"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

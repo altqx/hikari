@@ -173,6 +173,10 @@ impl ColumnLayout {
         self.karaoke_gutter_extra
     }
 
+    fn number_gutters(&self) -> f32 {
+        self.qc_gutter_extra + self.marks_gutter_extra + self.karaoke_gutter_extra
+    }
+
     /// From the right edge of the # cell to a source's glyph. The row's state mark is between them.
     pub(crate) fn source_glyph_inset(&self) -> f32 {
         self.marks_gutter_extra + self.karaoke_gutter_extra - 4.0
@@ -346,7 +350,7 @@ impl ColumnLayout {
                 .or_else(|| self.fitted_widths.get(&col).copied())
                 .unwrap_or_else(|| default_column_width(col));
             if col == GridColumn::Number {
-                w += self.qc_gutter_extra + self.marks_gutter_extra + self.karaoke_gutter_extra;
+                w += self.number_gutters();
             }
             if col == GridColumn::Text {
                 text_idx = Some(idx);
@@ -589,7 +593,7 @@ impl ColumnLayout {
             return false;
         };
         let base_width = if col == GridColumn::Number {
-            new_width - self.qc_gutter_extra - self.marks_gutter_extra
+            new_width - self.number_gutters()
         } else {
             new_width
         };

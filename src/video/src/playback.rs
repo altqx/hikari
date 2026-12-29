@@ -1576,11 +1576,12 @@ impl VideoSession {
 
     /// First frame shown at or after `start_ms` (a line's first frame).
     pub fn frame_at_or_after_ms(&self, start_ms: i64) -> Option<i64> {
-        let tc = self
-            .replaced_timecodes
-            .as_ref()
-            .or_else(|| self.decoder.as_ref().map(|d| d.timecodes()))?;
-        tc.frame_at_ms_for(start_ms, false)
+        let start_us = start_ms.saturating_mul(1_000);
+        let near = self.frame_at_us(start_us.saturating_sub(1))?;
+        (near..self.frame_count()).find(|&frame| {
+            self.subtitle_time_us(frame)
+                .is_some_and(|us| us >= start_us)
+        })
     }
 
     /// Frame starts as the legacy whole-millisecond timebase the timing commands use.

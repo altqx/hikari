@@ -226,6 +226,8 @@ styles-hidden-by-the-project-s-3e498633 = Скрыт копией проекта
 
 styles-this-catalogue-comes-with-a = Предоставлен плагином и доступен только для чтения.
 
+styles-this-catalogue-could-not-be-read = Не удалось прочитать файл этого каталога, поэтому его нельзя изменить. Выберите каталог снова, чтобы повторить попытку.
+
 styles-copy-to-my-catalogues = Копировать в личные каталоги
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = Копировать выбранные стили каталога в этот файл
@@ -286,7 +288,7 @@ styles-130-johab = 130 — Johab
 
 styles-134-chinese-gb2312 = 134 — китайская GB2312
 
-styles-135-chinese-big5 = 135 — китайская BIG5
+styles-136-chinese-big5 = 136 — китайская BIG5
 
 styles-161-greek = 161 — греческая
 

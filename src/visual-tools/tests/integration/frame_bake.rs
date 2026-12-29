@@ -140,6 +140,10 @@ fn fades_scale_every_alpha() {
     );
     assert_eq!(bake("x{\\fad(0,100)}y", 950.0, 1000.0), "{\\alpha&H80&}xy");
     assert_eq!(
+        bake("{\\fad(500,0)}Hello {\\rAlt}world", 0.0, 1000.0),
+        "{\\alpha&HFF&}Hello {\\rAlt\\alpha&HFF&}world"
+    );
+    assert_eq!(
         bake("{\\fad(100,0)\\fade(0,0,0,0,0,0,0)}x", 0.0, 1000.0),
         "{\\alpha&HFF&}x"
     );

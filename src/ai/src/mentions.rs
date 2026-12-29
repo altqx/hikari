@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use hikari_api::{AI_EXCLUDE_DEFAULTS, excluded_path};
+use hikari_text_encoding::{CURRENT_LEGACY_TEXT_PLATFORM, decode_legacy_text};
 use hikari_thread_store::QueuedAttachment;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -631,13 +632,18 @@ impl ContextAttachment {
             } => {
                 let range = escape_xml_attr(range);
                 let body = escape_xml_body(serialized);
+                let source = match document_id {
+                    Some(id) => {
+                        format!(
+                            "document=\"{id}\" range=\"{range}\" count=\"{}\"",
+                            line_ids.len()
+                        )
+                    }
+                    None => format!("document=\"\" range=\"{range}\""),
+                };
                 vec![json!({
                     "type": "text",
-                    "text": format!(
-                        "<context kind=\"lines\" document=\"{}\" range=\"{range}\" count=\"{}\">\n{body}\n</context>",
-                        document_id.map(|d| d.to_string()).unwrap_or_default(),
-                        line_ids.len(),
-                    ),
+                    "text": format!("<context kind=\"lines\" {source}>\n{body}\n</context>"),
                 })]
             }
             ContextPayload::Selection {
@@ -928,12 +934,41 @@ pub fn format_timecode_ms(ms: i64) -> String {
     }
 }
 
+fn fitting_text(text: &str) -> &str {
+    match text.char_indices().nth(MAX_SERIALIZED_CHARS) {
+        Some((limit, _)) => {
+            let last_line_end = text[..limit].rfind('\n').filter(|&end| end > limit / 2);
+            &text[..last_line_end.unwrap_or(limit)]
+        }
+        None => text,
+    }
+}
+
 pub fn clipped_text(text: &str) -> String {
-    if text.len() <= MAX_SERIALIZED_CHARS {
+    let kept = fitting_text(text);
+    if kept.len() == text.len() {
         return text.to_owned();
     }
-    let end = snap_char_boundary_down(text, MAX_SERIALIZED_CHARS);
-    text[..end].to_owned()
+    format!(
+        "{kept}\n[truncated: first {} of {} characters]",
+        kept.chars().count(),
+        text.chars().count()
+    )
+}
+
+pub(crate) fn decoded_text(bytes: Vec<u8>) -> Option<String> {
+    String::from_utf8(bytes)
+        .or_else(|error| {
+            decode_legacy_text(error.as_bytes(), CURRENT_LEGACY_TEXT_PLATFORM).ok_or(error)
+        })
+        .ok()
+}
+
+pub(crate) fn count_locked_terms(glossary: &str) -> usize {
+    glossary
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .count()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1074,7 +1109,15 @@ pub fn encode_bgra_base64_as_png_base64(bgra_b64: &str, width: u32, height: u32)
         return None;
     }
     let bgra = hikari_base64::decode(bgra_b64.as_bytes())?;
-    if bgra.len() != expected {
+    encode_bgra_as_png(&bgra, width, height).map(|png| hikari_base64::encode(&png))
+}
+
+pub fn encode_bgra_as_png(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let expected = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)?;
+    if expected == 0 || bgra.len() != expected {
         return None;
     }
     let row_bytes = (width as usize) * 4;
@@ -1106,7 +1149,7 @@ pub fn encode_bgra_base64_as_png_base64(bgra_b64: &str, width: u32, height: u32)
     if (png.len() as u64) > MAX_DROPPED_FILE_BYTES {
         return None;
     }
-    Some(hikari_base64::encode(&png))
+    Some(png)
 }
 
 pub fn attachment_from_clipboard_image(
@@ -1185,7 +1228,7 @@ pub fn classify_dropped_path_with_policy(
         }
         "hss" => {
             let (canonical, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
-            let content = clipped_text(&String::from_utf8(bytes).ok()?);
+            let content = clipped_text(&decoded_text(bytes)?);
             let estimated_tokens =
                 estimate_text_tokens(&content).max(MentionKind::Hss.default_estimated_tokens());
             Some(ContextAttachment {
@@ -1234,7 +1277,8 @@ pub fn classify_dropped_path_with_policy(
         "md" => {
             let upper = file_name.to_ascii_uppercase();
             let (canonical, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
-            let content = clipped_text(&String::from_utf8(bytes).ok()?);
+            let text = decoded_text(bytes)?;
+            let content = clipped_text(&text);
             let path_str = canonical.to_string_lossy().into_owned();
             if upper.contains("SKILL") {
                 let stem = path
@@ -1256,10 +1300,7 @@ pub fn classify_dropped_path_with_policy(
                     },
                 })
             } else {
-                let locked_terms = content
-                    .lines()
-                    .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-                    .count();
+                let locked_terms = count_locked_terms(&text);
                 let estimated_tokens = estimate_text_tokens(&content)
                     .max(MentionKind::Glossary.default_estimated_tokens());
                 Some(ContextAttachment {
@@ -1277,18 +1318,26 @@ pub fn classify_dropped_path_with_policy(
         }
         "ass" | "ssa" | "srt" | "vtt" => {
             let (_, bytes) = read_safe_regular_file(path, policy, MAX_DROPPED_FILE_BYTES)?;
-            let content = clipped_text(&String::from_utf8(bytes).ok()?);
-            let line_count = content.lines().count();
+            let text = decoded_text(bytes)?;
+            let content = clipped_text(&text);
+            let line_count = text.lines().count();
+            let kept_lines = fitting_text(&text).lines().count();
+            let (label, range) = if kept_lines < line_count {
+                let range = format!("1-{kept_lines}/{line_count}");
+                (format!("@lines {file_name} ({range})"), range)
+            } else {
+                (format!("@lines {file_name}"), format!("1-{line_count}"))
+            };
             let estimated_tokens =
                 estimate_text_tokens(&content).max(MentionKind::Tab.default_estimated_tokens());
             Some(ContextAttachment {
                 id,
                 kind: MentionKind::Lines,
-                label: format!("@lines {file_name}"),
+                label,
                 estimated_tokens,
                 payload: ContextPayload::Lines {
                     document_id: None,
-                    range: format!("1-{line_count}"),
+                    range,
                     line_ids: Vec::new(),
                     serialized: content,
                 },
@@ -1557,6 +1606,54 @@ mod tests {
         let hss = classify_dropped_path(10, &hss_path).expect("hss chip");
         assert_eq!(hss.kind, MentionKind::Hss);
         assert_eq!(hss.label, "@hss neon.hss");
+
+        let shift_jis = [
+            b"1\n00:00:01,000 --> 00:00:02,000\n".as_slice(),
+            b"\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd\x81\x41\x90\xa2\x8a\x45\x81\x42\
+              \x93\xfa\x96\x7b\x8c\xea\x82\xcc\x8e\x9a\x96\x8b\x82\xc5\x82\xb7\x81\x42\n",
+        ]
+        .concat();
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend(
+            "Dialogue: 0,こんにちは、世界\n"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        let long = "Dialogue: 0,こんにちは\n".repeat(4_000);
+        for (name, bytes, start, end, range) in [
+            ("sjis.srt", shift_jis, "1\n", "日本語の字幕です。\n", "1-3"),
+            (
+                "utf16.ass",
+                utf16,
+                "Dialogue: 0,",
+                "こんにちは、世界\n",
+                "1-1",
+            ),
+            (
+                "long.ass",
+                long.into_bytes(),
+                "Dialogue: 0,",
+                "0,こんにちは\n[truncated: first 31985 of 72000 characters]",
+                "1-1777/4000",
+            ),
+        ] {
+            let path = dir.join(name);
+            fs::write(&path, bytes).expect("write subtitle");
+            let chip = classify_dropped_path(11, &path).expect(name);
+            let ContextPayload::Lines {
+                serialized,
+                range: got,
+                ..
+            } = &chip.payload
+            else {
+                panic!("{name}: {:?}", chip.payload);
+            };
+            assert!(serialized.starts_with(start), "{name}");
+            assert!(serialized.ends_with(end), "{name}");
+            assert_eq!(got, range, "{name}");
+            let prompt = chip.to_prompt_parts()[0]["text"].to_string();
+            assert!(!prompt.contains("count="), "{name}");
+        }
         assert_eq!(parse_timecode_ms("9999999999999999:00:00"), None);
         assert_eq!(parse_timecode_ms("00:12.-5"), None);
         let _ = fs::remove_dir_all(&dir);

@@ -1,4 +1,4 @@
-use hikari_hotkeys::{HOTKEY_ALIASES, is_retired_hotkey, retired_hotkey_reason};
+use hikari_hotkeys::{HOTKEY_ALIASES, is_retired_hotkey};
 
 /// Pre-0.9 legacy `Config.txt` option rename and optional inline-list delimiter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,18 +50,12 @@ pub fn is_retired_option(legacy_key: &str) -> bool {
     retired_option_reason(legacy_key).is_some()
 }
 
-/// Returns the retirement notice for `legacy_key`, or `None` when not retired.
+/// Returns the Fluent id of the retirement notice for `legacy_key`, or `None` when not retired.
 pub fn retired_option_reason(legacy_key: &str) -> Option<&'static str> {
     match legacy_key {
-        "TOOLBAR_IDS" | "TOOLBAR_ALIGNMENT" => {
-            Some("retired: HikariSub has no main toolbar (user decision, 2026-10-05)")
-        }
-        "UPDATER_CHECK_FOR_STABLE" => Some(
-            "retired: legacy always wrote it, so the installed build's default applies (owner decision, 2026-11-17, #1183)",
-        ),
-        "EDITOR_ON" => Some(
-            "retired: the editor is always shown, layouts replace the editor switch (owner decision, 2026-10-18)",
-        ),
+        "TOOLBAR_IDS" | "TOOLBAR_ALIGNMENT" => Some("settings-import-note-no-toolbar"),
+        "UPDATER_CHECK_FOR_STABLE" => Some("settings-import-note-updater"),
+        "EDITOR_ON" => Some("settings-import-note-editor-always"),
         _ => None,
     }
 }
@@ -71,9 +65,20 @@ pub const fn is_retired_action(id: i32) -> bool {
     is_retired_hotkey(id)
 }
 
-/// Returns the retirement notice for hotkey command `id` (delegated to `hikari-hotkeys`).
+/// Returns the Fluent id of the retirement notice for hotkey command `id`, or `None` when not
+/// retired.
 pub fn retired_action_reason(id: i32) -> Option<&'static str> {
-    retired_hotkey_reason(id)
+    is_retired_hotkey(id).then_some(match id {
+        5012 => "settings-import-note-fix-minor-errors",
+        5015 => "settings-import-note-indexing",
+        5020 => "settings-import-note-save-as",
+        5021..=5024 => "settings-import-note-export-as",
+        5031..=5035 => "settings-import-note-layouts",
+        5039 => "settings-import-note-macros-panel",
+        5104 => "settings-import-note-dummy-audio",
+        5109 => "settings-import-note-editor-always",
+        _ => "settings-import-note-no-command",
+    })
 }
 
 pub(crate) fn config_alias_of(name: &str) -> Option<&'static ConfigAlias> {

@@ -1,3 +1,4 @@
+use hikari_automation::karaoke_templates::number_text;
 use hikari_lua_protocol::{DialogControl, DialogRequest, DialogValue};
 use hikari_luajit::mlua::{Error, Lua, Result, Table, Value};
 
@@ -84,10 +85,10 @@ pub(crate) fn is_button_id(id: &str) -> bool {
     )
 }
 
-fn value_as_lua_string(value: &Value) -> Option<String> {
+pub(crate) fn value_as_string(value: &Value) -> Option<String> {
     match value {
         Value::String(s) => Some(s.to_string_lossy()),
-        Value::Integer(i) => Some(i.to_string()),
+        Value::Integer(i) => Some(format_lua_number(*i as f64)),
         Value::Number(n) => Some(format_lua_number(*n)),
         _ => None,
     }
@@ -97,7 +98,7 @@ pub(crate) fn format_lua_number(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e14 {
         format!("{v:.0}")
     } else {
-        format!("{v}")
+        number_text(v)
     }
 }
 
@@ -113,7 +114,7 @@ fn value_as_number(value: &Value) -> Option<f64> {
 fn field_string(tbl: &Table, name: &str, def: String) -> String {
     tbl.get::<Value>(name)
         .ok()
-        .and_then(|v| value_as_lua_string(&v))
+        .and_then(|v| value_as_string(&v))
         .unwrap_or(def)
 }
 
@@ -197,7 +198,7 @@ fn decode_control(value: Value) -> Result<DialogControl> {
         c.number_min = field_number(&tbl, "min", -f64::MAX);
         c.number_max = field_number(&tbl, "max", f64::MAX);
         c.step = field_number(&tbl, "step", 0.0);
-        if c.number_min >= c.number_max {
+        if c.number_min.is_nan() || c.number_max.is_nan() || c.number_min >= c.number_max {
             c.number_min = -f64::MAX;
             c.number_max = f64::MAX;
         }
@@ -209,7 +210,7 @@ fn decode_control(value: Value) -> Result<DialogControl> {
     {
         for pair in items.pairs::<Value, Value>() {
             if let Ok((_, v)) = pair
-                && let Some(s) = value_as_lua_string(&v)
+                && let Some(s) = value_as_string(&v)
             {
                 c.items.push(s);
             }

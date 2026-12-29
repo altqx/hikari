@@ -212,9 +212,9 @@ pub fn check_extend_motion(
                 (frame, frame - (last + 1))
             }
         };
-        *edge = DocumentTime::from_microseconds(times.ms_from_frame(frame) * 1000);
+        *edge = DocumentTime::from_microseconds(times.ms_from_frame(frame).max(0) * 1000);
         missing = missing.max(beyond);
-        if frame <= 0 {
+        if frame < 0 {
             return refused(ExtendProblem::BeforeVideo);
         }
         grown.push(line);
@@ -691,6 +691,20 @@ style: Sign
             .expect("the track already goes on");
         let motion = selected_motion(&session).expect("the window can show it");
         assert_eq!(motion.track, track);
+        let before_it = i32::try_from(times().frame_from_ms(60_000)).expect("a frame");
+        let from_the_first =
+            check_extend_motion(&session, &times(), before_it, ExtendAt::Start, None)
+                .expect("it follows a block")
+                .expect("the video has these frames");
+        assert_eq!(from_the_first.grown[0].start.value.microseconds(), 0);
+        let too_far = check_extend_motion(&session, &times(), before_it + 1, ExtendAt::Start, None);
+        assert!(matches!(
+            too_far,
+            Some(Err(ExtendFailure {
+                problem: ExtendProblem::BeforeVideo,
+                ..
+            }))
+        ));
         select(&mut session, &[b"one", b"still"]);
         assert_eq!(
             check_extend_motion(&session, &times(), 2, ExtendAt::End, None),

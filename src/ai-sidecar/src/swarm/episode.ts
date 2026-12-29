@@ -205,7 +205,7 @@ export function buildEpisodeSwarmBlueprint(config: EpisodeSwarmConfig): EpisodeS
         },
         currentTask: "Lock Honya glossary, character bible, and style guide",
         brief: "Read Honya PROJECT.md, GLOSSARY.md, CHARACTERS.md, and STYLE.md, lock recurring terms and "
-            + "character voices, resolve conflicts, sync HonyaLiveSnapshot, and post the lock summary on #bible.",
+            + "character voices, resolve conflicts, and post the lock summary on #bible.",
         wake: false,
     };
 

@@ -170,7 +170,7 @@ conversion-in-line-value-cannot-be = 第 { $arg1 } 列：無法縮放標籤「{ 
 
 conversion-value-s-could-not-be = 有 { $count } 個數值無法縮放。
 
-conversion-line-was-only-scaled-it = 第 { $arg1 } 列僅套用等比縮放：該列有移動、動態形變或無法量測。
+conversion-line-was-only-scaled-it = 第 { $arg1 } 列僅套用等比縮放：該列有移動、與其他列堆疊、動態形變或無法量測。
 
 conversion-rotated-line-s-could-not = 有 { $count } 列旋轉字幕無法維持原有形狀。
 

@@ -859,10 +859,6 @@ agent-visual-frame-unavailable = フレームプレビューを利用できま�
 
 agent-clip-preview-title = 焼き込みプレビュークリップ
 
-agent-clip-play = 再生
-
-agent-clip-pause = 一時停止
-
 agent-clip-open = プレビューを開く
 
 agent-clip-jump = 先頭へ移動
@@ -878,6 +874,8 @@ agent-batch-mode-hss = HSS パッチ
 agent-batch-mode-apply = 一括編集
 
 agent-batch-dry-run = ドライラン
+
+agent-batch-not-applied = 未適用
 
 agent-batch-affected-lines = { $count } 行
 
@@ -1027,6 +1025,8 @@ agent-swarm-bible-empty = 用語集・キャラクター設定表は読み込ま
 
 agent-swarm-bible-lock = 固定
 
+agent-swarm-bible-lock-failed = 用語はこの実行でのみ固定されます。GLOSSARY.md を更新できませんでした。
+
 agent-swarm-bible-conflict = 競合
 
 agent-swarm-bible-policy-locked = 固定
@@ -1090,6 +1090,8 @@ agent-swarm-board-placeholder-all = ボードに投稿、または @メンショ
 agent-swarm-board-target-all = 全員
 
 agent-swarm-board-send = 送信
+
+agent-swarm-message-unsent = メッセージをスウォームに送信できませんでした。もう一度お試しください。
 
 agent-swarm-board-seq = #{ $seq }
 

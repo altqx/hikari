@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
@@ -204,6 +204,32 @@ fn mcp_clients_read_skills_only_with_grant_and_active_project() {
     *active_project.lock().unwrap() = "/show-b".to_owned();
     let caller_b = srv.caller_for(&meta, "skills.list").unwrap();
     assert_eq!(caller_b.project.as_deref(), Some("/show-b"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn callers_racing_to_start_the_sidecar_share_one_live_host() {
+    let dir = temp_dir("race");
+    let settings = new_settings();
+    settings
+        .lock()
+        .unwrap()
+        .set(setting_ids::AI_OFF, false)
+        .unwrap();
+    let mut ports = base_ports(&dir, Arc::new(Counts::default()), true);
+    let build = ports.sidecar_host.take().unwrap();
+    let both_building = Barrier::new(2);
+    ports.sidecar_host = Some(Arc::new(move |install| {
+        both_building.wait();
+        build(install)
+    }));
+    let ai = AiFeatures::new(settings, ports);
+    let hosts = [ai.clone(), ai.clone()]
+        .map(|ai| std::thread::spawn(move || ai.ensure_sidecar().unwrap()))
+        .map(|starting| starting.join().unwrap());
+    assert!(hosts.iter().all(|host| host.is_alive()));
+    assert!(hosts[0].ptr_eq(&hosts[1]));
+    drop(ai);
     let _ = fs::remove_dir_all(&dir);
 }
 

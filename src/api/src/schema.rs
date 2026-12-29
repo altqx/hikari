@@ -386,29 +386,19 @@ fn validate_at<'a>(
                 .and_then(|m| m.get("$ref"))
                 .and_then(|r| resolve_ref(r, defs))
                 .unwrap_or(item_schema);
-            if let Some((min_i, max_i)) = simple_integer_bounds(resolved_item) {
-                for (i, item) in items.iter().enumerate() {
-                    let Some(n) = item.as_i64() else {
-                        segments.push(PathSegment::Index(i));
-                        let res = validate_at(resolved_item, item, defs, segments, depth + 1);
-                        segments.pop();
-                        return res;
-                    };
-                    if min_i.is_some_and(|lo| n < lo) || max_i.is_some_and(|hi| n > hi) {
-                        segments.push(PathSegment::Index(i));
-                        let res = validate_at(resolved_item, item, defs, segments, depth + 1);
-                        segments.pop();
-                        return res;
-                    }
+            let bounds = simple_integer_bounds(resolved_item);
+            for (i, item) in items.iter().enumerate() {
+                let within_bounds = bounds.zip(item.as_i64()).is_some_and(|((min, max), n)| {
+                    min.is_none_or(|lo| n >= lo) && max.is_none_or(|hi| n <= hi)
+                });
+                if within_bounds {
+                    continue;
                 }
-            } else {
-                for (i, item) in items.iter().enumerate() {
-                    segments.push(PathSegment::Index(i));
-                    let result = validate_at(resolved_item, item, defs, segments, depth + 1);
-                    segments.pop();
-                    if result.is_some() {
-                        return result;
-                    }
+                segments.push(PathSegment::Index(i));
+                let result = validate_at(resolved_item, item, defs, segments, depth + 1);
+                segments.pop();
+                if result.is_some() {
+                    return result;
                 }
             }
         }
@@ -875,6 +865,7 @@ mod tests {
         assert_eq!(failure_path(schema, "[]"), "");
         assert_eq!(failure_path(schema, "[1, 2, 3]"), "");
         assert_eq!(failure_path(schema, "[1, 0]"), "/1");
+        assert_eq!(failure_path(schema, "[9223372036854775808, -5]"), "/1");
         assert_eq!(failure_path(r#"{"maximum": 5}"#, "6"), "");
         assert_eq!(failure_path(r#"{"minLength": 2}"#, "\"\u{3042}\""), "");
         assert_eq!(failure_path(r#"{"maxLength": 1}"#, "\"\u{3042}\""), "none");

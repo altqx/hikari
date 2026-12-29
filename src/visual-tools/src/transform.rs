@@ -147,8 +147,6 @@ pub enum TagPattern<'a> {
     ClipAny,
     /// `(i?clip\(.*m[^)]*)\)`
     VectorClip,
-    /// `org(\([^\)]+)` (keeps leading `(`)
-    OrgWithParen,
     /// `pos|move\(([,. 0-9-]+)\)`
     PosOrMove,
     /// `<tag>([0-9])`
@@ -263,14 +261,6 @@ fn match_anchored(pattern: TagPattern<'_>, ftag: &str) -> Option<String> {
             let match_end = g1_end + 1;
             Some(format!("{}{}", &ftag[..g1_end], &ftag[match_end..]))
         }
-        TagPattern::OrgWithParen => {
-            let rest = ftag.strip_prefix("org")?;
-            if !rest.starts_with('(') {
-                return None;
-            }
-            let len = rest.bytes().take_while(|&b| b != b')').count();
-            (len > 0).then(|| format!("{}{}", &rest[..len], &rest[len..]))
-        }
         TagPattern::PosOrMove => {
             if let Some(rest) = ftag.strip_prefix("pos") {
                 return Some(rest.to_owned());
@@ -367,7 +357,6 @@ fn search_backslash_pattern(pattern: TagPattern<'_>, text: &str) -> Option<(usiz
                 TagPattern::ClipMaskPrefix
                 | TagPattern::ClipAny
                 | TagPattern::VectorClip
-                | TagPattern::OrgWithParen
                 | TagPattern::PosOrMove
                 | TagPattern::SingleDigitTag(_) => None,
                 TagPattern::AllTag(name) => after.strip_prefix(name).and_then(|rest| {
@@ -915,12 +904,12 @@ impl<'a> Context<'a> {
     }
 }
 
-pub fn line_text(line: &Line) -> String {
-    script_line_text(line)
+pub fn line_text(document: Option<&SubtitleDocument>, line: &Line) -> String {
+    script_line_text(document, line)
 }
 
-pub fn edits_translation(line: &Line) -> bool {
-    script_edits_translation(line)
+pub fn edits_translation(document: Option<&SubtitleDocument>, line: &Line) -> bool {
+    script_edits_translation(document, line)
 }
 
 pub fn default_style() -> StyleValues {
@@ -1173,7 +1162,7 @@ pub fn line_position(
 ) -> LinePosition {
     let mut out = LinePosition::default();
     let current_style = line_style(ctx, &line.style);
-    let txt = line_text(line);
+    let txt = line_text(ctx.document, line);
     if let Some((start, len, _, args)) = find_pos_move(&txt) {
         let (first, rest) = match args.find(',') {
             Some(c) => (&args[..c], &args[c + 1..]),
@@ -1543,6 +1532,8 @@ pub fn change_clip_rotation_z(
     let newclip = format!("\\{prefix}(");
     let mut vector_scale = 1;
     let points = clip_points(clip, &mut vector_scale);
+    let units = 2.0_f32.powi(vector_scale - 1);
+    let p = PointF::new(pivot.x * units, pivot.y * units);
     write_clip(
         find,
         text,
@@ -1550,7 +1541,7 @@ pub fn change_clip_rotation_z(
         vector_scale,
         &points,
         |pos| {
-            let posxy = rotate_z(PointF::new(pos.x, pos.y), sinus, cosinus, pivot);
+            let posxy = rotate_z(PointF::new(pos.x, pos.y), sinus, cosinus, p);
             (
                 (f64::from(posxy.x) + 0.5) as f32,
                 (f64::from(posxy.y) + 0.5) as f32,
@@ -1643,7 +1634,7 @@ pub fn line_box(
         return None;
     }
     let mut pos = line_position(ctx, line, log).pos;
-    let txt = line_text(line);
+    let txt = line_text(ctx.document, line);
     if let Some((_, _, true, args)) = find_pos_move(&txt) {
         let mut v = [0.0_f64; 6];
         let mut n = 0usize;

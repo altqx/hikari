@@ -17,7 +17,7 @@ them; `git log` on this directory is the history from there on:
 | `TypesettingTools/Functional` | `5a28339d6d8b` |
 | `TypesettingTools/Yutils` | `364f8fa5a9d9` |
 | `TypesettingTools/Aegisub-Motion` (`src`, `Aegisub-Motion.moon`, `LICENSE`) | `ce44cf9131de` |
-| `TypesettingTools/SubInspector` | `a346959b24ec` |
+| `TypesettingTools/SubInspector` | `c2db2971c9f9` |
 | `TypesettingTools/lyger-Aegisub-Scripts` (`modules/LibLyger.moon`) | `f07033106376` |
 | `torque/ffi-experiments` (`DMv0.4.0-rqffiv0.1.2`: BadMutex, PreciseTimer, DownloadManager, requireffi) | `691b128703ba` |
 | `lost-logarithm/karaOK` (`include/ln/kara.lua`) | `f749c4fa64e7` |
@@ -31,6 +31,12 @@ makes to the ones upstream has too, came from that package; the noteworthy ones:
 - `automation/include/aegisub/re.moon` frees the match result buffer with
   `ffi.C.free`, and keeps a 64-entry LRU cache of compiled regexes for the
   module-level convenience wrappers (`re.sub`, `re.find`, `re.match`, etc.).
+- `automation/include/SubInspector/Inspector.moon` is 0.7.2, the last version
+  that accepts the bundled 0.5.1 library, plus the `Kerning`, `Language`,
+  `LayoutResX` and `LayoutResY` header fields of 0.8.0 (`a346959b24ec`).
+- `automation/include/Yutils.lua` on Windows creates and frees the GDI device
+  context and font inside each call of a `create_font` object, so the object can
+  be used again and leaks no handles.
 - `automation/include/lyger/LibLyger.moon` declares `has_script_info` local
   before use.
 - The `a-mo/*.moon` modules and `autoload/a-mo.Aegisub-Motion.moon` carry

@@ -1549,7 +1549,7 @@ def step_a11y():
                      + (f" val={e['val']!r}" if e["val"] is not None else "") + (f" hwnd={e['hw']}" if e["hw"] else "")
                      + f"  <{e['win']}>" for e in els)
     (EVID / "a11y-tree.txt").write_text(tree + "\n")
-    table = find(st, "Table", "Subtitle lines") or find(st, "DataGrid", "Subtitle lines")
+    table = find(st, "DataGrid", "Subtitle lines")
     grid_panel = [p for p in st["panels"] if p["id"] == "Grid"]
     in_grid = bool(table) and panel_of(table[0]["path"]) == "Grid"
     verdict("grid-accessible", "observed" if in_grid and grid_panel else "failed",
@@ -3297,7 +3297,7 @@ def mw_modify(doc):
         time.sleep(0.6)
     st = uia()
     holder = mw_holding(mw_windows(st), doc)
-    grid = next((e for e in find(st, "Table", "Subtitle lines") if holder and e["root"] == holder["hwnd"]), None)
+    grid = next((e for e in find(st, "DataGrid", "Subtitle lines") if holder and e["root"] == holder["hwnd"]), None)
     if not grid:
         return False
     pointer([(grid["x"] + 200, grid["y"] + 36)])

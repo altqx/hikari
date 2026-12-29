@@ -44,8 +44,19 @@ pub(crate) fn install(agent: AgentController, cx: &mut App) {
 pub(crate) fn handle_follow_dispatch(dispatch: FollowDispatch, cx: &mut App) {
     match dispatch {
         FollowDispatch::Clear => clear_grid_ai_highlights(cx),
-        FollowDispatch::Focus(hint) => apply_focus_hint(hint, cx),
+        FollowDispatch::Focus(hint) if is_about_active_document(&hint, cx) => {
+            apply_focus_hint(hint, cx);
+        }
+        FollowDispatch::Focus(_) => {}
     }
+}
+
+fn is_about_active_document(hint: &UiFocusHint, cx: &App) -> bool {
+    hint.document().is_none_or(|document| {
+        cx.try_global::<WorkspaceHandle>()
+            .and_then(|h| h.0.read(cx).active_document())
+            == Some(DocumentId(document))
+    })
 }
 
 fn grid_panel_in(window: WindowId, cx: &App) -> Option<Entity<GridPanelView>> {

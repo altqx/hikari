@@ -99,6 +99,7 @@ impl ThreadMarks {
         let is_other = document != self.document;
         if is_other {
             self.document = document;
+            self.show(Vec::new(), cx);
             self.session = active.map(|(_, session)| {
                 cx.subscribe(&session, |this, _, event: &DocumentSessionChanged, cx| {
                     if event.diff.document {
@@ -123,7 +124,10 @@ impl ThreadMarks {
         };
         if !is_known {
             self.read(current, cx);
-        } else if is_other {
+        }
+        let reviewed = self.reviewed.as_ref();
+        let has_threads = reviewed.is_some_and(|it| it.about.is_some());
+        if is_other || !has_threads {
             self.look(Duration::ZERO, cx);
         }
     }
@@ -132,7 +136,6 @@ impl ThreadMarks {
         let Some((root, row)) = current else {
             self.reviewed = None;
             self.reading = Task::ready(());
-            self.look(Duration::ZERO, cx);
             return;
         };
         let number = row.number;

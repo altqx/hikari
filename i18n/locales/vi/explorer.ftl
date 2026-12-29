@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = Tải lại từ đĩa
 
 explorer-text-reload-confirm-message = Huỷ các thay đổi chưa lưu đối với "{ $file }" và tải lại từ đĩa?
 
+explorer-text-changed-on-disk-title = Tệp đã thay đổi trên đĩa
+
+explorer-text-changed-on-disk-message = "{ $file }" đã thay đổi trên đĩa kể từ khi bạn mở hoặc lưu. Ghi đè bằng phiên bản của bạn, hay tải lại và mất các chỉnh sửa của bạn?
+
+explorer-text-overwrite = Ghi đè
+
 explorer-text-cannot-open-title = Không thể mở tệp
 
 explorer-text-binary-file = "{ $file }" là tệp nhị phân và không thể chỉnh sửa dưới dạng văn bản.

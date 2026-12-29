@@ -1,4 +1,6 @@
-use crate::dialog::{ass_color, dialog_of, format_lua_number, is_button_id, push_dialog_values};
+use crate::dialog::{
+    ass_color, dialog_of, format_lua_number, is_button_id, push_dialog_values, value_as_string,
+};
 use crate::host_cache::RunCacheState;
 use crate::host_proxy::{HostOp, HostProxy, ProxyClipboard, run_direct_endpoint};
 use crate::kara_templater;
@@ -511,19 +513,19 @@ impl UserData for VideoFrame {
     }
 }
 
-fn value_as_string(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.to_string_lossy()),
-        Value::Integer(i) => Some(i.to_string()),
-        Value::Number(n) => Some(crate::dialog::format_lua_number(*n)),
-        _ => None,
-    }
-}
-
 fn check_string_arg(v: &Value) -> Result<String> {
     value_as_string(v).ok_or_else(|| {
         Error::runtime(format!(
             "bad argument (string expected, got {})",
+            v.type_name()
+        ))
+    })
+}
+
+fn text_to_measure(v: &Value) -> Result<String> {
+    value_as_string(v).ok_or_else(|| {
+        Error::runtime(format!(
+            "Second argument of text_extents must be a string but is of type {}",
             v.type_name()
         ))
     })
@@ -824,7 +826,8 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
             };
             let send_task_fn = {
                 let shared = shared.clone();
-                lua.create_function(move |_, text: String| {
+                lua.create_function(move |_, val: Value| {
+                    let text = value_as_string(&val).unwrap_or_default();
                     send_progress_event(&shared.current_sink_proxy(), ProgressEvent::Task, &text);
                     Ok(())
                 })?
@@ -930,7 +933,7 @@ fn install_sink(lua: &Lua, shared: &SharedState) -> Result<()> {
                     let message = if args.len() > 1 {
                         let string_lib: Table = lua.globals().get("string")?;
                         let format_fn: Function = string_lib.get("format")?;
-                        format_fn.call::<String>(args)?
+                        value_as_string(&format_fn.call::<Value>(args)?).unwrap_or_default()
                     } else {
                         args.front().and_then(value_as_string).unwrap_or_default()
                     };
@@ -1389,14 +1392,14 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                 };
                 let source = match first {
                     Value::String(s) => s.as_bytes().to_vec(),
-                    Value::Integer(i) => i.to_string().into_bytes(),
-                    Value::Number(n) => crate::dialog::format_lua_number(*n).into_bytes(),
-                    other => {
-                        return Err(Error::runtime(format!(
-                            "bad argument #1 (string expected, got {})",
-                            other.type_name()
-                        )));
-                    }
+                    other => value_as_string(other)
+                        .ok_or_else(|| {
+                            Error::runtime(format!(
+                                "bad argument #1 (string expected, got {})",
+                                other.type_name()
+                            ))
+                        })?
+                        .into_bytes(),
                 };
                 let source_is_utf8 = std::str::from_utf8(&source).is_ok();
                 let source_str = String::from_utf8_lossy(&source).into_owned();
@@ -1426,103 +1429,89 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
 
     {
         let shared = shared.clone();
-        let raw_extents = lua.create_function(move |lua, (style_val, text_val): (Value, Value)| {
-            lift_plain(lua, (|| -> Result<MultiValue> {
-                let Value::Table(style_tbl) = &style_val else {
-                    return Err(Error::runtime(
-                        "First argument of text_extents must be a table",
-                    ));
-                };
-                let text_cow;
-                let text_owned;
-                let text: &str = match &text_val {
-                    Value::String(s) => {
-                        text_cow = s.to_string_lossy();
-                        &text_cow
-                    }
-                    Value::Integer(i) => {
-                        text_owned = i.to_string();
-                        &text_owned
-                    }
-                    Value::Number(n) => {
-                        text_owned = format_lua_number(*n);
-                        &text_owned
-                    }
-                    other => {
-                        return Err(Error::runtime(format!(
-                            "Second argument of text_extents must be a string but is of type {}",
-                            other.type_name()
-                        )));
-                    }
-                };
-                let proxy = shared.current_service_proxy();
-                let mut st = shared.script.borrow_mut();
-                let fast = try_read_plain_style_table(lua, style_tbl, &mut st.style_scratch)?;
-                let extents = match fast {
-                    Some(false) => return Ok(MultiValue::new()),
-                    Some(true) => {
-                        shared.check_cancelled()?;
-                        let mut ask_single = |style: &[String], t: &str| match &proxy {
-                            Some(p) => p.ask_host_text_extents(style, t),
-                            None => Ok(None),
+        let raw_extents =
+            lua.create_function(move |lua, (style_val, text_val): (Value, Value)| {
+                lift_plain(
+                    lua,
+                    (|| -> Result<MultiValue> {
+                        let Value::Table(style_tbl) = &style_val else {
+                            return Err(Error::runtime(
+                                "First argument of text_extents must be a table",
+                            ));
                         };
-                        let ScriptState {
-                            style_scratch,
-                            caches,
-                            ..
-                        } = &mut *st;
-                        match caches.measure_with_scratch(
-                            |key_out| format_raw_style_key(style_scratch, key_out),
-                            |fields_out| populate_raw_style_fields(style_scratch, fields_out),
-                            text,
-                            &mut ask_single,
-                        ) {
-                            Ok(ext) => ext,
-                            Err(Outcome::Cancelled) => return Err(cancel_error()),
-                            Err(_) => {
-                                return Err(Error::runtime(
-                                    "aegisub.text_extents: host service failed",
-                                ));
+                        let text = text_to_measure(&text_val)?;
+                        let text = text.as_str();
+                        let proxy = shared.current_service_proxy();
+                        let mut st = shared.script.borrow_mut();
+                        let fast =
+                            try_read_plain_style_table(lua, style_tbl, &mut st.style_scratch)?;
+                        let extents = match fast {
+                            Some(false) => return Ok(MultiValue::new()),
+                            Some(true) => {
+                                shared.check_cancelled()?;
+                                let mut ask_single = |style: &[String], t: &str| match &proxy {
+                                    Some(p) => p.ask_host_text_extents(style, t),
+                                    None => Ok(None),
+                                };
+                                let ScriptState {
+                                    style_scratch,
+                                    caches,
+                                    ..
+                                } = &mut *st;
+                                match caches.measure_with_scratch(
+                                    |key_out| format_raw_style_key(style_scratch, key_out),
+                                    |fields_out| {
+                                        populate_raw_style_fields(style_scratch, fields_out)
+                                    },
+                                    text,
+                                    &mut ask_single,
+                                ) {
+                                    Ok(ext) => ext,
+                                    Err(Outcome::Cancelled) => return Err(cancel_error()),
+                                    Err(_) => {
+                                        return Err(Error::runtime(
+                                            "aegisub.text_extents: host service failed",
+                                        ));
+                                    }
+                                }
                             }
-                        }
-                    }
-                    None => {
-                        drop(st);
-                        let Some(Entry::Style(style)) = lua_to_line(&style_val)? else {
+                            None => {
+                                drop(st);
+                                let Some(Entry::Style(style)) = lua_to_line(&style_val)? else {
+                                    return Ok(MultiValue::new());
+                                };
+                                shared.check_cancelled()?;
+                                let mut ask = |req: HostServiceRequest| match &proxy {
+                                    Some(p) => p.ask_host(req),
+                                    None => Ok(None),
+                                };
+                                match shared.script.borrow_mut().caches.measure(
+                                    &style.fields,
+                                    text,
+                                    &mut ask,
+                                ) {
+                                    Ok(ext) => ext,
+                                    Err(Outcome::Cancelled) => return Err(cancel_error()),
+                                    Err(_) => {
+                                        return Err(Error::runtime(
+                                            "aegisub.text_extents: host service failed",
+                                        ));
+                                    }
+                                }
+                            }
+                        };
+                        let Some(e) = extents else {
                             return Ok(MultiValue::new());
                         };
-                        shared.check_cancelled()?;
-                        let mut ask = |req: HostServiceRequest| match &proxy {
-                            Some(p) => p.ask_host(req),
-                            None => Ok(None),
-                        };
-                        match shared
-                            .script
-                            .borrow_mut()
-                            .caches
-                            .measure(&style.fields, text, &mut ask)
-                        {
-                            Ok(ext) => ext,
-                            Err(Outcome::Cancelled) => return Err(cancel_error()),
-                            Err(_) => {
-                                return Err(Error::runtime(
-                                    "aegisub.text_extents: host service failed",
-                                ));
-                            }
-                        }
-                    }
-                };
-                let Some(e) = extents else {
-                    return Ok(MultiValue::new());
-                };
-                let mut mv = MultiValue::with_capacity(4);
-                mv.push_back(Value::Number(e.width));
-                mv.push_back(Value::Number(e.height));
-                mv.push_back(Value::Number(e.descent));
-                mv.push_back(Value::Number(e.ext_lead));
-                Ok(mv)
-            })())
-        })?;
+                        let mut mv = MultiValue::with_capacity(4);
+                        mv.push_back(Value::Number(e.width));
+                        mv.push_back(Value::Number(e.height));
+                        mv.push_back(Value::Number(e.descent));
+                        mv.push_back(Value::Number(e.ext_lead));
+                        Ok(mv)
+                    })(),
+                )
+            })?;
         let wrapped = wrap_plain(lua, raw_extents)?;
         let make_cached: Function = lua
             .load(
@@ -2404,7 +2393,7 @@ fn value_to_lua_string(lua: &Lua, val: &Value) -> Option<String> {
         return Some(s);
     }
     let tostring: Function = lua.globals().get("tostring").ok()?;
-    tostring.call::<String>(val.clone()).ok()
+    value_as_string(&tostring.call::<Value>(val.clone()).ok()?)
 }
 
 fn install_trace_handler(lua: &Lua, script: &Rc<RefCell<ScriptState>>) -> Result<()> {

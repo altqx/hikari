@@ -34,6 +34,7 @@ use crate::field_inputs::{
     CancelTyping, FieldInputs, FieldText, Scrub, StepDown, StepDownFine, StepUp, StepUpFine,
     VALUE_FIELD_CONTEXT, bind_value_field_keys, value_font,
 };
+use crate::field_values::point_slots;
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, field_title, tr, tr_args, tr_count};
 use crate::texture_swatch::TextureSwatch;
@@ -165,7 +166,12 @@ struct FontBox {
 /// What the colour popover is open for, and the value Cancel puts back.
 struct ColourPick {
     target: Target,
-    before: Option<Value>,
+    before: ColourBefore,
+}
+
+enum ColourBefore {
+    Fields(String, Vec<(String, Option<Value>)>),
+    Shown(Value),
 }
 
 /// The document, graph and group whose nodes are selected.
@@ -415,6 +421,8 @@ impl NodeInspectorView {
             let before = std::mem::replace(&mut self.selection, selection);
             if same_place {
                 self.finish_typing_for(before, cx);
+            } else {
+                self.colour_pick = None;
             }
             self.effects
                 .update(cx, |e, cx| e.controller_mut(cx).cancel_pick());
@@ -638,12 +646,15 @@ impl NodeInspectorView {
         });
     }
 
-    fn with_slot(base: &[f64], slot: &Slot, v: Value) -> Value {
-        let mut out: Vec<Value> = base.iter().map(|x| number_value(*x)).collect();
-        if let Slot::Index(i) = slot
-            && *i < out.len()
-        {
-            out[*i] = v;
+    fn with_slot(f: &FormFieldRow, slot: usize, v: Value) -> Value {
+        let mut out: Vec<Value> = if f.kind == "Fade7" {
+            let fade = fade7_values(f.value.as_ref());
+            fade.into_iter().map(number_value).collect()
+        } else {
+            point_slots(f.value.as_ref().unwrap_or(&Value::Null)).to_vec()
+        };
+        if let Some(slot) = out.get_mut(slot) {
+            *slot = v;
         }
         Value::Array(out)
     }
@@ -787,14 +798,8 @@ impl NodeInspectorView {
                 };
                 let value = match (slot, f.kind.as_str()) {
                     (Slot::Whole, _) => number_value(v),
-                    (Slot::Index(_), "Fade7") => Self::with_slot(
-                        &fade7_values(f.value.as_ref()),
-                        slot,
-                        number_value(v.round()),
-                    ),
-                    (Slot::Index(_), _) => {
-                        Self::with_slot(&point_values(f.value.as_ref()), slot, number_value(v))
-                    }
+                    (Slot::Index(i), "Fade7") => Self::with_slot(&f, *i, number_value(v.round())),
+                    (Slot::Index(i), _) => Self::with_slot(&f, *i, number_value(v)),
                 };
                 self.apply(field, value, cx);
             }
@@ -942,23 +947,22 @@ impl NodeInspectorView {
                     typed: true,
                 } => match slot {
                     Slot::Whole => self.apply_typed(field, &text, cx),
-                    Slot::Index(_) => {
+                    Slot::Index(i) => {
                         let v =
                             typed_number(&text).map_or_else(|| Value::String(text), number_value);
                         if let Some(f) = self.field(field, cx) {
-                            let value = Self::with_slot(&point_values(f.value.as_ref()), slot, v);
+                            let value = Self::with_slot(&f, *i, v);
                             self.apply(field, value, cx);
                         }
                     }
                 },
-                Target::TagScrub { .. } => {
+                Target::Scrub { typed: false, .. } | Target::TagScrub { .. } => {
                     if let Some(n) = typed_number(&text) {
                         self.scrub_edited(target, n, cx);
                     }
                 }
                 Target::Text { .. }
                 | Target::Code(_)
-                | Target::Scrub { typed: false, .. }
                 | Target::ListItem { .. }
                 | Target::TagText { live: true, .. }
                 | Target::TagDrawing { .. } => {}
@@ -1569,12 +1573,18 @@ impl NodeInspectorView {
                 window.focus(&self.focus, cx);
             }
             ColourPopoverEvent::Cancel => {
-                if let Some(ColourPick {
-                    target,
-                    before: Some(before),
-                }) = self.colour_pick.take()
-                {
-                    self.set_colour(&target, before, cx);
+                if let Some(ColourPick { target, before }) = self.colour_pick.take() {
+                    match before {
+                        ColourBefore::Fields(field, values) => {
+                            self.refusals.remove(&field);
+                            self.effects.update(cx, |e, cx| {
+                                e.with_document(cx, |c, s| {
+                                    c.restore_field_values(&field, &values, s);
+                                });
+                            });
+                        }
+                        ColourBefore::Shown(value) => self.set_colour(&target, value, cx),
+                    }
                 }
                 window.focus(&self.focus, cx);
             }
@@ -1608,7 +1618,6 @@ impl NodeInspectorView {
         &mut self,
         target: Target,
         shown: &str,
-        before: Option<Value>,
         anchor: Option<Bounds<Pixels>>,
         cx: &mut Context<Self>,
     ) {
@@ -1619,6 +1628,16 @@ impl NodeInspectorView {
             self.colour_picked(colour, cx);
         }
         self.finish_typing(cx);
+        let before = if let Target::Colour(field) = &target {
+            let values = self
+                .effects
+                .read(cx)
+                .controller()
+                .selected_field_values(field);
+            ColourBefore::Fields(field.clone(), values)
+        } else {
+            ColourBefore::Shown(Value::String(shown.to_owned()))
+        };
         self.colour_pick = Some(ColourPick { target, before });
         let options = ColourPickerOptions {
             title: tr(cx, "node-effects-choose-a-colour").into(),
@@ -1637,14 +1656,12 @@ impl NodeInspectorView {
         &self,
         target: Target,
         value: String,
-        mixed: bool,
         enabled: bool,
         pal: &Pal,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = Rc::new(Cell::new(None));
         let probe = Rc::clone(&bounds);
-        let before = (!mixed).then(|| Value::String(value.clone()));
         let colour = hex_colour(&value).map(gpui::rgb);
         div()
             .id(SharedString::from(format!("{target:?}")))
@@ -1664,7 +1681,7 @@ impl NodeInspectorView {
             )
             .when(enabled && self.colours.is_some(), |d| {
                 d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.choose_colour(target.clone(), &value, before.clone(), bounds.get(), cx);
+                    this.choose_colour(target.clone(), &value, bounds.get(), cx);
                 }))
             })
             .into_any_element()
@@ -1854,7 +1871,7 @@ impl NodeInspectorView {
                         index: i,
                         number: false,
                     };
-                    row = row.child(self.swatch(target, text.clone(), false, editable, pal, cx));
+                    row = row.child(self.swatch(target, text.clone(), editable, pal, cx));
                 }
                 let remove = name.clone();
                 row = row
@@ -2266,7 +2283,6 @@ impl NodeInspectorView {
                 .child(self.swatch(
                     Target::Colour(name.clone()),
                     text.clone(),
-                    mixed,
                     editable,
                     pal,
                     cx,
@@ -2296,9 +2312,10 @@ impl NodeInspectorView {
                 .items_center()
                 .gap(px(4.0));
             for (i, &value) in vals.iter().enumerate().take(2) {
+                let slot = f.value.as_ref().and_then(|point| point.get(i));
                 let s = Scrub {
                     value,
-                    blank: mixed,
+                    blank: mixed && slot.is_none_or(Value::is_null),
                     min: None,
                     max: None,
                     step: 1.0,
@@ -2782,7 +2799,6 @@ impl NodeInspectorView {
                             row: i,
                         },
                         text.clone(),
-                        false,
                         editable,
                         pal,
                         cx,
@@ -3871,13 +3887,21 @@ fn unreachable_form() -> FormModel {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
-    use hikari_shell::{WorkspaceEntity, WorkspaceHandle, register_shell_window};
+    use gpui::{TestAppContext, VisualTestContext};
+    use hikari_settings::Defaults;
+    use hikari_shell::{
+        I18nEntity, SettingsEntity, WorkspaceEntity, WorkspaceHandle, register_shell_window,
+    };
 
     use super::*;
 
-    #[gpui::test]
-    fn a_typed_number_goes_to_the_node_it_was_typed_for(cx: &mut TestAppContext) {
+    fn open_inspector(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<NodeInspectorView>,
+        Entity<NodeEffects>,
+        &mut VisualTestContext,
+    ) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.update(|cx| {
             gpui_component::init(cx);
@@ -3890,6 +3914,109 @@ mod tests {
         });
         let effects = view.read_with(cx, |v, _| v.effects.clone());
         cx.run_until_parked();
+        (view, effects, cx)
+    }
+
+    #[gpui::test]
+    fn a_selection_of_nodes_keeps_what_was_not_edited(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+        });
+        let (view, effects, cx) = open_inspector(cx);
+        let add = |node_type: &str, fields: [(&str, Value); 2], cx: &mut VisualTestContext| {
+            let node = effects.update(cx, |e, cx| {
+                e.with_document(cx, |c, s| {
+                    let node = c.add_node(node_type, 0.0, 0.0, None, None, s)?;
+                    for (field, value) in fields {
+                        c.set_field(&node, field, &value, s);
+                    }
+                    Some(node)
+                })
+            });
+            node.flatten().expect("added")
+        };
+        effects.update(cx, |e, cx| {
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, s| c.new_graph(s)), Some(true));
+        });
+        let select = |nodes: &[&String], cx: &mut VisualTestContext| {
+            let nodes = nodes.iter().map(|node| (*node).clone()).collect();
+            effects.update(cx, |e, cx| {
+                e.controller_mut(cx).set_selection(nodes);
+                e.request(NodeEffectsEvent::Changed, cx);
+            });
+            cx.run_until_parked();
+        };
+        let written = |node: &str, field: &str, cx: &VisualTestContext| {
+            effects.read_with(cx, |e, _| {
+                let nodes = e.controller().view().expect("open").nodes;
+                let node = nodes.into_iter().find(|n| n.id == node).expect("kept");
+                node.fields.get(field).cloned()
+            })
+        };
+        let write = |target: Target, text: &str, cx: &mut VisualTestContext| {
+            view.update_in(cx, |v, window, cx| {
+                window.activate_window();
+                v.fields.focus(&target, window, cx);
+            });
+            cx.run_until_parked();
+            cx.simulate_input(text);
+            view.update(cx, |v, cx| v.finish_typing(cx));
+            cx.run_until_parked();
+        };
+        let slot = |field: &str, slot, typed| Target::Scrub {
+            field: field.to_owned(),
+            slot: Slot::Index(slot),
+            typed,
+        };
+
+        let pos = |x: i64, y: i64| [("tag", json!("pos")), ("point", json!([x, y]))];
+        let near = add("tags.tag", pos(100, 200), cx);
+        let far = add("tags.tag", pos(300, 400), cx);
+        select(&[&near, &far], cx);
+        write(slot("point", 0, true), "50", cx);
+        assert_eq!(written(&near, "point", cx), Some(json!([50, 200])));
+        assert_eq!(written(&far, "point", cx), Some(json!([50, 400])));
+        for _ in 0..2 {
+            view.update(cx, |v, cx| {
+                v.step_by(&slot("point", 0, true), 1.0, false, cx)
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(written(&near, "point", cx), Some(json!([52, 200])));
+        assert_eq!(written(&far, "point", cx), Some(json!([52, 400])));
+
+        let fade = json!([255, 0, 255, 0, 300, 700, 1000]);
+        let fade = add("tags.tag", [("tag", json!("fade")), ("fade", fade)], cx);
+        select(&[&fade], cx);
+        write(slot("fade", 4, false), "500", cx);
+        let typed = json!([255, 0, 255, 0, 500, 700, 1000]);
+        assert_eq!(written(&fade, "fade", cx), Some(typed));
+
+        let colour = |hex: &str| [("tag", json!("1c")), ("colour", json!(hex))];
+        let red = add("tags.tag", colour("#FF0000"), cx);
+        let blue = add("tags.tag", colour("#0000FF"), cx);
+        select(&[&red, &blue], cx);
+        view.update(cx, |v, cx| {
+            v.choose_colour(Target::Colour("colour".to_owned()), "", None, cx);
+            v.colour_picked(TagColour::rgb(1, 2, 3), cx);
+            let shown = v.effects.read(cx).controller();
+            let shown = shown.selected_field_values("colour");
+            assert!(shown.iter().all(|(_, c)| *c == Some(json!("#010203"))));
+            let colours = v.colours.clone().expect("installed");
+            colours.update(cx, |colours, cx| colours.cancel(cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(written(&red, "colour", cx), Some(json!("#FF0000")));
+        assert_eq!(written(&blue, "colour", cx), Some(json!("#0000FF")));
+    }
+
+    #[gpui::test]
+    fn a_typed_number_goes_to_the_node_it_was_typed_for(cx: &mut TestAppContext) {
+        let (view, effects, cx) = open_inspector(cx);
         let [first, second] = effects.update(cx, |e, cx| {
             e.set_mode(true, cx);
             assert_eq!(e.edit(cx, |c, s| c.new_graph(s)), Some(true));

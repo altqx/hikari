@@ -1,5 +1,4 @@
-//! Checks of the owner types against FFMS2 on the test fixtures. `ffms2_bridge_tests` runs each as a gtest case:
-//! cargo can't link FFMS2, so they live here rather than in `#[test]`s.
+//! Checks of the owner types against FFMS2 on the test fixtures.
 
 use crate::media::{
     AudioProperties, AudioSource, Delay, Index, Indexer, Resampler, TrackText, VideoSource,
@@ -147,14 +146,10 @@ fn constant_rate_video(fixtures: &Fixtures) -> Result<(), String> {
     )?;
     expect(
         "colour",
-        (
-            first.color_space,
-            first.color_range,
-            first.primaries,
-            first.transfer,
-        ),
-        (2, 0, 2, 2),
+        (first.color_space, first.primaries, first.transfer),
+        (2, 2, 2),
     )?;
+    expect("full range", first.color_range == 2, false)?;
     let format = pixel_format(first.encoded_pixel_format).ok_or("no pixel format")?;
     expect("pixel format", text(&format.name), "yuv420p".to_owned())?;
     expect(

@@ -199,7 +199,12 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     assert_eq!(panel.keys, ["Escape"], "the page used the first one itself");
     assert_eq!(
         report,
-        json!({ "before": [1, "", ""], "microphone": "refused", "lines": 2 })
+        json!({
+            "before": [1, "", ""],
+            "microphone": "refused",
+            "lines": 2,
+            "oversized": "too_large",
+        })
     );
     for (name, listener) in &tcp {
         let reached = listener.accept().map(|(_, from)| from);

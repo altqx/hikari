@@ -84,6 +84,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         windows: Some(reports_dir.join("windows.json")),
         attachments: Some(attachments.clone()),
         version: version.to_owned(),
+        os_version: telemetry::os_version(),
         open_url: Box::new(open::url),
         copy: {
             let copied = Rc::clone(&copied);

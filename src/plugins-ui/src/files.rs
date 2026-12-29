@@ -37,6 +37,7 @@ const DECLINE_FOLDER: &str = "cancel";
 pub trait PluginFileAccess: 'static {
     /// Returns the handle for a file the plugin may use from now on; `None` when it isn't on.
     fn grant(&self, plugin: &str, path: &Path, writable: bool, cx: &mut App) -> Option<String>;
+    fn grant_folder(&self, plugin: &str, path: &Path, writable: bool, cx: &mut App);
     fn check_write(
         &self,
         plugin: &str,
@@ -371,6 +372,27 @@ fn granted_folder(plugin: &str, id: &str, cx: &mut App) -> Option<FolderGrantRec
             writable: folder.writable,
         })
     })
+}
+
+pub(crate) fn hold_granted_folders(plugin: &str, cx: &mut App) {
+    let plugin = plugin.to_owned();
+    cx.defer(move |cx| {
+        let Ok(access) = access(cx) else {
+            return;
+        };
+        let requests = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
+            rt.with_state(|st| Some(st.plugins.get(&plugin)?.manifest.permissions.files.clone()))
+        });
+        for request in requests.unwrap_or_default() {
+            let Some(granted) = granted_folder(&plugin, &request.id, cx) else {
+                continue;
+            };
+            let root = Path::new(&granted.path);
+            if root.is_dir() {
+                access.grant_folder(&plugin, root, granted.writable && request.writable, cx);
+            }
+        }
+    });
 }
 
 fn asked_folder(plugin: &str, id: &str, done: PlaceFound, cx: &mut App) {

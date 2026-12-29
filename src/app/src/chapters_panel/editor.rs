@@ -619,11 +619,15 @@ impl ChapterEditor {
         }
     }
 
+    fn cannot_apply(&self, cx: &App) -> bool {
+        self.shift_fault(cx).is_some() || self.unread_field(cx).is_some()
+    }
+
     fn answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(asking) = &self.asking else {
             return;
         };
-        if self.shift_fault(cx).is_some() {
+        if self.cannot_apply(cx) {
             return;
         }
         let text = asking.value.read(cx).value().to_string();
@@ -1085,7 +1089,7 @@ impl ChapterEditor {
         let label = tr(label, cx);
         let field = TextField::new("chapters-bulk", &asking.value).aria_label(label.clone());
         let apply = Button::new("chapters-apply", tr("matroska-chapters-apply", cx))
-            .disabled(self.shift_fault(cx).is_some())
+            .disabled(self.cannot_apply(cx))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.answer(window, cx)));
         let cancel = Button::new("chapters-bulk-cancel", tr("matroska-cancel", cx))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.escape(window, cx)));

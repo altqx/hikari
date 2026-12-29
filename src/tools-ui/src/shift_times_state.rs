@@ -15,7 +15,7 @@ use hikari_tools::{ShiftPreview, ShiftSettingsSource, ShiftTimesState, ShiftTool
 
 use crate::shift_times_panel::{build_shift_timebase, has_shift_timebase};
 
-struct StoredSettings<'a>(&'a SettingsEntity);
+pub(crate) struct StoredSettings<'a>(pub &'a SettingsEntity);
 
 impl ShiftSettingsSource for StoredSettings<'_> {
     fn integer(&self, id: &str) -> i64 {

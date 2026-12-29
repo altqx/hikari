@@ -38,9 +38,9 @@ for these tests (romaji and kana phrases, not lyrics), apart from the
 modifiers page's own short examples.
 
 Text extents come from a deterministic fake (0.55 em per character, 1 em for
-CJK), so the goldens do not depend on installed fonts. To rewrite the goldens
-from the 3.2.2 script after adding a Document, run the test with
-`HIKARI_UPDATE_KARAOKE_GOLDENS=1`.
+CJK), so the goldens do not depend on installed fonts. The tests only read the
+goldens. After adding a Document, save the 3.2.2 script's output for it as
+`<name>.out.ass` by hand.
 
 ## Departures
 
@@ -75,8 +75,8 @@ fixed copy HikariSub ships.
 | `leading-text` | Text before the first karaoke tag, which belongs to syllable 1 |
 | `ln-kara` | `ln.kara` where the shipped copy and upstream's agree: `st`, `sd(p)`, the colour builders, `ln.line.tag`, `ln.tag.pos`/`move`/`t`/`kanjipos`, `ln.math`, `ln.wave`, `ln.line.buffers` |
 
-The built-in and upstream karaOK must both give the golden. To rewrite these
-goldens from upstream, run the test with `HIKARI_UPDATE_KARAOKE_GOLDENS=1`.
+The built-in and upstream karaOK must both give the golden. The tests only
+read it, so save upstream's output by hand when a Document is added or changed.
 
 `karaok/departures/` holds one Document for each place where the built-in
 fixes upstream karaOK, named after its ledger entry. Its golden comes from the

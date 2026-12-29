@@ -20,6 +20,7 @@ use hikari_tools::find_replace::{
 };
 use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::{StyleMove, Tier, document_styles, move_document_styles};
+use hikari_tools_ui::timing_assistant::postprocessor_run_settings;
 use hikari_tools_ui::{
     Aspect, CopyTarget, EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView,
     OpenFoundFile, OpenedFound, ProblemsPanelView, RESAMPLE_COMMAND_ID, ResampleDialogView,
@@ -249,6 +250,8 @@ fn replacing_in_open_documents_never_writes_the_reference(cx: &mut TestAppContex
             p.replace_checked(cx);
         });
         assert_eq!(first_text(reference, cx), Some(b"one".to_vec()));
+        let session = env.workspace.read(cx).session(reference, cx).expect("open");
+        assert!(session.is_protected());
     });
 }
 
@@ -1311,10 +1314,10 @@ fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
         .expect("the Select lines window");
     let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_input("one");
-    let run = |cx: &mut VisualTestContext| {
+    let run = |action, cx: &mut VisualTestContext| {
         window
             .update(cx, |view, _, cx| {
-                view.set_action(SelectAction::Delete, cx);
+                view.set_action(action, cx);
                 view.run_in_all_tabs(cx);
             })
             .expect("select in all tabs");
@@ -1326,12 +1329,70 @@ fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
             })
         })
     };
-    assert_eq!(run(&mut cx), [(2, false), (1, true)]);
+    assert_eq!(run(SelectAction::Delete, &mut cx), [(2, false), (1, true)]);
 
     cx.update(|_, cx| {
         env.workspace.update(cx, |ws, cx| ws.close_reference(cx));
     });
-    assert_eq!(run(&mut cx), [(1, true), (1, true)]);
+    assert_eq!(run(SelectAction::Cut, &mut cx), [(1, true), (1, true)]);
+    let cut = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert!(cut.is_some_and(|rows| rows.contains("one")));
+}
+
+#[gpui::test]
+fn script_properties_keep_the_edits_a_locked_document_refuses(cx: &mut TestAppContext) {
+    let dir = temp_dir("script-properties-locked");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (id, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        let session = env.workspace.read(cx).session_entity(id).expect("open");
+        let lock = |locked, cx: &mut App| {
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |session| session.set_read_only(locked));
+            });
+        };
+        let dialog = cx.new(|cx| {
+            ScriptPropertiesDialogView::new(env.workspace.clone(), env.settings.clone(), cx)
+        });
+        dialog.update(cx, |dialog, cx| {
+            assert!(dialog.open_for_active_document(cx));
+            dialog.set_title("Episode 1", cx);
+        });
+        lock(true, cx);
+        assert!(!dialog.update(cx, |dialog, cx| dialog.accept(cx)));
+        assert!(dialog.read(cx).is_visible());
+        lock(false, cx);
+        assert!(dialog.update(cx, |dialog, cx| dialog.accept(cx)));
+        let title = session.read(cx).document().script_info(b"Title");
+        assert_eq!(title, Some(b"Episode 1".as_slice()));
+    });
+}
+
+#[gpui::test]
+fn the_timing_assistant_starts_from_the_lines_chosen_in_shift_times(cx: &mut TestAppContext) {
+    let dir = temp_dir("timing-assistant-lines");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let filter = |cx: &App| {
+            let settings = postprocessor_run_settings(cx);
+            (settings.which_lines, settings.styles)
+        };
+        env.settings.update(cx, |settings, cx| {
+            settings
+                .set(ids::SHIFT_TIMES_WHICH_LINES, 5_i64, cx)
+                .unwrap();
+            settings
+                .set(ids::SHIFT_TIMES_STYLES, "Default", cx)
+                .unwrap();
+        });
+        assert_eq!(filter(cx), (5, b"Default".to_vec()));
+        env.settings.update(cx, |settings, cx| {
+            settings
+                .set(ids::POSTPROCESSOR_WHICH_LINES, 0_i64, cx)
+                .unwrap();
+        });
+        assert_eq!(filter(cx), (0, Vec::new()));
+    });
 }
 
 #[gpui::test]

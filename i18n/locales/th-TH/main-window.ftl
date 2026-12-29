@@ -494,6 +494,12 @@ main-window-you-already-have-the-latest = ใช้เวอร์ชันล�
 
 main-window-cannot-check-for-updates = ตรวจหาอัปเดตไม่ได้
 
+main-window-update-skipped-unread = ข้าม { $arg1 }: อ่านแมนิเฟสต์อัปเดตไม่ได้ ({ $arg2 })
+
+main-window-update-skipped-signature = ข้าม { $arg1 }: ตรวจสอบแมนิเฟสต์อัปเดตไม่ได้ ({ $arg2 })
+
+main-window-update-skipped-invalid = ข้าม { $arg1 }: แมนิเฟสต์อัปเดตไม่ถูกต้อง
+
 main-window-a-new-version-is-available = มีเวอร์ชันใหม่ให้ใช้งาน
 
 main-window-this-version-needs-windows-or = เวอร์ชันนี้ต้องใช้ Windows { $arg1 } ขึ้นไป

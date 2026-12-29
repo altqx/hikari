@@ -652,18 +652,10 @@ impl PluginHttpRelay {
 }
 
 pub(crate) fn resolve_redirect_url(base: &str, location: &str) -> Result<String, NetError> {
-    if location.contains("://") {
-        return Ok(location.to_owned());
-    }
-    let Some((scheme, rest)) = base.split_once("://") else {
-        return Err(NetError::InvalidParams("invalid base URL".to_owned()));
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if location.starts_with('/') {
-        Ok(format!("{scheme}://{authority}{location}"))
-    } else {
-        Ok(format!("{scheme}://{authority}/{location}"))
-    }
+    Url::parse(base)
+        .and_then(|base| base.join(location))
+        .map(String::from)
+        .map_err(|_| bad_param("not a URL"))
 }
 
 #[cfg(test)]
@@ -756,6 +748,24 @@ mod tests {
         ] {
             let error = relay.fetch_api("p", &hosts, &request).unwrap_err();
             assert_eq!(error.code_label(), code, "{request}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_resolves_against_the_page_that_sent_it() {
+        let base = "https://a.example/api/v1/item?q=1";
+        for (location, expected) in [
+            ("item2", "https://a.example/api/v1/item2"),
+            ("../v2/item", "https://a.example/api/v2/item"),
+            ("?q=2", "https://a.example/api/v1/item?q=2"),
+            (
+                "/login?next=https://a.example/x",
+                "https://a.example/login?next=https://a.example/x",
+            ),
+            ("//cdn.example/x", "https://cdn.example/x"),
+            ("http://b.example/x?sig=%2B", "http://b.example/x?sig=%2B"),
+        ] {
+            assert_eq!(resolve_redirect_url(base, location).unwrap(), expected);
         }
     }
 

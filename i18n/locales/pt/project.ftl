@@ -135,3 +135,5 @@ project-show-name = Nome da obra
 project-an-empty-line-uses-yours = Deixe em branco para usar o seu. A sua própria presença continua visível até você confiar nesta pasta.
 
 project-what-shows-stays-yours-a = As configurações de visibilidade continuam sendo as suas: um projeto não pode revelar nomes de arquivos nem de projetos.
+
+project-keys-not-written = Não foi possível salvar as chaves em { $arg1 }. Verifique se o arquivo é válido e se a pasta não é somente leitura.

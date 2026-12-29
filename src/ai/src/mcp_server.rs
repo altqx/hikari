@@ -21,7 +21,7 @@ pub const HTTP_CONNECTION_NAME: &str = "http";
 pub const NOT_LISTENING_MESSAGE: &str = "HikariSub isn't running with its MCP server on. Start HikariSub, turn the MCP server on in Settings > AI, then connect again.";
 
 const MAX_HEADER_BYTES: usize = 32 << 10;
-const MAX_MESSAGE_BYTES: usize = 16 << 20;
+pub(crate) const MAX_MESSAGE_BYTES: usize = 16 << 20;
 const TOKEN_WAIT: Duration = Duration::from_secs(10);
 const LOCAL_WRITE_QUEUE_CAP: usize = 128;
 const MAX_HTTP_SESSIONS: usize = 256;
@@ -685,7 +685,7 @@ fn ensure_host(
     Some(host)
 }
 
-fn error_reply(text: &[u8], code: i32, message: &str) -> String {
+pub(crate) fn error_reply(text: &[u8], code: i32, message: &str) -> String {
     let id = serde_json::from_slice::<Value>(text)
         .ok()
         .and_then(|v| v.get("id").cloned())

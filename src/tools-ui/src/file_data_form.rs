@@ -730,7 +730,14 @@ fn copy_into(file: &Path, folder: &Path) -> std::io::Result<PathBuf> {
         };
         let copy = folder.join(name);
         match std::fs::File::create_new(&copy) {
-            Ok(mut new) => return new.write_all(&bytes).map(|()| copy),
+            Ok(mut new) => {
+                let written = new.write_all(&bytes);
+                drop(new);
+                if written.is_err() {
+                    let _ = std::fs::remove_file(&copy);
+                }
+                return written.map(|()| copy);
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if std::fs::read(&copy).is_ok_and(|held| held == bytes) {
                     return Ok(copy);

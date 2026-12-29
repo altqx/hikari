@@ -99,17 +99,32 @@ pub(super) fn has_inline_citations(item: &Value) -> bool {
     citations(item).iter().any(|c| c.get("end").is_some())
 }
 
+fn byte_offset_of_utf16(text: &str, offset: u64) -> Option<usize> {
+    let mut units = 0;
+    for (byte, character) in text.char_indices() {
+        if units >= offset {
+            return (units == offset).then_some(byte);
+        }
+        units += character.len_utf16() as u64;
+    }
+    (units == offset).then_some(text.len())
+}
+
 fn spans(item: &Value) -> Option<Vec<CitationSpan>> {
     let list = citations(item);
     if !list.iter().any(|c| c.get("end").is_some()) {
         return None;
     }
+    let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+    let offset = |citation: &Value, key: &str| {
+        byte_offset_of_utf16(text, citation.get(key).and_then(Value::as_u64)?)
+    };
     Some(
         list.iter()
             .filter_map(|c| {
                 Some(CitationSpan {
-                    start: c.get("start").and_then(Value::as_u64)? as usize,
-                    end: c.get("end").and_then(Value::as_u64)? as usize,
+                    start: offset(c, "start")?,
+                    end: offset(c, "end")?,
                     index: number_of(c) as usize,
                 })
             })
@@ -689,5 +704,14 @@ mod tests {
         assert_eq!(chip_texts, ["\u{a0}1\u{a0}", "\u{a0}2\u{a0}"]);
         assert_eq!(answer.chip_at(answer.chips[1].0.start + 1), Some(2));
         assert_eq!(answer_text(&json!({"text": "Hi"}), true).text, "Hi ▍");
+
+        let japanese = json!({
+            "text": "🏰魔王の城。次の文。",
+            "citations": [{"index": 1, "url": "https://a", "start": 0, "end": 7}]
+        });
+        assert_eq!(
+            answer_text(&japanese, false).text,
+            "🏰魔王の城。\u{a0}1\u{a0}次の文。"
+        );
     }
 }

@@ -313,6 +313,8 @@ options-glossary = 詞彙表
 
 options-change-the-active-line-when = 延伸選取範圍時同步變更目前列
 
+options-do-not-centre-the-active = 移至目前列時不將其置中
+
 options-keep-the-selection-when-duplicating = 建立字幕列副本時維持原本選取
 
 options-find-the-visible-line-after = 離開全螢幕後自動定位至可見字幕列

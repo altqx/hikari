@@ -93,13 +93,8 @@ fn is_absolute_in_mode(path: &str, windows: bool) -> bool {
     }
 }
 
-fn join_clean(base: &str, child: &str, windows: bool) -> PathBuf {
-    let trimmed = if windows {
-        base.trim_end_matches(['\\', '/'])
-    } else {
-        base.trim_end_matches('/')
-    };
-    let mut p = PathBuf::from(trimmed);
+fn join_segments(base: &str, child: &str) -> PathBuf {
+    let mut p = PathBuf::from(base);
     for segment in child.split('/') {
         if !segment.is_empty() {
             p.push(segment);
@@ -112,9 +107,9 @@ fn xdg_dir(value: &Option<String>, home: &str, fallback: &str) -> PathBuf {
     if let Some(v) = non_empty(value)
         && is_absolute_in_mode(v, false)
     {
-        return PathBuf::from(v.trim_end_matches('/'));
+        return PathBuf::from(v);
     }
-    join_clean(home, fallback, false)
+    join_segments(home, fallback)
 }
 
 impl UserFolder {
@@ -134,12 +129,12 @@ impl UserFolder {
         let home = non_empty(&env.home).unwrap_or("");
         let (platform_root, cache) = if env.windows {
             let root = match non_empty(&env.app_data) {
-                Some(ad) => join_clean(ad, "HikariSub", true),
-                None => join_clean(home, "AppData/Roaming/HikariSub", true),
+                Some(ad) => join_segments(ad, "HikariSub"),
+                None => join_segments(home, "AppData/Roaming/HikariSub"),
             };
             let cache = match non_empty(&env.local_app_data) {
-                Some(lad) => join_clean(lad, "HikariSub/cache", true),
-                None => join_clean(home, "AppData/Local/HikariSub/cache", true),
+                Some(lad) => join_segments(lad, "HikariSub/cache"),
+                None => join_segments(home, "AppData/Local/HikariSub/cache"),
             };
             (root, cache)
         } else {
@@ -167,12 +162,12 @@ impl UserFolder {
         let home = non_empty(&env.home).unwrap_or("");
         if env.windows {
             let config = match non_empty(&env.local_app_data) {
-                Some(lad) => join_clean(lad, "HikariSub/HikariSub", true),
-                None => join_clean(home, "AppData/Local/HikariSub/HikariSub", true),
+                Some(lad) => join_segments(lad, "HikariSub/HikariSub"),
+                None => join_segments(home, "AppData/Local/HikariSub/HikariSub"),
             };
             let data = match non_empty(&env.app_data) {
-                Some(ad) => join_clean(ad, "HikariSub/HikariSub", true),
-                None => join_clean(home, "AppData/Roaming/HikariSub/HikariSub", true),
+                Some(ad) => join_segments(ad, "HikariSub/HikariSub"),
+                None => join_segments(home, "AppData/Roaming/HikariSub/HikariSub"),
             };
             return OldQtFolders { config, data };
         }
@@ -590,10 +585,9 @@ impl OldAppFolders {
             .root,
         );
         if env.windows {
-            let config = non_empty(&env.local_app_data)
-                .map(|lad| join_clean(lad, "HikariSub/HikariSub", true));
-            let data =
-                non_empty(&env.app_data).map(|ad| join_clean(ad, "HikariSub/HikariSub", true));
+            let config =
+                non_empty(&env.local_app_data).map(|lad| join_segments(lad, "HikariSub/HikariSub"));
+            let data = non_empty(&env.app_data).map(|ad| join_segments(ad, "HikariSub/HikariSub"));
             Self {
                 config,
                 data,
@@ -816,17 +810,8 @@ fn copy_over(source: &Path, target: &Path) -> bool {
         let _ = fs::remove_file(&part_path);
         return false;
     }
-    if fs::rename(&part_path, target).is_ok() {
+    if replace_file(&part_path, target).is_ok() {
         return true;
-    }
-    #[cfg(windows)]
-    {
-        if target.exists()
-            && fs::remove_file(target).is_ok()
-            && fs::rename(&part_path, target).is_ok()
-        {
-            return true;
-        }
     }
     let _ = fs::remove_file(&part_path);
     false

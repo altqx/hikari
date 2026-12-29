@@ -188,7 +188,7 @@ fonts-move-to-project = Переместить в проект
 
 fonts-choose-font-catalogue-file = Выберите файл каталога шрифтов
 
-fonts-text-files-txt = Текстовые файлы (*.txt)
+fonts-font-catalogue-files = Файлы каталогов шрифтов (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = Выберите папку для копирования шрифтов
 

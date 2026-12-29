@@ -6,7 +6,8 @@ use hikari_document::{
 };
 use hikari_override_tags::{TagName, TokenKind, parse_number, tokenize_bytes};
 use hikari_subtitle::{
-    Arranged, DocumentTime, GroupMarker, Line, LineId, SubtitleFormat, TimeField,
+    Arranged, DocumentTime, FrameRate, GroupMarker, Line, LineId, Rounding, SubtitleFormat,
+    TimeField, mul_div,
 };
 
 use crate::doc_ext::{
@@ -925,24 +926,34 @@ pub fn sort_lines(
     Ok(())
 }
 
-fn microdvd_fps(doc: &SubtitleDocument) -> Option<f64> {
+fn microdvd_rate(doc: &SubtitleDocument) -> Result<Option<FrameRate>, CommandRefusal> {
     if doc.parts().format != SubtitleFormat::MicroDvd {
-        return None;
+        return Ok(None);
     }
-    let Some(rate) = doc.parts().frame_rate else {
-        return Some(0.0);
-    };
-    if rate.denominator == 0 {
-        return Some(0.0);
+    match doc.parts().frame_rate {
+        Some(rate) if rate.numerator > 0 && rate.denominator > 0 => Ok(Some(rate)),
+        _ => Err(CommandRefusal::Invalid),
     }
-    Some(rate.numerator as f64 / rate.denominator as f64)
 }
 
-fn set_new_time(field: &mut TimeField, frame: &mut Option<i64>, value: i64, fps: Option<f64>) {
+fn set_new_time(
+    field: &mut TimeField,
+    frame: &mut Option<i64>,
+    value: i64,
+    rate: Option<FrameRate>,
+) {
     let clamped = value.max(0);
     field.value = ms(clamped);
-    if let Some(fps) = fps {
-        *frame = Some(((clamped as f32) * (fps as f32 / 1000.0_f32)).ceil() as i64);
+    if let Some(rate) = rate
+        && let Ok(at) = mul_div(
+            clamped,
+            rate.numerator,
+            rate.denominator,
+            1000,
+            Rounding::Ceil,
+        )
+    {
+        *frame = Some(at);
     }
 }
 
@@ -951,10 +962,7 @@ fn retime_all(
     name: &[u8],
     retime: impl Fn(i64) -> i64,
 ) -> Result<(), CommandRefusal> {
-    let fps = microdvd_fps(session.document());
-    if fps.is_some_and(|f| f <= 0.0) {
-        return Err(CommandRefusal::Invalid);
-    }
+    let rate = microdvd_rate(session.document())?;
     let times: Vec<(LineId, i64, i64)> = session
         .document()
         .lines()
@@ -977,8 +985,8 @@ fn retime_all(
                 if !edit_line(doc, id, |l| {
                     let mut sf = l.start_frame();
                     let mut ef = l.end_frame();
-                    set_new_time(&mut l.start, &mut sf, start, fps);
-                    set_new_time(&mut l.end, &mut ef, end, fps);
+                    set_new_time(&mut l.start, &mut sf, start, rate);
+                    set_new_time(&mut l.end, &mut ef, end, rate);
                     l.set_start_frame(sf);
                     l.set_end_frame(ef);
                 }) {

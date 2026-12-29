@@ -64,7 +64,7 @@ pub(super) struct MergeView {
     merge: Arc<FileMerge>,
     answers: Vec<Option<MergeAnswer>>,
     current: usize,
-    editing: Option<Editing>,
+    editing: Vec<Editing>,
     /// The same conflict, with what something else wrote to the file since the tab opened.
     rewritten: Option<Arc<FileMerge>>,
     shows_all: bool,
@@ -100,7 +100,7 @@ impl MergeView {
             answers: Vec::new(),
             merge: Arc::new(merge),
             current: 0,
-            editing: None,
+            editing: Vec::new(),
             rewritten: None,
             shows_all: false,
             all: None,
@@ -118,7 +118,7 @@ impl MergeView {
         let count = self.merge.conflicts.len();
         self.answers = vec![None; count];
         self.current = 0;
-        self.editing = None;
+        self.editing.clear();
         self.rewritten = None;
         self.cards.reset(count);
     }
@@ -175,15 +175,23 @@ impl MergeView {
     }
 
     fn left(&self) -> usize {
-        self.answers.iter().filter(|it| it.is_none()).count()
+        let all = 0..self.answers.len();
+        all.filter(|index| self.settled(*index).is_none()).count()
+    }
+
+    fn settled(&self, index: usize) -> Option<&MergeAnswer> {
+        let answer = self.answers[index].as_ref();
+        answer.filter(|_| self.editor_of(index).is_none())
+    }
+
+    fn editor_of(&self, index: usize) -> Option<&Editing> {
+        self.editing.iter().find(|it| it.conflict == index)
     }
 
     fn answer(&mut self, index: usize, answer: MergeAnswer, cx: &mut Context<Self>) {
         self.answers[index] = Some(answer);
         self.current = index;
-        if self.editing.as_ref().is_some_and(|it| it.conflict == index) {
-            self.editing = None;
-        }
+        self.editing.retain(|it| it.conflict != index);
         self.cards.remeasure_items(index..index + 1);
         self.compare(cx);
         cx.notify();
@@ -205,14 +213,16 @@ impl MergeView {
             state
         });
         let changes = cx.subscribe(&text, move |this, _, event: &InputEvent, cx| {
-            if let (InputEvent::Change, Some(editing)) = (event, &mut this.editing) {
+            let mut editors = this.editing.iter_mut();
+            let editing = editors.find(|it| it.conflict == index);
+            if let (InputEvent::Change, Some(editing)) = (event, editing) {
                 editing.is_bad = false;
                 this.cards.remeasure_items(index..index + 1);
                 cx.notify();
             }
         });
         window.focus(&text.read(cx).focus_handle(cx), cx);
-        self.editing = Some(Editing {
+        self.editing.push(Editing {
             conflict: index,
             text,
             is_bad: false,
@@ -223,18 +233,18 @@ impl MergeView {
         cx.notify();
     }
 
-    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.editing = None;
+    fn stop_editing(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing.retain(|it| it.conflict != index);
         self.cards.remeasure();
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    fn use_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editing) = &mut self.editing else {
+    fn use_text(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut editors = self.editing.iter_mut();
+        let Some(editing) = editors.find(|it| it.conflict == index) else {
             return;
         };
-        let index = editing.conflict;
         let text = editing.text.read(cx).value().trim_end().to_owned();
         let written = MergeAnswer::Custom(text);
         let mut answers = vec![MergeAnswer::Yours; self.answers.len()];
@@ -257,10 +267,10 @@ impl MergeView {
 
     fn step(&mut self, is_next: bool, cx: &mut Context<Self>) {
         if !self.shows_all {
-            let answers = self.answers.iter().enumerate();
+            let all = 0..self.answers.len();
             let all_answered = self.left() == 0;
-            let wanted = answers.filter(|(_, answer)| all_answered || answer.is_none());
-            let wanted: Vec<usize> = wanted.map(|(index, _)| index).collect();
+            let wanted = all.filter(|index| all_answered || self.settled(*index).is_none());
+            let wanted: Vec<usize> = wanted.collect();
             if let Some(index) = step(&wanted, Some(self.current), is_next) {
                 self.go_to(index, cx);
             }
@@ -426,7 +436,7 @@ impl TabView for MergeView {
             ),
             icon: "merge",
             tooltip: Some(path.clone().into()),
-            changed: self.editing.is_some() || self.answers.iter().any(Option::is_some),
+            changed: !self.editing.is_empty() || self.answers.iter().any(Option::is_some),
             commands: vec![(NEXT_CHANGE, has_stops), (PREVIOUS_CHANGE, has_stops)],
             guide_panel: Some(PANEL_SOURCE_CONTROL),
         }
@@ -700,7 +710,7 @@ impl MergeView {
         let Some(conflict) = self.merge.conflicts.get(index) else {
             return div().into_any_element();
         };
-        let answer = self.answers[index].as_ref();
+        let answer = self.settled(index);
         let number = tr_args(
             cx,
             "source-control-merge-conflict-number",
@@ -728,9 +738,9 @@ impl MergeView {
                     .child(tr(cx, resolved_text(answer))),
             );
         let is_current = self.current == index;
-        let editing = self.editing.as_ref().filter(|it| it.conflict == index);
+        let editing = self.editor_of(index);
         let written = match answer {
-            Some(MergeAnswer::Custom(text)) if editing.is_none() => Some(
+            Some(MergeAnswer::Custom(text)) => Some(
                 div()
                     .p(px(GAP))
                     .bg(rgba(active_theme(cx).success_fill()))
@@ -809,14 +819,15 @@ impl MergeView {
 }
 
 fn editor(editing: &Editing, cx: &mut Context<MergeView>) -> Div {
+    let index = editing.conflict;
     let label = tr(cx, "source-control-merge-edit-label");
     let bad = editing
         .is_bad
         .then(|| tr(cx, "source-control-merge-bad-text"));
     let done = Button::new("use-text", tr(cx, "source-control-merge-use-text"))
-        .on_click(cx.listener(|this, _, window, cx| this.use_text(window, cx)));
+        .on_click(cx.listener(move |this, _, window, cx| this.use_text(index, window, cx)));
     let cancel = Button::new("stop-editing", tr(cx, "source-control-merge-stop-editing"))
-        .on_click(cx.listener(|this, _, window, cx| this.stop_editing(window, cx)));
+        .on_click(cx.listener(move |this, _, window, cx| this.stop_editing(index, window, cx)));
     div()
         .flex()
         .flex_col()
@@ -835,4 +846,83 @@ fn editor(editing: &Editing, cx: &mut Context<MergeView>) -> Div {
                 .child(done)
                 .child(cancel),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::rc::Rc;
+
+    use hikari_shell::{DialogHost, I18nEntity, install_shell_globals};
+    use hikari_test_support::{run_headless_no_gpu, viewport};
+    use hikari_vcs::{RefName, VcsProblem};
+
+    use super::super::super::tests::{Folder, SHELL, TestApp, new_repository};
+    use super::*;
+
+    #[test]
+    fn text_being_typed_keeps_its_conflict_open_and_outlives_another_editor() {
+        let folder = Folder::new();
+        let root = folder.0.clone();
+        let git = new_repository(&root);
+        let commit = |texts: [&str; 2]| {
+            let head = "[Script Info]\n\n[Events]\nFormat: Layer, Start, End, Style, Name, \
+                MarginL, MarginR, MarginV, Effect, Text\n";
+            let lines =
+                texts.map(|text| format!("Dialogue: 0,0:00:01.00,0:00:02.00,A,,0,0,0,,{text}\n"));
+            fs::write(root.join("ep01.ass"), format!("{head}{}", lines.concat())).unwrap();
+            git.stage_files(&root, &["ep01.ass"]).unwrap();
+            git.commit(&root, "Lines", false).unwrap();
+        };
+        commit(["one", "two"]);
+        git.create_branch(&root, "side", None).unwrap();
+        commit(["one, ours", "two, ours"]);
+        git.switch_branch(&root, "side").unwrap();
+        commit(["one, theirs", "two, theirs"]);
+        git.switch_branch(&root, "main").unwrap();
+        let merged = git.merge(&root, RefName::Branch("side"));
+        assert_eq!(merged.unwrap_err().problem, VcsProblem::Conflict);
+        let merge = git.open_merge(&root, "ep01.ass").unwrap().unwrap();
+        assert_eq!(merge.conflicts.len(), 2);
+
+        run_headless_no_gpu(move |session| async move {
+            let view = session.update(|cx| {
+                install_shell_globals(cx);
+                let source_control = cx.new(|cx| SourceControl::new(Rc::new(TestApp), git, cx));
+                cx.new(|cx| MergeView::new(source_control, root, merge, SHELL, cx))
+            });
+            let window = session
+                .open_window(viewport(640, 480), |_, cx| {
+                    let i18n = cx.new(|_| I18nEntity::bundled());
+                    cx.new(|_| DialogHost::new(i18n))
+                })
+                .await?;
+            session.update_window(window, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    for index in [0, 1] {
+                        view.answer(index, MergeAnswer::Yours, cx);
+                    }
+                    assert_eq!(view.left(), 0);
+                    view.edit(0, window, cx);
+                    let first = view.editor_of(0).unwrap();
+                    let written = first.text.read(cx).value().replace("ours", "by hand");
+                    let typed = written.clone();
+                    first
+                        .text
+                        .clone()
+                        .update(cx, |text, cx| text.set_value(typed, window, cx));
+                    view.edit(1, window, cx);
+                    assert_eq!(view.left(), 2);
+                    view.use_text(0, window, cx);
+                    assert_eq!(view.left(), 1);
+                    view.stop_editing(1, window, cx);
+                    assert_eq!(view.left(), 0);
+                    let answers = [MergeAnswer::Custom(written), MergeAnswer::Yours];
+                    assert_eq!(view.answers, answers.map(Some));
+                });
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    }
 }

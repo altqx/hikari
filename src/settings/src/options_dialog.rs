@@ -309,6 +309,7 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::simple("grid.splitKaraokeKeepLayout", Check, Grid),
     OptionsBinding::simple("editor.showAsItWas", Check, LineEditor),
     OptionsBinding::number("textEditor.fontSize", LineEditor, 0, 72),
+    OptionsBinding::simple("video.subtitleProvider", Renderer, Video),
 ];
 
 const PAGE_IDS: &[(OptionsPage, &str)] = &[
@@ -332,7 +333,6 @@ const CONVERSION_FPS: &[&str] = &["23.976", "24", "25", "29.97", "30", "60"];
 const NOT_SHOWN: &[&str] = &[
     "grid.loadSortedSubs",
     "grid.autoSelectLinesFromLastTab",
-    "grid.dontCenterActiveLine",
     "grid.font",
     "editor.saveAfterCharacterCount",
     "automation.loadingMethod",
@@ -493,6 +493,11 @@ fn dictionary_index(lists: &OptionsLists, symbol: &str) -> i64 {
     find_string(lists, &lists.dictionary_symbols, symbol)
 }
 
+fn renderer_index(lists: &OptionsLists, name: &str) -> i64 {
+    let position = |wanted: &str| lists.renderers.iter().position(|r| r == wanted);
+    position(name).or_else(|| position("libass")).unwrap_or(0) as i64
+}
+
 fn int_of(state: &OptionsState, id: &str) -> i64 {
     match state.get(id) {
         Some(value) => match convert(value, SettingType::Int) {
@@ -525,7 +530,6 @@ fn choice_list(lists: &OptionsLists, control: OptionsControl) -> &[String] {
     match control {
         Language => &lists.language_names,
         Catalog => &lists.catalogs,
-        Renderer => &lists.renderers,
         _ => &lists.styles,
     }
 }
@@ -653,18 +657,8 @@ pub fn open_options_dialog<S: SettingsStorage>(
                 if lists.renderers.len() < 2 {
                     continue;
                 }
-                let name = settings.text(id);
-                let pos = if name.is_empty() {
-                    None
-                } else {
-                    lists.renderers.iter().position(|r| r == &name)
-                }
-                .or_else(|| lists.renderers.iter().position(|r| r == "libass"))
-                .unwrap_or(0) as i64;
-                state.insert(
-                    id.to_owned(),
-                    select(SettingValue::Int(-1), pos, lists.renderers.len()),
-                );
+                let sel = renderer_index(lists, &settings.text(id));
+                state.insert(id.to_owned(), SettingValue::Int(sel));
             }
             ComboText => {
                 let text = settings.text(id);
@@ -785,7 +779,21 @@ pub fn commit_options_dialog<S: SettingsStorage>(
                     );
                 }
             }
-            Catalog | Style | Renderer => {
+            Renderer => {
+                let sel = int_of(state, id);
+                if sel >= 0
+                    && sel != renderer_index(lists, &settings.text(id))
+                    && let Some(chosen) = lists.renderers.get(sel as usize)
+                {
+                    write_setting(
+                        settings,
+                        &mut written,
+                        id,
+                        SettingValue::Text(chosen.clone()),
+                    );
+                }
+            }
+            Catalog | Style => {
                 let values = choice_list(lists, b.control);
                 let sel = int_of(state, id);
                 let option = if sel >= 0 {
@@ -885,21 +893,8 @@ pub fn refresh_options_dialog_after_reset<S: SettingsStorage>(
                 if !state.contains_key(id) {
                     continue;
                 }
-                if settings.text(id).is_empty()
-                    && let Some(pos) = lists.renderers.iter().position(|r| r == "libass")
-                {
-                    state.insert(id.to_owned(), SettingValue::Int(pos as i64));
-                    continue;
-                }
-                let before = state.get(id).cloned().unwrap_or(SettingValue::Int(-1));
-                state.insert(
-                    id.to_owned(),
-                    select(
-                        before,
-                        legacy_atoi(&settings.text(id)),
-                        lists.renderers.len(),
-                    ),
-                );
+                let sel = renderer_index(lists, &settings.text(id));
+                state.insert(id.to_owned(), SettingValue::Int(sel));
             }
             Language | Catalog | Style => {
                 // MUST KILL: reset selects the entry at the atoi of the stored text

@@ -173,6 +173,10 @@ pub fn format_inline_notice(notice: &InlineNotice, cx: &App) -> String {
         args.set("arg2", without_stop(&errors[0].detail));
         parts.push(tr_fmt_cx(cx, "inline-ai-line-failed", &args).to_string());
     }
+    let not_written = by_why("notWritten");
+    if !not_written.is_empty() {
+        parts.push(rows_part("inline-ai-answer-not-written", &not_written));
+    }
     if !notice.same.is_empty() {
         parts.push(rows_part("inline-ai-came-back-the-same-line", &notice.same));
     }
@@ -254,6 +258,7 @@ pub(crate) struct InlineAiBarView {
     controller: InlineAiController,
     layer: Entity<InlineAiLayer>,
     unticked: HashSet<u64>,
+    retrying: bool,
     results: Option<OpenResults>,
     window: Option<AnyWindowHandle>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -276,6 +281,7 @@ impl InlineAiBarView {
             controller: layer.read(cx).controller().clone(),
             layer,
             unticked: HashSet::new(),
+            retrying: false,
             results: None,
             window: None,
             bounds: Rc::new(Cell::new(None)),
@@ -286,12 +292,14 @@ impl InlineAiBarView {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let count = self.layer.read(cx).run().results.len();
+        let run = self.layer.read(cx).run();
+        let count = run.results.len();
+        self.retrying &= run.progress.running;
+        if count == 0 && !self.retrying {
+            self.unticked.clear();
+        }
         match &self.results {
-            _ if count == 0 => {
-                self.results = None;
-                self.unticked.clear();
-            }
+            _ if count == 0 => self.results = None,
             Some(open) if open.list.item_count() == count => {}
             Some(open) => open
                 .list
@@ -303,7 +311,6 @@ impl InlineAiBarView {
                 let escape = cx.intercept_keystrokes(move |event, window, cx| {
                     let _ = bar.update(cx, |bar, cx| bar.discard_on_escape(event, window, cx));
                 });
-                self.unticked.clear();
                 self.results = Some(OpenResults {
                     list,
                     _escape_discards: escape,
@@ -428,7 +435,7 @@ impl InlineAiBarView {
             actions = actions.child(
                 Button::new("inlineAiRetry", tr_cx(cx, "inline-ai-retry")).on_click(cx.listener(
                     |this, _, _, _| {
-                        this.controller.retry();
+                        this.retrying = this.controller.retry();
                     },
                 )),
             );

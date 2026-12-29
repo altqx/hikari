@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_OWNED_FILE_BYTES: u64 = 16 * 1024 * 1024;
@@ -175,7 +175,7 @@ pub fn read_owned_file(path: &Path) -> Option<String> {
     read_bounded_utf8(path).ok()
 }
 
-pub(crate) fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
+pub fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         // Defender and the search indexer briefly hold new files without FILE_SHARE_DELETE.
@@ -204,7 +204,7 @@ pub(crate) fn replace_file(temporary: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
-/// Writes `bytes` to `path` via `<path>.writing` and rename, keeping existing permissions
+/// Writes `bytes` to `path` via a synced `<path>.writing` and rename, keeping existing permissions
 /// (or copying those of `permissions_of` when creating a new file).
 pub fn write_file_atomically(
     path: &Path,
@@ -234,7 +234,10 @@ pub fn write_file_atomically(
         .map(|m| m.permissions());
 
     let write_res = (|| -> io::Result<()> {
-        fs::write(&temporary, bytes)?;
+        let mut file = File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
         if let Some(perms) = preserved_permissions {
             let _ = fs::set_permissions(&temporary, perms);
         }

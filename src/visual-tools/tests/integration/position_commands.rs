@@ -138,6 +138,16 @@ fn shift_moves_position_origin_and_clips() {
     );
     assert_eq!(
         as_str(&shifted_text(
+            &make_line("{\\pos(0,0)\\clip(0,0,100,100)\\t(\\clip(100,100,200,200))}a"),
+            10.0,
+            10.0,
+            &g,
+            parts
+        )),
+        "{\\pos(10,10)\\clip(10,10,110,110)\\t(\\clip(110,110,210,210))}a"
+    );
+    assert_eq!(
+        as_str(&shifted_text(
             &make_line("{\\move(0,0,10,10)}a"),
             1.0,
             2.0,

@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
 use std::rc::Rc;
 
-use hikari_document::SubtitleDocument;
+use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{Extradata, Line, LineId, LineVisibility};
 
@@ -1159,11 +1159,11 @@ fn animates_the_box(text: &str) -> bool {
     false
 }
 
-fn rendered_size(line: &Line) -> usize {
-    if line.translation().is_empty() {
-        line.text.len()
-    } else {
+fn rendered_size(document: Option<&SubtitleDocument>, line: &Line) -> usize {
+    if transform::edits_translation(document, line) {
         line.translation().len()
+    } else {
+        line.text.len()
     }
 }
 
@@ -1186,8 +1186,8 @@ impl Default for MeasureBudget {
 }
 
 impl MeasureBudget {
-    fn parse(&mut self, line: &Line) -> bool {
-        let size = rendered_size(line);
+    fn parse(&mut self, document: Option<&SubtitleDocument>, line: &Line) -> bool {
+        let size = rendered_size(document, line);
         if size > self.parsed {
             return false;
         }
@@ -1657,11 +1657,11 @@ fn scrolls(line: &Line) -> bool {
     e.iter().filter(|&&b| b == b';').count() >= 3
 }
 
-fn styles_too_large(styles: &StyleIndex<'_>, line: &Line) -> bool {
+fn styles_too_large(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -> bool {
     if styles.idx_too_large(styles.find_idx(&line.style)) {
         return true;
     }
-    let text = transform::line_text(line);
+    let text = transform::line_text(reader.document, line);
     let lead = leading_of(&text);
     let from = after_last_reset(&lead.tags);
     if from > 0
@@ -1754,14 +1754,17 @@ fn stack_offset(
             continue;
         }
         candidates += 1;
-        if candidates > MAX_CANDIDATES || !budget.parse(dial) || styles_too_large(styles, dial) {
+        if candidates > MAX_CANDIDATES
+            || !budget.parse(reader.document, dial)
+            || styles_too_large(reader, styles, dial)
+        {
             return None;
         }
         let other = read_tags_in(reader, styles, dial);
         if !other.stacks {
             continue;
         }
-        let text = transform::line_text(dial);
+        let text = transform::line_text(reader.document, dial);
         let style = styles.line(&dial.style);
         const BORDER_TAGS: &[&str] = &["bord", "xbord", "ybord"];
         let other_box = measure_box(reader, styles, dial, &text, style, false, budget)?;
@@ -1785,7 +1788,7 @@ fn stack_offset(
 }
 
 fn read_tags_in(reader: &Reader<'_>, styles: &StyleIndex<'_>, line: &Line) -> LineState {
-    let text = transform::line_text(line);
+    let text = transform::line_text(reader.document, line);
     let style = styles.line(&line.style);
     let mut out = LineState::default();
     let t = &mut out.transform;
@@ -1995,16 +1998,16 @@ pub fn read_line_host_cached(
 
 pub fn read_line(reader: &Reader<'_>, line: &Line, cache: &mut StyleCache) -> Option<LineState> {
     let mut budget = MeasureBudget::default();
-    if scrolls(line) || !budget.parse(line) {
+    if scrolls(line) || !budget.parse(reader.document, line) {
         return None;
     }
     let decoded = cache.get(reader);
     let styles = StyleIndex::new(&decoded);
-    if styles_too_large(&styles, line) {
+    if styles_too_large(reader, &styles, line) {
         return None;
     }
     let mut out = read_tags_in(reader, &styles, line);
-    let text = transform::line_text(line);
+    let text = transform::line_text(reader.document, line);
     let b = measure_box(
         reader,
         &styles,
@@ -2215,7 +2218,7 @@ pub fn write_transform_line(
     let decoded = cache.get(reader);
     let styles = StyleIndex::new(&decoded);
     write_transform(
-        &transform::line_text(line),
+        &transform::line_text(reader.document, line),
         t,
         styles.line(&line.style),
         None,
@@ -2603,10 +2606,11 @@ impl PerspectiveTool {
         }
         self.org_edited = false;
         let mut parsed = 0usize;
+        let document = host.session().map(DocumentSession::document);
         if let Some(g) = host.gesture() {
             for &id in g.targets() {
                 if let Some(b) = g.before(id) {
-                    parsed += rendered_size(b);
+                    parsed += rendered_size(document, b);
                 }
             }
         }
@@ -2620,9 +2624,10 @@ impl PerspectiveTool {
                 let decoded = read.styles.get(r);
                 let styles = StyleIndex::new(&decoded);
                 host.gesture().is_some_and(|g| {
-                    g.targets()
-                        .iter()
-                        .any(|&id| g.before(id).is_some_and(|l| styles_too_large(&styles, l)))
+                    g.targets().iter().any(|&id| {
+                        g.before(id)
+                            .is_some_and(|l| styles_too_large(r, &styles, l))
+                    })
                 })
             })
         };
@@ -2669,7 +2674,7 @@ impl PerspectiveTool {
                         (f64::from(own.transform.shad.x) * kx) as f32,
                         (f64::from(own.transform.shad.y) * ky) as f32,
                     );
-                    let text = transform::line_text(line);
+                    let text = transform::line_text(r.document, line);
                     let style = styles.line(&line.style);
                     let written = write_transform(
                         &text,
@@ -2678,7 +2683,8 @@ impl PerspectiveTool {
                         Some(self.start_transform.pos),
                         self.org_edited,
                     );
-                    out.push((id, written.into_bytes(), transform::edits_translation(line)));
+                    let tl = transform::edits_translation(r.document, line);
+                    out.push((id, written.into_bytes(), tl));
                 }
                 out
             })
@@ -2792,9 +2798,10 @@ impl PerspectiveTool {
             return true;
         };
         const RESCALED: &[&str] = &["fscx", "fscy", "fsc", "r"];
+        let document = host.session().map(DocumentSession::document);
         for &id in g.targets() {
             if let Some(before) = g.before(id) {
-                let text = transform::line_text(before);
+                let text = transform::line_text(document, before);
                 if outline_after_text(&text)
                     || after_text(&text, RESCALED)
                     || animates_the_box(&text)

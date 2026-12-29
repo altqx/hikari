@@ -3,10 +3,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FontWeight,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
-    canvas, div, point, prelude::FluentBuilder as _, px,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    accesskit, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -19,10 +19,10 @@ use hikari_shell::{
     program_direction,
 };
 
-use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent};
+use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent, moved_choice};
 use crate::collector_view::tr;
 use crate::project_fonts::ProjectFontsChanged;
-use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
+use crate::widgets::{check_glyph, menu_row, menu_separator, popup_below, popup_frame};
 
 const BAR_SPACING: f32 = 6.0;
 const PILL_RADIUS: f32 = CONTROL_HEIGHT / 2.0;
@@ -126,8 +126,6 @@ pub struct FontCatalogBarView {
     fonts: Entity<FontCatalogBarFonts>,
     choices: Vec<String>,
     choice: Option<usize>,
-    // MUST KILL: stale_text emulates legacy's choice text going stale past the list's new end
-    stale_text: String,
     filter_on: bool,
     filter_text_at_open: String,
     popup: Option<BarPopup>,
@@ -186,7 +184,6 @@ impl FontCatalogBarView {
             fonts,
             choices: Vec::new(),
             choice: Some(0),
-            stale_text: String::new(),
             filter_on: false,
             filter_text_at_open: String::new(),
             popup: None,
@@ -231,7 +228,6 @@ impl FontCatalogBarView {
         self.filter_text_at_open = filter_text;
         self.choices = self.catalogs.read(cx).catalog_choices(cx);
         self.choice = Some(0);
-        self.stale_text.clear();
         self.filter_on = filter_on;
         self.change_catalog(false, cx);
     }
@@ -243,11 +239,7 @@ impl FontCatalogBarView {
                 let _ = s.set(ids::STYLES_EDIT_FILTER_TEXT_ON, SettingValue::Bool(on), cx);
             });
         }
-        let value = if self.stale_text.is_empty() {
-            self.choice_text()
-        } else {
-            self.stale_text.clone()
-        };
+        let value = self.choice_text();
         let list = {
             let catalogs = self.catalogs.read(cx);
             let characters = if self.filter_on {
@@ -270,38 +262,12 @@ impl FontCatalogBarView {
     }
 
     fn catalogs_changed(&mut self, cx: &mut Context<Self>) {
-        let before = std::mem::take(&mut self.choices);
-        self.choices = self.catalogs.read(cx).catalog_choices(cx);
-        match self.choice {
-            Some(sel) if sel >= self.choices.len() => {
-                let names = self.catalogs.read(cx).catalog_names();
-                let was = before.get(sel).cloned().unwrap_or_default();
-                let mut text = if self.stale_text.is_empty() {
-                    was.clone()
-                } else {
-                    self.stale_text.clone()
-                };
-                let mut c = Some(sel);
-                if names.is_empty() {
-                    c = None;
-                } else if !was.is_empty() {
-                    let mut at = sel;
-                    if at >= names.len() {
-                        at = 0;
-                        text = names[0].clone();
-                    }
-                    if was != names[at] {
-                        at = names.iter().position(|n| *n == was).unwrap_or(0);
-                        text = names[at].clone();
-                    }
-                    c = Some(at);
-                }
-                self.choice = c;
-                let matches = c.and_then(|i| self.choices.get(i)) == Some(&text);
-                self.stale_text = if matches { String::new() } else { text };
-            }
-            _ => self.stale_text.clear(),
-        }
+        let was = self.choice_text();
+        let catalogs = self.catalogs.read(cx);
+        self.choice = self
+            .choice
+            .map(|choice| moved_choice(choice, &was, catalogs.catalogs().names()));
+        self.choices = catalogs.catalog_choices(cx);
         self.change_catalog(false, cx);
         self.catalogs.update(cx, |c, cx| c.save_if_dirty(cx));
     }
@@ -321,7 +287,6 @@ impl FontCatalogBarView {
         };
         self.choices = choices;
         self.choice = at.map(|i| i + 2);
-        self.stale_text.clear();
         self.change_catalog(false, cx);
     }
 
@@ -354,7 +319,6 @@ impl FontCatalogBarView {
                     bar.update(cx, |this, cx| {
                         this.popup = None;
                         this.choice = Some(index);
-                        this.stale_text.clear();
                         this.change_catalog(false, cx);
                     })
                     .ok();
@@ -366,7 +330,7 @@ impl FontCatalogBarView {
         )
     }
 
-    fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let family = self.add_target.clone();
         let names = self.catalogs.read(cx).catalog_names();
         let c = ControlColours::active(cx);
@@ -447,18 +411,12 @@ impl FontCatalogBarView {
                     );
                 })),
             )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .into_any_element()
     }
 }
 
 impl Render for FontCatalogBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let display = if self.stale_text.is_empty() {
-            self.choice_text()
-        } else {
-            self.stale_text.clone()
-        };
+        let display = self.choice_text();
         let c = ControlColours::active(cx);
         let dir = program_direction(cx);
         let rtl = dir.is_rtl();
@@ -626,7 +584,11 @@ impl Render for FontCatalogBarView {
                     .child(face)
                     .children(choice_popup),
             )
-            .child(below(add, add_menu))
+            .child(popup_below(
+                add,
+                add_menu,
+                cx.listener(|this, _, _, cx| this.close_popup(cx)),
+            ))
             .child(manage)
             .child(filter)
     }
@@ -664,6 +626,20 @@ mod tests {
 
     use super::*;
     use crate::FallbackFontService;
+
+    #[test]
+    fn a_choice_follows_its_catalogue_when_the_catalogues_change() {
+        let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for (choice, name, left, moved) in [
+            (4, "C", names(&["B", "C"]), 3),
+            (3, "B", names(&["B", "C"]), 2),
+            (2, "A", names(&["A2", "B"]), 2),
+            (4, "C", names(&["A", "B"]), 0),
+            (1, "Without catalogue", names(&[]), 1),
+        ] {
+            assert_eq!(moved_choice(choice, name, &left), moved, "{name}");
+        }
+    }
 
     #[gpui::test]
     fn keyboard_activation_toggles_bar_controls_once_and_ignores_held_keys(

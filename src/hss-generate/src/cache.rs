@@ -261,6 +261,7 @@ struct FileKeys {
     common: Digest32,
     templates: Digest32,
     blocks: HashMap<HssId, Digest32>,
+    images: BTreeMap<HssId, Digest32>,
     graph_effects: BTreeSet<String>,
     changes: HashMap<HssId, Digest32>,
 }
@@ -372,6 +373,17 @@ impl<'a> CachedGenerators<'a> {
             .into_iter()
             .map(|(id, hasher)| (id, hasher.finish()))
             .collect();
+        let image_source = self.setup.inputs.services.images.as_deref();
+        let images: BTreeMap<HssId, Digest32> = file
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                HssBlock::Graph(graph) => {
+                    Some((graph.id.clone(), images_of_graph(graph, image_source)?))
+                }
+                _ => None,
+            })
+            .collect();
         let with_what_it_reads = |block: &HssBlock| {
             let id = block.id()?;
             let key = Hasher::default().part(own.get(id)?);
@@ -379,13 +391,9 @@ impl<'a> CachedGenerators<'a> {
                 HssBlock::Effect(effect) => {
                     key.parts(effect.sources.iter().filter_map(|id| own.get(id)))
                 }
-                HssBlock::Graph(graph) => {
-                    key.part(read_by_graph(graph, file.blocks))
-                        .part(images_of_graph(
-                            graph,
-                            self.setup.inputs.services.images.as_deref(),
-                        ))
-                }
+                HssBlock::Graph(graph) => key
+                    .part(read_by_graph(graph, file.blocks))
+                    .parts(images.get(&graph.id)),
                 HssBlock::Motion(_) => key,
                 _ => return None,
             };
@@ -411,6 +419,7 @@ impl<'a> CachedGenerators<'a> {
                 .parts(templates.map(encode_block))
                 .finish(),
             blocks: file.blocks.iter().filter_map(with_what_it_reads).collect(),
+            images,
             graph_effects: graph_effects.collect(),
         }
     }
@@ -593,12 +602,14 @@ fn read_by_graph(graph: &GraphBlock, blocks: &[HssBlock]) -> Digest32 {
     Hasher::default().parts(read).finish()
 }
 
-fn images_of_graph(graph: &GraphBlock, images: Option<&dyn ImageSourcePort>) -> Digest32 {
+fn images_of_graph(graph: &GraphBlock, images: Option<&dyn ImageSourcePort>) -> Option<Digest32> {
+    let body = parse_graph(&graph.body.join("\n")).ok()?;
+    let paths = graph_image_paths(&body);
+    if paths.is_empty() {
+        return None;
+    }
     let mut hasher = Hasher::default();
-    let Ok(body) = parse_graph(&graph.body.join("\n")) else {
-        return hasher.finish();
-    };
-    for rel in graph_image_paths(&body) {
+    for rel in paths {
         hasher = hasher.part(&rel);
         match images {
             Some(port) => match port.load_image(&rel) {
@@ -614,7 +625,7 @@ fn images_of_graph(graph: &GraphBlock, images: Option<&dyn ImageSourcePort>) -> 
             }
         }
     }
-    hasher.finish()
+    Some(hasher.finish())
 }
 
 #[derive(Clone, Copy)]
@@ -895,13 +906,18 @@ fn font_names(file: &GeneratorFile<'_>) -> BTreeMap<String, bool> {
     names
 }
 
+const STYLE_KEYS: [&str; 3] = ["style: ", "kanji-style: ", "translation-style: "];
+
 /// The fonts of the styles that the file's blocks have.
 fn written_in(file: &GeneratorFile<'_>) -> BTreeSet<String> {
     let texts = file.blocks.iter().map(encode_block);
     let used: BTreeSet<String> = texts
         .flat_map(|text| {
             let text = String::from_utf8_lossy(&text);
-            let styles = text.lines().filter_map(|line| line.strip_prefix("style: "));
+            let styles = text.lines().filter_map(|line| {
+                let mut keys = STYLE_KEYS.iter();
+                keys.find_map(|key| line.strip_prefix(key))
+            });
             styles.map(str::to_owned).collect::<Vec<_>>()
         })
         .collect();
@@ -919,8 +935,11 @@ impl GeneratorProvider for CachedGenerators<'_> {
             return Vec::new();
         }
         let outside = self.outside_digest(file);
-        *lock(&self.file) = Some(self.keys_of(file, &outside));
-        outside.to_vec()
+        let keys = self.keys_of(file, &outside);
+        let all = outside.iter().chain(keys.images.values().flatten());
+        let all = all.copied().collect();
+        *lock(&self.file) = Some(keys);
+        all
     }
 
     fn run_templates(
@@ -1403,6 +1422,25 @@ style: Song
     }
 
     #[test]
+    fn a_missing_font_of_any_karaoke_style_is_told() {
+        let folder = Folder::new();
+        let cache = GeneratedCache::new(folder.0.clone());
+        let (runs, inputs) = (Counting::default(), Inputs::default());
+        let fonts = fonts("old");
+        let setup = CacheSetup {
+            fonts: Some(&fonts),
+            ..setup(&runs, &inputs, &cache)
+        };
+        let styles = "[style Kanji]\nfont: 60 Mincho\n\n[style Translation]\nfont: 60 Serif\n\n\
+                      [style Unused]\nfont: 60 Unused\n\n[style Song]";
+        let text = FILE.replace("[style Song]", styles)
+            + "kanji-style: Kanji\nkanji:\n  2 x\ntranslation-style: Translation\ntranslation: y\n";
+        compiled(setup, &text);
+        let told = fonts.missing();
+        assert_eq!(Vec::from_iter(&told), ["Arial", "Mincho", "Noto", "Serif"]);
+    }
+
+    #[test]
     fn a_damaged_entry_is_made_again_and_the_least_used_go_first() {
         let folder = Folder::new();
         let mut cache = GeneratedCache::new(folder.0.clone());
@@ -1620,12 +1658,19 @@ body:
             Some(&project_dir.0),
         )));
 
-        compiled(setup(&runs, &inputs, &cache), &source);
+        let made = compiled(setup(&runs, &inputs, &cache), &source);
         assert_eq!(runs.count(), 1);
         compiled(setup(&runs, &inputs, &cache), &source);
         assert_eq!(runs.count(), 0, "unchanged image hits disk cache");
+        let options = CompileOptions::default();
+        let back = || {
+            let setup = setup(&runs, &inputs, &cache);
+            read_back(setup, &document(&source), None, &made.ass_bytes, &options).unwrap()
+        };
+        assert!(back().is_some());
 
         fs::write(&img_path, b"edited-image-bytes").unwrap();
+        assert!(back().is_none(), "the finished ASS has the old image");
         compiled(setup(&runs, &inputs, &cache), &source);
         assert_eq!(runs.count(), 1, "edited image invalidates disk cache");
     }

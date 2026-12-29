@@ -11,6 +11,7 @@ use gpui::{
 use hikari_document::{DocumentId, DocumentSession, SessionSerial, SubtitleDocument};
 use hikari_hss_generate::LuaPermission;
 use hikari_i18n::I18n;
+use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_node_effects::{runs_its_own_graphs, sync_plugin_nodes_from_provider};
 use hikari_seams::{BlockedNodePlugin, NodePluginProvider, Point2D};
 use hikari_settings::{WindowId, ids};
@@ -316,11 +317,16 @@ impl NodeEffects {
         let identity = timeline
             .audio()
             .map(|audio| format!("{:?} {audio:?}", timeline.audio_path()));
+        let resolution = timeline.video().map(|video| Resolution {
+            width: video.width,
+            height: video.height,
+        });
         let audio = identity.and_then(|identity| {
             let services = cx.try_global::<ServiceRegistryGlobal>()?;
             Some((Arc::clone(services.0.audio_peaks()), identity))
         });
         self.controller.set_video_fps(fps);
+        self.controller.set_video_resolution(resolution);
         self.controller.set_audio_port(audio);
         self.after_change(cx);
     }
@@ -954,7 +960,8 @@ mod tests {
     };
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodePluginBlock, NodePluginDescriptor,
-        NodePluginListing, NodeRows, NodeValue, NoopTextMeasurePort,
+        NodePluginListing, NodeRows, NodeValue, NoopTextMeasurePort, TextExtents, TextMeasurePort,
+        TextMeasureStyle, Timecodes, VideoMetadata,
     };
     use hikari_shell::{
         WorkspaceEntity, commit_pending_edits, document_on_video, register_shell_window,
@@ -1292,6 +1299,78 @@ mod tests {
             cx.run_until_parked();
             effects.read_with(cx, |e, _| assert_eq!(e.controller().source(), Some(shown)));
         }
+    }
+
+    struct SquareLetters;
+
+    impl TextMeasurePort for SquareLetters {
+        fn measure(&self, _: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+            Some(TextExtents {
+                width: 10.0 * text.len() as f64,
+                height: 10.0,
+                ..TextExtents::default()
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn syllables_are_as_wide_as_the_open_video_shows_them(cx: &mut TestAppContext) {
+        let workspace = workspace(cx);
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.update(|cx| cx.set_global(MediaSessionHandle(media.clone())));
+        let (_window, effects) = open_window(cx);
+        let song = load_ass(
+            b"[Script Info]\nPlayResX: 640\nPlayResY: 480\n\n[V4+ Styles]\n\
+              Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+              Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+              [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        );
+        let song = SubtitleDocument::new(song.document);
+        workspace.update(cx, |w, cx| w.create_unsaved_in(WindowId(0), song, cx));
+        media.update(cx, |media, cx| {
+            let video = VideoMetadata {
+                width: 1920,
+                height: 1080,
+                frame_count: 250,
+                ..VideoMetadata::default()
+            };
+            media.set_video(
+                Some("ep.mkv".into()),
+                video,
+                Timecodes::cfr(25, 1, 250),
+                vec![0],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let widths = effects.update(cx, |e, cx| {
+            e.controller_mut(cx)
+                .set_measure(Some(Arc::new(SquareLetters)));
+            e.edit(cx, |c, doc| {
+                assert!(c.new_graph(doc));
+                let entry = document_graphs(doc.document()).remove(0);
+                let mut graph = entry.graph.expect("readable");
+                graph.nodes.push(GraphNode::new("info", "units.info"));
+                let end = |node: &str, port: &str| GraphEnd {
+                    node: node.to_owned(),
+                    port: port.to_owned(),
+                };
+                graph.wires.push(GraphWire {
+                    from: end("info", "width"),
+                    to: end("emit", "layer"),
+                    via: Vec::new(),
+                });
+                edit_graph(doc, entry.line, &graph).expect("edits");
+                c.refresh(doc);
+                assert!(c.apply(false, doc));
+                c.finish_apply_blocking(doc);
+                let made = doc.document().lines().filter(|l| l.layer.value != 0);
+                made.map(|l| l.layer.value).collect::<Vec<_>>()
+            })
+        });
+        assert_eq!(widths, Some(vec![15, 15]));
     }
 
     struct OnePlugin {

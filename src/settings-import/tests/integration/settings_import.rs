@@ -1,9 +1,13 @@
+use std::fs;
+use std::path::Path;
+
 use hikari_hotkeys::{HotkeyKey, HotkeyMap, HotkeyWindow, hotkey_id_of, read_hotkey_lines};
 use hikari_settings::SettingValue;
 use hikari_settings::migrations::{AUDIO_HOTKEYS_SETTING, HOTKEYS_SETTING};
 use hikari_settings_import::{
     Destination, Disposition, MAX_SOURCE_FILE_BYTES, Plan, PlanOptions, PlanRow, ReadBy,
-    SourceFile, SourceKind, apply_plan, build_plan, proposed_rows, sha256_hex,
+    SourceFile, SourceKind, apply_plan, build_plan, proposed_rows, read_aegisub_hotkey_file,
+    sha256_hex,
 };
 
 const BUILD_HEADER: &str = "[Kainote v0.9.0.1500]\r\n";
@@ -47,6 +51,17 @@ fn row_of<'a>(plan: &'a Plan, id: &str) -> &'a PlanRow {
         .unwrap_or_else(|| panic!("expected plan row {id}"))
 }
 
+fn notes(row: &PlanRow) -> Vec<(&'static str, Vec<&str>)> {
+    row.notes
+        .iter()
+        .map(|note| {
+            let name = note.ftl.strip_prefix("settings-import-note-");
+            let args = note.args.iter().map(String::as_str).collect();
+            (name.unwrap_or(note.ftl), args)
+        })
+        .collect()
+}
+
 fn string_list(val: &SettingValue) -> &[String] {
     match val {
         SettingValue::List(items) => items,
@@ -65,7 +80,7 @@ fn retired_conversion_shortcuts_are_dropped_with_a_notice() {
     );
     let ass = row_of(&plan, "shortcut:GLOBAL_CONVERT_TO_ASS:G");
     assert_eq!(ass.disposition, Disposition::Retired);
-    assert!(ass.reason.contains("Save as"), "{}", ass.reason);
+    assert_eq!(notes(ass), [("save-as", vec![])]);
     for symbol in [
         "GLOBAL_CONVERT_TO_SRT",
         "GLOBAL_CONVERT_TO_TMP",
@@ -74,7 +89,7 @@ fn retired_conversion_shortcuts_are_dropped_with_a_notice() {
     ] {
         let row = row_of(&plan, &format!("shortcut:{symbol}:G"));
         assert_eq!(row.disposition, Disposition::Retired, "{symbol}");
-        assert!(row.reason.contains("Export as"), "{}", row.reason);
+        assert_eq!(notes(row), [("export-as", vec![])]);
     }
     assert_ne!(
         row_of(&plan, "shortcut:GLOBAL_SAVE_SUBS:G").disposition,
@@ -93,7 +108,7 @@ fn short_hotkey_file_imports_its_valid_bindings() {
     );
     let file = row_of(&plan, "file:Config/Hotkeys.txt");
     assert_eq!(file.disposition, Disposition::Read);
-    assert!(file.reason.contains("C04-short-file"));
+    assert!(notes(file).contains(&("hotkeys-recovered", vec![])));
     let save = row_of(&plan, "shortcut:GLOBAL_SAVE_SUBS:G");
     assert_eq!(save.disposition, Disposition::Change);
     assert_eq!(save.current, Some(SettingValue::Text("Ctrl-S".to_owned())));
@@ -107,12 +122,12 @@ fn short_hotkey_file_imports_its_valid_bindings() {
     assert_eq!(unknown.raw, "NOT_AN_ACTION G=Ctrl-K");
     let blank = row_of(&plan, "record:Config/Hotkeys.txt:5");
     assert_eq!(blank.disposition, Disposition::Unresolved);
-    assert!(blank.reason.contains("no proof of unbinding"));
+    assert_eq!(notes(blank), [("blank-keys", vec![])]);
     let undo = row_of(&plan, "shortcut:GLOBAL_UNDO:G");
     assert_eq!(undo.disposition, Disposition::Missing);
     assert!(undo.selectable);
     assert!(!undo.proposed_import);
-    assert!(undo.reason.contains("legacy added its default Ctrl-Z"));
+    assert_eq!(notes(undo), [("default-not-listed", vec!["Ctrl-Z"])]);
 
     let profile = apply_plan(&plan, &proposed_rows(&plan), &linux_host());
     let mut map = HotkeyMap::new();
@@ -167,18 +182,66 @@ fn empty_and_malformed_hotkey_files() {
         &linux_host(),
         &read_by(ReadBy::Windows),
     );
-    assert!(
-        row_of(&mixed, "record:Config/Hotkeys.txt:2")
-            .reason
-            .contains("no window letter")
+    assert_eq!(
+        notes(row_of(&mixed, "record:Config/Hotkeys.txt:2")),
+        [("no-panel-letter", vec![])]
     );
     let invalid = row_of(&mixed, "shortcut:GLOBAL_UNDO:G");
     assert_eq!(invalid.disposition, Disposition::Unresolved);
-    assert!(invalid.reason.contains("\"Bogus\""));
+    assert_eq!(notes(invalid), [("no-such-key", vec!["Bogus"])]);
     assert_eq!(
         row_of(&mixed, "shortcut:GLOBAL_SAVE_SUBS:S").value,
         Some(SettingValue::Text("Ctrl-Alt-W".to_owned()))
     );
+}
+
+#[test]
+fn aegisub_hotkey_files_of_every_version_give_the_same_bindings() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/aegisub-hotkeys");
+    for (version, old_form) in [
+        ("3.1.3", true),
+        ("3.2.2", false),
+        ("3.5", false),
+        ("arch1t3cht-3.4.2", false),
+    ] {
+        let text = fs::read_to_string(folder.join(format!("{version}.json"))).unwrap();
+        assert_eq!(read_aegisub_hotkey_file(&text).old_form, old_form);
+        let plan = build_plan(
+            &[source(SourceKind::AegisubHotkeys, "hotkey.json", text)],
+            &linux_host(),
+            &read_by(ReadBy::Linux),
+        );
+        for (id, keys) in [
+            ("AUDIO_STOP:A", "H"),
+            ("GLOBAL_START_FRAME_EARLIER:A", "Num 4"),
+            ("GLOBAL_QUIT:G", "Ctrl-Q"),
+            ("GLOBAL_VIDEO_ZOOM_OUT:G", "Ctrl-Num -"),
+            ("VIDEO_TOOL_POSITION:V", "S"),
+            ("GLOBAL_NEXT_FRAME:S", "Right"),
+            ("EDITBOX_CHANGE_COLOR_PRIMARY:E", "Alt-1"),
+        ] {
+            assert_eq!(
+                row_of(&plan, &format!("shortcut:{id}")).value,
+                Some(SettingValue::Text(keys.to_owned())),
+                "{version} {id}"
+            );
+        }
+        for (id, disposition) in [
+            ("Always:audio/stop:KP_8", Disposition::Superseded),
+            (
+                "Styling Assistant:grid/line/next:PageDown",
+                Disposition::Unresolved,
+            ),
+            (
+                "Default:video/focus_seek:Ctrl-Space",
+                Disposition::Unresolved,
+            ),
+        ] {
+            let row = row_of(&plan, &format!("aegisub:{id}"));
+            assert_eq!(row.disposition, disposition, "{version} {id}");
+            assert!(!row.selectable);
+        }
+    }
 }
 
 #[test]

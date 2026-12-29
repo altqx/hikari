@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AnyView, App, Entity, Global, Pixels, SharedString, Window};
+use hikari_settings::PluginCatalogueRow;
 
 /// Stable identifier for a page registered in the Settings window.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -93,6 +94,10 @@ pub trait SettingsPageRegistration: Send + Sync + 'static {
     /// [`SettingsPageMeta::sections`] from [`Self::meta`].
     fn live_sections(&self, _cx: &App) -> Option<Vec<SettingsSectionMeta>> {
         None
+    }
+
+    fn plugin_rows(&self, _cx: &App) -> Vec<PluginCatalogueRow> {
+        Vec::new()
     }
 }
 
@@ -212,6 +217,14 @@ impl SettingsPageRegistry {
                 }
                 meta
             })
+            .collect()
+    }
+
+    pub fn plugin_rows(&self, cx: &App) -> Vec<PluginCatalogueRow> {
+        self.list()
+            .iter()
+            .filter_map(|meta| self.entries.get(&meta.id))
+            .flat_map(|entry| entry.page.plugin_rows(cx))
             .collect()
     }
 

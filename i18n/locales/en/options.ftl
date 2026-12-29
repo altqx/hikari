@@ -318,6 +318,8 @@ options-glossary = Glossary
 
 options-change-the-active-line-when = Change the active line when adding to the selection
 
+options-do-not-centre-the-active = Do not centre the active line when moving to it
+
 options-keep-the-selection-when-duplicating = Keep the selection when duplicating lines
 
 options-find-the-visible-line-after = Find the visible line after leaving full screen

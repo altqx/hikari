@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -16,6 +17,7 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -81,6 +83,31 @@ class LinuxPackagingTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 RENDER_DESKTOP.render_files("0.1.0+meta", Path(td) / "bad", release_date="2026-12-11")
+
+    def test_release_date_comes_from_a_commit_or_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            env = {
+                "PATH": os.environ["PATH"],
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "HOME": td,
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@example.com",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@example.com",
+                "GIT_COMMITTER_DATE": "2026-12-11T12:00:00Z",
+                "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+            }
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+            with mock.patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    RENDER_DESKTOP.git_commit_date(repo)
+                subprocess.run(
+                    ["git", "-c", f"safe.directory={repo.resolve()}", "-C", str(repo),
+                     "commit", "-q", "--allow-empty", "-m", "release"],
+                    check=True,
+                )
+                self.assertEqual(RENDER_DESKTOP.git_commit_date(repo), "2026-12-11")
 
     def test_stage_payload_stages_binaries_licenses_and_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as td:

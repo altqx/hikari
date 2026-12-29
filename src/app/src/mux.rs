@@ -7,7 +7,7 @@ use std::thread;
 use futures::channel::oneshot;
 use gpui::{AnyWindowHandle, App, BorrowAppContext as _, SharedString, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
-use hikari_document::SubtitleDocument;
+use hikari_document::{SubtitleDocument, document_files::relative_file_path};
 use hikari_fonts::FontAttachment;
 use hikari_fonts_ui::FontCatalogsHandle;
 use hikari_hss_session::open_hss_file;
@@ -297,6 +297,17 @@ impl Script {
 
     fn stem(&self) -> String {
         stem_of(Path::new(&self.title))
+    }
+
+    fn seed_key(&self) -> String {
+        let from_header = self.hss.as_ref().and_then(|hss| hss.seed.clone());
+        let from_project = || {
+            let file = self.document.as_deref()?;
+            relative_file_path(&nearest_project_root(file)?, file)
+        };
+        from_header
+            .or_else(from_project)
+            .unwrap_or_else(|| self.title.clone())
     }
 
     fn refuse_wrong_plan(&self, plan: &MuxPlan, video: Option<&Video>) -> Result<(), MuxError> {
@@ -700,8 +711,7 @@ fn plan_with(
         tokens: &video.tokens,
     };
     let mut plan = build_plan_from_preset(&preset, inputs, output)?;
-    let seed = hss.and_then(|hss| hss.seed.as_deref());
-    let seed = deterministic_seed(seed.unwrap_or(&script.title), &video.tokens.episode);
+    let seed = deterministic_seed(&script.seed_key(), &video.tokens.episode);
     plan.deterministic_seed = Some(seed);
     Ok((plan, left_out))
 }
@@ -748,6 +758,21 @@ mod tests {
         assert_eq!(of_file.fonts[0].name, "a_0.ttf");
         drop(of_file);
         assert!(exported.exists());
+    }
+
+    #[test]
+    fn an_ass_seeds_the_mux_with_its_path_from_the_project_root() {
+        let folder = std::env::temp_dir().join(format!("hikari-mux-seed-{}", std::process::id()));
+        fs::create_dir_all(folder.join(".hikari")).unwrap();
+        let seed_key = |document: Option<PathBuf>| {
+            let script = Document::new(load_ass(b"").document);
+            let script = Script::write(script, "01.ass".into(), document).unwrap();
+            script.seed_key()
+        };
+        assert_eq!(seed_key(Some(folder.join("s1/01.ass"))), "s1/01.ass");
+        assert_eq!(seed_key(Some(folder.join("s2/01.ass"))), "s2/01.ass");
+        assert_eq!(seed_key(None), "01.ass");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -961,6 +986,8 @@ mod tests {
             .filter_map(|track| track.get("later-field"))
             .collect();
         assert_eq!(later, [&toml::Value::Integer(7)]);
+        let saved = FilePicks::of_saved_file(&folder.join("ep04.ass"), &project).unwrap();
+        assert_eq!(saved.own.source.as_deref(), Some("raws/ep04.mkv"));
         fs::remove_dir_all(folder).unwrap();
     }
 

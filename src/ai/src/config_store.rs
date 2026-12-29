@@ -2,10 +2,10 @@ use crate::providers::{
     Capabilities, Config, ConfigStore, Model, ModelRef, Price, Provider, preset_from_id, preset_id,
     role_from_id, role_id, wire_from_id, wire_id,
 };
+use hikari_document::atomic_write;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 fn capabilities_to_json(c: Capabilities) -> Value {
@@ -230,30 +230,7 @@ impl ConfigStore for JsonConfigStore {
         let Ok(payload) = serde_json::to_vec_pretty(&root) else {
             return false;
         };
-        if let Some(parent) = self.path.parent()
-            && fs::create_dir_all(parent).is_err()
-        {
-            return false;
-        }
-        let tmp = self.path.with_extension("json.tmp");
-        let write_ok = fs::File::create(&tmp)
-            .and_then(|mut f| {
-                f.write_all(&payload)?;
-                f.flush()
-            })
-            .is_ok();
-        if !write_ok {
-            let _ = fs::remove_file(&tmp);
-            return false;
-        }
-        if fs::rename(&tmp, &self.path).is_err() {
-            let _ = fs::remove_file(&self.path);
-            if fs::rename(&tmp, &self.path).is_err() {
-                let _ = fs::remove_file(&tmp);
-                return false;
-            }
-        }
-        true
+        atomic_write(&self.path, &payload, None).is_ok()
     }
 }
 

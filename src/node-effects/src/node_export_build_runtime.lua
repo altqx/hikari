@@ -232,7 +232,8 @@ local function hk_blank(text, dur, karaok)
   if not text or #text == 0 then
     return true
   end
-  local t = hk_gsub(text, "[ \t\n\r]", "")
+  local t = hk_gsub(text, "\\[Nnh]", "")
+  t = hk_gsub(t, "[ \t\n\r]", "")
   t = hk_gsub(t, "\227\128\128", "")
   return #t == 0
 end
@@ -261,20 +262,17 @@ function hk_for_each(ol, kind, skip_blank, karaok)
     end
   elseif kind == 2 then
     local n = ol.kara and ol.kara.n or 0
-    local clusters = _G.unicode.graphemes or _G.unicode.chars
-    local ext = _G.aegisub.text_extents
     for i = 0, n do
       local s = ol.kara[i]
       if s then
-        local left, ci = s.left, 0
-        for c in clusters(s.text_stripped) do
-          local w = ext(s.style, c)
+        local left = s.left
+        for k, c in _G.ipairs(hk_chars(s.text_stripped, true)) do
+          local w = hk_char_width(s.style, c)
           if not skip_blank or not hk_blank(c, s.duration, karaok) then
             local u = hk_make_unit(ol, s, c, c, left, left + w / 2, left + w, w, s.height, false, s.style, karaok)
-            out[#out + 1] = { kind = 2, syl = i, ch = ci, furi = -1, ol = ol, u = u, style = ol.style, s = ol.start_time + s.start_time, e = ol.start_time + s.end_time, fx = s.inline_fx or "", hl = s.highlights, loops = {}, lm = {} }
+            out[#out + 1] = { kind = 2, syl = i, ch = k - 1, furi = -1, ol = ol, u = u, style = ol.style, s = ol.start_time + s.start_time, e = ol.start_time + s.end_time, fx = s.inline_fx or "", hl = s.highlights, loops = {}, lm = {} }
           end
           left = left + w
-          ci = ci + 1
         end
       end
     end

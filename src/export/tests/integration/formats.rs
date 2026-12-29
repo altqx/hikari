@@ -532,6 +532,21 @@ fn ttml_ids_and_font_names_are_escaped() {
 }
 
 #[test]
+fn ttml_text_holds_only_characters_xml_allows() {
+    let mut d = ass("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,text\n");
+    let mut line = Line::clone(d.lines().next().expect("a line"));
+    line.text = ["one\u{b}two\u{1} <ż\t\u{ffff}語😀>".as_bytes(), b"\xff"].concat();
+    assert!(d.replace_line(SharedLine::new(line)));
+    for format in [ExportFormat::Ttml, ExportFormat::Dfxp] {
+        let out = exported(&d, format, &ExportOptions::default());
+        assert!(
+            out.contains(">one two &lt;ż\t語😀&gt;\u{fffd}</p>"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn srv3_of_the_fixtures_is_what_yt_sub_converter_writes() {
     for name in ["plain", "karaoke", "typesetting"] {
         let actual = exported(

@@ -34,7 +34,7 @@ use crate::perspective::{
     extradata_value, from_uv, plane_value, quad_to_transform, read_line, screen_z, text_to_quad,
     to_uv, with_extradata, write_transform_line,
 };
-use crate::script::zeroit;
+use crate::script::{edits_translation, zeroit};
 use crate::script_resolution::{Resolution, script_resolution, stamp_script_resolution};
 use crate::style::{StyleValues, decode_styles};
 use crate::timebase::LegacyTimebase;
@@ -769,10 +769,10 @@ pub fn apply_tracking(
                 let fit = fit_to_plane(&state, &plane, options.org_mode, z)
                     .ok_or(CommandRefusal::Invalid)?;
                 let text = write_transform_line(&reader, &mut styles, rel_line, &fit).into_bytes();
-                if rel_line.translation().is_empty() {
-                    rel_line.text = text;
-                } else {
+                if edits_translation(Some(doc), rel_line) {
                     rel_line.set_translation(text);
+                } else {
+                    rel_line.text = text;
                 }
                 state = read_line(&reader, rel_line, &mut styles).ok_or(CommandRefusal::Invalid)?;
             }
@@ -809,10 +809,10 @@ pub fn apply_tracking(
                     });
                 }
                 let bytes = text.into_bytes();
-                if part.line.translation().is_empty() {
-                    part.line.text = bytes;
-                } else {
+                if edits_translation(Some(doc), &part.line) {
                     part.line.set_translation(bytes);
+                } else {
+                    part.line.text = bytes;
                 }
                 let next_extra = with_extradata(
                     part.line.extra().to_vec(),

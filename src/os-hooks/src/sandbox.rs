@@ -679,12 +679,18 @@ mod platform {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     mod seccomp {
         use super::Network;
 
         pub const SECCOMP_SET_MODE_FILTER: libc::c_ulong = 1;
-        const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+        #[cfg(target_arch = "x86_64")]
+        const NATIVE_AUDIT_ARCH: u32 = 0xC000_003E;
+        #[cfg(target_arch = "aarch64")]
+        const NATIVE_AUDIT_ARCH: u32 = 0xC000_00B7;
         const BPF_LD: u16 = 0x00;
         const BPF_W: u16 = 0x00;
         const BPF_ABS: u16 = 0x20;
@@ -760,7 +766,7 @@ mod platform {
 
             fn arch(&mut self) {
                 self.load(OFFSET_ARCH);
-                self.jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0);
+                self.jump(BPF_JMP | BPF_JEQ | BPF_K, NATIVE_AUDIT_ARCH, 1, 0);
                 self.ret(SECCOMP_RET_KILL_PROCESS);
                 self.load(OFFSET_NR);
                 self.jump(BPF_JMP | BPF_JGE | BPF_K, 0x4000_0000, 0, 1);
@@ -857,7 +863,10 @@ mod platform {
         }
     }
 
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
     mod seccomp {
         use super::Network;
 
@@ -926,29 +935,28 @@ mod platform {
         | ll::REFER
         | ll::TRUNCATE;
 
-    fn coverage_of(abi: i32, seccomp_ok: bool, network: Network) -> Coverage {
+    fn coverage_of(abi: i32, seccomp_ok: bool) -> Coverage {
         let files = abi >= 1;
-        let net = network == Network::Any || seccomp_ok;
         let mut missing = Vec::new();
         if !files {
             missing.push("Landlock isn't available in this kernel, so files aren't confined");
         }
-        if !net {
+        if !seccomp_ok {
             missing.push("seccomp isn't available, so the network isn't confined");
         }
         Coverage {
             files,
-            network: net,
+            network: seccomp_ok,
             missing: missing.join("; "),
         }
     }
 
-    pub fn system_coverage(network: Network) -> Coverage {
+    pub fn system_coverage(_network: Network) -> Coverage {
         #[cfg(target_os = "linux")]
         let abi = ll::abi();
         #[cfg(not(target_os = "linux"))]
         let abi = 0;
-        coverage_of(abi, seccomp::available(), network)
+        coverage_of(abi, seccomp::available())
     }
 
     struct PathRule {
@@ -964,7 +972,10 @@ mod platform {
         network: Network,
         #[cfg(target_os = "linux")]
         rules: Vec<PathRule>,
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
         filter: Vec<seccomp::SockFilter>,
     }
 
@@ -990,7 +1001,10 @@ mod platform {
                         network: Network::None,
                         #[cfg(target_os = "linux")]
                         rules: Vec::new(),
-                        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                        #[cfg(all(
+                            target_os = "linux",
+                            any(target_arch = "x86_64", target_arch = "aarch64")
+                        ))]
                         filter: Vec::new(),
                     }),
                 };
@@ -1001,7 +1015,7 @@ mod platform {
             #[cfg(not(target_os = "linux"))]
             let abi = 0;
             let seccomp_ok = seccomp::available();
-            let coverage = coverage_of(abi, seccomp_ok, profile.network);
+            let coverage = coverage_of(abi, seccomp_ok);
 
             #[cfg(target_os = "linux")]
             let mut rules = Vec::new();
@@ -1040,7 +1054,10 @@ mod platform {
                 add_paths(&profile.read_write, ACCESS_READ_WRITE);
             }
 
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
             let filter = if seccomp_ok {
                 seccomp::filter_for(profile.network)
             } else {
@@ -1057,7 +1074,10 @@ mod platform {
                     network: profile.network,
                     #[cfg(target_os = "linux")]
                     rules,
-                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    #[cfg(all(
+                        target_os = "linux",
+                        any(target_arch = "x86_64", target_arch = "aarch64")
+                    ))]
                     filter,
                 }),
             }
@@ -1212,7 +1232,7 @@ mod platform {
                 return Err(err);
             }
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         if !plan.filter.is_empty() {
             let prog = seccomp::SockFprog {
                 len: plan.filter.len() as u16,
@@ -1232,6 +1252,20 @@ mod platform {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::coverage_of;
+
+        #[test]
+        fn a_kernel_without_seccomp_never_counts_as_fully_confined() {
+            for landlock_abi in [0, 8, 10] {
+                let coverage = coverage_of(landlock_abi, false);
+                assert!(!coverage.complete(), "{coverage:?}");
+                assert!(coverage.missing.contains("seccomp"), "{coverage:?}");
+            }
+        }
     }
 }
 

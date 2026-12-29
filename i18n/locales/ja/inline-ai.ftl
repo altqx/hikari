@@ -110,6 +110,8 @@ inline-ai-stopped-at-today-s-cost = 本日のコスト上限に達したため�
 
 inline-ai-line-failed = { $arg1 } 行目で失敗しました: { $arg2 }。
 
+inline-ai-answer-not-written = { $arg1 } 行目に回答を書き込めませんでした。
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 = { $arg1 } 行目はレビュアーに承認されなかったため、未確認にしました。
 
 inline-ai-the-reviewer-didn-t-approve-2bfbaa73 = { $arg1 } 行目はレビュアーに承認されませんでした。採用前に確認してください。

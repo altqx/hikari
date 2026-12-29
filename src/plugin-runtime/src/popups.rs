@@ -503,7 +503,7 @@ impl PopupController {
         let mut changed = popup.clone();
         changed.apply(&spec)?;
         *popup = changed;
-        let accepts = popup.accept_waits && !popup.busy;
+        let accepts = !popup.busy && std::mem::take(&mut popup.accept_waits);
         let result = json!({ kind.key(): popup.id });
         if accepts {
             self.accept_box();
@@ -724,6 +724,17 @@ mod tests {
             answers(&mut popups),
             [json!({"kind": "accept", "box": id, "value": "ab"})]
         );
+
+        update(&mut popups, json!({"busy": true}));
+        popups.accept_box();
+        update(
+            &mut popups,
+            json!({"busy": false, "message": {"severity": "error", "text": "Taken"}}),
+        );
+        popups.edit("abc");
+        popups.take_outcomes();
+        update(&mut popups, json!({"message": null}));
+        assert_eq!(answers(&mut popups), [] as [Value; 0]);
 
         popups.edit("abcd");
         assert_eq!(

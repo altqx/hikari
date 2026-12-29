@@ -1169,6 +1169,34 @@ describe("McpServer resources", () => {
             { document: 1, offset: 5000, limit: 5000 }]);
     });
 
+    test("filtered Lines page past the 5000 matches lines.find can return", async () => {
+        const all = Array.from({ length: 12_002 }, (_, i) =>
+            ({ id: i + 1, row: i + 1, style: i % 2 ? "Sign" : "Default", start: i * 10, end: i * 10 + 10 }));
+        const signs = all.filter((line) => line.style === "Sign");
+        const { send } = server({
+            "lines.list": (p: { offset?: number; limit: number }) => ({ revision: 7, total: all.length,
+                lines: all.slice(p.offset ?? 0, (p.offset ?? 0) + p.limit) }),
+            "lines.find": (p: { style: string; from?: number; to?: number; limit: number }) => {
+                const found = signs.filter((l) => l.end > (p.from ?? -1) && l.start < (p.to ?? Infinity));
+                return { revision: 7, total: found.length, lines: found.slice(0, p.limit) };
+            },
+        });
+        const read = async (query: string) => {
+            const uri = `hikari://documents/1/lines?style=Sign&${query}`;
+            const { reply } = await send(request(1, "resources/read", { uri }), "http:r1", http("resources/read", uri));
+            return JSON.parse(reply.result.contents[0].text);
+        };
+        for (const offset of [0, 4900, 5000, 5900]) {
+            const page = await read(`offset=${offset}&limit=200`);
+            expect(page.total).toBe(6001);
+            expect(page.lines).toEqual(signs.slice(offset, offset + 200));
+        }
+        const timed = await read("offset=5000&limit=10&startMs=40&endMs=110000");
+        const inWindow = signs.filter((l) => l.end > 40 && l.start < 110_000);
+        expect(timed.total).toBe(inWindow.length);
+        expect(timed.lines).toEqual(inWindow.slice(5000, 5010));
+    });
+
     test("a missing Document or an unknown uri is not found", async () => {
         const missingDoc = (document: number) => new RpcError(
             ErrorCode.hikariApi,

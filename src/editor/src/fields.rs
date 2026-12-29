@@ -220,25 +220,11 @@ impl MaskedTimeFieldState {
         false
     }
 
-    pub fn copy_text(&self) -> String {
+    pub fn copy_key(&mut self) -> String {
         if self.form != TimeFieldForm::Number {
-            return self.text.clone();
+            self.select_all();
         }
-        let sel = self.selected_text();
-        if sel.is_empty() {
-            self.text.clone()
-        } else {
-            sel
-        }
-    }
-
-    pub fn cut_key(&mut self) -> String {
-        if self.form != TimeFieldForm::Number {
-            return self.text.clone();
-        }
-        let copied = self.copy_text();
-        let _ = self.delete_key();
-        copied
+        self.selected_text()
     }
 
     pub fn reject_unmasked_edit(&mut self) {

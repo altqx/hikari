@@ -100,6 +100,10 @@ impl ReadKey {
             revision: session.revision(),
         }
     }
+
+    pub fn document(&self) -> DocumentId {
+        self.document
+    }
 }
 
 /// The note state qt-final's `QcNotesController` keeps for the editing document.
@@ -129,6 +133,9 @@ impl QcModel {
             return;
         };
         self.notes = document_qc_notes(document);
+        if !self.sections().iter().any(|s| s.name == self.section) {
+            self.section.clear();
+        }
         if self.notes.is_empty() {
             return;
         }
@@ -161,8 +168,22 @@ impl QcModel {
         self.read_from
     }
 
+    pub fn document(&self) -> Option<DocumentId> {
+        self.read_from.map(|key| key.document)
+    }
+
     pub fn notes(&self) -> &[QcNote] {
         &self.notes
+    }
+
+    pub fn place_of(&self, note: &QcNote, near: usize) -> Option<usize> {
+        let same = |held: &QcNote| {
+            held.ms == note.ms && held.section == note.section && held.text == note.text
+        };
+        if self.notes.get(near).is_some_and(same) {
+            return Some(near);
+        }
+        self.notes.iter().position(same)
     }
 
     pub fn total(&self) -> usize {
@@ -493,6 +514,10 @@ impl QcNoteEditor {
     fn can_save(&self, cx: &App) -> bool {
         let has_place = !self.asks_time() || self.ms(cx).is_some();
         has_place && !self.note.read(cx).value().trim().is_empty()
+    }
+
+    pub fn has_choice(&self) -> bool {
+        self.choice.is_some()
     }
 
     fn try_save(&mut self, cx: &mut Context<Self>) {

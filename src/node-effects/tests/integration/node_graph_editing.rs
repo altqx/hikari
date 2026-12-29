@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
-
+use crate::plugin_registry::RegisteredPluginNodes;
 use hikari_node_effects::{
     FieldCondition, FieldKind, FieldSpec, GraphEnd, GraphNode, GraphWire, NodeGraph, NodeSpec,
     PluginNode, PortType, WireRefusal, card_fields, copied_nodes, input_label, laid_out_graph,
-    node_graph_presets, parse_graph, plugin_node_type, reads_input, set_plugin_nodes,
-    validate_graph, wire_refusal, with_node_on_wire, with_node_renamed, with_nodes_moved,
-    with_pasted, with_wire, without_node,
+    node_graph_presets, parse_graph, plugin_node_type, reads_input, validate_graph, wire_refusal,
+    with_node_on_wire, with_node_renamed, with_nodes_moved, with_pasted, with_wire, without_node,
 };
 use serde_json::json;
 
@@ -205,14 +203,13 @@ fn calculate_shows_only_the_inputs_its_operation_reads() {
         },
     };
     let plugin_id = plugin.spec.id.clone();
-    set_plugin_nodes(vec![plugin], BTreeMap::new());
+    let _registered = RegisteredPluginNodes::new(vec![plugin]);
     let mut cond = GraphNode::new("c", plugin_id);
     assert!(!reads_input(&cond, "rotation"));
     assert_eq!(card_fields(&cond).len(), 1);
     cond.fields["relative"] = json!(true);
     assert!(reads_input(&cond, "rotation"));
     assert_eq!(card_fields(&cond).len(), 2);
-    set_plugin_nodes(Vec::new(), BTreeMap::new());
 }
 
 #[test]

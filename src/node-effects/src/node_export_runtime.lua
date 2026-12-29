@@ -1,7 +1,7 @@
 local bit = _G.bit or _G.require("bit")
 local band, bor, bxor, lshift, rshift, tobit = bit.band, bit.bor, bit.bxor, bit.lshift, bit.rshift, bit.tobit
 local floor, ceil, abs, sqrt, cos, sin, pi = math.floor, math.ceil, math.abs, math.sqrt, math.cos, math.sin, math.pi
-local sbyte = string.byte
+local sbyte, ssub, sfind = string.byte, string.sub, string.find
 local P32 = 4294967296
 local INV53 = 1 / 9007199254740992
 
@@ -67,16 +67,36 @@ local function unit64(l, h)
   return (u32(rh) * P32 + u32(rl)) * INV53
 end
 
-local function hk_char(b, s)
-  local left, k = b.left, 0
-  local ext = _G.aegisub.text_extents
+local function hk_chars(text, whole_escapes)
   local clusters = _G.unicode.graphemes or _G.unicode.chars
-  for c in clusters(b.text_stripped) do
-    k = k + 1
-    if c == s.text_stripped and abs(left - s.left) < 1e-6 then
-      return k
+  local out, at = {}, 1
+  while at <= #text do
+    local escape = whole_escapes and sfind(text, "\\[Nnh]", at) or #text + 1
+    for c in clusters(ssub(text, at, escape - 1)) do
+      out[#out + 1] = c
     end
-    left = left + ext(b.style, c)
+    if escape <= #text then
+      out[#out + 1] = ssub(text, escape, escape + 1)
+    end
+    at = escape + 2
+  end
+  return out
+end
+
+local function hk_char_width(style, c)
+  return sfind(c, "^\\[Nn]$") and 0 or (_G.aegisub.text_extents(style, c))
+end
+
+local function hk_char(b, s)
+  local host_keeps_escapes = _G.unicode.graphemes ~= nil
+  for _, whole_escapes in _G.ipairs({ host_keeps_escapes, not host_keeps_escapes }) do
+    local left = b.left
+    for k, c in _G.ipairs(hk_chars(b.text_stripped, whole_escapes)) do
+      if c == s.text_stripped and abs(left - s.left) < 1e-6 then
+        return k
+      end
+      left = left + hk_char_width(b.style, c)
+    end
   end
   return 1
 end

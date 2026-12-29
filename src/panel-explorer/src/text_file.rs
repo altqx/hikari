@@ -1,5 +1,5 @@
 use std::collections::hash_map::RandomState;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::hash::BuildHasher as _;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -242,6 +242,21 @@ pub fn load_text_file(path: &Path) -> Result<LoadedTextFile, TextFileError> {
     })
 }
 
+pub fn changed_on_disk(path: &Path, content: &str, line_ending: LineEnding, has_bom: bool) -> bool {
+    let expected = format_for_disk(content, line_ending, has_bom);
+    match load_text_file(path) {
+        Ok(found) => format_for_disk(&found.content, found.line_ending, found.has_bom) != expected,
+        Err(TextFileError::NotAFile | TextFileError::SymlinkNotAllowed) => false,
+        Err(_) => match fs::metadata(path) {
+            Ok(meta) => {
+                meta.len() != expected.len() as u64
+                    || !fs::read(path).is_ok_and(|found| found == expected)
+            }
+            Err(err) => err.kind() != io::ErrorKind::NotFound,
+        },
+    }
+}
+
 /// Atomically writes `content` to `path` via a sibling temporary file and rename, refusing symlinks and directories.
 pub fn save_text_file(
     path: &Path,
@@ -271,7 +286,7 @@ pub fn save_text_file(
     }
 
     let bytes = format_for_disk(content, line_ending, has_bom);
-    let (tmp_path, mut tmp_file) = create_sibling_temp_file(parent)?;
+    let (tmp_path, mut tmp_file) = create_sibling_temp_file(parent, existing_perms)?;
     let write_result = (|| -> io::Result<()> {
         tmp_file.write_all(&bytes)?;
         if let Err(err) = tmp_file.sync_all()
@@ -281,9 +296,6 @@ pub fn save_text_file(
             )
         {
             return Err(err);
-        }
-        if let Some(perms) = existing_perms {
-            let _ = tmp_file.set_permissions(perms);
         }
         drop(tmp_file);
         fs::rename(&tmp_path, path)
@@ -296,18 +308,29 @@ pub fn save_text_file(
     Ok(fs::metadata(path).ok().and_then(|m| m.modified().ok()))
 }
 
-fn create_sibling_temp_file(parent: &Path) -> Result<(PathBuf, File), TextFileError> {
+fn create_sibling_temp_file(
+    parent: &Path,
+    permissions: Option<Permissions>,
+) -> Result<(PathBuf, File), TextFileError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(permissions) = &permissions {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        options.mode(permissions.mode());
+    }
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let nonce = RandomState::new().hash_one((pid, seq));
         let candidate = parent.join(format!(".hikari-text-save-{pid}-{seq}-{nonce:016x}.tmp"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((candidate, file)),
+        match options.open(&candidate) {
+            Ok(file) => {
+                if let Some(permissions) = permissions {
+                    let _ = file.set_permissions(permissions);
+                }
+                return Ok((candidate, file));
+            }
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(TextFileError::Io(err.to_string())),
         }
@@ -462,6 +485,16 @@ mod tests {
 
         #[cfg(unix)]
         {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let private = fs::Permissions::from_mode(0o600);
+            let (_, unwritten) = super::create_sibling_temp_file(&dir, Some(private)).unwrap();
+            let mode = unwritten.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+
+            let odd_name = dir.join("a\\b.ass");
+            assert_eq!(display_path(&odd_name, Some(&dir)), "a\\b.ass");
+
             let target = dir.join("real.txt");
             let link = dir.join("link.txt");
             fs::write(&target, b"real").unwrap();

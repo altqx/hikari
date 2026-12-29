@@ -4,7 +4,9 @@
 #[allow(dead_code)]
 mod media_fixtures;
 
+use hikari_ffms2::Ffms2VideoDecoder;
 use hikari_media_helper::shrink::shrink_frame;
+use hikari_video::frame::VideoDecoder;
 use hikari_video::indexed_source::{
     DecodeThreads, IndexedFrame, IndexedSource, OpenStage, PRIMARIES_BT709, PRIMARIES_BT2020,
     ShrunkFrames, SourceError, SourceTimeline, TRANSFER_BT709, TRANSFER_PQ, progress_permille,
@@ -856,6 +858,39 @@ fn input_matrix_converts_the_following_frames() {
             },
         ) <= 3
     );
+}
+
+#[test]
+fn input_matrix_converts_the_frames_decoded_in_this_process() {
+    const BT601: ColorCase = ColorCase {
+        kr: 0.299,
+        kb: 0.114,
+        full: false,
+    };
+    const BT709: ColorCase = ColorCase {
+        kr: 0.2126,
+        kb: 0.0722,
+        full: false,
+    };
+    let dir = FixtureDir::new("decoder-matrix");
+    let mut decoder = Ffms2VideoDecoder::open(&dir.fixture("color709"), 1).expect("open");
+    for (input, expected) in [(None, BT709), (Some(5), BT601), (Some(1), BT709)] {
+        if let Some(color_space) = input {
+            decoder.set_input_matrix(color_space, 1).expect("matrix");
+        }
+        let mut bgra = Vec::new();
+        let (width, height, stride) = decoder.decode_bgra(5, &mut bgra).expect("frame");
+        let frame = IndexedFrame {
+            generation: 0,
+            index: 5,
+            pts: 0,
+            width: width as i32,
+            height: height as i32,
+            stride: stride as i32,
+            bgra,
+        };
+        assert!(frame_color_error(&frame, expected) <= 3, "{input:?}");
+    }
 }
 
 #[test]

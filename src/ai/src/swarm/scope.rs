@@ -574,6 +574,30 @@ pub fn check_worker_mode(
     Ok(mode)
 }
 
+fn lines_changed_by(operation: &str, params: &Value) -> Result<Vec<LineId>, ScopeViolation> {
+    let id = |value: &Value| value.as_u64().map(LineId);
+    let list = |key: &str| params.get(key).and_then(Value::as_array);
+    let lines = match operation {
+        "typeset.apply" => list("lines").and_then(|lines| {
+            let named = lines.iter().map(|entry| entry.get("line").and_then(id));
+            named.collect()
+        }),
+        "effects.apply" => list("sources").and_then(|sources| {
+            let named = params.get("line").into_iter().chain(sources).map(id);
+            named.collect()
+        }),
+        "effects.save" => params.get("line").into_iter().map(id).collect(),
+        "karaoke.apply_template" => list("lines").and_then(|lines| lines.iter().map(id).collect()),
+        _ => Some(Vec::new()),
+    };
+    lines.ok_or_else(|| {
+        ScopeViolation::new(
+            "invalid_params",
+            format!("Name every Line that {operation} changes."),
+        )
+    })
+}
+
 /// Checks whether an HA1 operation and params fit inside a worker's [`SwarmScope`].
 pub fn check_operation_in_scope(
     scope: &SwarmScope,
@@ -747,14 +771,10 @@ pub fn check_operation_in_scope_with_owned(
                             }
                         }
                         "replace_lines" | "replace_text" => {
-                            if !sb.blocks.is_empty() {
-                                return Err(ScopeViolation::new(
-                                    "outside_block_slice",
-                                    format!(
-                                        "hss.patch \"{op}\" is not permitted when SignBlockScope restricts blocks."
-                                    ),
-                                ));
-                            }
+                            return Err(ScopeViolation::new(
+                                "outside_block_slice",
+                                format!("SignBlockScope edits blocks, not hss.patch \"{op}\"."),
+                            ));
                         }
                         _ => {
                             return Err(ScopeViolation::new(
@@ -764,6 +784,16 @@ pub fn check_operation_in_scope_with_owned(
                         }
                     }
                 }
+            }
+            let owns = |line: LineId| {
+                sb.may_edit_own_lines
+                    && owned_lines.is_some_and(|set| set.contains(&(sb.document_id(), line)))
+            };
+            if !lines_changed_by(operation, params)?.into_iter().all(owns) {
+                return Err(ScopeViolation::new(
+                    "outside_scope",
+                    format!("SignBlockScope only runs {operation} on Lines this worker inserted."),
+                ));
             }
             if operation == "effects.save"
                 && let Some(style) = params.get("style").and_then(Value::as_str)
@@ -830,9 +860,7 @@ pub fn check_operation_in_scope_with_owned(
                                     format!("{op} edit requires a line id."),
                                 ));
                             };
-                            let owns = owned_lines
-                                .is_some_and(|set| set.contains(&(sb.document_id(), line_id)));
-                            if !(sb.may_edit_own_lines && owns) {
+                            if !owns(line_id) {
                                 return Err(ScopeViolation::new(
                                     "outside_scope",
                                     format!(
@@ -887,13 +915,19 @@ pub fn check_operation_in_scope_with_owned(
             Ok(())
         }
         SwarmScope::MuxOutput(mo) => {
-            if !matches!(operation, "mux.run" | "mux.cut" | "media.burn_video") {
+            if !matches!(operation, "mux.run" | "mux.cut") {
                 return Err(ScopeViolation::new(
                     "outside_scope",
                     format!("MuxOutput scope does not permit \"{operation}\"."),
                 ));
             }
-            let output = string_at(params, "output");
+            if params.get("split").is_some_and(|split| !split.is_null()) {
+                return Err(ScopeViolation::new(
+                    "outside_mux_output",
+                    "A MuxOutput worker can't split its output: the parts get names outside its scope.",
+                ));
+            }
+            let output = string_at(params, "path");
             if output.is_empty() || !mo.allows_output(output) {
                 return Err(ScopeViolation::new(
                     "outside_mux_output",

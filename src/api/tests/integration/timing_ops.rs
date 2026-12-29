@@ -6,7 +6,7 @@ use hikari_api::{
     AudioPeaks, AudioPeaksError, Caller, DocumentHost, MediaHost, StagedFile, VideoFrameData,
     WorkspaceDocument, errors,
 };
-use hikari_ass::load_ass;
+use hikari_ass::{load_ass, load_srt};
 use hikari_audio_core::{DisplayAudio, SharedAudioPeaks, ram_audio_store};
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::{AudioPeaksError as SeamPeaksError, AudioPeaksPort as _};
@@ -21,13 +21,13 @@ struct TestDocs {
 
 impl TestDocs {
     fn from_ass(script: &str) -> Self {
-        let loaded = load_ass(script.as_bytes());
+        Self::from_document(SubtitleDocument::new(load_ass(script.as_bytes()).document))
+    }
+
+    fn from_document(document: SubtitleDocument) -> Self {
         let id = DocumentId(1);
         let mut sessions = HashMap::new();
-        sessions.insert(
-            id,
-            DocumentSession::new(SubtitleDocument::new(loaded.document), false),
-        );
+        sessions.insert(id, DocumentSession::new(document, false));
         Self {
             active: Some(id),
             sessions,
@@ -685,6 +685,29 @@ Dialogue: 0,0:00:01.50,0:00:01.50,Default,,0,0,0,,Zero
             "zero-duration line moved earlier under {strategy}: {times:?}"
         );
     }
+
+    let overlapping_srt = b"1\n00:00:01,234 --> 00:00:02,014\nPrev\n\n\
+2\n00:00:02,005 --> 00:00:03,007\nNext\n\n";
+    for (strategy, expected) in [
+        ("trim_previous", [(1, 1234, 2000), (2, 2005, 3007)]),
+        ("trim_next", [(1, 1234, 2014), (2, 2020, 3007)]),
+        ("shift_next", [(1, 1234, 2014), (2, 2020, 3020)]),
+    ] {
+        let srt = load_srt(overlapping_srt);
+        let mut docs = TestDocs::from_document(SubtitleDocument::new(srt.document));
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.fix_overlaps",
+            &json!({ "strategy": strategy }),
+        )
+        .unwrap();
+        assert_eq!(docs.line_times(), expected, "strategy={strategy}");
+    }
 }
 
 #[test]
@@ -802,6 +825,37 @@ Dialogue: 0,0:00:02.10,0:00:03.00,Default,,0,0,0,,Second
         let times = docs.line_times();
         assert_eq!(times[0], (1, 800, 2020));
         assert_eq!(times[1], (2, 2020, 3020));
+    }
+    {
+        let mut docs = TestDocs::from_ass(asym_script);
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.apply_lead",
+            &json!({ "lines": [1], "maxGapCloseMs": 250 }),
+        )
+        .unwrap();
+        assert_eq!(docs.line_times(), [(1, 1000, 2100), (2, 2100, 3000)]);
+    }
+    {
+        let srt = load_srt(b"1\n00:00:01,234 --> 00:00:02,005\nFirst\n\n");
+        let mut docs = TestDocs::from_document(SubtitleDocument::new(srt.document));
+        let mut host = ApiHost {
+            documents: Some(&mut docs),
+            ..ApiHost::default()
+        };
+        api.call(
+            &mut host,
+            &caller,
+            "timing.apply_lead",
+            &json!({ "leadOutMs": 100 }),
+        )
+        .unwrap();
+        assert_eq!(docs.line_times(), [(1, 1234, 2100)]);
     }
 
     let subset_script = "\
@@ -981,7 +1035,7 @@ Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.50,0:00:01.00,Default,,0,0,0,,Alpha
-Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Beta
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Beta {tail
 Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Gamma
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Delta
 ";
@@ -1019,6 +1073,10 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Delta
             &json!({ "program": "auto" }),
         )
         .unwrap();
+    assert_eq!(
+        sparse_aligner.seen[0].text,
+        "Alpha\nBeta {tail\nGamma\nDelta"
+    );
     assert_eq!(sparse["words"][0]["startMs"], json!(0));
     assert_eq!(sparse["affectedCount"], json!(2));
     assert_eq!(

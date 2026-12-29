@@ -91,6 +91,24 @@ pub fn field_json(spec: Option<&FieldSpec>, value: &Value) -> Value {
     value.clone()
 }
 
+pub(crate) fn point_slots(value: &Value) -> [Value; 2] {
+    match value.as_array().map(Vec::as_slice) {
+        Some([x, y]) => [x.clone(), y.clone()],
+        _ => [Value::from(0), Value::from(0)],
+    }
+}
+
+pub(crate) fn with_own_slots(node: &GraphNode, field: &str, value: &Value) -> Value {
+    match value.as_array().map(Vec::as_slice) {
+        Some([x, y]) if x.is_null() || y.is_null() => {
+            let [own_x, own_y] = point_slots(&node_field(node, field));
+            let or_own = |slot: &Value, own| if slot.is_null() { own } else { slot.clone() };
+            Value::Array(vec![or_own(x, own_x), or_own(y, own_y)])
+        }
+        _ => value.clone(),
+    }
+}
+
 pub(crate) fn format_num(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{}", v as i64)

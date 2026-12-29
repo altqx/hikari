@@ -720,7 +720,7 @@ fn audio_from_video_command(
     Ok(json!({ "opening": true }))
 }
 
-fn open_audio_path(cx: &App) -> Option<PathBuf> {
+pub(crate) fn open_audio_path(cx: &App) -> Option<PathBuf> {
     window_state::<AppAudioHandle>(cx)?.path.clone()
 }
 

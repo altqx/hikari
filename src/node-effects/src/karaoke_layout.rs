@@ -1,5 +1,5 @@
-use hikari_cmath_sys::ExactMaths;
 use std::collections::BTreeMap;
+use std::num::IntErrorKind;
 
 use hikari_document::SubtitleDocument;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
@@ -119,10 +119,10 @@ impl StyleInfo {
             .unwrap_or_else(|| "Arial".to_owned());
         let flag = |idx: usize| -> bool {
             f.get(idx)
-                .map(|s| parse_prefix_i64(s) != 0)
+                .map(|s| parse_prefix_i32(s) != 0)
                 .unwrap_or(false)
         };
-        let encoding = f.get(22).map(|s| parse_prefix_i64(s) as i32).unwrap_or(1);
+        let encoding = f.get(22).map(|s| parse_prefix_i32(s)).unwrap_or(1);
         TextMeasureStyle {
             font_family,
             font_size: self.fontsize,
@@ -207,41 +207,28 @@ pub fn number_text(v: f64) -> String {
             "0".to_owned()
         };
     }
-    let abs = v.abs();
-    let exp = abs.exact_log10().floor() as i32;
-    if (-4..14).contains(&exp) {
-        let dec = (13 - exp).max(0) as usize;
-        let mut s = format!("{v:.dec$}");
-        if s.contains('.') {
-            while s.ends_with('0') {
-                s.pop();
-            }
-            if s.ends_with('.') {
-                s.pop();
-            }
-        }
-        s
+    let scientific = format!("{v:.13e}");
+    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+        return scientific;
+    };
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    if (-4..14).contains(&exponent) {
+        let decimals = (13 - exponent) as usize;
+        return without_trailing_zeros(&format!("{v:.decimals$}")).to_owned();
+    }
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!(
+        "{}e{sign}{:02}",
+        without_trailing_zeros(mantissa),
+        exponent.unsigned_abs()
+    )
+}
+
+fn without_trailing_zeros(text: &str) -> &str {
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
     } else {
-        let raw = format!("{v:.13e}");
-        if let Some((mant, exp_part)) = raw.split_once('e') {
-            let mut m = mant.to_owned();
-            if m.contains('.') {
-                while m.ends_with('0') {
-                    m.pop();
-                }
-                if m.ends_with('.') {
-                    m.pop();
-                }
-            }
-            let e_num: i32 = exp_part.parse().unwrap_or(0);
-            if e_num >= 0 {
-                format!("{m}e+{e_num:02}")
-            } else {
-                format!("{m}e-{:02}", -e_num)
-            }
-        } else {
-            raw
-        }
+        text
     }
 }
 
@@ -253,12 +240,29 @@ pub enum CharSplit {
     CodePoints,
 }
 
-/// Splits `text` into grapheme clusters or Unicode scalar values.
-pub fn chars_of(text: &str, split: CharSplit) -> Vec<String> {
+fn push_plain_chars(text: &str, split: CharSplit, out: &mut Vec<String>) {
     match split {
-        CharSplit::CodePoints => text.chars().map(|c| c.to_string()).collect(),
-        CharSplit::Graphemes => text.graphemes(true).map(str::to_owned).collect(),
+        CharSplit::CodePoints => out.extend(text.chars().map(|c| c.to_string())),
+        CharSplit::Graphemes => out.extend(text.graphemes(true).map(str::to_owned)),
     }
+}
+
+pub fn chars_of(text: &str, split: CharSplit) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut plain_from = 0;
+    let mut at = 0;
+    while let Some(found) = text[at..].find('\\') {
+        let slash = at + found;
+        at = slash + 1;
+        if text[at..].starts_with(['N', 'n', 'h']) {
+            at += 1;
+            push_plain_chars(&text[plain_from..slash], split, &mut out);
+            out.push(text[slash..at].to_owned());
+            plain_from = at;
+        }
+    }
+    push_plain_chars(&text[plain_from..], split, &mut out);
+    out
 }
 
 /// Options controlling karaoke line layout.
@@ -451,7 +455,7 @@ pub fn parse_karaoke_syllables(raw: &str, start_ms: i64, end_ms: i64) -> Vec<Raw
         };
 
         let val_str = String::from_utf16_lossy(&tdata.value);
-        let kdur = (parse_prefix_i64(&val_str) as i32).saturating_mul(10);
+        let kdur = parse_prefix_i32(&val_str).saturating_mul(10);
         let mut ktext = Vec::new();
         if next_kstart >= 0 {
             let before_len = (tdata.start_text_pos as usize)
@@ -465,7 +469,7 @@ pub fn parse_karaoke_syllables(raw: &str, start_ms: i64, end_ms: i64) -> Vec<Raw
             ktext = utf16_replace_empty_braces(&ktext);
         }
         let start = ktime;
-        ktime += kdur;
+        ktime = ktime.saturating_add(kdur);
         let ktext_str = String::from_utf16_lossy(&ktext);
         let stripped = String::from_utf16_lossy(&utf16_without_blocks(&ktext));
         out.push(RawKaraokeSyllable {
@@ -498,7 +502,7 @@ pub fn written_script_resolution_doc(document: &SubtitleDocument) -> Resolution 
     let read = |key: &[u8]| -> i32 {
         document
             .script_info(key)
-            .map(|v| parse_prefix_i64(&String::from_utf8_lossy(v)) as i32)
+            .map(|v| parse_prefix_i32(&String::from_utf8_lossy(v)))
             .unwrap_or(0)
     };
     Resolution {
@@ -512,9 +516,9 @@ pub fn written_script_resolution_info(info: &[MacroInfoLine]) -> Resolution {
     let mut r = Resolution::default();
     for entry in info {
         if entry.key == "PlayResX" {
-            r.width = parse_prefix_i64(&entry.value) as i32;
+            r.width = parse_prefix_i32(&entry.value);
         } else if entry.key == "PlayResY" {
-            r.height = parse_prefix_i64(&entry.value) as i32;
+            r.height = parse_prefix_i32(&entry.value);
         }
     }
     r
@@ -1180,7 +1184,11 @@ impl<'a, 'b> Layout<'a, 'b> {
                 let mut list = Vec::new();
                 let mut at = s.left;
                 for c in chars_of(&s.stripped, options.split) {
-                    let w = self.measure(&styleref, &c, problems).width;
+                    let w = if matches!(c.as_str(), "\\N" | "\\n") {
+                        0.0
+                    } else {
+                        self.measure(&styleref, &c, problems).width
+                    };
                     let mut u = Unit {
                         text: c.clone(),
                         raw: c.clone(),
@@ -1289,7 +1297,7 @@ impl<'a, 'b> Layout<'a, 'b> {
     }
 }
 
-fn parse_prefix_i64(text: &str) -> i64 {
+fn parse_prefix_i32(text: &str) -> i32 {
     let trimmed = text.trim_start_matches([' ', '\t']);
     let mut end = 0usize;
     for (idx, b) in trimmed.bytes().enumerate() {
@@ -1301,7 +1309,13 @@ fn parse_prefix_i64(text: &str) -> i64 {
             break;
         }
     }
-    trimmed[..end].parse::<i64>().unwrap_or(0)
+    trimmed[..end]
+        .parse::<i32>()
+        .unwrap_or_else(|e| match e.kind() {
+            IntErrorKind::PosOverflow => i32::MAX,
+            IntErrorKind::NegOverflow => i32::MIN,
+            _ => 0,
+        })
 }
 
 fn parse_field_f64(fields: &[String], at: usize) -> f64 {
@@ -1415,11 +1429,18 @@ fn inline_fx(text: &str) -> String {
 }
 
 fn is_blank(text: &str, duration: f64, kara_ok: bool) -> bool {
-    if duration <= 0.0 && !kara_ok {
-        return true;
-    }
-    for ch in text.chars() {
-        if !matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{3000}') {
+    (duration <= 0.0 && !kara_ok) || is_blank_text(text)
+}
+
+pub(crate) fn is_blank_text(text: &str) -> bool {
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        let blank = match ch {
+            ' ' | '\t' | '\n' | '\r' | '\u{3000}' => true,
+            '\\' => matches!(chars.next(), Some('N' | 'n' | 'h')),
+            _ => false,
+        };
+        if !blank {
             return false;
         }
     }

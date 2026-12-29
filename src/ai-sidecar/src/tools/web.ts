@@ -2,7 +2,7 @@ import { errorDetail, ProviderError } from "../providers/errors";
 import { kKeyPlaceholder, type Relay, relayFetch } from "../providers/relay";
 import type { SearchService } from "../providers/types";
 import { tool, type Tool } from "./catalogue";
-import type { CallToolResult, SearchFailure, ToolSource } from "./toolset";
+import type { CallToolResult, SearchFailure, ToolCallContext, ToolSource } from "./toolset";
 
 type Json = Record<string, unknown>;
 
@@ -143,7 +143,7 @@ export function whileOn(source: ToolSource, on: () => boolean): ToolSource {
         group: source.group,
         description: source.description,
         tools: () => (on() ? source.tools() : []),
-        call: (name, args) => source.call(name, args),
+        call: (name, args, context) => source.call(name, args, context),
     };
 }
 
@@ -213,11 +213,13 @@ export class WebSearch implements ToolSource {
         return kServices[service].read ? [kSearchTool, kReadTool] : [kSearchTool];
     }
 
-    async call(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+    async call(name: string, args: Record<string, unknown>, context?: ToolCallContext): Promise<CallToolResult> {
         const service = this.service();
         if (!service)
             return failure("Web search is off in Settings › AI.");
-        const fetchFn = relayFetch(this.relay, { kind: "search", id: service });
+        const relayed = relayFetch(this.relay, { kind: "search", id: service });
+        const fetchFn = ((input: string | URL | Request, init?: RequestInit) =>
+            relayed(input, { ...init, signal: context?.signal })) as typeof fetch;
         try {
             if (name === "web_search") {
                 const { query, count = kDefaultCount } = args;

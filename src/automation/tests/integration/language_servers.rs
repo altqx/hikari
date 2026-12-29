@@ -1,10 +1,10 @@
 use hikari_ass::load_ass;
 use hikari_automation::{
     DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblemFix,
-    LanguageProblemsStore, LanguageServerConfig, LanguageServerLimits, LanguageServerState,
-    LanguageServers, LanguageServersWiring, OpenDocument, ProblemEdit, RegisteredLanguageServer,
-    ServerScope, StoppedLanguageServer, TagHandling, blank_tags, diagnostic_problems, quick_fix,
-    server_text,
+    LanguageProblemsStore, LanguageRequest, LanguageServerConfig, LanguageServerLimits,
+    LanguageServerState, LanguageServers, LanguageServersWiring, OpenDocument, ProblemEdit,
+    RegisteredLanguageServer, ServerScope, StoppedLanguageServer, TagHandling, blank_tags,
+    diagnostic_problems, quick_fix, server_text,
 };
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_seams::{ProblemMarkersStore, ProcessHandle, StartedProcess};
@@ -106,6 +106,7 @@ struct TestEnv {
     open: Arc<Mutex<bool>>,
     editing: Arc<Mutex<Option<LineId>>>,
     state_changes: Arc<AtomicUsize>,
+    sync_ms: u64,
 }
 
 impl TestEnv {
@@ -135,12 +136,13 @@ impl TestEnv {
             open: Arc::new(Mutex::new(true)),
             editing: Arc::new(Mutex::new(None)),
             state_changes: Arc::new(AtomicUsize::new(0)),
+            sync_ms: 10,
         }
     }
 
     fn build(&self) -> LanguageServers {
         let limits = LanguageServerLimits {
-            sync_ms: 10,
+            sync_ms: self.sync_ms,
             ..Default::default()
         };
 
@@ -354,6 +356,21 @@ fn a_server_sees_the_document_and_its_diagnostics_become_problems() {
         .logged("shutdown")
         == 1));
     assert_eq!(env.logged("init "), 1);
+}
+
+#[test]
+fn a_single_threaded_server_answers_a_quick_fix_request_for_every_line() {
+    const LINES: usize = 480;
+    let env = TestEnv::new();
+    let bad = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,bad\n".repeat(LINES);
+    *env.session.lock().unwrap() =
+        DocumentSession::new(load_doc(&format!("[Events]\n{bad}")), false);
+    let ls = env.build();
+    ls.servers_changed();
+    assert!(wait_until(Duration::from_secs(20), || {
+        let held = env.held();
+        held.len() == LINES && held.iter().all(|h| !h.problem.fixes.is_empty())
+    }));
 }
 
 #[test]
@@ -610,6 +627,48 @@ fn a_real_typos_server_marks_and_fixes_a_misspelling() {
             text: "the".to_owned()
         }]
     );
+}
+
+#[test]
+fn a_line_scope_server_is_not_sent_an_edit_that_was_undone() {
+    let mut env = TestEnv::new();
+    env.sync_ms = 60_000;
+    env.servers.lock().unwrap()[0].config.scope = ServerScope::Line;
+    let first_id = env
+        .session
+        .lock()
+        .unwrap()
+        .document()
+        .lines()
+        .next()
+        .unwrap()
+        .id;
+    *env.editing.lock().unwrap() = Some(first_id);
+    let ls = env.build();
+    ls.servers_changed();
+    assert!(wait_until(Duration::from_secs(10), || env.held().len() == 1));
+
+    {
+        let mut s = env.session.lock().unwrap();
+        assert!(s.edit_draft_text(first_id, b"all good".to_vec()));
+        assert!(s.commit_draft());
+    }
+    ls.sync();
+    assert!(env.session.lock().unwrap().undo());
+    ls.sync();
+    ls.complete(
+        &LanguageRequest {
+            document: 1,
+            line: first_id.0,
+            field: "text".to_owned(),
+            ..LanguageRequest::default()
+        },
+        Box::new(|_| {}),
+    );
+    assert!(wait_until(Duration::from_secs(10), || env
+        .logged("complete ")
+        == 1));
+    assert_eq!(env.logged("change "), 0);
 }
 
 #[test]

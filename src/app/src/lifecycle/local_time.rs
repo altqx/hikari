@@ -1,7 +1,7 @@
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hikari_os_hooks::{UserLocaleFormats, user_locale_formats};
-use hikari_workspace::{LocalTime, system_local_time};
+use hikari_workspace::{LocalTime, local_day_start, system_local_time};
 use icu_calendar::{Date, Gregorian};
 use icu_datetime::fieldsets::{T, YMD};
 use icu_datetime::input::Time;
@@ -40,8 +40,18 @@ thread_local! {
     };
 }
 
+fn time_of(ms: i64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(ms.max(0) as u64)
+}
+
 pub(crate) fn local(ms: i64) -> LocalTime {
-    system_local_time(UNIX_EPOCH + Duration::from_millis(ms.max(0) as u64))
+    system_local_time(time_of(ms))
+}
+
+pub(crate) fn day_start_ms(days_back: i64, now: i64) -> i64 {
+    local_day_start(time_of(now), days_back)
+        .and_then(|start| start.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as i64)
 }
 
 /// `QLocale::system().toString(time, QLocale::ShortFormat)`.

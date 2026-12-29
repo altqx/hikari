@@ -980,10 +980,6 @@ agent-visual-frame-unavailable = ไม่มีตัวอย่างเฟ�
 
 agent-clip-preview-title = คลิปตัวอย่างแบบฝังซับ
 
-agent-clip-play = เล่น
-
-agent-clip-pause = หยุดชั่วคราว
-
 agent-clip-open = เปิดตัวอย่าง
 
 agent-clip-jump = ข้ามไปจุดเริ่มต้น
@@ -999,6 +995,8 @@ agent-batch-mode-hss = แพตช์ HSS
 agent-batch-mode-apply = แก้ไขแบบกลุ่ม
 
 agent-batch-dry-run = ทดสอบการทำงาน
+
+agent-batch-not-applied = ยังไม่ได้นำไปใช้
 
 agent-batch-affected-lines =
     { $count ->
@@ -1168,6 +1166,8 @@ agent-swarm-bible-empty = ยังไม่ได้โหลดอภิธา
 
 agent-swarm-bible-lock = ล็อก
 
+agent-swarm-bible-lock-failed = คำศัพท์นี้ถูกล็อกเฉพาะการทำงานรอบนี้ อัปเดต GLOSSARY.md ไม่ได้
+
 agent-swarm-bible-conflict = ข้อขัดแย้ง
 
 agent-swarm-bible-policy-locked = ล็อกแล้ว
@@ -1231,6 +1231,8 @@ agent-swarm-board-placeholder-all = ส่งข้อความถึงบ�
 agent-swarm-board-target-all = ทั้งหมด
 
 agent-swarm-board-send = ส่ง
+
+agent-swarm-message-unsent = ส่งข้อความของคุณไปยัง Swarm ไม่ได้ โปรดลองอีกครั้ง
 
 agent-swarm-board-seq = #{ $seq }
 

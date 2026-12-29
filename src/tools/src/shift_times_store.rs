@@ -45,6 +45,14 @@ impl<S: SettingsStorage> ShiftSettingsSource for Settings<S> {
     }
 }
 
+pub fn postprocessor_filter_ids(source: &impl ShiftSettingsSource) -> (&'static str, &'static str) {
+    if source.stored(ids::POSTPROCESSOR_WHICH_LINES) {
+        (ids::POSTPROCESSOR_WHICH_LINES, ids::POSTPROCESSOR_STYLES)
+    } else {
+        (ids::SHIFT_TIMES_WHICH_LINES, ids::SHIFT_TIMES_STYLES)
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ToolPresets {
     tiers: TieredPresets,
@@ -120,11 +128,7 @@ impl ShiftTimesState {
             center_times: on(64),
             ..ShiftTimesSettings::default()
         };
-        let (lines_id, styles_id) = if source.stored(ids::POSTPROCESSOR_WHICH_LINES) {
-            (ids::POSTPROCESSOR_WHICH_LINES, ids::POSTPROCESSOR_STYLES)
-        } else {
-            (ids::SHIFT_TIMES_WHICH_LINES, ids::SHIFT_TIMES_STYLES)
-        };
+        let (lines_id, styles_id) = postprocessor_filter_ids(source);
 
         let mut shift = ToolPresets::new(
             &source.list(ids::SHIFT_TIMES_PRESETS),

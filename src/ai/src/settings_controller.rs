@@ -179,6 +179,7 @@ pub struct SearchState {
 
 struct Probed {
     provider: Provider,
+    typed_key: String,
     models: Vec<Model>,
 }
 

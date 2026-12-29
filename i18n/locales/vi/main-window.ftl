@@ -508,6 +508,12 @@ main-window-you-already-have-the-latest = Bạn đang dùng phiên bản mới n
 
 main-window-cannot-check-for-updates = Không thể kiểm tra cập nhật
 
+main-window-update-skipped-unread = Đã bỏ qua { $arg1 }: không thể đọc tệp kê khai cập nhật ({ $arg2 }).
+
+main-window-update-skipped-signature = Đã bỏ qua { $arg1 }: không thể xác minh tệp kê khai cập nhật ({ $arg2 }).
+
+main-window-update-skipped-invalid = Đã bỏ qua { $arg1 }: tệp kê khai cập nhật không hợp lệ.
+
 main-window-a-new-version-is-available = Đã có phiên bản mới
 
 main-window-this-version-needs-windows-or = Phiên bản này cần Windows { $arg1 } trở lên.

@@ -121,7 +121,7 @@ impl Hasher for FxHasher {
 type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 pub const MAX_RELATIVE_PATH: usize = 1024;
-pub const MAX_FOLDER_ENTRIES: usize = 2_000;
+pub const MAX_FOLDER_ENTRIES: usize = 4096;
 
 const FORBIDDEN_CHARS: &str = "\\:*?\"<>|";
 
@@ -218,12 +218,17 @@ pub fn path_inside(folder: &Path, relative: &str) -> Result<PathBuf, String> {
 }
 
 pub fn glob_matches(pattern: &str, text: &str) -> bool {
+    let below_no_folder = pattern.strip_prefix("**/");
     glob_match_bytes(pattern.as_bytes(), text.as_bytes())
+        || below_no_folder.is_some_and(|rest| glob_matches(rest, text))
 }
 
 fn glob_match_bytes(pattern: &[u8], text: &[u8]) -> bool {
     if pattern.is_empty() {
         return text.is_empty();
+    }
+    if pattern.starts_with(b"/**/") && glob_match_bytes(&pattern[3..], text) {
+        return true;
     }
     if pattern.starts_with(b"**") {
         for skip in 0..=text.len() {
@@ -247,12 +252,12 @@ fn glob_match_bytes(pattern: &[u8], text: &[u8]) -> bool {
     if text.is_empty() {
         return false;
     }
-    let one = if pattern[0] == b'?' {
-        text[0] != b'/'
-    } else {
-        pattern[0].eq_ignore_ascii_case(&text[0])
-    };
-    one && glob_match_bytes(&pattern[1..], &text[1..])
+    if pattern[0] == b'?' {
+        let is_inside_char = |byte: &&u8| **byte & 0xC0 == 0x80;
+        let char_len = 1 + text[1..].iter().take_while(is_inside_char).count();
+        return text[0] != b'/' && glob_match_bytes(&pattern[1..], &text[char_len..]);
+    }
+    pattern[0].eq_ignore_ascii_case(&text[0]) && glob_match_bytes(&pattern[1..], &text[1..])
 }
 
 pub fn excluded_path(relative: &str, folder: bool, globs: &[String]) -> bool {
@@ -263,6 +268,7 @@ pub fn excluded_path(relative: &str, folder: bool, globs: &[String]) -> bool {
             continue;
         }
         let anchored = core.contains('/');
+        let core = core.strip_prefix('/').unwrap_or(core);
         let mut start = 0usize;
         while start <= relative.len() {
             let end = relative[start..]
@@ -685,6 +691,22 @@ mod tests {
             std::fs::read_to_string(data.join("new/later.txt")).unwrap(),
             "later"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_listing_is_cut_only_past_4096_entries() {
+        let (root, data, _) = temp_tree("many");
+        let many = data.join("many");
+        std::fs::create_dir(&many).unwrap();
+        for i in 0..4096 {
+            std::fs::File::create(many.join(format!("{i:04}"))).unwrap();
+        }
+        let full = folder_entries(&data, &many).unwrap();
+        assert_eq!((full.entries.len(), full.truncated), (4096, false));
+        std::fs::File::create(many.join("4096")).unwrap();
+        let cut = folder_entries(&data, &many).unwrap();
+        assert_eq!((cut.entries.len(), cut.truncated), (4096, true));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -152,7 +152,7 @@ fonts-move-to-project = Pindahkan ke proyek
 
 fonts-choose-font-catalogue-file = Pilih berkas katalog fon
 
-fonts-text-files-txt = Berkas teks (*.txt)
+fonts-font-catalogue-files = Berkas katalog fon (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = Pilih folder tujuan untuk fon yang disalin
 

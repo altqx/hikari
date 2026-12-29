@@ -254,7 +254,8 @@ describe("$swarm runtime", () => {
             wake: false,
         });
         expect(sharded.map((w) => w.name)).toEqual(["qc-1", "qc-2"]);
-        expect(swarm.workerHistory("qc-1")).toHaveLength(1);
+        expect(swarm.workerHistory("qc-1")).toHaveLength(2);
+        expect(JSON.stringify(swarm.workerHistory("qc-1")[1])).toContain("Verify segments");
 
         swarm.addWorkers({
             name: "tl-a",
@@ -432,7 +433,7 @@ describe("$swarm runtime", () => {
             coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
             coordinatorMode: "auto",
         });
-        const tools = new SwarmTools(() => runtime, "coordinator", true);
+        const tools = new SwarmTools(() => runtime, "coordinator", () => true);
 
         const titleRes = await tools.call("swarm_title", {
             title: "Ep 04 Swarm",
@@ -487,6 +488,12 @@ describe("$swarm runtime", () => {
         expect(sent.some((e) => (e.params as SwarmEvent).event === "title_updated")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "board_posted")).toBe(true);
         expect(sent.some((e) => (e.params as SwarmEvent).event === "state_changed")).toBe(true);
+
+        await hostPeer.request(Method.sessionClose, { sessionId: "coord-1" });
+        expect(sidecar.swarms.forSession("coord-1")).toBe(runtime);
+        await hostPeer.request(Method.sessionClose, { sessionId: "coord-1", discard: true });
+        expect(sidecar.swarms.forSession("coord-1")).toBeUndefined();
+        expect(sidecar.swarms.listSnapshots()).toEqual([]);
     });
 
     test("worker posting while working does not skip unread mentions queued for pendingWake", async () => {
@@ -604,7 +611,7 @@ describe("$swarm runtime", () => {
         swarm.addWorkers({ name: "w-busy", brief: "Busy worker", mode: "auto" });
         await workerStarted.promise;
 
-        const idleTools = new SwarmTools(() => swarm, "w-idle", true);
+        const idleTools = new SwarmTools(() => swarm, "w-idle", () => true);
         expect((await idleTools.call("swarm_title", { title: "Hijack" })).isError).toBe(true);
         expect((await idleTools.call("swarm_post", { from: "coordinator", body: "spoof" })).isError).toBe(true);
         expect((await idleTools.call("swarm_kill", { worker: "w-busy" })).isError).toBe(true);
@@ -614,19 +621,10 @@ describe("$swarm runtime", () => {
         })).isError).toBe(true);
         expect((await idleTools.call("swarm_add", {
             name: "helper",
-            brief: "escalate",
-            mode: "auto",
-            wake: false,
-        })).isError).toBe(true);
-
-        const helperRes = await idleTools.call("swarm_add", {
-            name: "helper",
-            brief: "manual helper",
+            brief: "Write outside my lease",
             mode: "manual",
             wake: false,
-        });
-        expect(helperRes.isError).toBeUndefined();
-        expect((await idleTools.call("swarm_kill", { worker: "helper" })).isError).toBeUndefined();
+        })).isError).toBe(true);
 
         const beforeModel = swarm.snapshot().workers.find((w) => w.name === "w-idle")!.model;
         expect(() => swarm.switchModel({
@@ -650,7 +648,7 @@ describe("$swarm runtime", () => {
         const enc = new TextEncoder();
         hostPeer = new Peer((line) => sidecarPeer.feed(enc.encode(line)), () => {});
         sidecarPeer = new Peer((line) => hostPeer.feed(enc.encode(line)), () => {});
-        const sidecar = new Sidecar(sidecarPeer, {
+        new Sidecar(sidecarPeer, {
             buildId: "test",
             hikariApiVersion: 1,
             version: "0.1.0",
@@ -663,15 +661,16 @@ describe("$swarm runtime", () => {
             delegate: true,
             mode: "manual",
         });
-        const manualRuntime = sidecar.swarms.forSession("manual-sess")
-            ?? sidecar.swarms.getOrCreate({
-                sessionId: "manual-sess",
-                coordinatorModel: { providerId: "anthropic", model: "claude-sonnet-4-6" },
-                coordinatorMode: "manual",
-            });
-        expect(manualRuntime.snapshot().coordinatorMode).toBe("manual");
-        expect(() => manualRuntime.addWorkers({ name: "bad", brief: "escalate", mode: "auto" }))
-            .toThrow(/Mode escalation denied/);
+        const answer = await hostPeer.request(Method.mcpMessage, {
+            connection: "channel:manual-sess",
+            text: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+                name: "swarm_add",
+                arguments: { name: "bad", brief: "escalate", mode: "auto", wake: false },
+            } }),
+        }) as { reply: string };
+        const refused = JSON.parse(answer.reply).result;
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0].text).toContain("Mode escalation denied");
     });
 
     test("fails closed on malformed scopes, sharded writable self-overlap, @all echo, paused wakes, timestamps, and multi-artifact QA", async () => {
@@ -685,7 +684,7 @@ describe("$swarm runtime", () => {
                 return { replyText: ctx.worker.name === "w1" ? "@all echo attempt @04:12.400 user@example.com" : "ok" };
             },
         });
-        const tools = new SwarmTools(() => swarm, "coordinator", true);
+        const tools = new SwarmTools(() => swarm, "coordinator", () => true);
 
         expect((await tools.call("swarm_add", {
             name: "bad-range",
@@ -706,6 +705,16 @@ describe("$swarm runtime", () => {
             scope: { kind: "lineField", document: 1, lineRange: [1, 10], fields: ["text"] },
             wake: false,
         })).isError).toBe(true);
+
+        expect((await tools.call("swarm_add", { name: "bad-mode", brief: "unknown mode", mode: "root", wake: false })).isError)
+            .toBe(true);
+        for (const plan of [
+            { tasks: [{ id: "t1", title: "Act 1", status: "completed" }] },
+            { tasks: [{ id: "t1", status: "done" }] },
+            { groups: [{ id: "g1", title: "TL", status: "done" }] },
+        ])
+            expect((await tools.call("swarm_plan_update", plan)).isError).toBe(true);
+        expect(swarm.snapshot().plan).toBeUndefined();
 
         const disjointShards = await tools.call("swarm_add", {
             name: "tl",

@@ -18,7 +18,7 @@ function walk(value: unknown, visit: (key: string, value: unknown) => void): voi
 }
 
 describe("the generated types", () => {
-    test("match HA1's reference; run `bun tools/gen-api.ts` after changing api.json", () => {
+    test("match HA1's reference; run `bun tools/gen-api.ts` after changing src/api/data/reference-v1.json", () => {
         expect(readFileSync(kTypesFile, "utf8")).toBe(generate(reference));
     });
 });

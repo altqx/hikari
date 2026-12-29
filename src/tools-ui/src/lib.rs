@@ -55,8 +55,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::hss_export::HssExport;
 use gpui::{App, BorrowAppContext as _};
-use hikari_document::{DocumentId, DocumentSession, LineId};
+use hikari_document::{DocumentId, DocumentSession, DraftProblem, LineId};
 use hikari_export::{ExportFormat, ExportOptions, export_document};
+use hikari_hss::{has_changed_generated_lines, without_source_stamp};
 use hikari_i18n::I18n;
 use hikari_seams::{NoopRegexEngine, RegexEngine};
 use hikari_shell::{
@@ -88,6 +89,16 @@ pub(crate) fn with_app_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     } else {
         with_bundled_i18n(f)
     }
+}
+
+pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str> {
+    if session.is_protected() || session.is_read_only() {
+        return Some("hss-generated-read-only");
+    }
+    session.draft_problem().map(|problem| match problem {
+        DraftProblem::EndBeforeStart => "editor-end-time-is-before-start",
+        DraftProblem::MarginOutOfRange => "editor-margins-must-be-between-0",
+    })
 }
 
 pub use export_dialog::{
@@ -565,7 +576,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     if !requested_filters.is_empty() {
         commit_pending_edits(cx);
     }
-    let (mut working_doc, mut options) = {
+    let (mut working_doc, mut options, is_ass_of_hss) = {
         let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
             return Err(CommandError::Execution("workspace unavailable".into()));
         };
@@ -591,12 +602,14 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             lines: scope.lines(&session_entity, cx),
             ..Default::default()
         };
-        match hss {
+        let is_ass_of_hss = hss.is_some() && target.format == ExportFormat::Ass;
+        let (document, options) = match hss {
             Some(hss) => hss
                 .compile(&document, &dest, target.format, &options)
                 .map_err(|why| CommandError::Execution(why.text(cx)))?,
             None => (document, options),
-        }
+        };
+        (document, options, is_ass_of_hss)
     };
 
     let mut ran_steps = Vec::new();
@@ -645,7 +658,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let reason = export_dialog::refusal_text(&exported.refusal, cx);
         return Err(CommandError::Execution(reason));
     }
-    let bytes = exported.bytes;
+    let mut bytes = exported.bytes;
+    if is_ass_of_hss && has_changed_generated_lines(&bytes) {
+        bytes = without_source_stamp(&bytes);
+    }
     export_dialog::write_export(&dest, &bytes)
         .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 

@@ -410,11 +410,18 @@ fn select_like(selection: &mut Selection, first: LineId, rest: &[LineId]) {
     }
 }
 
-fn is_graph_name(bytes: &[u8]) -> bool {
-    !bytes.is_empty()
-        && bytes
+fn is_graph_name(name: &[u8]) -> bool {
+    let is_karaoke = [b"karaoke", b"Karaoke"]
+        .iter()
+        .any(|word| memchr::memmem::find(name, *word).is_some());
+    !name.is_empty()
+        && !name.starts_with(b" ")
+        && !name.ends_with(b" ")
+        && !name.ends_with(b".")
+        && !is_karaoke
+        && !name
             .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b' ' | b'.'))
+            .any(|b| b.is_ascii_control() || b",/\\:*?\"<>|".contains(b))
 }
 
 pub fn is_foldable_generated_line(line: &Line) -> bool {
@@ -1303,6 +1310,11 @@ impl LineTableModel {
                     || (group_depth(&old_row.line) > 0
                         && (old_row.line.start.value != new_line.start.value
                             || old_row.line.end.value != new_line.end.value))
+                    || (old_row.run_index.is_some()
+                        && (old_row.line.start.value != new_line.start.value
+                            || old_row.line.end.value != new_line.end.value
+                            || old_row.line.style != new_line.style
+                            || old_row.line.effect != new_line.effect))
                 {
                     return false;
                 }

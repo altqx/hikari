@@ -307,6 +307,7 @@ mod tests {
         resources: BTreeMap<String, Vec<StoredVersion>>,
         inject_conflict_once: Option<(String, Vec<u8>)>,
         inject_error_once: Option<(String, String, u16)>,
+        during_next_put: Option<Box<dyn FnOnce() + Send>>,
         request_count: usize,
     }
 
@@ -320,6 +321,7 @@ mod tests {
                 resources: BTreeMap::new(),
                 inject_conflict_once: None,
                 inject_error_once: None,
+                during_next_put: None,
                 request_count: 0,
             }
         }
@@ -391,6 +393,10 @@ mod tests {
         fn inject_error_once(&self, method: &str, path: &str, status: u16) {
             let mut st = self.state.lock().unwrap();
             st.inject_error_once = Some((method.to_owned(), path.to_owned(), status));
+        }
+
+        fn run_during_next_put(&self, action: impl FnOnce() + Send + 'static) {
+            self.state.lock().unwrap().during_next_put = Some(Box::new(action));
         }
 
         fn latest_payload(&self, kind: &str) -> Option<SyncPayload> {
@@ -591,6 +597,9 @@ mod tests {
                     );
                 }
                 ("PUT", [kind]) => {
+                    if let Some(action) = st.during_next_put.take() {
+                        action();
+                    }
                     if let Some((inject_kind, inject_body)) = st.inject_conflict_once.take() {
                         if inject_kind == *kind {
                             let ver = st.next_version(inject_body);
@@ -1622,5 +1631,302 @@ mod tests {
         let _ = fs::remove_dir_all(&cache_a);
         let _ = fs::remove_dir_all(&machine_b);
         let _ = fs::remove_dir_all(&cache_b);
+    }
+
+    fn write_settings(dir: &Path, values: &[(&str, SettingValue)]) {
+        let mut storage = FileStorage::open(dir);
+        for (id, value) in values {
+            storage.write(find_setting(id).unwrap(), value.clone());
+        }
+        assert!(storage.flush());
+    }
+
+    fn read_setting(dir: &Path, id: &str) -> Option<SettingValue> {
+        FileStorage::read_only(dir, Defaults::default()).read(find_setting(id).unwrap())
+    }
+
+    fn preset_entry(amp: i64, updated_at: u64) -> SyncEntry {
+        SyncEntry::active(
+            json!({ "format": "json", "ext": "json", "body": { "amp": amp } }),
+            updated_at,
+        )
+    }
+
+    #[test]
+    fn resolving_a_conflict_keeps_edits_made_while_it_was_pending() {
+        let server = MockSyncServer::start();
+        let dir = temp_dir("pending-edits");
+        let cache = temp_dir("pending-edits-cache");
+        let clock = Arc::new(AtomicU64::new(1_766_700_000));
+        write_settings(
+            &dir,
+            &[
+                ("appearance.theme", SettingValue::Text("customBase".into())),
+                ("grid.cpsWarning", SettingValue::Int(16)),
+            ],
+        );
+        let presets = dir.join("presets/karaoke");
+        fs::create_dir_all(&presets).unwrap();
+        fs::write(presets.join("bounce.json"), r#"{"amp":1}"#).unwrap();
+        let mut engine = build_engine(&server.base_url, &dir, &cache, Arc::clone(&clock));
+        engine
+            .complete_opt_in(
+                true,
+                [SyncKindId::Settings, SyncKindId::Presets]
+                    .into_iter()
+                    .collect(),
+            )
+            .unwrap();
+        engine.sync_now().unwrap();
+
+        clock.store(1_766_700_300, Ordering::Relaxed);
+        write_settings(
+            &dir,
+            &[("appearance.theme", SettingValue::Text("light".into()))],
+        );
+        fs::write(presets.join("bounce.json"), r#"{"amp":2}"#).unwrap();
+        let mut remote_settings = server.latest_payload("settings").unwrap();
+        remote_settings.entries.insert(
+            "appearance.theme".to_owned(),
+            SyncEntry::active(json!("highContrastLight"), 1_766_700_305),
+        );
+        server.seed_resource("settings", &remote_settings);
+        let mut remote_presets = server.latest_payload("presets").unwrap();
+        remote_presets.entries.insert(
+            "karaoke:bounce.json".to_owned(),
+            preset_entry(3, 1_766_700_305),
+        );
+        server.seed_resource("presets", &remote_presets);
+        engine.sync_now().unwrap();
+        assert_eq!(engine.conflicts().len(), 2);
+
+        write_settings(&dir, &[("grid.cpsWarning", SettingValue::Int(28))]);
+        fs::write(presets.join("new.json"), r#"{"amp":9}"#).unwrap();
+        engine
+            .resolve_conflict(SyncKindId::Settings, ConflictResolution::KeepLocal)
+            .unwrap();
+        engine
+            .resolve_conflict(SyncKindId::Presets, ConflictResolution::KeepRemote)
+            .unwrap();
+
+        assert!(engine.conflicts().is_empty());
+        assert_eq!(
+            read_setting(&dir, "appearance.theme"),
+            Some(SettingValue::Text("light".into()))
+        );
+        assert_eq!(
+            read_setting(&dir, "grid.cpsWarning"),
+            Some(SettingValue::Int(28))
+        );
+        assert_eq!(
+            server.latest_payload("settings").unwrap().entries["grid.cpsWarning"].value,
+            json!(28)
+        );
+        let bounce: Value =
+            serde_json::from_slice(&fs::read(presets.join("bounce.json")).unwrap()).unwrap();
+        assert_eq!(bounce, json!({ "amp": 3 }));
+        assert!(presets.join("new.json").is_file());
+        assert!(
+            server
+                .latest_payload("presets")
+                .unwrap()
+                .entries
+                .contains_key("karaoke:new.json")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn edits_saved_during_the_push_survive_applying_the_merge() {
+        let server = MockSyncServer::start();
+        let dir = temp_dir("in-flight");
+        let cache = temp_dir("in-flight-cache");
+        let clock = Arc::new(AtomicU64::new(1_766_700_000));
+        let presets = dir.join("presets/karaoke");
+        fs::create_dir_all(&presets).unwrap();
+        fs::write(presets.join("bounce.json"), r#"{"amp":1}"#).unwrap();
+        let mut engine = build_engine(&server.base_url, &dir, &cache, Arc::clone(&clock));
+        engine
+            .complete_opt_in(true, [SyncKindId::Presets].into_iter().collect())
+            .unwrap();
+        engine.sync_now().unwrap();
+
+        clock.store(1_766_700_300, Ordering::Relaxed);
+        fs::write(presets.join("bounce.json"), r#"{"amp":2}"#).unwrap();
+        let mut remote = server.latest_payload("presets").unwrap();
+        remote.entries.insert(
+            "karaoke:elsewhere.json".to_owned(),
+            preset_entry(5, 1_766_700_200),
+        );
+        server.seed_resource("presets", &remote);
+        let saved_in_flight = presets.join("new.json");
+        let path = saved_in_flight.clone();
+        server.run_during_next_put(move || fs::write(path, r#"{"amp":9}"#).unwrap());
+
+        engine.sync_now().unwrap();
+        assert!(presets.join("elsewhere.json").is_file());
+        assert!(saved_in_flight.is_file());
+
+        engine.sync_now().unwrap();
+        assert!(
+            server
+                .latest_payload("presets")
+                .unwrap()
+                .entries
+                .contains_key("karaoke:new.json")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn keeping_a_stale_remote_or_enabling_a_kind_fetches_the_manifest_again() {
+        let server = MockSyncServer::start();
+        let dir = temp_dir("stale-manifest");
+        let cache = temp_dir("stale-manifest-cache");
+        let clock = Arc::new(AtomicU64::new(1_766_700_000));
+        let preset = dir.join("presets/karaoke/bounce.json");
+        fs::create_dir_all(preset.parent().unwrap()).unwrap();
+        fs::write(&preset, r#"{"amp":1}"#).unwrap();
+        server.seed_resource(
+            "layouts",
+            &SyncPayload::new(BTreeMap::from([(
+                "Typeset".to_owned(),
+                SyncEntry::active(json!({ "name": "Typeset" }), 1_766_700_000),
+            )])),
+        );
+        let mut engine = build_engine(&server.base_url, &dir, &cache, Arc::clone(&clock));
+        engine
+            .complete_opt_in(true, [SyncKindId::Presets].into_iter().collect())
+            .unwrap();
+        engine.sync_now().unwrap();
+
+        fs::write(&preset, r#"{"amp":2}"#).unwrap();
+        for amp in [3, 4] {
+            let mut remote = server.latest_payload("presets").unwrap();
+            remote.entries.insert(
+                "karaoke:bounce.json".to_owned(),
+                preset_entry(amp, 1_766_700_100),
+            );
+            server.seed_resource("presets", &remote);
+            engine.sync_now().unwrap();
+        }
+        engine
+            .resolve_conflict(SyncKindId::Presets, ConflictResolution::KeepRemote)
+            .unwrap();
+        engine.sync_now().unwrap();
+        let pulled: Value = serde_json::from_slice(&fs::read(&preset).unwrap()).unwrap();
+        assert_eq!(pulled, json!({ "amp": 4 }));
+
+        assert!(engine.sync_now().unwrap().manifest_not_modified);
+        engine.set_kind_enabled(SyncKindId::Layouts, true).unwrap();
+        engine.sync_now().unwrap();
+        assert!(dir.join("layouts.json").is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn unreadable_local_files_are_never_synced_as_deletions() {
+        let server = MockSyncServer::start();
+        let (dir, cache) = (temp_dir("unreadable"), temp_dir("unreadable-cache"));
+        let clock = Arc::new(AtomicU64::new(1_766_700_000));
+        write_settings(&dir, &[("grid.cpsWarning", SettingValue::Int(16))]);
+        let mut engine = build_engine(&server.base_url, &dir, &cache, Arc::clone(&clock));
+        engine
+            .complete_opt_in(
+                true,
+                [SyncKindId::Settings, SyncKindId::Presets]
+                    .into_iter()
+                    .collect(),
+            )
+            .unwrap();
+        engine.sync_now().unwrap();
+
+        clock.store(1_766_700_300, Ordering::Relaxed);
+        let settings_file = dir.join("settings.toml");
+        fs::write(&settings_file, "this is = = not toml\n").unwrap();
+        fs::create_dir_all(dir.join("presets/karaoke")).unwrap();
+        fs::write(dir.join("presets/karaoke/bounce.json"), r#"{"amp":1}"#).unwrap();
+        assert!(matches!(
+            engine.sync_now(),
+            Err(AccountError::LocalStorage(_))
+        ));
+        assert_eq!(
+            server.latest_payload("settings").unwrap().entries["grid.cpsWarning"].value,
+            json!(16)
+        );
+        assert!(server.latest_payload("presets").is_some());
+
+        fs::remove_file(&settings_file).unwrap();
+        engine.forget_baseline(SyncKindId::Settings).unwrap();
+        engine.sync_now().unwrap();
+        assert_eq!(
+            read_setting(&dir, "grid.cpsWarning"),
+            Some(SettingValue::Int(16))
+        );
+
+        let presets = dir.join("presets/karaoke");
+        let too_large = " ".repeat(MAX_PRESET_BYTES + 1);
+        fs::write(presets.join("bounce.json"), &too_large).unwrap();
+        fs::write(presets.join("new.json"), r#"{"amp":9}"#).unwrap();
+        let mut remote = server.latest_payload("presets").unwrap();
+        remote.entries.insert(
+            "karaoke:elsewhere.json".to_owned(),
+            preset_entry(5, 1_766_700_300),
+        );
+        server.seed_resource("presets", &remote);
+        engine.sync_now().unwrap();
+        assert!(presets.join("elsewhere.json").is_file());
+        assert_eq!(
+            fs::read_to_string(presets.join("bounce.json")).unwrap(),
+            too_large
+        );
+        let pushed = server.latest_payload("presets").unwrap().entries;
+        assert!(pushed.contains_key("karaoke:new.json"));
+        assert!(!pushed["karaoke:bounce.json"].deleted);
+
+        for (kind, file) in [
+            (SyncKindId::Shortcuts, "hotkeys.toml"),
+            (SyncKindId::Layouts, "layouts.json"),
+            (SyncKindId::SnippetsAndNodes, "snippets.toml"),
+            (SyncKindId::SnippetsAndNodes, "node-effects/glow.json"),
+            (SyncKindId::Presets, "presets/ai-workflows/qc-pass.json"),
+        ] {
+            let root = temp_dir("unreadable-kind");
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "{ = broken").unwrap();
+            let adapter = default_sync_kinds(root.clone())
+                .into_iter()
+                .find(|adapter| adapter.kind_id() == kind)
+                .unwrap();
+            assert!(
+                matches!(adapter.read_local(), Err(AccountError::LocalStorage(_))),
+                "{file}"
+            );
+            let _ = fs::remove_dir_all(&root);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn layout_names_are_limited_by_characters_not_bytes() {
+        let dir = temp_dir("layout-names");
+        let kind = LayoutsSyncKind::new(dir.clone());
+        let name = "字".repeat(64);
+        let payload = SyncPayload::new(BTreeMap::from([(
+            name.clone(),
+            SyncEntry::active(json!({ "name": name }), 100),
+        )]));
+        kind.apply_local(&payload).unwrap();
+        assert!(kind.read_local().unwrap().contains_key(&name));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

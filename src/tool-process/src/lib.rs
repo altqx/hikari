@@ -234,6 +234,8 @@ enum FromPipe {
     ReadOut,
 }
 
+const NEVER_IN_TEXT: u8 = 0xFF;
+
 /// Written into a tool's pipes once it exited, to tell its last output from output still to come.
 #[derive(Debug, Clone, Copy)]
 struct Marker([u8; 16]);
@@ -244,6 +246,7 @@ impl Marker {
         let mut bytes = [0; 16];
         bytes[..8].copy_from_slice(&random());
         bytes[8..].copy_from_slice(&random());
+        bytes[0] = NEVER_IN_TEXT;
         Self(bytes)
     }
 
@@ -386,6 +389,14 @@ mod tests {
             }
             output.append(&mut read);
             assert_eq!(output, b"last linefrom a child", "{first}");
+        }
+    }
+
+    #[test]
+    fn a_finished_line_is_never_held_back() {
+        for _ in 0..4096 {
+            let mut read = b"#GUI#progress 50%\n".to_vec();
+            assert_eq!(Marker::new().take_out(&mut read), Err(0));
         }
     }
 

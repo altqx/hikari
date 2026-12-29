@@ -77,8 +77,8 @@ fn joins_by_underscore(kind: FileKind) -> bool {
     )
 }
 
-fn char_matches_set(mut set: &[u8], c: u8) -> bool {
-    let negated = matches!(set.first(), Some(b'!' | b'^'));
+fn char_matches_set(mut set: &[char], c: char) -> bool {
+    let negated = matches!(set.first(), Some('!' | '^'));
     if negated {
         set = &set[1..];
     }
@@ -86,7 +86,7 @@ fn char_matches_set(mut set: &[u8], c: u8) -> bool {
     let mut found = false;
     let mut i = 0;
     while i < set.len() {
-        if i + 2 < set.len() && set[i + 1] == b'-' {
+        if i + 2 < set.len() && set[i + 1] == '-' {
             let lo = set[i].to_ascii_lowercase();
             let hi = set[i + 2].to_ascii_lowercase();
             if lc >= lo && lc <= hi {
@@ -108,33 +108,33 @@ enum GlobAtom<'a> {
     DoubleStar,
     DoubleStarSlash,
     AnyChar,
-    CharSet(&'a [u8]),
-    Literal(u8),
+    CharSet(&'a [char]),
+    Literal(char),
 }
 
-fn parse_glob_atoms(pattern: &[u8]) -> Vec<GlobAtom<'_>> {
+fn parse_glob_atoms(pattern: &[char]) -> Vec<GlobAtom<'_>> {
     let mut atoms = Vec::with_capacity(pattern.len());
     let mut i = 0;
     while i < pattern.len() {
         let p = pattern[i];
-        if p == b'*' {
-            if pattern[i..].starts_with(b"**/") {
+        if p == '*' {
+            if pattern[i..].starts_with(&['*', '*', '/']) {
                 atoms.push(GlobAtom::DoubleStarSlash);
                 i += 3;
-            } else if pattern[i..].starts_with(b"**") {
+            } else if pattern[i..].starts_with(&['*', '*']) {
                 atoms.push(GlobAtom::DoubleStar);
                 i += 2;
             } else {
                 atoms.push(GlobAtom::Star);
                 i += 1;
             }
-        } else if p == b'?' {
+        } else if p == '?' {
             atoms.push(GlobAtom::AnyChar);
             i += 1;
-        } else if p == b'[' {
+        } else if p == '[' {
             let close = pattern
                 .get(i + 2..)
-                .and_then(|tail| tail.iter().position(|&b| b == b']'))
+                .and_then(|tail| tail.iter().position(|&c| c == ']'))
                 .map(|pos| i + 2 + pos);
             match close {
                 Some(close) => {
@@ -142,7 +142,7 @@ fn parse_glob_atoms(pattern: &[u8]) -> Vec<GlobAtom<'_>> {
                     i = close + 1;
                 }
                 None => {
-                    atoms.push(GlobAtom::Literal(b'['));
+                    atoms.push(GlobAtom::Literal('['));
                     i += 1;
                 }
             }
@@ -154,8 +154,10 @@ fn parse_glob_atoms(pattern: &[u8]) -> Vec<GlobAtom<'_>> {
     atoms
 }
 
-fn match_glob_bytes(pattern: &[u8], text: &[u8]) -> bool {
-    let atoms = parse_glob_atoms(pattern);
+fn match_glob(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let atoms = parse_glob_atoms(&pattern);
     let t_len = text.len();
     let mut next = vec![false; t_len + 1];
     let mut curr = vec![false; t_len + 1];
@@ -167,7 +169,7 @@ fn match_glob_bytes(pattern: &[u8], text: &[u8]) -> bool {
             GlobAtom::Star => {
                 let mut seg_match = false;
                 for j in (0..=t_len).rev() {
-                    if j < t_len && text[j] == b'/' {
+                    if j < t_len && text[j] == '/' {
                         seg_match = false;
                     }
                     if next[j] {
@@ -188,7 +190,7 @@ fn match_glob_bytes(pattern: &[u8], text: &[u8]) -> bool {
             GlobAtom::DoubleStarSlash => {
                 let mut slash_match = false;
                 for j in (0..=t_len).rev() {
-                    if j < t_len && text[j] == b'/' && next[j + 1] {
+                    if j < t_len && text[j] == '/' && next[j + 1] {
                         slash_match = true;
                     }
                     curr[j] = next[j] || slash_match;
@@ -196,17 +198,17 @@ fn match_glob_bytes(pattern: &[u8], text: &[u8]) -> bool {
             }
             GlobAtom::AnyChar => {
                 for j in 0..t_len {
-                    curr[j] = text[j] != b'/' && next[j + 1];
+                    curr[j] = text[j] != '/' && next[j + 1];
                 }
             }
             GlobAtom::CharSet(set) => {
                 for j in 0..t_len {
-                    curr[j] = text[j] != b'/' && char_matches_set(set, text[j]) && next[j + 1];
+                    curr[j] = text[j] != '/' && char_matches_set(set, text[j]) && next[j + 1];
                 }
             }
-            GlobAtom::Literal(byte) => {
+            GlobAtom::Literal(c) => {
                 for j in 0..t_len {
-                    curr[j] = byte.eq_ignore_ascii_case(&text[j]) && next[j + 1];
+                    curr[j] = c.eq_ignore_ascii_case(&text[j]) && next[j + 1];
                 }
             }
         }
@@ -305,7 +307,7 @@ pub fn natural_less(a: &str, b: &str) -> bool {
 /// Matches an explorer glob against a file name or `/`-separated relative path.
 pub fn glob_matches(pattern: &str, text: &str) -> bool {
     let pattern = pattern.strip_prefix('/').unwrap_or(pattern);
-    !pattern.is_empty() && match_glob_bytes(pattern.as_bytes(), text.as_bytes())
+    !pattern.is_empty() && match_glob(pattern, text)
 }
 
 /// Returns whether any exclude glob in `filter` matches `name` or `relative`.

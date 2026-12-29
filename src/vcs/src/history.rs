@@ -114,7 +114,8 @@ impl Version {
     }
 
     fn before(&self, line: usize, older: &Self) -> Before {
-        if self.bytes == older.bytes {
+        let is_same_file = !self.bytes.is_empty() && self.bytes == older.bytes;
+        if is_same_file {
             return Before::Same(line);
         }
         if let (Some(ids), Some(older_ids)) = (&self.ids, &older.ids) {

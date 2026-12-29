@@ -30,6 +30,16 @@ use crate::review::{
 use crate::widgets::{ICON_PX, hairline, item_row, question, themed_icon, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
+pub(crate) fn files_not_kept_message(cx: &App) -> MessageBoxSpec {
+    MessageBoxSpec {
+        title: tr_cx(cx, "review-keep-all").to_string(),
+        text: tr_cx(cx, "review-some-files-weren-t-kept").to_string(),
+        detail: Some(tr_cx(cx, "review-they-changed-on-disk-after").to_string()),
+        severity: NoticeSeverity::Warning,
+        ..MessageBoxSpec::default()
+    }
+}
+
 pub struct ReviewPanelRegistration;
 
 impl PanelRegistration for ReviewPanelRegistration {
@@ -305,8 +315,11 @@ impl ReviewPanelView {
     }
 
     fn keep(&mut self, change: Option<u64>, item: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(hub) = review_hub(cx) {
-            hub.update(cx, |h, cx| h.keep(change, item, cx));
+        let Some(hub) = review_hub(cx) else {
+            return;
+        };
+        if !hub.update(cx, |h, cx| h.keep(change, item, cx)) {
+            self.tell(files_not_kept_message(cx), cx);
         }
     }
 
@@ -335,9 +348,6 @@ impl ReviewPanelView {
     }
 
     fn tell_file_not_written(&self, cx: &mut Context<Self>) {
-        let Some(messages) = &self.messages else {
-            return;
-        };
         let message = MessageBoxSpec {
             title: tr_cx(cx, "review-keep").to_string(),
             text: tr_cx(cx, "review-the-file-couldn-t-be").to_string(),
@@ -345,7 +355,13 @@ impl ReviewPanelView {
             severity: NoticeSeverity::Error,
             ..MessageBoxSpec::default()
         };
-        messages.update(cx, |messages, cx| messages.ask(message, None, cx));
+        self.tell(message, cx);
+    }
+
+    fn tell(&self, message: MessageBoxSpec, cx: &mut Context<Self>) {
+        if let Some(messages) = &self.messages {
+            messages.update(cx, |messages, cx| messages.ask(message, None, cx));
+        }
     }
 
     fn row_buttons(

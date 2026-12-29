@@ -1,7 +1,4 @@
-use std::cell::OnceCell;
-
 use hikari_automation::{AutomationRegistry, MacroIdentity};
-use hikari_i18n::{FluentArgs, I18n};
 use hikari_lua_protocol::{
     DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
     initial_dialog_result,
@@ -13,34 +10,9 @@ use crate::dialog_memory::{
     LastDialogAnswer, NamedDialogValues, dialog_memory_key, filled_by_name, is_question,
     named_dialog_values, replayed_answer, safe_prefill,
 };
-use crate::script_dialog::parse_mnemonic_label;
+use crate::script_dialog::{parse_mnemonic_label, tr, tr_1, tr_2};
 
-thread_local! {
-    static REPEAT_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-fn tr(id: &str) -> String {
-    REPEAT_I18N.with(|cell| cell.get_or_init(I18n::bundled).get(id).into_owned())
-}
-
-fn tr_1(id: &str, arg1: &str) -> String {
-    REPEAT_I18N.with(|cell| {
-        let i18n = cell.get_or_init(I18n::bundled);
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg1);
-        i18n.format(id, &args)
-    })
-}
-
-fn tr_2(id: &str, arg1: &str, arg2: &str) -> String {
-    REPEAT_I18N.with(|cell| {
-        let i18n = cell.get_or_init(I18n::bundled);
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg1);
-        args.set("arg2", arg2);
-        i18n.format(id, &args)
-    })
-}
+const DEFAULT_BUTTONS: [&str; 2] = ["OK", "Cancel"];
 
 pub fn same_dialog_shape(a: &DialogRequest, b: &DialogRequest) -> bool {
     a.controls.len() == b.controls.len()
@@ -102,15 +74,22 @@ pub fn controls_with_values(request: &DialogRequest) -> Vec<DialogControlInfo> {
 }
 
 pub fn shown_button_label(request: &DialogRequest, pressed: i32) -> String {
+    if pressed < 0 || !request.buttons.is_empty() {
+        return recorded_button_label(request, pressed);
+    }
+    if pressed == 0 {
+        tr("automation-ok")
+    } else {
+        tr("automation-cancel")
+    }
+}
+
+fn recorded_button_label(request: &DialogRequest, pressed: i32) -> String {
     if pressed < 0 {
         return String::new();
     }
     if request.buttons.is_empty() {
-        return if pressed == 0 {
-            tr("automation-ok")
-        } else {
-            tr("automation-cancel")
-        };
+        return DEFAULT_BUTTONS[usize::from(pressed != 0)].to_owned();
     }
     request
         .buttons
@@ -132,7 +111,7 @@ pub struct RecordedDialogAnswer {
 impl RecordedDialogAnswer {
     pub fn from_answer(script: &str, request: DialogRequest, result: DialogResult) -> Self {
         let key = dialog_memory_key(script, &request);
-        let button_label = shown_button_label(&request, result.pressed);
+        let button_label = recorded_button_label(&request, result.pressed);
         let values = named_dialog_values(&request, &result);
         let controls = controls_with_values(&request);
         Self {
@@ -290,13 +269,14 @@ impl AutomationRepeatController {
         let Some(run) = &self.last_run else {
             return tr("automation-repeat-last-run-329cb4df");
         };
-        if let Some(last_dialog) = run.dialogs.last()
-            && !last_dialog.button_label.is_empty()
-        {
+        let button = run.dialogs.last().map_or_else(String::new, |dialog| {
+            shown_button_label(&dialog.request, dialog.result.pressed)
+        });
+        if !button.is_empty() {
             return tr_2(
                 "automation-repeat-last-run-as-with",
                 &run.macro_name,
-                &last_dialog.button_label,
+                &button,
             );
         }
         tr_1("automation-repeat-last-run-46d98250", &run.macro_name)
@@ -384,13 +364,12 @@ impl AutomationRepeatController {
 fn button_index(request: &DialogRequest, label: &str) -> Option<i32> {
     let plain = |text: &str| text.replace('&', "");
     let label = plain(label);
-    let default = ["OK".to_owned(), "Cancel".to_owned()];
-    let buttons = if request.buttons.is_empty() {
-        &default[..]
+    let at = if request.buttons.is_empty() {
+        DEFAULT_BUTTONS.iter().position(|button| *button == label)
     } else {
-        &request.buttons[..]
-    };
-    let at = buttons.iter().position(|button| plain(button) == label)?;
+        let mut buttons = request.buttons.iter();
+        buttons.position(|button| plain(button) == label)
+    }?;
     (!label.is_empty()).then(|| i32::try_from(at).ok())?
 }
 

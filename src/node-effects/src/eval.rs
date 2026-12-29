@@ -410,6 +410,7 @@ pub(crate) struct Compiled {
     chars: bool,
     audio: bool,
     emit_signature: Vec<String>,
+    emit_upstream: Vec<BTreeSet<String>>,
     pub(crate) problems: Vec<NodeEffectProblem>,
 }
 
@@ -669,9 +670,10 @@ fn upstream_signature(c: &Compiled, node: usize, seen: &mut BTreeSet<usize>) -> 
         out.push_str(&n.text);
         out.push('|');
     }
-    for inp in &n.inputs {
+    for (inp, port) in n.inputs.iter().zip(&n.ports.inputs) {
         if inp.node != UNWIRED {
-            out.push_str(&format!("{}.{};", c.nodes[inp.node].graph.id, inp.port));
+            let source = &c.nodes[inp.node].graph.id;
+            out.push_str(&format!("{}={source}.{};", port.name, inp.port));
         }
     }
     out.push('\n');
@@ -701,6 +703,7 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
         chars: false,
         audio: false,
         emit_signature: Vec::new(),
+        emit_upstream: Vec::new(),
         problems: Vec::new(),
     };
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
@@ -1272,6 +1275,8 @@ pub(crate) fn compile(flat: NodeGraph, images: ImageLoading<'_>) -> Compiled {
     for &e in &c.emits {
         let mut seen = BTreeSet::new();
         c.emit_signature.push(upstream_signature(&c, e, &mut seen));
+        let upstream = seen.iter().map(|&i| c.nodes[i].graph.id.clone()).collect();
+        c.emit_upstream.push(upstream);
         c.emit_lua.push(collect_lua(&c, e, false, false));
     }
     c
@@ -1543,6 +1548,7 @@ type Memo = Vec<Option<NodeValue>>;
 
 struct RunProblems {
     out: Vec<NodeEffectProblem>,
+    reported: usize,
     line: LineId,
 }
 
@@ -1553,6 +1559,7 @@ impl RunProblems {
         message: impl Into<String>,
         severity: ProblemSeverity,
     ) {
+        self.reported += 1;
         let p = NodeEffectProblem {
             node: node.into(),
             line: Some(self.line),
@@ -1564,6 +1571,8 @@ impl RunProblems {
         }
     }
 }
+
+const EMIT_RANK: usize = 2;
 
 struct Generated {
     key: Vec<i32>,
@@ -1666,7 +1675,7 @@ struct Evaluator<'a, 'b> {
     line_memo: Memo,
     timed: Vec<Unit>,
     built: Vec<BuiltLine>,
-    outlines: BTreeMap<String, TextOutline>,
+    outlines: BTreeMap<String, Result<TextOutline, String>>,
     active_piece_move: Option<Option<PieceMove>>,
     move_lua_paths: BTreeMap<usize, Vec<Vec<NodePoint>>>,
     piece_index: usize,
@@ -1712,6 +1721,7 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             lua_stopped,
             problems: RunProblems {
                 out: initial_problems,
+                reported: 0,
                 line: line.macro_line.id,
             },
             trace,
@@ -3807,45 +3817,29 @@ impl<'a, 'b> Evaluator<'a, 'b> {
             self.unit_of(e).text.clone()
         };
         if !self.outlines.contains_key(&text) {
-            let id = self.c.nodes[node].graph.id.clone();
-            let outline = match self.glyphs {
-                None => {
-                    self.problems.add(
-                        id,
-                        "has no fonts to draw with, so it gives an empty drawing",
-                        ProblemSeverity::Error,
-                    );
-                    TextOutline::default()
-                }
-                Some(port) if port.is_noop() => {
-                    self.problems.add(
-                        id,
-                        "has no fonts to draw with, so it gives an empty drawing",
-                        ProblemSeverity::Error,
-                    );
-                    TextOutline::default()
-                }
+            let outline = match self.glyphs.filter(|port| !port.is_noop()) {
+                None => Err("has no fonts to draw with, so it gives an empty drawing".to_owned()),
                 Some(port) => {
                     let style = glyph_style_of(&self.line.style);
-                    match port.outline(&style, &text) {
-                        Some(o) => o,
-                        None => {
-                            self.problems.add(
-                                id,
-                                format!(
-                                    "can't read the Style's font \"{}\", so it gives an empty drawing",
-                                    style.family
-                                ),
-                                ProblemSeverity::Error,
-                            );
-                            TextOutline::default()
-                        }
-                    }
+                    port.outline(&style, &text).ok_or_else(|| {
+                        format!(
+                            "can't read the Style's font \"{}\", so it gives an empty drawing",
+                            style.family
+                        )
+                    })
                 }
             };
             self.outlines.insert(text.clone(), outline);
         }
-        let o = &self.outlines[&text];
+        let empty = TextOutline::default();
+        let o = match &self.outlines[&text] {
+            Ok(outline) => outline,
+            Err(message) => {
+                let id = self.c.nodes[node].graph.id.clone();
+                self.problems.add(id, message, ProblemSeverity::Error);
+                &empty
+            }
+        };
         match port {
             1 => NodeValue::Number(o.width),
             2 => NodeValue::Number(o.height),
@@ -4583,18 +4577,22 @@ pub fn run_node_effect(
             {
                 entry.last_run = cache_run;
                 for (ord, line) in &entry.lines {
+                    let mut ord = ord.clone();
+                    ord[EMIT_RANK] = k as i32;
                     out.push(Generated {
-                        key: ord.clone(),
+                        key: ord,
                         line: line.clone(),
                     });
                 }
                 cached = true;
             }
             if !cached {
-                let before_probs = eval.problems.out.len();
+                let reported_before = eval.problems.reported;
                 eval.emit(k, &mut out);
+                let upstream = &compiled.emit_upstream[k];
                 if let (Some(cache), Some(kstr)) = (options.cache, &key)
-                    && eval.problems.out.len() == before_probs
+                    && eval.problems.reported == reported_before
+                    && !eval.problems.out.iter().any(|p| upstream.contains(&p.node))
                     && !is_stopped()
                     && let Ok(mut guard) = cache.lines.lock()
                 {
@@ -4685,7 +4683,7 @@ pub fn run_node_effect(
             {
                 run.styles.push(fields.clone());
             }
-            if let Some((emit, loops)) = emits.get(number_from(g.key[2])) {
+            if let Some((emit, loops)) = emits.get(number_from(g.key[EMIT_RANK])) {
                 run.places.push(place_of(&g.key, &lines[i], emit, loops));
             }
             run.lines.push(g.line);

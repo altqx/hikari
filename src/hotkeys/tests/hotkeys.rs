@@ -7,8 +7,8 @@ use hikari_hotkeys::{
     LEGACY_HOTKEY_ACTIONS, RawHotkeyKey, RegisteredMacroCommand, RegisteredPluginCommand,
     SavedScriptBinding, ScriptShortcutRegistry, accel_of_qt_keys, capture_press, default_hotkey,
     default_hotkeys, display_shortcut, hotkey_actions, hotkey_id_of, hotkey_lines, hotkey_name,
-    hotkey_symbol, hotkey_window_name, hotkey_window_of, qt_keys_of_accel, read_hotkey_lines,
-    read_hotkey_lines_raw, text_field_owns_accel, wxk,
+    hotkey_symbol, hotkey_window_name, hotkey_window_of, map_hotkey_now_conflict, qt_keys_of_accel,
+    read_hotkey_lines, read_hotkey_lines_raw, text_field_owns_accel, wxk,
 };
 
 const SAVE_ID: i32 = 5000;
@@ -311,6 +311,9 @@ fn accelerator_text_becomes_qt_sequences() {
     assert_eq!(accel_of_qt_keys("Ctrl++"), "Ctrl-+");
     assert_eq!(accel_of_qt_keys("Shift+Del"), "Shift-Delete");
     assert_eq!(accel_of_qt_keys("PgDown"), "PgDn");
+    for stored in ["+", "Ctrl-+", "Num +", "Ctrl-Shift-Num +"] {
+        assert_eq!(accel_of_qt_keys(stored), stored);
+    }
     for a in [
         "Ctrl-Shift-O",
         "Alt-Space",
@@ -613,15 +616,38 @@ fn reset_delete_undo_redo() {
     list.map(save, "F7", HotkeyWindow::Video, HotkeyAnswer::Cancel, &live);
     list.undo();
     assert_eq!(list.find("Video Save"), None);
+    let video_save = HotkeyKey {
+        id: SAVE_ID,
+        window: HotkeyWindow::Video,
+    };
+    assert!(!list.copy_map().contains_key(&video_save));
+    list.redo();
+    assert_eq!(list.copy_map()[&video_save].accel, "F7");
+    list.undo();
     let committed = list.commit().expect("expected commit");
-    assert_eq!(
-        committed[&HotkeyKey {
-            id: SAVE_ID,
-            window: HotkeyWindow::Video,
-        }]
-            .accel,
-        "F7"
+    assert!(!committed.contains_key(&video_save));
+}
+
+#[test]
+fn a_chord_conflicts_in_any_modifier_order() {
+    let live = default_hotkeys();
+    let mut list = HotkeyList::new(HotkeyMap::new());
+    list.build(&live, None, &HotkeyListOrder::default());
+    let save = list.find("Global Save").unwrap();
+    let source_control = list.find("Global Source control").unwrap();
+    let global = HotkeyWindow::Global;
+
+    assert!(
+        list.map_conflict(save, "Alt-Ctrl-G", global, &live)
+            .is_some()
     );
+    assert!(map_hotkey_now_conflict(&live, SAVE_ID, "Alt-Ctrl-G", global).is_some());
+    assert!(
+        list.map_conflict(save, "Meta-Alt-Ctrl-G", global, &live)
+            .is_none()
+    );
+    list.map(save, "Alt-Ctrl-G", global, HotkeyAnswer::SetAnyway, &live);
+    assert_eq!(list.clashes(save), [source_control]);
 }
 
 #[test]

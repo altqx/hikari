@@ -923,7 +923,7 @@ impl PluginProcess {
             let same = |unit: &Unit| matches!(unit, Unit::Timer { id: other, .. } if *other == id);
             let waiting =
                 self.running.as_ref().is_some_and(|r| same(&r.unit)) || self.queue.iter().any(same);
-            if (last || !waiting) && self.queue.len() < MAX_QUEUED {
+            if last || (!waiting && self.queue.len() < MAX_QUEUED) {
                 self.queue.push_back(Unit::Timer { id, last });
             }
         }
@@ -1571,6 +1571,26 @@ mod tests {
             b.wait(MIN_REPEAT);
         }
         assert_eq!(b.process.queue.len(), 1);
+    }
+
+    #[test]
+    fn a_one_shot_timer_still_fires_when_the_queue_is_full() {
+        let mut b = Bench::started(true);
+        b.process.run("go", json!({}), "menu", b.now).unwrap();
+        b.call(&ServiceCall::TimerSchedule {
+            id: 7,
+            ms: 1,
+            repeating: false,
+        });
+        for _ in 0..MAX_QUEUED {
+            assert!(b.process.deliver("panel.event", json!({}), None, b.now));
+        }
+        b.wait(Duration::from_millis(1));
+        for _ in 0..=MAX_QUEUED {
+            b.finish(HostReply::ok(Value::Null));
+        }
+        assert_eq!(b.sent_ops().last().unwrap(), "on_timer");
+        assert_eq!(b.sent().1["id"], 7);
     }
 
     #[test]

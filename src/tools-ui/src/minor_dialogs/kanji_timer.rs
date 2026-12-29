@@ -354,6 +354,21 @@ impl KanjiTimerDialog {
         let Some((id, session)) = active_session(self.shell, cx) else {
             return;
         };
+        let controller = &self.model.read(cx).controller;
+        let is_change = romaji != controller.romaji_style() || kanji != controller.kanji_style();
+        let pending = controller.pending();
+        if is_change && pending > 0 {
+            let this = cx.weak_entity();
+            let (romaji, kanji) = (romaji.to_owned(), kanji.to_owned());
+            self.ask_pending(
+                pending,
+                move |cx| {
+                    let _ = this.update(cx, |this, cx| this.set_styles(&romaji, &kanji, cx));
+                },
+                cx,
+            );
+            return;
+        }
         self.model.update(cx, |model, cx| {
             model
                 .controller
@@ -386,7 +401,12 @@ impl KanjiTimerDialog {
         applied
     }
 
-    fn ask_close(&mut self, pending: usize, cx: &mut Context<Self>) {
+    fn ask_pending(
+        &mut self,
+        pending: usize,
+        settled: impl FnOnce(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let choice = |id: &str, text: &str, role, is_default| {
             MessageChoice::new(id, tr(cx, text).to_string(), role, is_default)
         };
@@ -412,17 +432,16 @@ impl KanjiTimerDialog {
             ..MessageBoxSpec::default()
         };
         let this = cx.weak_entity();
-        let shell = self.shell;
         self.messages.update(cx, |host, cx| {
             host.ask(
                 spec,
                 Some(Box::new(move |outcome, _, cx| {
                     cx.defer(move |cx| {
-                        let close = this
-                            .update(cx, |this, cx| this.answer_close(&outcome.choice_id, cx))
+                        let is_settled = this
+                            .update(cx, |this, cx| this.settle_pending(&outcome.choice_id, cx))
                             .unwrap_or(false);
-                        if close {
-                            kit::finish(DIALOG_ID, shell, false, cx);
+                        if is_settled {
+                            settled(cx);
                         }
                     });
                 })),
@@ -431,8 +450,8 @@ impl KanjiTimerDialog {
         });
     }
 
-    fn answer_close(&mut self, choice: &str, cx: &mut Context<Self>) -> bool {
-        let close = match choice {
+    fn settle_pending(&mut self, choice: &str, cx: &mut Context<Self>) -> bool {
+        match choice {
             "apply" => self.apply(cx),
             "discard" => {
                 if let Some((id, session)) = active_session(self.shell, cx) {
@@ -444,9 +463,7 @@ impl KanjiTimerDialog {
                 true
             }
             _ => false,
-        };
-        self.close_answered.set(close);
-        close
+        }
     }
 
     fn strip_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1656,14 +1673,20 @@ impl DialogBody for KanjiTimerDialog {
         let this = cx.weak_entity();
         let model = self.model.clone();
         let answered = self.close_answered.clone();
+        let shell = self.shell;
         Some(Rc::new(move |cx| {
             let pending = model.read(cx).controller.pending();
             if answered.take() || pending == 0 {
                 return true;
             }
             let this = this.clone();
+            let answered = answered.clone();
+            let close = move |cx: &mut App| {
+                answered.set(true);
+                kit::finish(DIALOG_ID, shell, false, cx);
+            };
             cx.defer(move |cx| {
-                let _ = this.update(cx, |this, cx| this.ask_close(pending, cx));
+                let _ = this.update(cx, |this, cx| this.ask_pending(pending, close, cx));
             });
             false
         }))
@@ -1783,5 +1806,70 @@ impl Render for KanjiTimerDialog {
                     .child(pair),
             )
             .child(self.messages.read(cx).box_view().clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+    use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
+
+    use super::*;
+
+    const TIMED: &str = "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n\
+Style: Romaji,Arial,20\nStyle: Kanji,Arial,20\nStyle: Other,Arial,20\n\n\
+[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+Dialogue: 0,0:00:01.00,0:00:02.00,Romaji,,0,0,0,,{\\k50}ka{\\k50}ze\n\
+Dialogue: 0,0:00:01.00,0:00:02.00,Kanji,,0,0,0,,\u{98a8}\n";
+
+    #[gpui::test]
+    fn another_style_is_taken_only_after_the_accepted_timing_is_settled(cx: &mut TestAppContext) {
+        const SHELL: WindowId = WindowId(0);
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            workspace
+        });
+        let document = SubtitleDocument::new(load_ass(TIMED.as_bytes()).document);
+        let id = workspace.update(cx, |ws, cx| ws.create_unsaved_in(SHELL, document, cx));
+        let window = cx.add_window(|_, _| Empty);
+        let dialog = window
+            .update(cx, |_, window, cx| {
+                cx.new(|cx| KanjiTimerDialog::new(SHELL, window, cx))
+            })
+            .expect("window");
+        let model = dialog.read_with(cx, |dialog, _| dialog.model.clone());
+        assert!(model.update(cx, |model, _| model.controller.accept_line()));
+
+        let mut take_other_style = |answer: &str| {
+            dialog.update(cx, |dialog, cx| dialog.set_styles("Romaji", "Other", cx));
+            let question =
+                dialog.read_with(cx, |dialog, cx| dialog.messages.read(cx).box_view().clone());
+            assert!(question.update(cx, |question, cx| question.choose(answer, cx)));
+            cx.run_until_parked();
+            let timer = model.read_with(cx, |model, _| {
+                let controller = &model.controller;
+                (controller.kanji_style().to_owned(), controller.pending())
+            });
+            let kanji = workspace.read_with(cx, |ws, cx| {
+                let session = ws.session(id, cx).expect("open");
+                let line = session.document().lines().nth(1).expect("kanji line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            });
+            (timer, kanji)
+        };
+        assert_eq!(
+            take_other_style("cancel"),
+            (("Kanji".to_owned(), 1), "\u{98a8}".to_owned())
+        );
+        assert_eq!(
+            take_other_style("apply"),
+            (("Other".to_owned(), 0), "{\\k100}\u{98a8}".to_owned())
+        );
     }
 }

@@ -70,9 +70,6 @@ impl AudioView {
         timeline_height: i32,
         scrollbar_thickness: i32,
     ) {
-        if client_width == self.w && client_width == self.h && timeline_height == self.timeline {
-            return;
-        }
         self.w = client_width;
         self.timeline = timeline_height;
         self.h = client_height - timeline_height;
@@ -138,23 +135,23 @@ impl AudioView {
         }
     }
 
-    pub fn update_position(&mut self, pos64: i64, is_sample: bool, scrollbar_thickness: i32) {
+    pub fn update_position(&mut self, mut pos: i64, is_sample: bool, scrollbar_thickness: i32) {
         if !self.has_source || self.samples <= 0 {
             return;
         }
-        let mut pos = pos64 as i32;
+        let samples = i64::from(self.samples);
         if is_sample {
-            pos /= self.samples;
+            pos /= samples;
         }
-        let len = (self.count / i64::from(self.samples)) as i32;
+        let len = self.count / samples;
         if pos < 0 {
             pos = 0;
         }
         if pos >= len {
             pos = len - 1;
         }
-        self.position = i64::from(pos);
-        self.position_sample = i64::from(pos) * i64::from(self.samples);
+        self.position = pos;
+        self.position_sample = pos * samples;
         self.update_scrollbar(scrollbar_thickness);
     }
 
@@ -197,30 +194,26 @@ impl AudioView {
         if !self.has_source || self.samples <= 0 {
             return;
         }
-        let start_pos = self.sample_at_ms(i64::from(start_show)) as i32;
-        let end_pos = self.sample_at_ms(i64::from(end_show)) as i32;
+        let start_pos = self.sample_at_ms(i64::from(start_show));
+        let end_pos = self.sample_at_ms(i64::from(end_show));
         let start_x = self.x_at_ms(i64::from(start_show)) as i32;
         let end_x = self.x_at_ms(i64::from(end_show)) as i32;
         let w = self.w;
-        let samples = self.samples;
+        let samples = i64::from(self.samples);
         if force || (start_x < 50 && end_x < w) || (end_x > w - 50 && start_x > 0) {
             if start_x < 50 || end_x >= w - 50 {
                 if move_to_end && (end_x >= w - 50 || end_x < 50) {
                     self.update_position(
-                        i64::from(end_pos - ((w - 50) * samples)),
+                        end_pos - i64::from(w - 50) * samples,
                         true,
                         scrollbar_thickness,
                     );
                 } else if !move_to_end {
-                    self.update_position(
-                        i64::from(start_pos - 50 * samples),
-                        true,
-                        scrollbar_thickness,
-                    );
+                    self.update_position(start_pos - 50 * samples, true, scrollbar_thickness);
                 }
             } else {
                 self.update_position(
-                    i64::from((start_pos + end_pos - w * samples) / 2),
+                    (start_pos + end_pos - i64::from(w) * samples) / 2,
                     true,
                     scrollbar_thickness,
                 );
@@ -248,13 +241,13 @@ impl AudioView {
         if !self.has_source || self.samples <= 0 {
             return;
         }
-        let start_pos = self.sample_at_ms(i64::from(start_show)) as i32;
-        let end_pos = self.sample_at_ms(i64::from(end_show)) as i32;
+        let start_pos = self.sample_at_ms(i64::from(start_show));
+        let end_pos = self.sample_at_ms(i64::from(end_show));
         let start_x = self.x_at_ms(i64::from(start_show)) as i32;
         let end_x = self.x_at_ms(i64::from(end_show)) as i32;
         if start_x < 50 || end_x > self.w - 100 {
             self.update_position(
-                i64::from((start_pos + end_pos - self.w * self.samples) / 2),
+                (start_pos + end_pos - i64::from(self.w) * i64::from(self.samples)) / 2,
                 true,
                 scrollbar_thickness,
             );
@@ -505,6 +498,41 @@ mod tests {
         assert_eq!(bar.page, 83);
         assert_eq!(bar.range, 2000 / 12 + 16);
         assert_eq!(bar.position, (view.position() / 12) as i32);
+    }
+
+    #[test]
+    fn follows_a_line_past_the_32_bit_sample_count() {
+        const HOUR_MS: i32 = 3_600_000;
+        let mut view = AudioView::new();
+        view.set_samples_percent(50, false, 0.5, 0);
+        view.set_source(48_000, 48_000 * 3600 * 20);
+        view.resize(1000, 150, 22, 16);
+        for hours in [7, 13] {
+            let start = hours * HOUR_MS;
+            let is_shown = |view: &AudioView| {
+                let (from, to) = (
+                    view.x_at_ms(i64::from(start)),
+                    view.x_at_ms(i64::from(start) + 2000),
+                );
+                from >= 0.0 && to <= view.width() as f32
+            };
+            view.set_position(0);
+            view.make_visible_karaoke(start, start + 2000, 16);
+            assert!(is_shown(&view), "karaoke at {hours} h");
+            view.make_visible(start, start + 2000, true, false, 16);
+            assert!(is_shown(&view), "forced at {hours} h");
+            view.set_position(0);
+            view.make_visible(start, start + 2000, true, true, 16);
+            assert!(is_shown(&view), "line end at {hours} h");
+        }
+    }
+
+    #[test]
+    fn keeps_following_the_height_after_a_square_canvas() {
+        let mut view = minute_view();
+        view.resize(400, 422, 22, 16);
+        view.resize(400, 300, 22, 16);
+        assert_eq!(view.height(), 278);
     }
 
     #[test]

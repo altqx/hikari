@@ -535,6 +535,7 @@ impl Walker {
             self.roles[i] = Some(SyntaxRole::Operators);
             if ch == '\\' {
                 self.slash = true;
+                self.tag_test.clear();
             }
             if ch == '(' {
                 self.val = true;

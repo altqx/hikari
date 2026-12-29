@@ -35,7 +35,9 @@ use serde_json::{Value, json};
 use crate::line_details::show_only_menu;
 use crate::made_rows::{BakeFor, asks_to_bake};
 use crate::selection_facts::SelectionFact;
-use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
+use crate::video_commands::{
+    select_line_from_video, select_visible_lines, snap_to_keyframe, video_duration_ms,
+};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
@@ -366,9 +368,7 @@ fn shown_frame(cx: &App) -> Option<(i64, i64)> {
     let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
     let timeline = media.timeline();
     let frame = timeline.current_frame()?;
-    let start = timeline.ms_at_frame(frame)?;
-    let next = timeline.ms_at_frame(frame + 1).unwrap_or(start);
-    Some((start, next))
+    timeline.frame_bounds_ms(frame)
 }
 
 pub(crate) fn video_position_ms(cx: &App) -> i64 {
@@ -951,6 +951,9 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         register(reg, "GLOBAL_SELECT_FROM_VIDEO", Session, |cx| {
             let shown = grid_action_lines(cx);
             select_line_from_video(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
+        });
+        reg.set_availability("GLOBAL_SELECT_FROM_VIDEO", |cx| {
+            enabled_if(video_duration_ms(cx).is_some() && active_session(cx).is_some())
         });
         for (id, snap_start) in [
             ("GLOBAL_SNAP_WITH_START", true),

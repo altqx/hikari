@@ -65,7 +65,7 @@ The files ship inside the app as the resource `:/hikari/ui/karaoke-presets/`. Th
 - A karaoke Line of another Style in the fixture gets nothing.
 - After a whole run, regenerating each karaoke Line alone ("Apply karaoke template to selected lines") changes nothing.
 
-`HIKARI_UPDATE_KARAOKE_GOLDENS=1` rewrites the goldens from the unchanged script.
+The tests only read the goldens. After adding or changing a preset, save the unchanged script's output as its golden by hand.
 
 The karaOK presets run on `fixture-karaok.ass` (the same romaji Lines and a furigana Line, in karaOK mode) and on `fixture-thai.ass`. Their goldens (`<file>.out.ass`, `<file>.thai.out.ass`) come from upstream karaOK (`karaoke-corpus/karaok/kara-templater-karaok.lua`, with upstream's own `ln/kara.lua`), and the built-in must give the same bytes. A preset that reaches a defect HikariSub fixed is a departure: its golden comes from the built-in and upstream must differ. Word pop and Word wipe on the furigana and Thai Lines reach TH5c-karaok-word-positions, and Letter cascade, Letter shimmer, Line gradient and Thai fade on the Thai Lines reach TH5c-karaok-graphemes, and Furigana rise on the furigana Line reaches CX7-karaok-furichar-positions (TH5d3-karaok-preset-departures). Each stock preset, translated as Q158 inserts it, must give upstream karaOK's bytes.
 

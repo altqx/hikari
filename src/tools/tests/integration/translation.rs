@@ -318,22 +318,29 @@ fn pasted(text: &str, extension: &str) -> Vec<String> {
 }
 
 #[test]
-fn pasted_srt_blocks_give_their_text_and_lose_an_unended_last_block() {
+fn pasted_srt_blocks_give_their_text_up_to_the_last_block() {
     assert_eq!(
         pasted(
             "1\n00:00:01,000 --> 00:00:02,000\nHello\nthere\n\n\
              2\n00:00:03,000 --> 00:00:04,000\nWorld\n",
             "srt"
         ),
-        ["A/Hello\\Nthere", "B/"]
+        ["A/Hello\\Nthere", "B/World"]
     );
     assert_eq!(
         pasted(
             "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n\r\n\
              2\r\n00:00:03,000 --> 00:00:04,000\r\nWorld\r\n\r\n",
-            "srt"
+            "SRT"
         ),
         ["A/Hello", "B/World"]
     );
     assert_eq!(pasted("one\r\n\r\n", "txt"), ["A/one", "B/"]);
+    assert_eq!(
+        pasted(
+            "[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hello\n",
+            "ASS"
+        ),
+        ["A/Hello", "B/"]
+    );
 }

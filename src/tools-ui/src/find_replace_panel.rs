@@ -16,7 +16,9 @@ use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_document::{DocumentId, DocumentSession, LineId, Selection, SessionDiff};
+use hikari_document::{
+    DocumentId, DocumentSession, LineId, Selection, SessionDiff, SessionGenerations,
+};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -202,6 +204,7 @@ struct WorkspaceFindHost {
     names: BTreeMap<DocumentId, Vec<u8>>,
     destinations: Vec<(DocumentId, PathBuf)>,
     sessions: BTreeMap<DocumentId, DocumentSession>,
+    taken_at: BTreeMap<DocumentId, SessionGenerations>,
     dirty: BTreeSet<DocumentId>,
     shown_in_current: Option<HashSet<LineId>>,
     hidden_lines_count: bool,
@@ -260,13 +263,11 @@ impl WorkspaceFindHost {
             (current, ws.reference(), order, names, entities)
         };
         let mut sessions = BTreeMap::new();
+        let mut taken_at = BTreeMap::new();
         for (id, ent) in entities {
-            let session = ent.update(cx, |doc, cx| {
-                doc.update_session(cx, |s| {
-                    std::mem::replace(s, DocumentSession::new_empty_ass())
-                })
-            });
+            let (session, generations) = ent.update(cx, |doc, _| doc.take_session());
             sessions.insert(id, session);
+            taken_at.insert(id, generations);
         }
         Self {
             current,
@@ -275,6 +276,7 @@ impl WorkspaceFindHost {
             names,
             destinations,
             sessions,
+            taken_at,
             dirty: BTreeSet::new(),
             shown_in_current,
             hidden_lines_count,
@@ -292,9 +294,8 @@ impl WorkspaceFindHost {
     ) -> FindOutcome {
         for (id, session) in self.sessions {
             if let Some(entity) = workspace.read(cx).session_entity(id) {
-                entity.update(cx, |doc, cx| {
-                    doc.replace_session(session, cx);
-                });
+                let before = self.taken_at[&id];
+                entity.update(cx, |doc, cx| doc.return_session(session, before, cx));
             }
         }
         for show in self.shows {
@@ -1626,6 +1627,7 @@ style: One
             names: BTreeMap::new(),
             destinations: Vec::new(),
             sessions: BTreeMap::new(),
+            taken_at: BTreeMap::new(),
             dirty: BTreeSet::new(),
             shown_in_current: None,
             hidden_lines_count: false,

@@ -4,7 +4,9 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use hikari_hotkeys::{HotkeyMap, hotkey_lines, load_default_hotkeys, read_hotkey_lines};
+use hikari_hotkeys::{
+    HotkeyMap, MacroProblem, hotkey_lines, load_default_hotkeys, read_hotkey_lines,
+};
 use hikari_settings::migrations::{AUDIO_HOTKEYS_SETTING, HOTKEYS_SETTING};
 use hikari_settings::{
     Defaults, FileStorage, FileStore, MemoryStorage, SETTING_DEFINITIONS, SettingValue, Settings,
@@ -22,7 +24,7 @@ use crate::plan::{
 };
 
 /// Host callback checking whether a legacy macro alias has a binding conflict.
-pub type SharedMacroProblemFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
+pub type SharedMacroProblemFn = Arc<dyn Fn(&str) -> Option<MacroProblem> + Send + Sync>;
 
 /// Host callback checking whether a subtitle renderer is installed on this host.
 pub type SharedRendererInstalledFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -189,9 +191,8 @@ fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
 
-fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() {
+fn read_to_one_past(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    if !is_regular_file(path) {
         return None;
     }
     let file = File::open(path).ok()?;
@@ -199,10 +200,11 @@ fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
     file.take((limit as u64).saturating_add(1))
         .read_to_end(&mut out)
         .ok()?;
-    if out.len() > limit {
-        return None;
-    }
     Some(out)
+}
+
+fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    read_to_one_past(path, limit).filter(|bytes| bytes.len() <= limit)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> bool {
@@ -840,6 +842,8 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
     }
 
     /// Reads and persists an immutable snapshot of `root`, reusing an existing identical snapshot.
+    /// A dictionary over [`MAX_SOURCE_FILE_BYTES`] is cut one byte past it and not persisted; any
+    /// other file that large can't be read.
     pub fn snapshot(&self, root: &Root) -> Result<Snapshot, SnapshotError> {
         let mut sources = Vec::with_capacity(root.files.len());
         let mut ids = Vec::with_capacity(root.files.len());
@@ -847,9 +851,9 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
             if !is_safe_relative_path(rel) {
                 return Err(SnapshotError::Read(rel.clone()));
             }
-            let Some(bytes) = read_bounded(&root.path.join(rel), MAX_SOURCE_FILE_BYTES) else {
-                return Err(SnapshotError::Read(rel.clone()));
-            };
+            let bytes = read_to_one_past(&root.path.join(rel), MAX_SOURCE_FILE_BYTES)
+                .filter(|bytes| bytes.len() <= MAX_SOURCE_FILE_BYTES || tracked_collection(rel))
+                .ok_or_else(|| SnapshotError::Read(rel.clone()))?;
             let kind = known_sources()
                 .iter()
                 .find(|k| k.path == rel)
@@ -878,6 +882,9 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         }
         let mut files = Vec::with_capacity(snap.sources.len());
         for src in &snap.sources {
+            if src.bytes.len() > MAX_SOURCE_FILE_BYTES {
+                continue;
+            }
             if !write_atomic(&dir.join(&src.path), &src.bytes) {
                 return Err(SnapshotError::Write);
             }
@@ -940,8 +947,8 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
             if !is_safe_relative_path(&src.path) {
                 return false;
             }
-            let Some(bytes) = read_bounded(&snapshot.root.join(&src.path), MAX_SOURCE_FILE_BYTES)
-            else {
+            let path = snapshot.root.join(&src.path);
+            let Some(bytes) = read_to_one_past(&path, MAX_SOURCE_FILE_BYTES) else {
                 return false;
             };
             if sha256_hex(&bytes) != src.sha256 {
@@ -971,22 +978,40 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         profile
     }
 
-    /// Returns the effective destination: the waiting generation when pending, else the live one.
+    /// Returns the effective destination: the waiting generation, or its waiting files, when
+    /// pending, else the live one.
     pub fn destination(&self) -> Destination {
         let m = self.read_manifest();
         let live = self.live_profile();
-        if m.active > 0
-            && self.live_generation() != m.active
-            && let Some(g) = self.read_generation(m.active)
-        {
-            let effective = if m.rollback {
-                g.profile
-            } else {
-                merged(&g.base, &g.profile, &live, self.settings.defaults())
-            };
-            return self.destination_of(&effective);
+        if m.active == 0 {
+            return self.destination_of(&live);
         }
-        self.destination_of(&live)
+        let is_live = self.live_generation() == m.active;
+        let unwritten = self.unwritten_files(m.active);
+        if is_live && unwritten.is_empty() {
+            return self.destination_of(&live);
+        }
+        let Some(target) = self.target_of(m, &live) else {
+            return self.destination_of(&live);
+        };
+        if !is_live {
+            return self.destination_of(&target);
+        }
+        let mut effective = live;
+        let waiting = target.files.into_iter();
+        effective
+            .files
+            .extend(waiting.filter(|(rel, _)| unwritten.contains(rel)));
+        self.destination_of(&effective)
+    }
+
+    fn target_of(&self, m: Manifest, live: &Profile) -> Option<Profile> {
+        let g = self.read_generation(m.active)?;
+        Some(if m.rollback {
+            g.profile
+        } else {
+            merged(&g.base, &g.profile, live, self.settings.defaults())
+        })
     }
 
     /// Content hash of the effective destination profile used to detect stale reviews.
@@ -1013,10 +1038,12 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         self.read_manifest().previous
     }
 
-    /// Whether an activated generation is waiting to be materialized at next start.
+    /// Whether an activated generation, or a file of it that couldn't be written, waits for the
+    /// next start.
     pub fn pending(&self) -> bool {
         let m = self.read_manifest();
-        m.active > 0 && self.live_generation() != m.active
+        m.active > 0
+            && (self.live_generation() != m.active || !self.unwritten_files(m.active).is_empty())
     }
 
     /// Whether a previous generation is available to roll back to.
@@ -1181,27 +1208,30 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
     }
 
     /// Materializes a pending generation at startup; returns `true` when anything was applied.
+    /// Files that can't be written are tried again at the next start.
     pub fn recover(&mut self) -> bool {
         let m = self.read_manifest();
-        if m.active == 0 || self.live_generation() == m.active {
+        if m.active == 0 {
             return false;
         }
-        let Some(g) = self.read_generation(m.active) else {
+        let is_live = self.live_generation() == m.active;
+        let unwritten = self.unwritten_files(m.active);
+        if is_live && unwritten.is_empty() {
+            return false;
+        }
+        let Some(mut target) = self.target_of(m, &self.live_profile()) else {
             return false;
         };
-        let target = if m.rollback {
-            g.profile
+        if is_live {
+            target.files.retain(|rel, _| unwritten.contains(rel));
         } else {
-            merged(
-                &g.base,
-                &g.profile,
-                &self.live_profile(),
-                self.settings.defaults(),
-            )
-        };
-        self.materialize(&target);
-        self.set_live_generation(m.active);
-        true
+            self.materialize_settings(&target);
+        }
+        let left = self.write_files(&target);
+        if self.set_unwritten_files(m.active, &left) {
+            self.set_live_generation(m.active);
+        }
+        !is_live || left.len() < unwritten.len()
     }
 
     fn should_fail(&self, step: Step) -> bool {
@@ -1334,6 +1364,31 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         );
     }
 
+    fn unwritten_files(&self, generation: i32) -> BTreeSet<String> {
+        let path = self.import_dir().join("unwritten");
+        let text = read_bounded(&path, MAX_SOURCE_FILE_BYTES)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default();
+        let mut lines = text.lines();
+        if lines.next() != Some(generation.to_string().as_str()) {
+            return BTreeSet::new();
+        }
+        lines.map(str::to_owned).collect()
+    }
+
+    fn set_unwritten_files(&self, generation: i32, files: &BTreeSet<String>) -> bool {
+        let path = self.import_dir().join("unwritten");
+        if files.is_empty() {
+            return !path.exists() || fs::remove_file(&path).is_ok();
+        }
+        let mut text = generation.to_string();
+        for rel in files {
+            text.push('\n');
+            text.push_str(rel);
+        }
+        write_atomic(&path, text.as_bytes())
+    }
+
     fn read_generation(&self, number: i32) -> Option<Generation> {
         if number <= 0 {
             return None;
@@ -1412,7 +1467,7 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
         write_atomic(&dir.join("complete"), b"")
     }
 
-    fn materialize(&mut self, profile: &Profile) {
+    fn materialize_settings(&mut self, profile: &Profile) {
         for def in SETTING_DEFINITIONS {
             if let Some(value) = profile.values.get(def.id) {
                 self.settings.set(def.id, value.clone());
@@ -1431,10 +1486,15 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
                 }
             }
         }
-        for (rel, bytes) in &profile.files {
-            if tracked_collection(rel) && is_safe_relative_path(rel) {
-                let _ = write_atomic(&self.disk_path(rel), bytes);
-            }
-        }
+    }
+
+    fn write_files(&self, profile: &Profile) -> BTreeSet<String> {
+        profile
+            .files
+            .iter()
+            .filter(|(rel, _)| tracked_collection(rel) && is_safe_relative_path(rel))
+            .filter(|(rel, bytes)| !write_atomic(&self.disk_path(rel), bytes))
+            .map(|(rel, _)| rel.clone())
+            .collect()
     }
 }

@@ -91,6 +91,7 @@ pub struct ActionDockView {
     proposal_wants_focus: bool,
     pending: Vec<PendingActionEntry>,
     active_page: usize,
+    thread: String,
     expanded: BTreeSet<(usize, u32)>,
     expanded_details: BTreeSet<u64>,
     replying: Option<u64>,
@@ -119,6 +120,7 @@ impl ActionDockView {
             });
         let items = controller.items();
         let pending = collect_pending_actions(&items);
+        let thread = controller.current();
         Self {
             panel,
             controller,
@@ -127,6 +129,7 @@ impl ActionDockView {
             proposal_wants_focus: false,
             pending,
             active_page: 0,
+            thread,
             expanded: BTreeSet::new(),
             expanded_details: BTreeSet::new(),
             replying: None,
@@ -264,7 +267,15 @@ impl ActionDockView {
         let prev_len = self.pending.len();
         let prev_active_ask = self.pending.get(self.active_page).map(|e| e.ask_id);
 
-        if next == self.pending {
+        let thread = self.controller.current();
+        let mut collapsed = false;
+        if thread != self.thread {
+            self.thread = thread;
+            collapsed = !self.expanded.is_empty();
+            self.expanded.clear();
+        }
+
+        if next == self.pending && !collapsed {
             return false;
         }
 

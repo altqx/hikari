@@ -1040,7 +1040,11 @@ pub fn line_warning(family: Family, line: &Line, video_ms: i64) -> LineWarning {
 }
 
 pub fn translation_mode(session: &DocumentSession) -> bool {
-    session.document().script_info(b"TLMode") == Some(b"Yes")
+    shows_translations(session.document())
+}
+
+pub fn shows_translations(document: &SubtitleDocument) -> bool {
+    document.script_info(b"TLMode") == Some(b"Yes")
 }
 
 /// Host contract provided by the video overlay layer or test harnesses.
@@ -1060,6 +1064,10 @@ pub trait VisualHost {
     fn cancel_gesture(&mut self);
     fn measure_label(&self, text: &str) -> (i32, i32);
     fn tool_changed(&mut self);
+
+    fn message(&self, id: &'static str) -> String {
+        id.to_owned()
+    }
 
     fn pointer_shape(&self) -> PointerShape {
         PointerShape::Arrow

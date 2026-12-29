@@ -392,6 +392,36 @@ mod tests {
     }
 
     #[test]
+    fn the_helper_works_out_the_frame_times_the_host_has() {
+        use hikari_automation::{AegisubFrameTimes, Timecodes};
+        use hikari_motion_data::FrameTimes;
+
+        let starts = (0..100).map(|frame| frame * 1001 / 24).collect();
+        for host in [
+            FrameTimes::from_fps(24.0),
+            FrameTimes::from_frame_starts(starts),
+        ] {
+            let host = host.expect("frame times");
+            let numbers: Vec<i64> = host.as_numbers().collect();
+            let helper = AegisubFrameTimes::from_timecodes(Timecodes {
+                numerator: numbers[0],
+                last: numbers[1],
+                starts_ms: numbers[2..].to_vec(),
+            });
+            for ms in [-90, 0, 1000, 60_000] {
+                assert_eq!(helper.frame_from_ms(ms), host.frame_from_ms(ms), "{ms} ms");
+            }
+            for frame in [-2, 0, 50, 1500] {
+                assert_eq!(
+                    helper.ms_from_frame(frame),
+                    host.ms_from_frame(frame),
+                    "frame {frame}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn only_the_lua_the_user_allowed_reaches_the_helper() {
         let approved = file("", "aegisub", "{\\frz!syl.i!}");
         let only = |file: &HssDocument| LuaPermission::Only(Arc::new(lua_codes(&file.blocks)));

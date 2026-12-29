@@ -152,7 +152,7 @@ fonts-move-to-project = Chuyển sang dự án
 
 fonts-choose-font-catalogue-file = Chọn tệp danh mục phông chữ
 
-fonts-text-files-txt = Tệp văn bản (*.txt)
+fonts-font-catalogue-files = Tệp danh mục phông chữ (*.toml, *.txt)
 
 fonts-select-the-folder-where-you-f0945e13 = Chọn thư mục đích để sao chép phông chữ
 

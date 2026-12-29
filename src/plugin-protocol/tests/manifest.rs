@@ -492,6 +492,12 @@ fn a_data_only_package_holds_only_data() {
     program_package["permissions"] = json!({"programs": "Runs a checker."});
     let parsed = parse(&program_package, 1).unwrap();
     assert_eq!(parsed.language_servers.len(), 1);
+    let mut unread_settings = program_package.clone();
+    unread_settings["contributes"]["languageServers"] = json!([]);
+    assert_eq!(problem(&unread_settings, 1).at, "/contributes/settings");
+    unread_settings["contributes"]["mcpServers"] =
+        json!([{"id": "m", "title": "M", "description": "D", "program": "lsp"}]);
+    assert!(parse(&unread_settings, 1).is_ok());
     let mut program_package_with_commands = program_package.clone();
     program_package_with_commands["contributes"]["commands"] = json!([{"id": "a", "title": "A"}]);
     assert_eq!(
@@ -829,6 +835,95 @@ fn localize_puts_the_catalogs_text_in_place_and_keeps_the_ais_in_english() {
     assert_eq!(loc.commands[0].title, "세기");
     assert_eq!(loc.commands[0].description, "줄을 셉니다");
     assert_eq!(loc.ai_tools[0].description, "Counts the lines");
+}
+
+#[test]
+fn every_contributed_text_is_translated_and_needs_its_english() {
+    let programs =
+        json!([{"id": "p", "title": "P", "platforms": {"linux-x64": {"path": "bin/p"}}}]);
+    let cases = [
+        (
+            "settings",
+            json!({"id": "s", "title": "S", "type": "boolean", "default": true, "keywords": ["%x.text%"]}),
+            "group",
+        ),
+        (
+            "settings",
+            json!({"id": "s", "title": "S", "type": "boolean", "default": true}),
+            "deprecated",
+        ),
+        (
+            "nodes",
+            json!({"id": "n", "file": "n.lua", "outputs": [{"name": "o", "type": "Number"}]}),
+            "title",
+        ),
+        (
+            "nodes",
+            json!({"id": "n", "title": "N", "file": "n.lua", "outputs": [{"name": "o", "type": "Number"}]}),
+            "summary",
+        ),
+        (
+            "formats",
+            json!({"id": "f", "extensions": ["f"], "import": true}),
+            "title",
+        ),
+        (
+            "programs",
+            json!({"id": "q", "platforms": {"linux-x64": {"path": "bin/q"}}}),
+            "title",
+        ),
+        (
+            "languageServers",
+            json!({"id": "l", "program": "p"}),
+            "title",
+        ),
+        (
+            "mcpServers",
+            json!({"id": "m", "description": "D", "program": "p"}),
+            "title",
+        ),
+        (
+            "mcpServers",
+            json!({"id": "m", "title": "M", "program": "p"}),
+            "description",
+        ),
+        ("styles", json!({"id": "s", "path": "s.sty"}), "title"),
+        ("graphs", json!({"id": "g", "path": "g.json"}), "title"),
+        ("layouts", json!({"id": "l", "path": "l.json"}), "title"),
+        (
+            "snippets",
+            json!({"id": "s", "prefix": "\\x", "insert": "x"}),
+            "title",
+        ),
+        (
+            "dictionaries",
+            json!({"language": "en_GB", "aff": "a.aff", "dic": "a.dic"}),
+            "title",
+        ),
+        (
+            "themes",
+            json!({"id": "t", "type": "dark", "path": "t.json"}),
+            "title",
+        ),
+        ("iconThemes", json!({"id": "i", "path": "icons/i"}), "title"),
+    ];
+    let mut english = Catalog::new();
+    merge_catalog(&mut english, r#"{"x.text": "Shown"}"#, "i18n/en.json").unwrap();
+    for (list, mut entry, field) in cases {
+        entry[field] = json!("%x.text%");
+        let mut v = minimal();
+        v["permissions"] = json!({"programs": "Runs it"});
+        v["contributes"] = json!({"programs": programs});
+        v["contributes"][list] = json!([entry]);
+        let mut m = parse(&v, 1).unwrap();
+        assert_eq!(
+            missing_text(&m, &Catalog::new()),
+            Some((format!("/contributes/{list}/0/{field}"), "x.text".into()))
+        );
+        assert_eq!(missing_text(&m, &english), None);
+        localize(&mut m, &english, &english);
+        assert!(!format!("{m:?}").contains("%x.text%"), "{list} {field}");
+    }
 }
 
 #[test]

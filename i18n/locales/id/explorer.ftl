@@ -128,6 +128,12 @@ explorer-text-reload-confirm-title = Muat ulang dari disk
 
 explorer-text-reload-confirm-message = Buang perubahan yang belum disimpan pada "{ $file }" dan muat ulang dari disk?
 
+explorer-text-changed-on-disk-title = Berkas berubah di disk
+
+explorer-text-changed-on-disk-message = "{ $file }" berubah di disk sejak Anda membuka atau menyimpannya. Timpa dengan versi Anda, atau muat ulang dan kehilangan suntingan Anda?
+
+explorer-text-overwrite = Timpa
+
 explorer-text-cannot-open-title = Tidak dapat membuka berkas
 
 explorer-text-binary-file = "{ $file }" adalah berkas biner dan tidak dapat disunting sebagai teks.

@@ -42,13 +42,14 @@ pub fn keep_current(plugin: &mut InstalledPlugin) {
     plugin.skip = std::mem::take(&mut plugin.held);
 }
 
-/// An installed version whose revocation changed.
+/// An installed version whose revocation the index changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RevocationChange {
     pub plugin_id: String,
     pub version: String,
     /// Why it is revoked now, if it wasn't before.
     pub newly_revoked: Option<String>,
+    pub problem: Option<String>,
 }
 
 /// What the marketplace has for one installed plugin.
@@ -362,16 +363,17 @@ impl MarketplaceController {
             if decision == entry.revoked {
                 continue;
             }
-            installer.edit(&id, |p| {
+            let saved = installer.edit(&id, |p| {
                 p.enabled &= decision.is_none();
                 p.revoked = decision.clone();
-            })?;
+            });
             changes.push(RevocationChange {
                 plugin_id: id,
                 version: entry.version,
                 newly_revoked: decision
                     .filter(|_| entry.revoked.is_none())
                     .map(|revoked| revoked.reason),
+                problem: saved.err(),
             });
         }
         Ok(changes)

@@ -32,13 +32,21 @@ def collect_mimetypes(mime_xml: Path) -> str:
 
 def git_commit_date(repo_root: Path) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), "log", "-1", "--format=%cs"],
-        capture_output=True,
+        [
+            "git",
+            "-c",
+            f"safe.directory={repo_root.resolve().as_posix()}",
+            "-C",
+            str(repo_root),
+            "log",
+            "-1",
+            "--format=%cs",
+        ],
+        stdout=subprocess.PIPE,
         text=True,
-        check=False,
+        check=True,
     )
-    date = proc.stdout.strip()
-    return date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else "1970-01-01"
+    return proc.stdout.strip()
 
 
 def render_files(

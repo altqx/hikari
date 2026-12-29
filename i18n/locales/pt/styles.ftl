@@ -221,6 +221,8 @@ styles-hidden-by-the-project-s-3e498633 = Oculto pela cópia do projeto. Copie-o
 
 styles-this-catalogue-comes-with-a = Fornecido por um plugin e somente leitura.
 
+styles-this-catalogue-could-not-be-read = Não foi possível ler o arquivo deste catálogo, portanto ele não pode ser alterado. Escolha o catálogo novamente para tentar de novo.
+
 styles-copy-to-my-catalogues = Copiar para meus catálogos
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = Copiar os estilos selecionados do catálogo para este arquivo
@@ -279,7 +281,7 @@ styles-130-johab = 130 - Johab
 
 styles-134-chinese-gb2312 = 134 - Chinês GB2312
 
-styles-135-chinese-big5 = 135 - Chinês BIG5
+styles-136-chinese-big5 = 136 - Chinês BIG5
 
 styles-161-greek = 161 - Grego
 

@@ -110,6 +110,8 @@ inline-ai-stopped-at-today-s-cost = 已达今日费用上限，任务停止。
 
 inline-ai-line-failed = 第 { $arg1 } 行处理失败：{ $arg2 }。
 
+inline-ai-answer-not-written = 无法将结果写入第 { $arg1 } 行。
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 = 第 { $arg1 } 行未通过审核器校验，已标记为未确认。
 
 inline-ai-the-reviewer-didn-t-approve-2bfbaa73 = 第 { $arg1 } 行未通过审核器校验，保留前请先检查。

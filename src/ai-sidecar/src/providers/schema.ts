@@ -1,4 +1,4 @@
-import { kErrorKinds, kPresets, kSearchServices, kWires } from "./types";
+import { kErrorKinds, kPresets, kReasoningEfforts, kSearchServices, kWires } from "./types";
 
 /** The subset of JSON Schema the protocol uses; `validate` understands exactly this. */
 export type Schema =
@@ -107,6 +107,7 @@ export const kRequestSchema = object({
     caching: boolean,
     maxOutputTokens: integer,
     webSearch: boolean,
+    reasoningEffort: { type: "string", enum: kReasoningEfforts },
 }, ["model", "messages"]);
 
 const citation = object({ index: integer, url: string, title: string, quote: string, start: integer, end: integer },

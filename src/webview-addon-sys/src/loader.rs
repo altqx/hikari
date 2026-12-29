@@ -285,11 +285,13 @@ impl DynamicWebViewBackend {
             .clone()
     }
 
-    /// Loads the adjacent add-on if available, falling back to [`DisabledWebViewBackend`] cleanly.
-    pub fn load_adjacent_or_disabled() -> (Arc<dyn WebViewBackend>, Option<AddonLoadError>) {
+    /// Loads the adjacent add-on if available, falling back to a [`DisabledWebViewBackend`] that says why not.
+    pub fn load_adjacent_or_disabled() -> Arc<dyn WebViewBackend> {
         match Self::load_adjacent() {
-            Ok(backend) => (Arc::new(backend), None),
-            Err(err) => (Arc::new(DisabledWebViewBackend), Some(err)),
+            Ok(backend) => Arc::new(backend),
+            Err(err) => Arc::new(DisabledWebViewBackend {
+                reason: Some(err.to_string()),
+            }),
         }
     }
 }

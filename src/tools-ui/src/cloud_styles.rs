@@ -50,6 +50,7 @@ pub struct CloudStylesController {
     pending_ids: HashSet<String>,
     deleting_ids: HashSet<String>,
     generation: u64,
+    finished_writes: u64,
     cache_task: Option<Task<()>>,
     refresh_task: Option<Task<()>>,
     on_usage_change: Option<CloudUsageCallback>,
@@ -69,6 +70,7 @@ impl CloudStylesController {
             pending_ids: HashSet::new(),
             deleting_ids: HashSet::new(),
             generation: 0,
+            finished_writes: 0,
             cache_task: None,
             refresh_task: None,
             on_usage_change: None,
@@ -202,6 +204,7 @@ impl CloudStylesController {
             return;
         }
         let generation = self.generation;
+        let finished_writes = self.finished_writes;
         let store = Arc::clone(&self.store);
         let etag = self.etag.clone();
         self.loading = true;
@@ -218,6 +221,10 @@ impl CloudStylesController {
                     Ok(CloudStylesFetch::NotModified) => {
                         this.offline = false;
                         this.notify_online(cx);
+                    }
+                    Ok(CloudStylesFetch::Updated(_)) if this.finished_writes != finished_writes => {
+                        this.refresh(cx);
+                        return;
                     }
                     Ok(CloudStylesFetch::Updated(snapshot)) => {
                         this.offline = false;
@@ -308,6 +315,7 @@ impl CloudStylesController {
                 if this.generation != generation {
                     return;
                 }
+                this.finished_writes += 1;
                 this.pending_ids.remove(&rollback_id);
                 match result {
                     Ok(saved) => {
@@ -374,6 +382,7 @@ impl CloudStylesController {
                 if this.generation != generation {
                     return;
                 }
+                this.finished_writes += 1;
                 this.pending_ids.remove(&previous.id);
                 match result {
                     Ok(saved) => {
@@ -448,6 +457,7 @@ impl CloudStylesController {
                 if this.generation != generation {
                     return;
                 }
+                this.finished_writes += 1;
                 for id in &deleting_ids {
                     this.deleting_ids.remove(id);
                 }

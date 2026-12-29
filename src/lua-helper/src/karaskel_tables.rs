@@ -1,4 +1,4 @@
-use crate::dialog::ass_color;
+use crate::dialog::{ass_color, value_as_string};
 use crate::host_proxy::HostProxy;
 use crate::runtime::{SharedState, lift_plain, wrap_plain};
 use crate::subs::{Entry, cancel_error, fill_karaoke_data, lua_to_line};
@@ -223,15 +223,6 @@ fn copy_table(lua: &Lua, source: &Table) -> Result<Table> {
         out.set(k, v)?;
     }
     Ok(out)
-}
-
-fn value_as_string(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.to_string_lossy()),
-        Value::Integer(i) => Some(i.to_string()),
-        Value::Number(f) => Some(number_text(*f)),
-        _ => None,
-    }
 }
 
 fn value_as_number(v: &Value) -> Option<f64> {

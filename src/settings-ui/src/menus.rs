@@ -12,7 +12,7 @@ use hikari_shell::{
     program_direction, show_context_menu,
 };
 
-use crate::panel::SettingsPanelView;
+use crate::panel::{SettingsPanelView, plugin_rows};
 use crate::questions::Question;
 
 const RESET: &str = "settings-reset";
@@ -236,15 +236,14 @@ impl SettingsPanelView {
             row.args = token.into();
             row.into()
         };
-        let mut plugins: Vec<(&str, &str)> = self
-            .plugin_rows()
-            .iter()
-            .map(|row| (row.plugin.as_str(), row.plugin_name.as_str()))
-            .collect();
-        plugins.dedup();
-        let plugins: Vec<MenuItem> = plugins
+        let mut rows = plugin_rows(cx);
+        rows.dedup_by(|a, b| a.plugin == b.plugin);
+        let plugins: Vec<MenuItem> = rows
             .into_iter()
-            .map(|(id, name)| filter(name.to_owned(), "plugins", format!("@plugin:{id}")))
+            .map(|row| {
+                let token = format!("@plugin:{}", row.plugin);
+                filter(row.plugin_name, "plugins", token)
+            })
             .collect();
         let modified = self.tr("options-modified", cx).to_string();
         let items = vec![

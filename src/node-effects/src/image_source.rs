@@ -10,6 +10,7 @@ use image::{ImageReader, Limits};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::editing::set_inner;
 use crate::graph::{NODE_GRAPH_FORMAT, NodeGraph, graph_from_json, node_field};
 
 pub const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -305,21 +306,10 @@ fn transform_graph_image_fields(graph: &mut NodeGraph, f: &dyn Fn(&str) -> Strin
                 obj.insert("file".to_owned(), Value::String(next));
             }
         } else if node.node_type == "groups.group"
-            && let Some(obj) = node.fields.as_object_mut()
-            && let Some(Value::Object(inner_obj)) = obj.get_mut("graph")
+            && let Some(mut inner) = node.fields.get("graph").and_then(inner_graph)
         {
-            let mut whole = Map::new();
-            whole.insert("format".to_owned(), json!(NODE_GRAPH_FORMAT));
-            for (k, v) in inner_obj.iter() {
-                whole.insert(k.clone(), v.clone());
-            }
-            if let Ok(mut inner) = graph_from_json(&Value::Object(whole)) {
-                transform_graph_image_fields(&mut inner, f);
-                if let Value::Object(mut updated) = crate::graph::graph_json(&inner) {
-                    updated.remove("format");
-                    *inner_obj = updated;
-                }
-            }
+            transform_graph_image_fields(&mut inner, f);
+            set_inner(node, &inner);
         }
     }
 }

@@ -7,6 +7,7 @@ use gpui::{
 use hikari_shell::LocaleDirectionExt as _;
 use hikari_shell::controls::{ScrollBar, scroll_area};
 
+use crate::catalogue_text::plain_without_backticks;
 use crate::controller::{CanvasWireItem, CatalogueEntry};
 use crate::field_inputs::FieldKey;
 use crate::geometry::Pt;
@@ -73,7 +74,7 @@ impl Row {
     fn spoken_summary(&self) -> Option<String> {
         match self {
             Row::Node { entry, .. } if !entry.summary.is_empty() => {
-                Some(entry.summary.replace('`', ""))
+                Some(plain_without_backticks(&entry.summary))
             }
             _ => None,
         }
@@ -222,7 +223,7 @@ impl AddPopup {
                 for e in nodes.iter().filter(|e| in_chip(e)) {
                     if matches(&e.title) {
                         out.push(node_row(e, false));
-                    } else if matches(&e.summary) {
+                    } else if matches(&plain_without_backticks(&e.summary)) {
                         by_description.push(node_row(e, true));
                     }
                 }

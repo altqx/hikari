@@ -1485,39 +1485,31 @@ impl AiFeatures {
         let host = host_factory(&install)?;
         let weak = host.weak();
 
-        let (relay, mcp, keys, broker) = {
+        let (keys, broker) = {
             let mut inner = self.state.inner.lock().expect("features");
             let Some(ref mut live) = inner.live else {
                 host.shutdown();
                 return None;
             };
+            if let Some(existing) = &live.host {
+                live.last_active = Instant::now();
+                return Some(existing.weak());
+            }
             let broker = Arc::new(AgentBroker::new(self.state.ports.sandbox_launcher.clone()));
             live.agents = Some(Arc::clone(&broker));
             live.host_version = install.version.clone();
             live.host_ready = false;
             live.last_active = Instant::now();
             live.crashes.clear();
+            live.relay.attach(&host);
+            live.mcp.attach(&host);
+            live.mcp.use_broker(&broker);
+            self.state.plugin_tools.attach(&host);
+            broker.attach(&host);
+            self.watch_host(&host, install.version);
             live.host = Some(host);
-            (
-                Arc::clone(&live.relay),
-                Arc::clone(&live.mcp),
-                Arc::clone(&live.keys),
-                broker,
-            )
+            (Arc::clone(&live.keys), broker)
         };
-
-        let inner = self.state.inner.lock().expect("features");
-        if let Some(ref live) = inner.live
-            && let Some(ref h) = live.host
-        {
-            relay.attach(h);
-            mcp.attach(h);
-            mcp.use_broker(&broker);
-            self.state.plugin_tools.attach(h);
-            broker.attach(h);
-            self.watch_host(h, install.version);
-        }
-        drop(inner);
 
         if let Some(ref binder) = self.state.ports.agents {
             binder(&broker, &keys);

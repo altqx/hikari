@@ -65,7 +65,7 @@ mod runtime {
             use std::os::fd::FromRawFd;
             // SAFETY: `hk_lua_protect_stdout` returns an owned dup'd descriptor or -1.
             let fd = unsafe { hk_lua_protect_stdout() };
-            // SAFETY: `fd >= 0` is a valid, exclusively owned descriptor returned by `dup(1)`.
+            // SAFETY: `fd >= 0` is a valid, exclusively owned duplicate of descriptor 1.
             (fd >= 0).then(|| unsafe { std::fs::File::from_raw_fd(fd) })
         }
         #[cfg(windows)]
@@ -101,12 +101,17 @@ mod runtime {
     pub fn limit_memory(bytes: u64) {
         #[cfg(target_os = "linux")]
         {
-            let limit = libc::rlimit {
-                rlim_cur: bytes,
-                rlim_max: libc::RLIM_INFINITY,
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
             };
-            // SAFETY: `limit` is a valid `rlimit` that outlives the call.
-            unsafe { libc::setrlimit(libc::RLIMIT_DATA, &raw const limit) };
+            // SAFETY: `limit` is a valid `rlimit` that outlives both calls.
+            unsafe {
+                if libc::getrlimit(libc::RLIMIT_DATA, &raw mut limit) == 0 {
+                    limit.rlim_cur = limit.rlim_cur.min(bytes);
+                    libc::setrlimit(libc::RLIMIT_DATA, &raw const limit);
+                }
+            }
         }
         #[cfg(windows)]
         {
@@ -377,12 +382,28 @@ mod runtime {
         Ok(())
     }
 
+    fn take_utf8_paths_on_windows(lua: &Lua) -> Result<()> {
+        const NAME: &str = "unicode-monkeypatch";
+        lua.load(include_str!(
+            "../../../Automation/automation/Include/unicode-monkeypatch.lua"
+        ))
+        .set_name(format!("={NAME}.lua"))
+        .exec()?;
+        let package: Table = lua.globals().get("package")?;
+        let loaded: Table = package.get("loaded")?;
+        loaded.set(NAME, true)
+    }
+
     /// Creates a full LuaJIT state with all standard libraries (including `ffi` and `debug`)
-    /// and Aegisub native preloads installed.
+    /// and Aegisub native preloads installed. On Windows, `io.open`, `os.rename`, `os.remove` and
+    /// `os.execute` take UTF-8.
     pub fn new_lua() -> Result<Lua> {
         // SAFETY: Aegisub automation scripts require `ffi` and `debug` inside the isolated helper subprocess.
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
         preload_natives(&lua)?;
+        if cfg!(windows) {
+            take_utf8_paths_on_windows(&lua)?;
+        }
         Ok(lua)
     }
 

@@ -160,12 +160,29 @@ fn has_pem_or_pgp_private_key(text: &str) -> bool {
     lower.contains("-----begin ") && lower.contains("private key")
 }
 
+fn contains_cloud_key_id(text: &str) -> bool {
+    let has_key = |prefix: &str, min_len: usize, in_key: fn(u8) -> bool| {
+        text.match_indices(prefix).any(|(at, _)| {
+            text.as_bytes()[at + prefix.len()..]
+                .iter()
+                .take_while(|b| in_key(**b))
+                .count()
+                >= min_len
+        })
+    };
+    let in_aws_key = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+    let in_google_key = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    has_key("AKIA", 16, in_aws_key)
+        || has_key("ASIA", 16, in_aws_key)
+        || has_key("AIza", 15, in_google_key)
+}
+
 pub fn contains_secret_token(text: &str) -> bool {
-    if has_pem_or_pgp_private_key(text) {
+    if has_pem_or_pgp_private_key(text) || contains_cloud_key_id(text) {
         return true;
     }
     let lower = text.to_ascii_lowercase();
-    const PREFIXES: [&str; 18] = [
+    const PREFIXES: [&str; 15] = [
         "sk-ant-",
         "sk-proj-",
         "sk-live-",
@@ -177,15 +194,16 @@ pub fn contains_secret_token(text: &str) -> bool {
         "ghs_",
         "ghr_",
         "github_pat_",
-        "akia",
-        "asia",
-        "aiza",
         "xoxb-",
         "xoxp-",
         "glpat-",
         "npm_",
     ];
-    if PREFIXES.iter().any(|p| lower.contains(p)) {
+    if PREFIXES.iter().any(|p| {
+        lower.match_indices(*p).any(|(at, _)| {
+            !p.starts_with("sk-") || !lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+        })
+    }) {
         return true;
     }
     for raw in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
@@ -215,9 +233,6 @@ pub fn contains_secret_token(text: &str) -> bool {
             }
             if !v_clean.is_empty()
                 && (has_url_secret(v_clean)
-                    || PREFIXES
-                        .iter()
-                        .any(|p| v_clean.to_ascii_lowercase().contains(p))
                     || (v_clean.to_ascii_lowercase().starts_with("sk-") && v_clean.len() >= 15))
             {
                 return true;
@@ -311,6 +326,21 @@ fn looks_like_auth_credential(token: &str, is_bearer: bool) -> bool {
     has_digit || has_cred_symbol || (has_lower && has_inner_upper) || (is_bearer && t.len() >= 16)
 }
 
+fn split_words_with_gaps(line: &str) -> (Vec<(&str, &str)>, &str) {
+    let mut words = Vec::new();
+    let mut rest = line;
+    loop {
+        let tail = rest.trim_start();
+        let gap = &rest[..rest.len() - tail.len()];
+        if tail.is_empty() {
+            return (words, gap);
+        }
+        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+        words.push((gap, &tail[..end]));
+        rest = &tail[end..];
+    }
+}
+
 fn scrub_text(input: &str) -> String {
     if has_pem_or_pgp_private_key(input) {
         return String::new();
@@ -322,17 +352,20 @@ fn scrub_text(input: &str) -> String {
             out.push('\n');
         }
         first_line = false;
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        let mut words = Vec::with_capacity(tokens.len());
+        let (tokens, trailing) = split_words_with_gaps(line);
+        let indent = tokens.first().map_or("", |(gap, _)| *gap);
+        let mut first_word = true;
         let mut i = 0usize;
         while i < tokens.len() {
-            let word = tokens[i];
+            let (gap, word) = tokens[i];
             let clean = strip_wrappers(word);
             let clean_lower = clean.to_ascii_lowercase();
             if clean_lower == "authorization:"
                 && i + 1 < tokens.len()
                 && matches!(
-                    strip_wrappers(tokens[i + 1]).to_ascii_lowercase().as_str(),
+                    strip_wrappers(tokens[i + 1].1)
+                        .to_ascii_lowercase()
+                        .as_str(),
                     "bearer" | "basic"
                 )
             {
@@ -341,7 +374,7 @@ fn scrub_text(input: &str) -> String {
             }
             if matches!(clean_lower.as_str(), "bearer" | "basic")
                 && i + 1 < tokens.len()
-                && looks_like_auth_credential(tokens[i + 1], clean_lower == "bearer")
+                && looks_like_auth_credential(tokens[i + 1].1, clean_lower == "bearer")
             {
                 i += 2;
                 continue;
@@ -350,10 +383,12 @@ fn scrub_text(input: &str) -> String {
                 i += 1;
                 continue;
             }
-            words.push(word);
+            out.push_str(if first_word { indent } else { gap });
+            out.push_str(word);
+            first_word = false;
             i += 1;
         }
-        out.push_str(&words.join(" "));
+        out.push_str(trailing);
     }
     out
 }
@@ -585,6 +620,18 @@ mod tests {
         );
         let basic_prompt = basic_english["promptTemplate"].as_str().unwrap();
         assert!(basic_prompt.contains("Run basic checks on the dialogue;"));
+        for kept in [
+            "Follow East Asian line breaking for the Slovakian dub by Aizawa",
+            "ASIA, SLOVAKIAN and Caucasian accents",
+            "A risk-or-reward scene, mode=ask-or-answer",
+            "Steps:\n  - check  signs\n\t- check fonts  \n\nDone",
+        ] {
+            assert_eq!(scrub_text(kept), kept);
+        }
+        assert_eq!(
+            scrub_text("  AKIAIOSFODNN7EXAMPLE - a\n  - b key=ASIAIOSFODNN7EXAMPLE  c"),
+            "  - a\n  - b  c"
+        );
         assert!(!basic_prompt.contains("dXNlcjpwYXNz"));
         assert!(!basic_prompt.contains("eyJhbGci"));
 

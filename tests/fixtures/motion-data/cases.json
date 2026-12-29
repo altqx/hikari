@@ -1,6 +1,6 @@
 {
  "document": "motion.ass",
- "note": "Aegisub-Motion Apply runs on motion.ass with a 24000/1001 fps video (frame starts truncated to ms). selection holds event ordinals from 1. Each dialog answers a-mo's n-th dialog: the button and the named values; \"@file\" values are replaced by that file's text, the rest keep a-mo's defaults. amo/<name>.json is a-mo's result, with the tags of each override block sorted (a-mo writes them in pairs() order). An unstable case changes value with pairs() order: its golden lists every variant seen in 40 runs, and only native output is checked against it. HIKARI_UPDATE_MOTION_GOLDENS=1 rewrites them.",
+ "note": "Aegisub-Motion Apply runs on motion.ass with a 24000/1001 fps video (frame starts truncated to ms). selection holds event ordinals from 1. Each dialog answers a-mo's n-th dialog: the button and the named values; \"@file\" values are replaced by that file's text, the rest keep a-mo's defaults. amo/<name>.json is a-mo's result, with the tags of each override block sorted (a-mo writes them in pairs() order). An unstable case changes value with pairs() order: its golden lists every variant seen in 40 runs, and only native output is checked against it. The tests only read them.",
  "cases": [
   {"name": "defaults", "departure": "D13, D14", "selection": [1], "dialogs": [{"button": "&Go", "values": {"data": "@main.txt"}}]},
   {"name": "rotation-from-frame-5", "departure": "D13, D14", "selection": [1], "dialogs": [{"button": "&Go", "values": {"data": "@main.txt", "zRotation": true, "startFrame": 5}}]},

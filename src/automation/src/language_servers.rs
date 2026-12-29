@@ -2044,7 +2044,9 @@ impl LanguageServers {
                             text.revision = Some(rev);
                             let pending = line_server_text(line, field, tags);
                             if text.opened && pending.text == text.sent.text {
-                                text.sent = pending;
+                                text.sent = pending.clone();
+                                text.pending = pending;
+                                text.dirty = false;
                                 continue;
                             }
                             text.pending = pending;

@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, PromptLevel, Render, ScrollHandle,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, PromptLevel, Render, ScrollHandle, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -36,7 +36,7 @@ use crate::collector_view::{BODY_TEXT_PX, text_tooltip, tr, tr_args, tr_count};
 use crate::tiered_catalogs::{CatalogKey, CatalogRow, same_name};
 use crate::widgets::{
     NOTE_TEXT_PX, below, body_input, font_preview_style, font_sample, font_sample_preview,
-    popup_frame, resolution_note, segmented, small_label, tr_arg,
+    measured, popup_frame, resolution_note, segmented, small_label, tr_arg,
 };
 
 pub const FONT_CATALOGS_DIALOG_ID: &str = "fontCatalogs";
@@ -74,6 +74,8 @@ pub struct FontCatalogWindowView {
     close_focus: FocusHandle,
     chosen_row_bounds: Rc<Cell<Bounds<Pixels>>>,
     tier_button_bounds: Rc<Cell<Bounds<Pixels>>>,
+    new_button_bounds: Rc<Cell<Bounds<Pixels>>>,
+    rename_button_bounds: Rc<Cell<Bounds<Pixels>>>,
     fonts: Vec<String>,
     show: ShowFonts,
     selected: BTreeSet<String>,
@@ -165,6 +167,8 @@ impl FontCatalogWindowView {
             catalogues_focus: cx.focus_handle().tab_stop(true),
             chosen_row_bounds: Rc::default(),
             tier_button_bounds: Rc::default(),
+            new_button_bounds: Rc::default(),
+            rename_button_bounds: Rc::default(),
             close_focus: cx.focus_handle().tab_stop(true),
             fonts,
             show: ShowFonts::All,
@@ -598,7 +602,10 @@ impl FontCatalogWindowView {
         let request = OpenFileRequest {
             role: FileDialogRole::Custom("fontCatalog"),
             prompt_ftl: title.into(),
-            filters: vec![FileFilter::new("fonts-text-files-txt", ["txt"])],
+            filters: vec![FileFilter::new(
+                "fonts-font-catalogue-files",
+                ["toml", "txt"],
+            )],
             multiple: false,
             initial_dir: None,
         };
@@ -833,18 +840,6 @@ fn remember_tier(tier: Tier, cx: &mut App) {
     });
 }
 
-/// `child`, with where it is drawn kept in `bounds` for a menu to open at.
-fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: impl IntoElement) -> Div {
-    let bounds = bounds.clone();
-    div()
-        .child(child)
-        .on_children_prepainted(move |children, _, _| {
-            if let Some(first) = children.first() {
-                bounds.set(*first);
-            }
-        })
-}
-
 impl FontCatalogWindowView {
     fn render_catalogues(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
@@ -870,33 +865,39 @@ impl FontCatalogWindowView {
             .flex_row()
             .items_center()
             .gap(px(2.0))
-            .child(below(
-                tool(
-                    "font-catalog-new",
-                    "add",
-                    "fonts-new-catalogue-484b1163",
-                    true,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.show_name_popover(NamePopover::New, window, cx)
-                }))
-                .into_any_element(),
-                new_popover,
+            .child(measured(
+                &self.new_button_bounds,
+                below(
+                    tool(
+                        "font-catalog-new",
+                        "add",
+                        "fonts-new-catalogue-484b1163",
+                        true,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_name_popover(NamePopover::New, window, cx)
+                    }))
+                    .into_any_element(),
+                    new_popover,
+                ),
             ))
-            .child(below(
-                tool(
-                    "font-catalog-rename",
-                    "edit",
-                    "fonts-rename-7b95d5f7",
-                    editable,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.show_name_popover(NamePopover::Rename, window, cx)
-                }))
-                .into_any_element(),
-                rename_popover,
+            .child(measured(
+                &self.rename_button_bounds,
+                below(
+                    tool(
+                        "font-catalog-rename",
+                        "edit",
+                        "fonts-rename-7b95d5f7",
+                        editable,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_name_popover(NamePopover::Rename, window, cx)
+                    }))
+                    .into_any_element(),
+                    rename_popover,
+                ),
             ))
             .child(
                 tool(
@@ -911,17 +912,19 @@ impl FontCatalogWindowView {
             .children(has_project.then(|| {
                 measured(
                     &self.tier_button_bounds,
-                    tool(
-                        "font-catalog-tiers",
-                        "panel-menu",
-                        "fonts-more-options",
-                        chosen.is_some(),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let at = this.tier_button_bounds.get().bottom_left();
-                        this.open_tier_menu(at, window, cx);
-                    })),
+                    div().child(
+                        tool(
+                            "font-catalog-tiers",
+                            "panel-menu",
+                            "fonts-more-options",
+                            chosen.is_some(),
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let at = this.tier_button_bounds.get().bottom_left();
+                            this.open_tier_menu(at, window, cx);
+                        })),
+                    ),
                 )
             }))
             .child(div().mx(px(4.0)).w(px(1.0)).h(px(18.0)).bg(rgba(c.line)))
@@ -997,7 +1000,7 @@ impl FontCatalogWindowView {
             let on = chosen.as_ref() == Some(&row.key);
             let element = self.render_catalogue_row(index, row, on, has_project, &c, cx);
             list = list.child(if on {
-                measured(&self.chosen_row_bounds, element)
+                measured(&self.chosen_row_bounds, div().child(element))
                     .flex_shrink_0()
                     .into_any_element()
             } else {
@@ -1565,8 +1568,14 @@ impl Render for FontCatalogWindowView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key_down(event, window, cx)
             }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                if this.popover.take().is_some() {
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                let button = match this.popover {
+                    Some(NamePopover::New) => &this.new_button_bounds,
+                    Some(NamePopover::Rename) => &this.rename_button_bounds,
+                    None => return,
+                };
+                if !button.get().contains(&event.position) {
+                    this.popover = None;
                     cx.notify();
                 }
             }))

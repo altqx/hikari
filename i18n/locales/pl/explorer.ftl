@@ -133,6 +133,12 @@ explorer-text-reload-confirm-title = Wczytaj ponownie z dysku
 
 explorer-text-reload-confirm-message = Odrzucić niezapisane zmiany w pliku „{ $file }” i wczytać go ponownie z dysku?
 
+explorer-text-changed-on-disk-title = Plik zmienił się na dysku
+
+explorer-text-changed-on-disk-message = Plik „{ $file }” zmienił się na dysku od czasu otwarcia lub zapisania. Nadpisać go Twoją wersją czy wczytać ponownie i utracić Twoje zmiany?
+
+explorer-text-overwrite = Nadpisz
+
 explorer-text-cannot-open-title = Nie udało się otworzyć pliku
 
 explorer-text-binary-file = Plik „{ $file }” jest plikiem binarnym i nie można go edytować jako tekstu.

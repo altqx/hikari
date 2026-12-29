@@ -8,8 +8,8 @@ use gpui::App;
 use hikari_api::{
     ApiError, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, BurnClipRequest, BurnModeChoice,
     BurnRendererChoice, CollectedMuxFont, CollectedMuxFonts, ExtractAudioRequest, KeyframesHost,
-    MediaHost, MediaInspectRequest, MediaMuxHost, MuxJobSpec, OverlayFrame, RenderHost,
-    SmallFrames, VideoFrameData, VideoFrameRequest, errors as api_errors,
+    MediaHost, MediaInspectRequest, MediaMuxHost, MediaStreamInfo, MuxJobSpec, OverlayFrame,
+    RenderHost, SmallFrames, VideoFrameData, VideoFrameRequest, errors as api_errors,
     media_mux_ops::{format_mux_font_warnings, resolve_burn_backend},
 };
 use hikari_ass::{SaveOptions, encode_ass};
@@ -21,11 +21,13 @@ use hikari_fonts::{
 };
 use hikari_hss::HssId;
 use hikari_hss_session::{GeneratedView, with_generated_lines};
+use hikari_node_effects::karaoke_layout::Resolution;
 use hikari_panel_video::{VideoFrameSource as _, VideoSourceMeta};
 use hikari_seams::{
     AudioPeaksError as SeamPeaksError, AudioPeaksPort as _, SubtitleRendererFactory,
 };
 use hikari_shell::{generated_lines, picture_shows_generated_lines, unseen_generated_sources};
+use hikari_video::sources::is_dummy_video;
 
 use super::ports::AppCell;
 use super::slow::{
@@ -73,6 +75,13 @@ impl OpenVideo {
             path: live.path()?,
             meta: live.metadata()?,
         })
+    }
+
+    pub(super) fn resolution(&self) -> Resolution {
+        Resolution {
+            width: self.meta.width,
+            height: self.meta.height,
+        }
     }
 
     fn file(&self) -> VideoFile {
@@ -211,6 +220,7 @@ pub(super) struct Shown {
 pub(super) struct MediaPort<'a> {
     pub(super) video: Option<OpenVideo>,
     pub(super) audio: Option<Arc<SharedAudioPeaks>>,
+    audio_path: Option<PathBuf>,
     /// The Document whose subtitles the video shows.
     pub(super) shown: Option<Shown>,
     pub(super) slow: &'a RefCell<SlowWork>,
@@ -221,12 +231,14 @@ impl<'a> MediaPort<'a> {
     pub(super) fn new(
         video: Option<OpenVideo>,
         audio: Option<Arc<SharedAudioPeaks>>,
+        audio_path: Option<PathBuf>,
         shown: Option<Shown>,
         slow: &'a RefCell<SlowWork>,
     ) -> Self {
         Self {
             video,
             audio,
+            audio_path,
             shown,
             slow,
             keyframes: OnceCell::new(),
@@ -301,6 +313,23 @@ impl MediaHost for MediaPort<'_> {
         self.video
             .as_ref()
             .map(|video| video.live.active_subtitle_provider_name())
+    }
+
+    fn media_streams(&self) -> Vec<MediaStreamInfo> {
+        let path = self.video.as_ref().map(OpenVideo::path);
+        let Some(path) = path.filter(|path| !is_dummy_video(&path.to_string_lossy())) else {
+            return Vec::new();
+        };
+        let wanted = Wanted::VideoStreams(path.to_path_buf());
+        match self.slow.borrow_mut().ask(wanted) {
+            Some(Done::VideoStreams(streams)) => streams,
+            _ => Vec::new(),
+        }
+    }
+
+    fn audio_path(&self) -> Option<String> {
+        let path = self.audio_path.as_ref()?;
+        Some(path.to_string_lossy().into_owned())
     }
 
     fn frame_shown(&self) -> u64 {

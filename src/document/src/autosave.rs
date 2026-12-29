@@ -7,8 +7,8 @@ use crate::state::{AutosaveResult, AutosaveStatus, SaveError};
 use crate::store::with_save_extras;
 use hikari_ass::{SaveOptions, encode_subtitle};
 use hikari_subtitle::{
-    DetailsChange, DocumentParts, DocumentTime, LineStatus, NativeCopy, NativeSource, SavePlace,
-    SharedLine, SubtitleFormat,
+    DetailsChange, DocumentParts, DocumentTime, Extradata, LineStatus, NativeCopy, NativeSource,
+    SavePlace, SharedLine, SubtitleFormat,
 };
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
@@ -153,6 +153,26 @@ fn read_details(fields: &BTreeMap<String, Vec<u8>>) -> DetailsChange {
     }
 }
 
+fn push_extra(out: &mut Vec<u8>, extra: &[Extradata]) {
+    push_field(out, "draft.extra", extra.len().to_string().as_bytes());
+    for (at, entry) in extra.iter().enumerate() {
+        push_field(out, &format!("draft.extra.{at}.key"), &entry.key);
+        push_field(out, &format!("draft.extra.{at}.value"), &entry.value);
+    }
+}
+
+fn read_extra(fields: &BTreeMap<String, Vec<u8>>) -> Option<Vec<Extradata>> {
+    let count: usize = field_str(fields, "draft.extra")?.parse().ok()?;
+    (0..count)
+        .map(|at| {
+            Some(Extradata {
+                key: fields.get(&format!("draft.extra.{at}.key"))?.clone(),
+                value: fields.get(&format!("draft.extra.{at}.value"))?.clone(),
+            })
+        })
+        .collect()
+}
+
 fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
     let mut out = Vec::new();
     push_field(&mut out, "format", RECOVERY_FORMAT.as_bytes());
@@ -178,6 +198,12 @@ fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
             }
             if let Some(ref translation) = draft.translation {
                 push_field(&mut out, "draft.translation", translation);
+            }
+            if draft.translation_carried {
+                push_field(&mut out, "draft.translationCarried", b"1");
+            }
+            if let Some(ref extra) = draft.extra {
+                push_extra(&mut out, extra);
             }
             if let Some(start) = draft.start {
                 push_field(
@@ -287,9 +313,9 @@ fn decode_generation(bundle_dir: &Path, generation: u64) -> Option<RecoveryConte
         effect: fields.get("draft.effect").cloned(),
         start_frame: field_opt_frame(&fields, "draft.startFrame"),
         end_frame: field_opt_frame(&fields, "draft.endFrame"),
-        extra: None,
+        extra: read_extra(&fields),
         details: read_details(&fields),
-        translation_carried: false,
+        translation_carried: field_str(&fields, "draft.translationCarried") == Some("1"),
         restores_provenance: false,
     });
     let frame_rate = match (field_i64(&fields, "fps.num"), field_i64(&fields, "fps.den")) {

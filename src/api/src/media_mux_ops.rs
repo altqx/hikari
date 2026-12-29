@@ -1964,7 +1964,7 @@ pub fn execute_mux_run(
                     format!("Could not stage font \"{}\": {e}", font.name),
                 )
             })?;
-            if let Some(att) = plan.attachments.iter_mut().find(|a| a.name == font.name) {
+            if let Some(att) = plan.attachments.get_mut(idx) {
                 att.path = staged_font;
             }
         }
@@ -2939,11 +2939,16 @@ mod tests {
             active_video: Some(bd_mkv.clone()),
             renderer_name: "libass".to_owned(),
             clips_dir: ws.join("ai/clips"),
-            fonts: vec![CollectedMuxFont {
+            fonts: [
+                &b"\x00\x01\x00\x00ADDFONT"[..],
+                b"\x00\x01\x00\x00ADDFONT-V2",
+            ]
+            .map(|bytes| CollectedMuxFont {
                 name: "AddedFont.ttf".to_owned(),
                 path: None,
-                bytes: Some(b"\x00\x01\x00\x00ADDFONT".to_vec()),
-            }],
+                bytes: Some(bytes.to_vec()),
+            })
+            .to_vec(),
         };
         let mut host = ApiHost {
             documents: Some(&mut docs),
@@ -3023,12 +3028,14 @@ mod tests {
                 .iter()
                 .any(|a| a.file_name == "SourceFont.ttf")
         );
-        assert!(
-            verified
-                .attachments
-                .iter()
-                .any(|a| a.file_name == "AddedFont.ttf")
-        );
+        let mut added_sizes: Vec<_> = verified
+            .attachments
+            .iter()
+            .filter(|a| a.file_name == "AddedFont.ttf")
+            .map(|a| a.size)
+            .collect();
+        added_sizes.sort_unstable();
+        assert_eq!(added_sizes, [11, 14]);
 
         let extracted_ass = ws.join("extracted.ass");
         extract_to_files(

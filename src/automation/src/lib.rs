@@ -116,8 +116,8 @@ pub use registry::{
     RegisteredScript, is_builtin_script, script_file_name,
 };
 pub use runs::{
-    AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunLineLevel,
-    RunTimestamp,
+    AutomationRun, AutomationRunLine, AutomationRunLines, AutomationRuns, RunCutNotes,
+    RunLineLevel, RunTimestamp,
 };
 pub use script_approval::{
     AskedFile, LoadPermission, ScriptApprovals, content_sha256, guard_allows, guard_allows_native,

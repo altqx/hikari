@@ -2157,12 +2157,17 @@ pub struct ToastItem {
     pub details: Option<i32>,
     pub actions: Vec<ToastButton>,
     pub expires_at: Option<Instant>,
+    ttl: Option<Duration>,
     /// The shell window that shows it.
     pub window: SettingsWindowId,
     focus: FocusHandle,
 }
 
 impl ToastItem {
+    fn restart_fade(&mut self, now: Instant) {
+        self.expires_at = self.ttl.map(|ttl| now + ttl);
+    }
+
     fn fades(&self) -> bool {
         matches!(self.level, ToastLevel::Info | ToastLevel::Success) && !self.persistent
     }
@@ -2473,6 +2478,7 @@ impl ToastHost {
             details,
             actions: toast.actions,
             expires_at,
+            ttl,
             window,
             focus: cx.focus_handle(),
         });
@@ -2564,9 +2570,7 @@ impl ToastHost {
 
     fn restart_fades(&mut self, window: SettingsWindowId, now: Instant, cx: &mut Context<Self>) {
         for toast in self.toasts.iter_mut().filter(|t| t.window == window) {
-            if let Some(expires_at) = &mut toast.expires_at {
-                *expires_at = now + TOAST_FADE_AFTER;
-            }
+            toast.restart_fade(now);
         }
         self.schedule_prune(cx);
     }
@@ -2613,9 +2617,8 @@ impl ToastHost {
         }
         if let Some(left) = self.hovered
             && let Some(toast) = self.toasts.iter_mut().find(|t| t.id == left)
-            && toast.expires_at.is_some()
         {
-            toast.expires_at = Some(Instant::now() + TOAST_FADE_AFTER);
+            toast.restart_fade(Instant::now());
         }
         self.hovered = id;
         self.schedule_prune(cx);
@@ -2643,9 +2646,7 @@ impl ToastHost {
             .map(|toast| self.is_fade_held(toast, cx))
             .collect();
         for (toast, _) in self.toasts.iter_mut().zip(held).filter(|(_, held)| *held) {
-            if let Some(expires_at) = &mut toast.expires_at {
-                *expires_at = now + TOAST_FADE_AFTER;
-            }
+            toast.restart_fade(now);
         }
         let mut removed = 0;
         let mut idx = 0;
@@ -3291,8 +3292,8 @@ impl ContextMenuHost {
 
     pub fn display_shortcut_for_command(&self, command_id: &str, cx: &gpui::App) -> Option<String> {
         cx.try_global::<KeymapHandle>()
-            .and_then(|h| h.0.read(cx).display_shortcut_for(command_id, None))
-            .or_else(|| self.keymap.display_shortcut_for(command_id, None))
+            .map_or(&self.keymap, |handle| handle.0.read(cx).keymap())
+            .display_shortcut_for(command_id, None)
     }
 
     pub fn click_command_item(

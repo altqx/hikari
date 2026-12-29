@@ -116,6 +116,8 @@ script-properties-copy-it-here = இங்கே நகலெடு
 
 script-properties-not-copied = { $file }-ஐ நகலெடுக்க முடியவில்லை: { $reason }
 
+script-properties-not-saved = ச்கிரிப்ட் பண்புகளைச் சேமிக்க முடியவில்லை.
+
 script-properties-lines-in-file =
     { $count ->
         [one] { $count } வரி

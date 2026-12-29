@@ -146,6 +146,13 @@ impl NewlineTracker {
         }
     }
 
+    fn end_open_line(&mut self, out: &mut Vec<u8>) {
+        if self.open_end {
+            out.extend_from_slice(self.newline);
+            self.open_end = false;
+        }
+    }
+
     fn wrap(&self, body: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(body.len() + self.newline.len());
         if self.open_end {
@@ -368,6 +375,9 @@ pub fn encode_line_format(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
     for section in parts.sections.iter() {
         for record in section.records.iter() {
             let span = record_span(record);
+            if span.full_len() > 0 {
+                newlines.end_open_line(&mut out);
+            }
             let Record::Line(line) = record else {
                 out.extend_from_slice(&src[span.offset..span.full_end()]);
                 newlines.see(span);
@@ -411,7 +421,6 @@ pub fn encode_line_format(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
             }
             if line.inserted {
                 out.extend_from_slice(&newlines.wrap(&body));
-                newlines.open_end = false;
                 continue;
             }
             out.extend_from_slice(&body);

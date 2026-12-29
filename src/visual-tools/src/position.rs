@@ -1,3 +1,4 @@
+use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_subtitle::{Line, LineId};
 
 use crate::format::{atoi_str, float_text, time_text};
@@ -63,9 +64,13 @@ fn is_in_pos(x: i32, y: i32, x2: i32, y2: i32, diff: f32) -> bool {
     ((x - x2).abs() as f32) < diff && ((y - y2).abs() as f32) < diff
 }
 
-fn staged_record(gesture: &Gesture, id: LineId) -> Option<Line> {
+fn staged_record(
+    document: Option<&SubtitleDocument>,
+    gesture: &Gesture,
+    id: LineId,
+) -> Option<Line> {
     let mut rec = gesture.before(id)?.clone();
-    let tl = edits_translation(&rec);
+    let tl = edits_translation(document, &rec);
     if let Some(staged) = gesture.staged(id, tl) {
         if tl {
             rec.set_translation(staged.to_vec());
@@ -216,7 +221,8 @@ impl PositionTool {
             if let Some(active) = &state.active {
                 let edit = match gesture {
                     Some(g) if g.targets().contains(&active.id) => {
-                        staged_record(g, active.id).unwrap_or_else(|| active.clone())
+                        staged_record(state.document, g, active.id)
+                            .unwrap_or_else(|| active.clone())
                     }
                     _ => active.clone(),
                 };
@@ -226,7 +232,7 @@ impl PositionTool {
                     &state,
                     Family::Position,
                     &edit,
-                    &line_text(&edit),
+                    &line_text(state.document, &edit),
                     Some(&mut an),
                     Some(&mut self.move_values),
                     &mut log,
@@ -241,7 +247,7 @@ impl PositionTool {
             let view = host.view();
             for id in targets {
                 let rec = match gesture {
-                    Some(g) => staged_record(g, id),
+                    Some(g) => staged_record(state.document, g, id),
                     None => script_line(&state, id).cloned(),
                 };
                 let Some(rec) = rec else {
@@ -342,6 +348,7 @@ impl PositionTool {
         let data_from_staged = self.data_from_staged;
         let mut updates = Vec::new();
         {
+            let document = host.session().map(DocumentSession::document);
             let Some(gesture) = host.gesture() else {
                 return false;
             };
@@ -351,7 +358,7 @@ impl PositionTool {
                     continue;
                 }
                 let base = if data_from_staged {
-                    staged_record(gesture, d.line)
+                    staged_record(document, gesture, d.line)
                 } else {
                     gesture.before(d.line).cloned()
                 };
@@ -360,14 +367,15 @@ impl PositionTool {
                 };
                 let out = view.view_to_script(d.pos);
                 let mut visual = format!("\\pos({},{})", float_text(out.x), float_text(out.y));
-                let mut txt = line_text(&base);
+                let mut txt = line_text(document, &base);
                 if d.put_in_bracket {
                     visual = format!("{{{visual}}}");
                 }
                 let at = d.text_start.min(txt.len());
                 let len = d.text_length.min(txt.len() - at);
                 txt.replace_range(at..at + len, &visual);
-                updates.push((d.line, txt.into_bytes(), edits_translation(&base)));
+                let tl = edits_translation(document, &base);
+                updates.push((d.line, txt.into_bytes(), tl));
             }
         }
         if let Some(gesture) = host.gesture_mut() {
@@ -407,7 +415,6 @@ impl PositionTool {
         if !host.has_arrow() {
             host.set_pointer_shape(PointerShape::Arrow);
         }
-        self.moving_helper_line = false;
     }
 
     fn set_point_for(&mut self, active: LineId, point: PointF) {
@@ -831,6 +838,11 @@ impl VisualTool for PositionTool {
             return;
         }
         if evt.kind == PointerKind::Release && evt.button == PointerButton::Left {
+            if self.moving_helper_line {
+                self.moving_helper_line = false;
+                host.tool_changed();
+                return;
+            }
             self.save_position(host);
         }
         if self.moving_helper_line {
@@ -1303,7 +1315,7 @@ impl MoveTool {
             };
             let edit = match host.gesture() {
                 Some(g) if g.targets().contains(&active.id) => {
-                    staged_record(g, active.id).unwrap_or_else(|| active.clone())
+                    staged_record(state.document, g, active.id).unwrap_or_else(|| active.clone())
                 }
                 _ => active.clone(),
             };
@@ -1312,7 +1324,7 @@ impl MoveTool {
                 &state,
                 Family::Move,
                 &edit,
-                &line_text(&edit),
+                &line_text(state.document, &edit),
                 None,
                 Some(&mut self.move_values),
                 &mut log,
@@ -1433,19 +1445,20 @@ impl MoveTool {
                             continue;
                         };
                         let txt = self.change_visual_batch(
-                            &line_text(before),
+                            &line_text(state.document, before),
                             before,
                             &state,
                             &edit_line,
                             host,
                             &mut log,
                         );
-                        updates.push((id, txt.into_bytes(), edits_translation(before)));
+                        let tl = edits_translation(state.document, before);
+                        updates.push((id, txt.into_bytes(), tl));
                     }
                 }
             } else if !targets.is_empty() && !dummy {
                 if let Some(before) = gesture.before(targets[0]) {
-                    let tl = edits_translation(before);
+                    let tl = edits_translation(state.document, before);
                     if gesture.staged(before.id, tl).is_none() {
                         let raw = if tl {
                             before.translation().to_vec()
@@ -1463,7 +1476,7 @@ impl MoveTool {
                     Some(a) => a.clone(),
                     None => before.clone(),
                 };
-                let mut txt = line_text(before);
+                let mut txt = line_text(state.document, before);
                 let (in_bracket, px, py) = find_first_pos_or_move_tag(&txt);
                 let start_time = zeroit(start_ms(&edit_line));
                 let view = host.view();
@@ -1479,7 +1492,8 @@ impl MoveTool {
                     time_text(self.move_values[5] - f64::from(start_time))
                 );
                 let _ = replace_tag(&mut txt, &visual, in_bracket, px, py);
-                updates.push((before.id, txt.into_bytes(), edits_translation(before)));
+                let tl = edits_translation(state.document, before);
+                updates.push((before.id, txt.into_bytes(), tl));
             }
         }
         for notice in notices {
@@ -1529,6 +1543,14 @@ impl MoveTool {
             self.key_nudge = false;
         }
         self.cancelled
+    }
+
+    fn mark_edit_start(&mut self) {
+        self.lastmove = self.to;
+        self.last_to = self.to;
+        self.firstmove = self.from;
+        self.last_from = self.from;
+        self.move_distance = sub(self.to, self.from);
     }
 
     fn active_start(host: &dyn VisualHost) -> i32 {
@@ -1629,7 +1651,7 @@ impl VisualTool for MoveTool {
                         self.in_gesture = false;
                         host.cancel_gesture();
                     }
-                } else {
+                } else if self.in_gesture {
                     self.set_visual(false, host);
                 }
                 if !host.has_arrow() {
@@ -1741,7 +1763,9 @@ impl VisualTool for MoveTool {
         }
 
         if button_up {
-            self.set_visual(false, host);
+            if self.in_gesture {
+                self.set_visual(false, host);
+            }
             if !host.has_arrow() {
                 host.set_pointer_shape(PointerShape::Arrow);
             }
@@ -1875,6 +1899,9 @@ impl VisualTool for MoveTool {
         }
         direction_x /= host.view().coeff_w();
         direction_y /= host.view().coeff_h();
+        if host.gesture().is_none() {
+            self.mark_edit_start();
+        }
         if second_shortcut {
             self.to.x += direction_x;
             self.to.y += direction_y;
@@ -2070,10 +2097,7 @@ impl VisualTool for MoveTool {
             return false;
         };
         if host.gesture().is_none() {
-            self.lastmove = self.to;
-            self.last_to = self.to;
-            self.firstmove = self.from;
-            self.last_from = self.from;
+            self.mark_edit_start();
         }
         let start = nb[1] == b'1';
         if nb[0] == b't' {

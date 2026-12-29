@@ -595,7 +595,7 @@ pub struct LogPanelView {
     shown_ids: Vec<i32>,
     current: Option<i32>,
     selection: Option<LogSelection>,
-    revealed_mark: i32,
+    revealed_count: usize,
     _i18n_sub: Option<Subscription>,
     _filter_sub: Subscription,
 }
@@ -654,7 +654,7 @@ impl LogPanelView {
             shown_ids: Vec::new(),
             current: None,
             selection: None,
-            revealed_mark: 0,
+            revealed_count: 0,
             _i18n_sub: i18n_sub,
             _filter_sub: filter_sub,
         }
@@ -756,11 +756,14 @@ impl LogPanelView {
     }
 
     fn reveal_marked_row(&mut self) {
-        let marked = self.log.lock().marked();
-        if marked == self.revealed_mark {
+        let (marked, count) = {
+            let log = self.log.lock();
+            (log.marked(), log.reveal_count())
+        };
+        if count == self.revealed_count {
             return;
         }
-        self.revealed_mark = marked;
+        self.revealed_count = count;
         if let Some(row) = self.shown_ids.iter().position(|id| *id == marked) {
             self.current = Some(marked);
             reveal_row(&self.rows, row);

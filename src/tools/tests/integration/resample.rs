@@ -131,6 +131,62 @@ fn stretch_puts_the_extra_scale_on_the_axis_that_grew_more() {
     );
 }
 
+fn resample_rotated(events: &[(u32, &str)]) -> (Vec<String>, Vec<i32>) {
+    let head = K_SCRIPT[..K_SCRIPT.find("Dialogue:").unwrap()].replace(
+        "Style: Default,",
+        "Style: Sign,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,50,70,0,30,1,5,4,7,90,90,90,1\n\
+         Style: Default,",
+    );
+    let lines: String = events
+        .iter()
+        .map(|(start, style)| {
+            format!(
+                "Dialogue: 0,0:00:0{start}.00,0:00:0{}.00,{style},,0,0,0,,{{\\frx20\\p1}}m 0 0 l 40 0 40 20 0 20\n",
+                start + 1
+            )
+        })
+        .collect();
+    let mut session = DocumentSession::new(load(&format!("{head}{lines}")), false);
+    let mut unadjusted = Vec::new();
+    let mut note = |row| unadjusted.push(row);
+    let from = Resolution {
+        width: 640,
+        height: 360,
+    };
+    let to = Resolution {
+        width: 1280,
+        height: 360,
+    };
+    let options = ResampleOptions {
+        unadjusted: Some(&mut note),
+        ..ResampleOptions::default()
+    };
+    change_resolution(&mut session, from, to, true, options).unwrap();
+    let texts = (0..events.len())
+        .map(|row| line_text(session.document(), row))
+        .collect();
+    (texts, unadjusted)
+}
+
+#[test]
+fn rotated_lines_read_the_style_the_renderer_uses() {
+    let styles = ["Default", "*Default", "default", "Missing"];
+    let events: Vec<_> = (1..).zip(styles).collect();
+    let (texts, unadjusted) = resample_rotated(&events);
+    assert!(texts[0].contains("\\pos("), "{texts:?}");
+    assert!(texts.iter().all(|text| *text == texts[0]), "{texts:?}");
+    assert!(unadjusted.is_empty());
+}
+
+#[test]
+fn rotated_lines_that_stack_are_reported_instead_of_pinned() {
+    let (texts, unadjusted) = resample_rotated(&[(1, "Default"), (1, "Default"), (3, "Default")]);
+    assert!(!texts[0].contains("\\pos("), "{texts:?}");
+    assert!(!texts[1].contains("\\pos("), "{texts:?}");
+    assert!(texts[2].contains("\\pos("), "{texts:?}");
+    assert_eq!(unadjusted, [1, 2]);
+}
+
 #[test]
 fn unscalable_values_are_kept_and_reported() {
     let head = &K_SCRIPT[..K_SCRIPT.find("Dialogue:").unwrap()];

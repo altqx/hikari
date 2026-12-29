@@ -66,17 +66,17 @@ local function fileresult(stat, fname)
 	end
 
 	local errno = ffi.errno()
-	local msg = ffi.C.strerror(errno)
+	local msg = ffi.string(ffi.C.strerror(errno))
 
 	if fname then
-		return nil, fname .. ": " .. ffi.string(msg), errno
+		return nil, fname .. ": " .. msg, errno
 	end
 	return nil, msg, errno
 end
 
 local function execresult(stat)
 	if stat == -1 then
-		return fileresult(0, nil)
+		return fileresult(stat, nil)
 	end
 
 	if stat == 0 then

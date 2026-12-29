@@ -98,12 +98,24 @@ fn shift_profiles_become_presets_once() {
     };
     let mut store = settings_on(MemoryStorage::default());
     let profile = shift_profile_text("Start only", &start_only);
-    store.set(ids::SHIFT_TIMES_PROFILES, vec![profile]).unwrap();
+    let signs = ShiftTimesSettings {
+        styles: b"Default,Top Sign".to_vec(),
+        correct_end_times: 2,
+        ..start_only.clone()
+    };
+    let signs_profile = shift_profile_text("日本:字幕", &signs);
+    store
+        .set(ids::SHIFT_TIMES_PROFILES, vec![profile, signs_profile])
+        .unwrap();
     store.set(ids::SHIFT_TIMES_WHICH_LINES, 2_i64).unwrap();
 
     let mut state = ShiftTimesState::load(&store);
     assert!(state.converted_profiles());
     assert_eq!(state.pp_which_lines(), 2);
+    assert!(state.apply_preset(ShiftTool::Shift, "日本:字幕", None));
+    assert_eq!(state.settings().styles, signs.styles);
+    assert_eq!(state.settings().which_times, 1);
+    assert_eq!(state.settings().correct_end_times, 2);
     assert!(state.apply_preset(ShiftTool::Shift, "Start only", None));
     assert_eq!(state.settings().time_ms, 1500);
     assert_eq!(state.settings().which_times, 1);

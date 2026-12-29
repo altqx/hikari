@@ -368,9 +368,16 @@ impl Geometry<'_> {
         Some(wire_point(stops[s], stops[s + 1], 0.5))
     }
 
-    /// The node under `world` and, when the point is on one of its input rows, that input.
+    /// The cards from the bottom one to the topmost.
+    pub fn paint_order(&self) -> Vec<&CanvasNodeItem> {
+        let mut order: Vec<_> = self.nodes.iter().collect();
+        order.sort_by_key(|n| self.selection.contains(&n.id));
+        order
+    }
+
+    /// The topmost node under `world` and, when the point is on one of its input rows, that input.
     pub fn input_at(&self, world: Pt) -> Option<(String, String)> {
-        for n in self.nodes {
+        for n in self.paint_order().into_iter().rev() {
             let p = self.position(n);
             if world.0 < p.0 - 10.0
                 || world.0 > p.0 + self.width_of(n)
@@ -386,6 +393,9 @@ impl Geometry<'_> {
             } else {
                 String::new()
             };
+            if port.is_empty() && world.0 < p.0 {
+                continue;
+            }
             return Some((n.id.clone(), port));
         }
         None
@@ -440,16 +450,10 @@ impl Geometry<'_> {
 
     /// The topmost card under `world`.
     pub fn card_at(&self, world: Pt) -> Option<&CanvasNodeItem> {
-        let mut hit = None;
-        for n in self.nodes {
-            if self.card_rect(n).contains(world) {
-                hit = Some(n);
-                if self.selection.contains(&n.id) {
-                    return hit;
-                }
-            }
-        }
-        hit
+        self.paint_order()
+            .into_iter()
+            .rev()
+            .find(|n| self.card_rect(n).contains(world))
     }
 }
 
@@ -533,5 +537,61 @@ mod tests {
             (460.0, 260.0),
         );
         assert_eq!(tiny, MIN_ZOOM);
+    }
+
+    #[test]
+    fn a_wire_drops_on_the_card_that_is_drawn_on_top() {
+        let card = |id: &str, y: f64| CanvasNodeItem {
+            id: id.to_owned(),
+            node_type: String::new(),
+            title: String::new(),
+            fields: Vec::new(),
+            code: String::new(),
+            known: true,
+            group: false,
+            lua: false,
+            folds: false,
+            x: 0.0,
+            y,
+            problem: false,
+            problem_severity: String::new(),
+            bypass: false,
+            collapsed: false,
+            inputs: vec![CanvasPortItem {
+                name: format!("{id} input"),
+                port_type: String::new(),
+                type_title_id: "",
+                wired: false,
+                constant: String::new(),
+                changed: false,
+                fallback: String::new(),
+                has_field: false,
+                shown: true,
+            }],
+            outputs: Vec::new(),
+        };
+        let nodes = [card("lower", 0.0), card("upper", 20.0)];
+        let input_at = |selection: &[String], y: f64| {
+            Geometry {
+                nodes: &nodes,
+                wires: &[],
+                frames: &[],
+                selection,
+                widths: &HashMap::new(),
+                unfolded: &HashSet::new(),
+                node_drag: None,
+                frame_drag: None,
+                frame_shape: None,
+                reroute_drag: None,
+            }
+            .input_at((5.0, y))
+        };
+        let input = |id: &str, port: &str| Some((id.to_owned(), port.to_owned()));
+        assert_eq!(input_at(&[], 47.0), input("upper", "upper input"));
+        assert_eq!(input_at(&[], 30.0), input("upper", ""));
+        assert_eq!(
+            input_at(&["lower".to_owned()], 30.0),
+            input("lower", "lower input")
+        );
     }
 }

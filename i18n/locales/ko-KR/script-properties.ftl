@@ -116,6 +116,8 @@ script-properties-copy-it-here = 여기로 복사
 
 script-properties-not-copied = { $file }(을)를 복사하지 못했습니다: { $reason }
 
+script-properties-not-saved = 스크립트 속성을 저장하지 못했습니다.
+
 script-properties-lines-in-file =
     { $count ->
         [0] 0줄

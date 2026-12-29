@@ -3,10 +3,10 @@ use std::time::SystemTime;
 
 use futures::channel::oneshot;
 use gpui::{
-    App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, accesskit,
-    div, px,
+    App, AppContext as _, AsyncWindowContext, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, accesskit, div, px,
 };
 use gpui_component::RopeExt as _;
 use gpui_component::input::{Editor, EditorState, GutterStyle, InputEvent, Redo, TabSize, Undo};
@@ -29,8 +29,8 @@ use crate::explorer::{
     EXPLORER_PANEL_NAME, refresh_explorers_for_saved_file, row_icon, to_native_path,
 };
 use crate::text_file::{
-    LineEnding, LoadedTextFile, TextFileError, canonical_tab_path, display_path, line_count,
-    load_text_file, resolve_regular_file_path, save_text_file, text_file_tab_key,
+    LineEnding, LoadedTextFile, TextFileError, canonical_tab_path, changed_on_disk, display_path,
+    line_count, load_text_file, resolve_regular_file_path, save_text_file, text_file_tab_key,
 };
 
 const TOOLBAR_PAD_X: f32 = 10.0;
@@ -142,6 +142,18 @@ fn format_save_error(error: &TextFileError, path: &Path, cx: &App) -> SharedStri
         ),
         other => format_text_file_error(other, path, cx),
     }
+}
+
+async fn ask(spec: DialogSpec, cx: &mut AsyncWindowContext) -> Option<String> {
+    let (tx, rx) = oneshot::channel();
+    let spec = spec.on_close(move |button, _| {
+        let _ = tx.send(button.map(str::to_owned));
+    });
+    let shown = cx.update(|window, cx| show_dialog(window, cx, spec));
+    if !matches!(shown, Ok(true)) {
+        return None;
+    }
+    rx.await.ok().flatten()
 }
 
 /// Built-in editable UTF-8 text file tab implementing [`TabView`].
@@ -358,7 +370,72 @@ impl TextFileTab {
         }
     }
 
-    /// Saves the current buffer atomically to disk, preserving line endings and UTF-8 BOM.
+    fn changed_on_disk(&self) -> bool {
+        changed_on_disk(
+            &self.path,
+            &self.saved_content,
+            self.line_ending,
+            self.has_bom,
+        )
+    }
+
+    fn save_or_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        if self.changed_on_disk() {
+            self.ask_to_overwrite(window, cx)
+        } else {
+            Task::ready(self.save(cx).is_ok())
+        }
+    }
+
+    fn ask_to_overwrite(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        let file = file_display_name(&self.path);
+        let message = tr_args(
+            "explorer-text-changed-on-disk-message",
+            &[("file", file)],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let spec = DialogSpec::new(
+                "textFileChangedOnDisk",
+                "explorer-text-changed-on-disk-title",
+            )
+            .message(message)
+            .buttons(vec![
+                DialogButton {
+                    id: "overwrite".into(),
+                    label_ftl: "explorer-text-overwrite".into(),
+                    role: DialogButtonRole::Danger,
+                },
+                DialogButton {
+                    id: "reload".into(),
+                    label_ftl: "explorer-text-reload".into(),
+                    role: DialogButtonRole::Secondary,
+                },
+                DialogButton {
+                    id: "cancel".into(),
+                    label_ftl: "explorer-cancel".into(),
+                    role: DialogButtonRole::Cancel,
+                },
+            ])
+            .default_button("cancel");
+            let answer = ask(spec, cx).await;
+            match answer.as_deref() {
+                Some("overwrite") => this
+                    .update(cx, |view, cx| view.save(cx).is_ok())
+                    .unwrap_or(false),
+                Some("reload") => {
+                    let _ = this.update_in(cx, |view, window, cx| {
+                        let _ = view.reload_from_disk(window, cx);
+                    });
+                    false
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// Saves the current buffer atomically to disk, preserving line endings and UTF-8 BOM, even
+    /// over changes made outside the app.
     pub fn save(&mut self, cx: &mut Context<Self>) -> Result<(), TextFileError> {
         let content = self.editor.read(cx).value().to_string();
         match save_text_file(&self.path, &content, self.line_ending, self.has_bom) {
@@ -477,7 +554,7 @@ impl TextFileTab {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let mods = event.keystroke.modifiers;
         #[cfg(target_os = "macos")]
         let primary = mods.platform && !mods.control && !mods.alt && !mods.shift;
@@ -485,7 +562,7 @@ impl TextFileTab {
         let primary = mods.control && !mods.platform && !mods.alt && !mods.shift;
         if primary && event.keystroke.key.eq_ignore_ascii_case("s") {
             if self.dirty {
-                let _ = self.save(cx);
+                self.save_or_ask(window, cx).detach();
             }
             cx.stop_propagation();
         }
@@ -534,8 +611,8 @@ impl TextFileTab {
             .icon("save")
             .primary()
             .disabled(!self.dirty)
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                let _ = this.save(cx);
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.save_or_ask(window, cx).detach();
             }));
 
         div()
@@ -641,40 +718,35 @@ impl TabView for TextFileTab {
         let file = file_display_name(&self.path);
         let message = tr_args("explorer-text-unsaved-message", &[("file", file)], cx);
         cx.spawn_in(window, async move |this, cx| {
-            let (tx, rx) = oneshot::channel();
-            let shown = cx.update(|window, cx| {
-                let spec = DialogSpec::new("textFileClose", "explorer-text-unsaved-title")
-                    .message(message)
-                    .buttons(vec![
-                        DialogButton {
-                            id: "save".into(),
-                            label_ftl: "explorer-text-save".into(),
-                            role: DialogButtonRole::Primary,
-                        },
-                        DialogButton {
-                            id: "discard".into(),
-                            label_ftl: "explorer-text-discard".into(),
-                            role: DialogButtonRole::Danger,
-                        },
-                        DialogButton {
-                            id: "cancel".into(),
-                            label_ftl: "explorer-cancel".into(),
-                            role: DialogButtonRole::Cancel,
-                        },
-                    ])
-                    .default_button("save")
-                    .on_close(move |button, _| {
-                        let _ = tx.send(button.map(str::to_owned));
-                    });
-                show_dialog(window, cx, spec)
-            });
-            if !matches!(shown, Ok(true)) {
-                return false;
-            }
-            match rx.await.ok().flatten().as_deref() {
-                Some("save") => this
-                    .update(cx, |view, cx| view.save(cx).is_ok())
-                    .unwrap_or(false),
+            let spec = DialogSpec::new("textFileClose", "explorer-text-unsaved-title")
+                .message(message)
+                .buttons(vec![
+                    DialogButton {
+                        id: "save".into(),
+                        label_ftl: "explorer-text-save".into(),
+                        role: DialogButtonRole::Primary,
+                    },
+                    DialogButton {
+                        id: "discard".into(),
+                        label_ftl: "explorer-text-discard".into(),
+                        role: DialogButtonRole::Danger,
+                    },
+                    DialogButton {
+                        id: "cancel".into(),
+                        label_ftl: "explorer-cancel".into(),
+                        role: DialogButtonRole::Cancel,
+                    },
+                ])
+                .default_button("save");
+            let answer = ask(spec, cx).await;
+            match answer.as_deref() {
+                Some("save") => {
+                    let saved = this.update_in(cx, |view, window, cx| view.save_or_ask(window, cx));
+                    match saved {
+                        Ok(saved) => saved.await,
+                        Err(_) => false,
+                    }
+                }
                 Some("discard") => true,
                 _ => false,
             }
@@ -690,6 +762,10 @@ impl TabView for TextFileTab {
     ) -> Result<Value, CommandError> {
         match id {
             "GLOBAL_SAVE_SUBS" => {
+                if self.changed_on_disk() {
+                    self.ask_to_overwrite(window, cx).detach();
+                    return Ok(Value::Null);
+                }
                 self.save(cx)
                     .map_err(|err| CommandError::Execution(format!("{err:?}")))?;
                 Ok(Value::Null)
@@ -1018,6 +1094,34 @@ mod tests {
         assert_eq!(save_task.now_or_never(), Some(true));
         assert_eq!(fs::read(&gitignore).unwrap(), b"*.lwi\nbuild/\n*.tmp\n");
         assert!(!tab_view.read_with(cx, |tab, _| tab.is_dirty()));
+
+        let from_git = b"*.lwi\nfrom_git/\n";
+        fs::write(&gitignore, from_git).unwrap();
+        cx.update(|window, cx| replace_all(&editor, "mine/\n", window, cx));
+        let answer = |button: &str, cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                dialog_host.update(cx, |host, cx| {
+                    assert!(host.is_open());
+                    host.choose(Some(button), cx);
+                });
+            });
+            cx.run_until_parked();
+        };
+        cx.run_until_parked();
+        let conflict_task = cx.update(|window, cx| ask_view_to_close(first, window, cx).unwrap());
+        answer("save", cx);
+        assert_eq!(fs::read(&gitignore).unwrap(), from_git);
+        answer("cancel", cx);
+        assert_eq!(conflict_task.now_or_never(), Some(false));
+        assert_eq!(fs::read(&gitignore).unwrap(), from_git);
+        let asked = cx.update(|window, cx| {
+            CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
+        });
+        assert_eq!(asked, Ok(Value::Null));
+        assert_eq!(fs::read(&gitignore).unwrap(), from_git);
+        answer("overwrite", cx);
+        assert_eq!(fs::read(&gitignore).unwrap(), b"mine/\n");
 
         cx.update(|window, cx| replace_all(&editor, "*.lwi\n", window, cx));
         cx.run_until_parked();

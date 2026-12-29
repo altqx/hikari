@@ -498,7 +498,6 @@ fn binds_the_legacy_controls_in_order() {
 
     assert!(find_options_binding("audio.outputHostApi").is_none());
     assert!(find_options_binding("video.playbackPlayer").is_none());
-    assert!(find_options_binding("video.subtitleProvider").is_none());
 
     for (i, (legacy_key, control, page)) in LEGACY_BINDINGS.iter().enumerate() {
         let binding = all[i];
@@ -830,6 +829,35 @@ fn the_output_device_is_chosen_by_id_with_its_name() {
     let definition = find_setting("audio.outputDevice").expect("definition");
     assert_eq!(definition.scope, SettingScope::Profile);
     assert!(find_setting("audio.outputDeviceName").is_some());
+}
+
+#[test]
+fn the_subtitle_renderer_is_kept_by_name_and_written_only_when_changed() {
+    let id = "video.subtitleProvider";
+    let mut settings = Settings::new(MemoryStorage::default());
+    let mut l = sample_lists();
+    l.renderers = vec!["libass".into(), "vsfiltermod_textsub".into()];
+
+    let mut state = open_options_dialog(&mut settings, &l).state;
+    assert_eq!(int_of(&state, id), 0);
+    let written = commit_options_dialog(&mut settings, &l, &state);
+    assert!(!written.iter().any(|w| w == id));
+
+    state.insert(id.into(), SettingValue::Int(1));
+    assert_eq!(commit_options_dialog(&mut settings, &l, &state), vec![id]);
+    assert_eq!(settings.text(id), "vsfiltermod_textsub");
+
+    state = open_options_dialog(&mut settings, &l).state;
+    assert_eq!(int_of(&state, id), 1);
+    state.insert(id.into(), SettingValue::Int(0));
+    commit_options_dialog(&mut settings, &l, &state);
+    assert_eq!(settings.text(id), "libass");
+
+    settings.set(id, "not_installed").unwrap();
+    state = open_options_dialog(&mut settings, &l).state;
+    assert_eq!(int_of(&state, id), 0);
+    commit_options_dialog(&mut settings, &l, &state);
+    assert_eq!(settings.text(id), "not_installed");
 }
 
 #[test]

@@ -1524,11 +1524,11 @@ impl<'a> TemplateWriter<'a> {
         }
         let max_decimals = match n.mode.as_str() {
             "floor" | "ceil" | "round" | "sign" => Some(0),
-            "add" | "subtract" | "modulo" | "min" | "max" => {
+            "add" | "subtract" | "modulo" | "minimum" | "maximum" => {
                 a_dec.zip(b_dec).map(|(x, y)| x.max(y))
             }
             "multiply" => a_dec.zip(b_dec).map(|(x, y)| x.saturating_add(y)),
-            "abs" | "negate" => a_dec,
+            "absolute" | "negate" => a_dec,
             _ => None,
         };
         Some(Sym::Scalar(Scalar::lua_with_decimals(

@@ -110,6 +110,8 @@ inline-ai-stopped-at-today-s-cost = 已達今日費用上限而停止。
 
 inline-ai-line-failed = 第 { $arg1 } 列失敗：{ $arg2 }。
 
+inline-ai-answer-not-written = 無法將結果寫入第 { $arg1 } 列。
+
 inline-ai-the-reviewer-didn-t-approve-d37dfff5 = 第 { $arg1 } 列未通過審查器核准，已標記為未確認。
 
 inline-ai-the-reviewer-didn-t-approve-2bfbaa73 = 第 { $arg1 } 列未通過審查器核准，保留前請先檢查。

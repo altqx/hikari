@@ -285,6 +285,10 @@ fn count_subtree_before(dir: &Path, depth: usize, before: &mut usize) {
     }
 }
 
+fn path_order(name: &str, kind: EntryKind) -> impl Iterator<Item = u8> + '_ {
+    name.bytes().chain((kind == EntryKind::Dir).then_some(b'/'))
+}
+
 fn listed_within_cap(
     dir: &mut PathBuf,
     segments: &[&str],
@@ -293,6 +297,11 @@ fn listed_within_cap(
 ) -> bool {
     const OTHER_CAP: usize = MAX_SKILL_FILES - 1;
     let target = segments[depth];
+    let target_kind_wanted = if depth + 1 == segments.len() {
+        EntryKind::File
+    } else {
+        EntryKind::Dir
+    };
     let Ok(rd) = fs::read_dir(&*dir) else {
         return false;
     };
@@ -325,7 +334,9 @@ fn listed_within_cap(
         } else {
             continue;
         };
-        if name < target {
+        if name == target {
+            target_kind = Some(kind);
+        } else if path_order(name, kind).lt(path_order(target, target_kind_wanted)) {
             match kind {
                 EntryKind::File => {
                     *before += 1;
@@ -343,23 +354,15 @@ fn listed_within_cap(
                 }
                 EntryKind::Dir => {}
             }
-        } else if name == target {
-            target_kind = Some(kind);
         }
     }
-    if !has_skill_md {
+    if !has_skill_md || target_kind != Some(target_kind_wanted) {
         return false;
     }
-    let Some(kind) = target_kind else {
-        return false;
-    };
     dir.push(target);
-    if depth + 1 == segments.len() {
-        kind == EntryKind::File && *before < OTHER_CAP
-    } else if kind == EntryKind::Dir {
-        listed_within_cap(dir, segments, depth + 1, before)
-    } else {
-        false
+    match target_kind_wanted {
+        EntryKind::File => *before < OTHER_CAP,
+        EntryKind::Dir => listed_within_cap(dir, segments, depth + 1, before),
     }
 }
 

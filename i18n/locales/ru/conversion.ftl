@@ -176,7 +176,7 @@ conversion-value-s-could-not-be =
        *[other] Не удалось масштабировать { $count } значения.
     }
 
-conversion-line-was-only-scaled-it = Строка { $arg1 } только отмасштабирована: она движется, меняет форму со временем или её нельзя измерить.
+conversion-line-was-only-scaled-it = Строка { $arg1 } только отмасштабирована: она движется, выводится в стопке с другой строкой, меняет форму со временем или её нельзя измерить.
 
 conversion-rotated-line-s-could-not =
     { $count ->

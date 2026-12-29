@@ -266,6 +266,41 @@ fn ai_requests_translation_runs_project_keys_too() {
 }
 
 #[test]
+fn ai_requests_whose_host_is_gone_still_answer() {
+    let (host, dir) = make_host("host-gone");
+    let weak = host.weak();
+    drop(host);
+    let reqs = AiRequests::new(
+        make_providers("gpt-5"),
+        Arc::new(move || Some(weak.clone())),
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let translated = tx.clone();
+    reqs.request_translation(
+        json!({ "models": {}, "lines": [] }),
+        TranslateSink {
+            progress: None,
+            done: Box::new(move |res| {
+                let _ = translated.send(res.err());
+            }),
+        },
+        "",
+    );
+    reqs.refresh_models(
+        "oa",
+        Box::new(move |error| {
+            let _ = tx.send(error);
+        }),
+    );
+    for _ in 0..2 {
+        let error = rx.recv_timeout(Duration::from_secs(5)).expect("an answer");
+        assert_eq!(error.map(|e| e.kind), Some(ErrorKind::Network));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ai_requests_refresh_catalogue_keeps_user_corrections() {
     let providers = make_providers("old/model");
     providers.lock().unwrap().set_capabilities(

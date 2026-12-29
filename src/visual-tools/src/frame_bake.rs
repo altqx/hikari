@@ -349,7 +349,34 @@ fn fade_level(fade: &Tag, frame: BakeFrame) -> f64 {
     a3
 }
 
-fn bake_fade(pieces: &mut Vec<Piece>, style: &StyleValues, frame: BakeFrame) {
+fn style_alphas(style: &StyleValues, faded: impl Fn(f64) -> f64) -> Vec<Item> {
+    let alphas = [
+        style.primary.a,
+        style.secondary.a,
+        style.outline.a,
+        style.back.a,
+    ];
+    let item = |name: Vec<u8>, a: i64| {
+        Item::from_tag(Tag {
+            name,
+            value: format_values(Kind::Alpha, &[faded(a as f64)]),
+        })
+    };
+    if alphas.iter().all(|&a| a == alphas[0]) {
+        return vec![item(b"alpha".to_vec(), alphas[0])];
+    }
+    (b'1'..)
+        .zip(alphas)
+        .map(|(digit, a)| item(vec![digit, b'a'], a))
+        .collect()
+}
+
+fn bake_fade(
+    pieces: &mut Vec<Piece>,
+    style: &StyleValues,
+    styles: &[StyleValues],
+    frame: BakeFrame,
+) {
     let mut fade: Option<Tag> = None;
     for name in [&b"fad"[..], b"fade"] {
         if fade.is_some() {
@@ -386,33 +413,18 @@ fn bake_fade(pieces: &mut Vec<Piece>, style: &StyleValues, frame: BakeFrame) {
     }
     let faded = |a: f64| -> f64 { (a - (a * level - 127.0) / 255.0 + level).clamp(0.0, 255.0) };
     for p in pieces.iter_mut() {
-        for item in &mut p.items {
-            if let Some(tag) = item.tag.as_mut()
-                && kind_of(canonical(&tag.name)) == Kind::Alpha
-            {
-                let cur = f64::from(hex_value(&tag.value) & 0xFF);
-                tag.value = format_values(Kind::Alpha, &[faded(cur)]);
+        for mut item in std::mem::take(&mut p.items) {
+            let mut reset_alphas = Vec::new();
+            if let Some(tag) = item.tag.as_mut() {
+                if tag.name == b"r" {
+                    reset_alphas = style_alphas(style_named(&tag.value, style, styles), faded);
+                } else if kind_of(canonical(&tag.name)) == Kind::Alpha {
+                    let cur = f64::from(hex_value(&tag.value) & 0xFF);
+                    tag.value = format_values(Kind::Alpha, &[faded(cur)]);
+                }
             }
-        }
-    }
-    let mut defaults = Vec::new();
-    let alphas = [
-        style.primary.a,
-        style.secondary.a,
-        style.outline.a,
-        style.back.a,
-    ];
-    if alphas.iter().all(|&a| a == alphas[0]) {
-        defaults.push(Item::from_tag(Tag {
-            name: b"alpha".to_vec(),
-            value: format_values(Kind::Alpha, &[faded(alphas[0] as f64)]),
-        }));
-    } else {
-        for (n, &a) in alphas.iter().enumerate() {
-            defaults.push(Item::from_tag(Tag {
-                name: vec![b'1' + (n as u8), b'a'],
-                value: format_values(Kind::Alpha, &[faded(a as f64)]),
-            }));
+            p.items.push(item);
+            p.items.append(&mut reset_alphas);
         }
     }
     if pieces.is_empty() || !pieces[0].block {
@@ -426,7 +438,7 @@ fn bake_fade(pieces: &mut Vec<Piece>, style: &StyleValues, frame: BakeFrame) {
             },
         );
     }
-    pieces[0].items.splice(0..0, defaults);
+    pieces[0].items.splice(0..0, style_alphas(style, faded));
     pieces[0].emptied = false;
 }
 
@@ -452,7 +464,7 @@ pub fn bake_animations(
     }
     bake_move(&mut pieces, frame);
     bake_transforms(&mut pieces, style, styles, frame);
-    bake_fade(&mut pieces, style, frame);
+    bake_fade(&mut pieces, style, styles, frame);
     serialize(&pieces)
 }
 

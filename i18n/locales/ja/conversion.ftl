@@ -170,7 +170,7 @@ conversion-in-line-value-cannot-be = { $arg1 } 行目：タグ「{ $arg3 }」の
 
 conversion-value-s-could-not-be = { $count } 件の値を拡大縮小できませんでした。
 
-conversion-line-was-only-scaled-it = { $arg1 } 行目は単純に拡大縮小のみ適用しました（移動や時間変化があるか、計測できません）。
+conversion-line-was-only-scaled-it = { $arg1 } 行目は単純に拡大縮小のみ適用しました（移動や時間変化があるか、他の行と積み重なっているか、計測できません）。
 
 conversion-rotated-line-s-could-not = { $count } 行の回転した行で元の形状を維持できませんでした。
 

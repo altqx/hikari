@@ -543,6 +543,14 @@ fn a_line_with_an_effect_does_not_reroll_the_graph_of_its_style() {
     assert_eq!(Reroll::of(&document, lines[0]), None);
     let of_graph = Reroll::of(&document, lines[1]).expect("the graph draws random numbers");
     assert_eq!(of_graph.shared_with, 1);
+
+    let grouped = "  {\"format\": 1, \"nodes\": [{\"id\": \"g\", \"type\": \"groups.group\", \"fields\": \
+        {\"graph\": {\"nodes\": [{\"id\": \"rise\", \"type\": \"math.random\"}]}}}]}\n";
+    let source = source.replace(&body, grouped);
+    let document = SubtitleDocument::new(open_hss_file(source.as_bytes(), file, None).document);
+    let line = document.lines().nth(1).unwrap().id;
+    let of_group = Reroll::of(&document, line).expect("the group draws random numbers");
+    assert_eq!(of_group.shared_with, 1);
 }
 
 #[test]

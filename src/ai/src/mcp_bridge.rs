@@ -1,6 +1,6 @@
 //! `hikarisub --mcp`: the stdio MCP server an agent starts, relayed to the running app.
 
-use crate::mcp_server::{LocalStream, McpEndpoint, connect_local};
+use crate::mcp_server::{LocalStream, MAX_MESSAGE_BYTES, McpEndpoint, connect_local, error_reply};
 use crate::sandbox::PipeConnection;
 use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -258,8 +258,22 @@ fn copy_flushed(mut from: impl Read, mut to: impl Write) -> io::Result<()> {
     }
 }
 
+fn refusal(message: &[u8], reason: &str) -> Vec<u8> {
+    let awaits_no_answer =
+        serde_json::from_slice::<serde_json::Value>(message).is_ok_and(|message| {
+            message.is_object() && (message.get("id").is_none() || message.get("method").is_none())
+        });
+    if awaits_no_answer {
+        return Vec::new();
+    }
+    error_reply(message, -32600, reason).into_bytes()
+}
+
 /// The body of the channel's answer, or nothing once the channel is closed to this session.
 fn post(channel: &Url, token: &str, message: &[u8]) -> Option<Vec<u8>> {
+    if message.len() > MAX_MESSAGE_BYTES {
+        return Some(refusal(message, "Message too large"));
+    }
     let port = channel.port_or_known_default()?;
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     let target = match channel.query() {
@@ -285,11 +299,20 @@ fn post(channel: &Url, token: &str, message: &[u8]) -> Option<Vec<u8>> {
     if matches!(response.code, Some(401 | 403 | 404)) {
         return None;
     }
-    let length = response
-        .headers
-        .iter()
-        .find(|header| header.name.eq_ignore_ascii_case("content-length"))
-        .and_then(|header| std::str::from_utf8(header.value).ok()?.trim().parse().ok())
+    let header = |name: &str| {
+        response
+            .headers
+            .iter()
+            .find(|header| header.name.eq_ignore_ascii_case(name))
+            .and_then(|header| std::str::from_utf8(header.value).ok())
+            .map(str::trim)
+    };
+    let length = header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
-    answer.get(body_start..)?.get(..length).map(<[u8]>::to_vec)
+    let body = answer.get(body_start..)?.get(..length)?;
+    if body.is_empty() || header("content-type") == Some("application/json") {
+        return Some(body.to_vec());
+    }
+    Some(refusal(message, &String::from_utf8_lossy(body)))
 }

@@ -210,7 +210,7 @@ application's Icon item: <span class=sheets>%s</span></p>
 
 
 def write(out, page):
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
     print(out)

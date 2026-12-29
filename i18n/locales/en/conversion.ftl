@@ -174,7 +174,7 @@ conversion-value-s-could-not-be =
        *[other] { $count } values couldn’t be scaled.
     }
 
-conversion-line-was-only-scaled-it = Line { $arg1 } was only scaled: it moves, changes shape over time or can’t be measured.
+conversion-line-was-only-scaled-it = Line { $arg1 } was only scaled: it moves, stacks with another line, changes shape over time or can’t be measured.
 
 conversion-rotated-line-s-could-not =
     { $count ->

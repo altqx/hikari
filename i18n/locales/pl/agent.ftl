@@ -996,10 +996,6 @@ agent-visual-frame-unavailable = Podgląd klatki niedostępny
 
 agent-clip-preview-title = Wypalony klip podglądu
 
-agent-clip-play = Odtwarzaj
-
-agent-clip-pause = Wstrzymaj
-
 agent-clip-open = Otwórz podgląd
 
 agent-clip-jump = Przejdź do początku
@@ -1015,6 +1011,8 @@ agent-batch-mode-hss = Łatka HSS
 agent-batch-mode-apply = Edycja zbiorcza
 
 agent-batch-dry-run = Próbne uruchomienie
+
+agent-batch-not-applied = Nie zastosowano
 
 agent-batch-affected-lines =
     { $count ->
@@ -1189,6 +1187,8 @@ agent-swarm-bible-empty = Nie wczytano słowniczka ani biblii postaci.
 
 agent-swarm-bible-lock = Zablokuj
 
+agent-swarm-bible-lock-failed = Termin jest zablokowany tylko w tym przebiegu. Nie udało się zaktualizować pliku GLOSSARY.md.
+
 agent-swarm-bible-conflict = Konflikt
 
 agent-swarm-bible-policy-locked = Zablokowane
@@ -1252,6 +1252,8 @@ agent-swarm-board-placeholder-all = Napisz na tablicy lub wspomnij wykonawcę pr
 agent-swarm-board-target-all = Wszyscy
 
 agent-swarm-board-send = Wyślij
+
+agent-swarm-message-unsent = Nie udało się wysłać wiadomości do roju. Spróbuj ponownie.
 
 agent-swarm-board-seq = #{ $seq }
 

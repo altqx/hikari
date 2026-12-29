@@ -1,6 +1,6 @@
 use crate::template_preview::template_kind_of;
-use hikari_cmath_sys::ExactMaths;
 use hikari_document::{DocumentSession, SubtitleDocument};
+pub use hikari_node_effects::karaoke_layout::number_text;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -899,52 +899,6 @@ where
         templates,
         removed,
         problems,
-    }
-}
-
-/// Formats a floating-point number as Lua's `tostring` / C++ `to_chars(..., general, 14)` does.
-pub fn number_text(v: f64) -> String {
-    if v.is_nan() {
-        return "nan".to_owned();
-    }
-    if v.is_infinite() {
-        return if v.is_sign_negative() {
-            "-inf".to_owned()
-        } else {
-            "inf".to_owned()
-        };
-    }
-    if v == 0.0 {
-        return if v.is_sign_negative() {
-            "-0".to_owned()
-        } else {
-            "0".to_owned()
-        };
-    }
-    let abs = v.abs();
-    let exp = abs.exact_log10().floor() as i32;
-    if (-4..14).contains(&exp) {
-        let frac_digits = (13 - exp).max(0) as usize;
-        let mut s = format!("{v:.frac_digits$}");
-        if s.contains('.') {
-            while s.ends_with('0') {
-                s.pop();
-            }
-            if s.ends_with('.') {
-                s.pop();
-            }
-        }
-        s
-    } else {
-        let raw = format!("{v:.13e}");
-        let (mantissa, exponent) = raw.split_once('e').unwrap();
-        let trimmed = mantissa.trim_end_matches('0').trim_end_matches('.');
-        let exp_val: i32 = exponent.parse().unwrap_or(0);
-        if exp_val < 0 {
-            format!("{trimmed}e-{:02}", -exp_val)
-        } else {
-            format!("{trimmed}e+{exp_val:02}")
-        }
     }
 }
 

@@ -1367,9 +1367,7 @@ impl NodeGraphView {
         let geo = self.geo();
         let z = self.zoom;
         let mut card_hit = None;
-        let mut order: Vec<&CanvasNodeItem> = self.snap.nodes.iter().collect();
-        order.sort_by_key(|n| self.snap.selection.contains(&n.id));
-        for n in order.iter().rev() {
+        for n in geo.paint_order().into_iter().rev() {
             let r = geo.card_rect(n);
             if n.collapsed {
                 if r.contains(world) {
@@ -2989,8 +2987,6 @@ impl NodeGraphView {
             }
         }
 
-        let mut order: Vec<&CanvasNodeItem> = self.snap.nodes.iter().collect();
-        order.sort_by_key(|n| self.snap.selection.contains(&n.id));
         let refused_rows: HashSet<(String, String)> = match &self.pending {
             Some(p) => {
                 let c = self.effects.read(cx).controller();
@@ -3008,7 +3004,7 @@ impl NodeGraphView {
             }
             None => HashSet::new(),
         };
-        for n in order {
+        for n in geo.paint_order() {
             let chosen = self.snap.selection.contains(&n.id);
             let r = geo.card_rect(n);
             let (x, y) = to_screen((r.x, r.y));

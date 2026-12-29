@@ -936,8 +936,8 @@ impl<'a> RowPainter<'a> {
     fn shortcut(&self, command_id: &str) -> Option<SharedString> {
         self.user_keymap
             .as_ref()
-            .and_then(|km| km.display_shortcut_for(command_id, None))
-            .or_else(|| self.keymap.display_shortcut_for(command_id, None))
+            .unwrap_or(self.keymap)
+            .display_shortcut_for(command_id, None)
             .map(SharedString::from)
     }
 }
@@ -1742,5 +1742,31 @@ pub(crate) fn command_id_of(item: &MenuItem) -> Option<&str> {
         MenuItem::Command { command_id, .. } => Some(command_id),
         MenuItem::Literal(lit) => Some(&lit.command_id),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_hotkeys::HotkeyMap;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_menu_row_drops_the_shortcut_its_command_lost(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::install_shell_globals(cx);
+            let defaults = Keymap::with_defaults();
+            let shown = |cx: &App| {
+                RowPainter::new(&active_theme(cx), &defaults, LayoutDirection::Ltr, cx)
+                    .shortcut("GLOBAL_SAVE_SUBS")
+            };
+            assert!(shown(cx).is_some());
+            let live = cx.global::<KeymapHandle>().0.clone();
+            live.update(cx, |keymap, cx| {
+                keymap.apply_hotkey_map(HotkeyMap::new(), cx)
+            });
+            assert_eq!(shown(cx), None);
+        });
     }
 }

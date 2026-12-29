@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::App;
 use hikari_settings::{WindowId, ids};
@@ -52,7 +51,8 @@ pub(crate) fn edit_in_set_editor(path: String, cx: &mut App) -> Option<String> {
 }
 
 fn start_editor(editor: &str, path: &str, cx: &mut App) {
-    if Command::new(editor).arg(path).spawn().is_ok() {
+    if let Ok(mut child) = Command::new(editor).arg(path).spawn() {
+        std::thread::spawn(move || child.wait());
         return;
     }
     let text = format!(
@@ -62,7 +62,7 @@ fn start_editor(editor: &str, path: &str, cx: &mut App) {
     );
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
         toasts.update(cx, |host, cx| {
-            host.push(ToastLevel::Error, text, Some(Duration::from_secs(8)), cx);
+            host.push(ToastLevel::Error, text, None, cx);
         });
     }
 }

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use hikari_automation::{AutomationRunLines, AutomationRuns, RunLineLevel, RunTimestamp};
+use hikari_automation::{
+    AutomationRunLines, AutomationRuns, RunCutNotes, RunLineLevel, RunTimestamp,
+};
 use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
@@ -126,6 +128,10 @@ fn save_writes_the_lines_shown_headed_by_the_run() {
 #[test]
 fn a_flood_is_bounded() {
     let mut runs = AutomationRuns::new();
+    runs.set_cut_notes(RunCutNotes {
+        output: "output cut".to_owned(),
+        message: "message cut".to_owned(),
+    });
     let id = runs.begin("Flood", "a.lua", "");
     runs.append(
         id,
@@ -136,6 +142,7 @@ fn a_flood_is_bounded() {
         let run = runs.run(id).unwrap();
         assert_eq!(run.lines.len(), AutomationRuns::MAX_LINES + 1);
         assert_eq!(run.lines.last().unwrap().level, RunLineLevel::HostInfo);
+        assert_eq!(run.lines.last().unwrap().text, "output cut");
     }
     runs.append(id, "more\n", RunLineLevel::Unlevelled);
     assert_eq!(
@@ -168,10 +175,7 @@ fn a_flood_is_bounded() {
         assert_eq!(cut.lines.len(), AutomationRuns::MAX_NOTE_LINES + 1);
         assert_eq!(cut.lines.first().unwrap().level, RunLineLevel::HostError);
         assert_eq!(cut.lines.last().unwrap().level, RunLineLevel::HostInfo);
-        assert_eq!(
-            cut.lines.last().unwrap().text,
-            "The rest of this message is not kept."
-        );
+        assert_eq!(cut.lines.last().unwrap().text, "message cut");
     }
 
     let whole = runs.begin("Whole", "a.lua", "");
@@ -195,10 +199,7 @@ fn a_flood_is_bounded() {
     {
         let run = runs.run(wide_note).unwrap();
         assert_eq!(run.lines.len(), 2);
-        assert_eq!(
-            run.lines.last().unwrap().text,
-            "The rest of this message is not kept."
-        );
+        assert_eq!(run.lines.last().unwrap().text, "message cut");
     }
 }
 

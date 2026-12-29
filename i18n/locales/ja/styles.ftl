@@ -196,6 +196,8 @@ styles-hidden-by-the-project-s-3e498633 = プロジェクト側の同名カタ�
 
 styles-this-catalogue-comes-with-a = プラグインが提供する読み取り専用のカタログです。
 
+styles-this-catalogue-could-not-be-read = このカタログのファイルを読み込めなかったため、変更できません。もう一度カタログを選択すると再試行します。
+
 styles-copy-to-my-catalogues = 個人カタログへコピー
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = 選択したカタログのスタイルをこのファイルへコピー
@@ -244,7 +246,7 @@ styles-130-johab = 130 - 組合型ハングル（Johab）
 
 styles-134-chinese-gb2312 = 134 - 中国語 GB2312
 
-styles-135-chinese-big5 = 135 - 中国語 BIG5
+styles-136-chinese-big5 = 136 - 中国語 BIG5
 
 styles-161-greek = 161 - ギリシャ語
 

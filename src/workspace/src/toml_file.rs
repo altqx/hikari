@@ -352,11 +352,8 @@ fn string_end(bytes: &[u8], i: usize) -> Option<usize> {
                     slashes += 1;
                 }
                 if slashes.is_multiple_of(2) {
-                    at += 3;
-                    while at < bytes.len() && bytes[at] == quote && at - i < 8 {
-                        at += 1;
-                    }
-                    return Some(at);
+                    let run = bytes[at..].iter().take(5).take_while(|&&b| b == quote);
+                    return Some(at + run.count());
                 }
             }
             at += 1;

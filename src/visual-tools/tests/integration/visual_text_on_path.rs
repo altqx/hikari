@@ -9,7 +9,7 @@ use hikari_visual_tools::text_on_path::{Options, Path, glyph_text, place, units}
 use hikari_visual_tools::{
     BatchPicker, Family, Gesture, Key, LegacyTimebase, Pointer, PointerKind, SourceGeometry,
     TextOnPathProblem, TextOnPathTool, ToolNotice, ValueEdit, VideoView, VisualHost, VisualTool,
-    family_info, family_of_hotkey, keys, make_visual_tool, rail_order, text_on_path_problem_text,
+    family_info, family_of_hotkey, keys, make_visual_tool, rail_order,
 };
 
 fn load(text: &str) -> SubtitleDocument {
@@ -324,9 +324,15 @@ fn visual_text_on_path_without_a_path_nothing_is_pending_and_apply_rings() {
         f.host.notices[0],
         ToolNotice::TextOnPathProblem(TextOnPathProblem::NoPath)
     );
+}
+
+#[test]
+fn visual_text_on_path_names_the_overflow_message_for_the_host_to_translate() {
+    let f = Fixture::new("{\\clip(m 100 300 l 110 300)}Sign");
+    assert!(f.tool.overflow() >= 0.5);
     assert_eq!(
-        text_on_path_problem_text(TextOnPathProblem::NoPath),
-        "Draw a path, or give the line a vector clip"
+        f.tool.overlay(&f.host).texts[0].text,
+        "visual-tools-the-text-is-longer-than"
     );
 }
 

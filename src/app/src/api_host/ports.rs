@@ -33,6 +33,7 @@ use hikari_settings::{
     SettingsStorage as _, UNREAD_SETTINGS, UserFolder, UserFolderEnv, WindowId, catalogue_label,
     find_setting, ids, load_project_file,
 };
+use hikari_settings_ui::catalogue_text;
 use hikari_shell::{
     OpenProject, ProjectsHandle, SettingsHandle, WorkspaceHandle, active_project, document_project,
     document_settings_window,
@@ -933,16 +934,6 @@ fn setting_type_name(ty: SettingType) -> &'static str {
     }
 }
 
-fn with_numbered_places(label: &str) -> String {
-    let mut shown = label.to_owned();
-    for place in 1..=9 {
-        for pattern in [format!("{{$arg{place}}}"), format!("{{ $arg{place} }}")] {
-            shown = shown.replace(&pattern, &format!("%{place}"));
-        }
-    }
-    shown
-}
-
 fn setting_value_to_json(val: &SettingValue) -> Value {
     match val {
         SettingValue::Bool(b) => Value::Bool(*b),
@@ -1110,8 +1101,7 @@ impl SettingsPort<'_, '_> {
             with_i18n(cx, |i18n| {
                 definitions
                     .map(|def| {
-                        let label =
-                            with_numbered_places(&catalogue_label(def.id, &|ftl| i18n.get(ftl)));
+                        let label = catalogue_label(def.id, &|ftl| catalogue_text(i18n, ftl));
                         let title = if label.is_empty() {
                             fallback_setting_title(def.id)
                         } else {

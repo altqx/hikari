@@ -135,3 +135,5 @@ project-show-name = Tên hiển thị
 project-an-empty-line-uses-yours = Để trống để dùng cấu hình của bạn. Trạng thái riêng của bạn vẫn hiển thị cho đến khi bạn tin cậy thư mục này.
 
 project-what-shows-stays-yours-a = Quyền hiển thị vẫn thuộc về bạn: dự án không thể tự để lộ tên tệp hay tên dự án.
+
+project-keys-not-written = Không thể lưu khóa vào { $arg1 }. Hãy kiểm tra xem tệp có hợp lệ và thư mục có bị chỉ đọc không.

@@ -22,6 +22,44 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn a_sign_worker_changes_only_lines_it_inserted_whatever_operation_it_uses() {
+        let document = DocumentId(1);
+        let lease = SwarmScope::SignBlock(SignBlockScope {
+            document: 1,
+            may_insert: true,
+            may_edit_own_lines: true,
+            blocks: BTreeSet::new(),
+            allowed_styles: BTreeSet::new(),
+            time_range: None,
+        });
+        let owned = BTreeSet::from([(document, hikari_document::LineId(7))]);
+        let is_allowed = |operation: &str, params: &serde_json::Value| {
+            let (target, owned) = (Some(document), Some(&owned));
+            check_operation_in_scope_with_owned(&lease, operation, params, target, &[], owned)
+                .is_ok()
+        };
+        for (operation, own, foreign) in [
+            (
+                "typeset.apply",
+                json!({ "lines": [{ "line": 7 }] }),
+                json!({ "lines": [{ "line": 7 }, { "line": 8 }] }),
+            ),
+            (
+                "effects.apply",
+                json!({ "line": 7, "sources": [7] }),
+                json!({ "line": 7 }),
+            ),
+            ("effects.save", json!({ "graph": {} }), json!({ "line": 8 })),
+            ("karaoke.apply_template", json!({ "lines": [7] }), json!({})),
+        ] {
+            assert!(is_allowed(operation, &own), "{operation}");
+            assert!(!is_allowed(operation, &foreign), "{operation}");
+        }
+        let whole_text = json!({ "edits": [{ "op": "replace_text", "old": "a", "new": "b" }] });
+        assert!(!is_allowed("hss.patch", &whole_text));
+    }
+
+    #[test]
     fn swarm_scope_overlap_mode_ceiling_and_operation_checks() {
         let translator = SwarmScope::LineField(LineFieldScope {
             document: 1,
@@ -393,59 +431,110 @@ mod tests {
                 .expect("from json");
         assert_eq!(*snap, snap_roundtrip);
 
-        let commands = vec![
-            SwarmCommand::PauseAll,
-            SwarmCommand::ResumeAll,
-            SwarmCommand::StopAll {
-                reason: Some("emergency".to_owned()),
-            },
-            SwarmCommand::PauseWorker {
-                worker: "tl-1".to_owned(),
-                reason: Some("hold".to_owned()),
-            },
-            SwarmCommand::ResumeWorker {
-                worker: "tl-1".to_owned(),
-            },
-            SwarmCommand::SwitchWorkerModel {
-                target: "tl-1".to_owned(),
-                model: SwarmModelRef {
-                    provider_id: "openai".to_owned(),
-                    model: "gpt-6.3-astra".to_owned(),
+        let commands = [
+            (SwarmCommand::PauseAll, json!({ "command": "pause_all" })),
+            (SwarmCommand::ResumeAll, json!({ "command": "resume_all" })),
+            (
+                SwarmCommand::StopAll {
+                    reason: Some("emergency".to_owned()),
                 },
-                reason: Some("fallback".to_owned()),
-                resume: Some(true),
-            },
-            SwarmCommand::PostMessage {
-                from: Some("user".to_owned()),
-                channel: Some("#qa".to_owned()),
-                to: Some(vec!["ts-1".to_owned()]),
-                body: "@ts-1 adjust blur".to_owned(),
-            },
-            SwarmCommand::KillWorker {
-                worker: "tl-1".to_owned(),
-                reason: None,
-            },
-            SwarmCommand::SetQaStatus {
-                seq: 2,
-                artifact_index: Some(0),
-                status: QaStatus::FixRequested,
-                note: Some("Lower blur".to_owned()),
-            },
-            SwarmCommand::UpdateHonyaTerm {
-                entry: HonyaBibleEntry {
-                    term: "結界".to_owned(),
-                    translation: "Barrier".to_owned(),
-                    policy: HonyaTermPolicy::Locked,
-                    notes: None,
-                    proposed_by: Some("tl-1".to_owned()),
-                    conflict: false,
+                json!({ "command": "stop_all", "reason": "emergency" }),
+            ),
+            (
+                SwarmCommand::PauseWorker {
+                    worker: "tl-1".to_owned(),
+                    reason: Some("hold".to_owned()),
                 },
-            },
+                json!({ "command": "pause_worker", "worker": "tl-1", "reason": "hold" }),
+            ),
+            (
+                SwarmCommand::ResumeWorker {
+                    worker: "tl-1".to_owned(),
+                },
+                json!({ "command": "resume_worker", "worker": "tl-1" }),
+            ),
+            (
+                SwarmCommand::SwitchWorkerModel {
+                    target: "tl-1".to_owned(),
+                    model: SwarmModelRef {
+                        provider_id: "openai".to_owned(),
+                        model: "gpt-6.3-astra".to_owned(),
+                    },
+                    reason: Some("fallback".to_owned()),
+                    resume: Some(true),
+                },
+                json!({
+                    "command": "switch_worker_model",
+                    "target": "tl-1",
+                    "model": { "providerId": "openai", "model": "gpt-6.3-astra" },
+                    "reason": "fallback",
+                    "resume": true
+                }),
+            ),
+            (
+                SwarmCommand::PostMessage {
+                    from: Some("user".to_owned()),
+                    channel: Some("#qa".to_owned()),
+                    to: Some(vec!["ts-1".to_owned()]),
+                    body: "@ts-1 adjust blur".to_owned(),
+                },
+                json!({
+                    "command": "post_message",
+                    "from": "user",
+                    "channel": "#qa",
+                    "to": ["ts-1"],
+                    "body": "@ts-1 adjust blur"
+                }),
+            ),
+            (
+                SwarmCommand::KillWorker {
+                    worker: "tl-1".to_owned(),
+                    reason: None,
+                },
+                json!({ "command": "kill_worker", "worker": "tl-1" }),
+            ),
+            (
+                SwarmCommand::SetQaStatus {
+                    seq: 2,
+                    artifact_index: Some(0),
+                    status: QaStatus::FixRequested,
+                    note: Some("Lower blur".to_owned()),
+                },
+                json!({
+                    "command": "set_qa_status",
+                    "seq": 2,
+                    "artifactIndex": 0,
+                    "status": "fix_requested",
+                    "note": "Lower blur"
+                }),
+            ),
+            (
+                SwarmCommand::UpdateHonyaTerm {
+                    entry: HonyaBibleEntry {
+                        term: "結界".to_owned(),
+                        translation: "Barrier".to_owned(),
+                        policy: HonyaTermPolicy::Locked,
+                        notes: None,
+                        proposed_by: Some("tl-1".to_owned()),
+                        conflict: false,
+                    },
+                },
+                json!({
+                    "command": "update_honya_term",
+                    "entry": {
+                        "term": "結界",
+                        "translation": "Barrier",
+                        "policy": "locked",
+                        "proposedBy": "tl-1",
+                        "conflict": false
+                    }
+                }),
+            ),
         ];
-        for cmd in commands {
-            let encoded = serde_json::to_value(&cmd).expect("serialize cmd");
-            let decoded: SwarmCommand = serde_json::from_value(encoded).expect("deserialize cmd");
-            assert_eq!(cmd, decoded);
+        for (command, wire) in commands {
+            assert_eq!(serde_json::to_value(&command).expect("serialize"), wire);
+            let decoded: SwarmCommand = serde_json::from_value(wire).expect("deserialize");
+            assert_eq!(decoded, command);
         }
         let paused: WorkerState = serde_json::from_value(json!("paused")).expect("paused");
         assert_eq!(paused, WorkerState::Paused);
@@ -770,7 +859,10 @@ mod tests {
             ("fonts.audit", json!({})),
             ("fonts.check_coverage", json!({})),
             ("mux.plan", json!({})),
-            ("mux.run", json!({ "output": "out/ep04.mkv" })),
+            (
+                "mux.run",
+                json!({ "folder": "project", "path": "out/ep04.mkv" }),
+            ),
         ] {
             assert!(
                 check_operation_in_scope(&mux_lease, allowed.0, &allowed.1, Some(doc_id), &[])
@@ -793,7 +885,7 @@ mod tests {
             check_operation_in_scope(
                 &mux_lease,
                 "mux.run",
-                &json!({ "output": "out/other.mkv" }),
+                &json!({ "folder": "project", "path": "out/other.mkv" }),
                 Some(doc_id),
                 &[],
             )

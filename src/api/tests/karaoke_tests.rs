@@ -5,10 +5,11 @@ use hikari_api::{
     DocumentHost, KaraokeHost, KaraokeTemplaterHost, StagedFile, TemplatePreviewOutcome,
     WorkspaceDocument, errors, validate,
 };
-use hikari_ass::load_ass;
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_automation::SharedLuaTrust;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_lua_protocol::{MacroResult, MacroSnapshot};
+use hikari_subtitle::decode_styles;
 use serde_json::{Value, json};
 
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/karaoke/song.ass");
@@ -492,6 +493,10 @@ fn templates_without_lua_run_without_trust() {
     for result in run_templater(&mut h) {
         assert!(result.is_ok(), "{result:?}");
     }
+
+    h.docs.session.set_protected(true);
+    let [_, applied] = run_templater(&mut h);
+    assert_eq!(applied.unwrap_err().code, errors::PROTECTED);
 }
 
 #[test]
@@ -527,6 +532,19 @@ fn align_sends_the_lines_words_and_span() {
     let words = result["words"].as_array().unwrap();
     assert_eq!(words.len(), 2);
     assert_eq!(words[1]["start"], json!(1900));
+
+    let broken =
+        "Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,{\\k50}first\\Nsecond\\hthird\n";
+    let mut h = song_with(broken);
+    let line = h.docs.session.document().lines().last().unwrap().id.0;
+    h.karaoke.aligned.outcome = "aligned".to_owned();
+    h.call(
+        "karaoke.align",
+        json!({ "lines": [line], "program": "whisperx" }),
+    )
+    .unwrap();
+    let asked = h.karaoke.asked.as_ref().unwrap();
+    assert_eq!(asked.text, "first second third");
 }
 
 #[test]
@@ -678,5 +696,48 @@ style: Default
     assert_eq!(
         res["lines"][0]["text"],
         json!("{\\fad(100,100)}Generated syl")
+    );
+}
+
+#[test]
+fn applied_values_stay_in_their_own_column_when_the_file_is_reopened() {
+    let mut h = Harness::new();
+    let lines = h.docs.session.document().lines().count();
+    let styles = decode_styles(h.docs.session.document()).len();
+    let rev = h.docs.session.revision();
+    let forged = "x\nDialogue: 0,0:00:09.00,0:00:10.00,Default,,0,0,0,,forged";
+    h.call(
+        "document.apply",
+        json!({ "revision": rev, "name": "Edit", "edits": [
+            { "op": "set_line", "line": 1, "fields": {
+                "text": "Hello\r\nWorld",
+                "actor": "Smith, Ann\nB",
+                "effect": "Banner,20",
+                "style": "Sign\nA, B"
+            } },
+            { "op": "set_line", "line": 2, "fields": { "text": forged } },
+            { "op": "set_style", "name": "Sign\nA, B", "fields": { "fontname": "Arial, Sans\nX" } },
+            { "op": "set_info", "key": "Title", "value": "One\nPlayResX: 1" }
+        ] }),
+    )
+    .unwrap();
+    let saved = encode_ass(h.docs.session.document().parts(), SaveOptions::default());
+    let reopened = SubtitleDocument::new(load_ass(&saved).document);
+
+    assert_eq!(reopened.lines().count(), lines);
+    let first = reopened.lines().next().unwrap();
+    assert_eq!(first.text, b"Hello\\NWorld");
+    assert_eq!(first.actor, b"Smith; Ann B");
+    assert_eq!(first.effect, b"Banner;20");
+    assert_eq!(first.style.as_slice(), b"Sign A; B");
+    let reopened_styles = decode_styles(&reopened);
+    assert_eq!(reopened_styles.len(), styles + 1);
+    let added = reopened_styles.last().unwrap();
+    assert_eq!(added.name, b"Sign A; B");
+    assert_eq!(added.fontname, b"Arial; Sans X");
+    assert_eq!(added.fontsize, b"48");
+    assert_eq!(
+        reopened.script_info(b"Title"),
+        Some(&b"One PlayResX: 1"[..])
     );
 }

@@ -498,6 +498,83 @@ fn fonts_audit_detects_missing_families_glyphs_faux_styles_and_unused_attachment
 
     let unused = audit["unusedAttachments"].as_array().unwrap();
     assert_eq!(unused[0]["name"], json!("HikariAttachedTest_0.ttf"));
+
+    let capped = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.audit",
+            &json!({ "maxMissingGlyphs": 1 }),
+        )
+        .unwrap();
+    assert_eq!(capped["missingGlyphs"].as_array().unwrap().len(), 1);
+    assert_eq!(capped["summary"]["missingGlyphsCount"], json!(2));
+}
+
+#[test]
+fn fonts_attach_keeps_every_used_font_when_file_names_collide() {
+    let workspace = TempDir::new("attach-collide");
+    let sources = ["NotoSans-Regular.ttf", "NotoSansMono-Regular.ttf"]
+        .map(|file| fixture_path(&format!("assets/fonts/noto/{file}")));
+    workspace.copy_file("fonts/FamilyA/Regular.ttf", &sources[0]);
+    workspace.copy_file("fonts/FamilyB/Regular.ttf", &sources[1]);
+    let script = ass_script(
+        &[
+            "Style: Main,Noto Sans,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+            "Style: Code,Noto Sans Mono,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,10,1",
+        ],
+        &[
+            "Dialogue: 0,0:00:00.00,0:00:01.00,Main,,0,0,0,,Hello",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Code,,0,0,0,,World",
+        ],
+    );
+    let mut docs = TestDocs::from_ass(&script);
+    let font_host = TestFontHost {
+        service: FixtureFontService::from_paths(&[]),
+        project_dirs: vec![workspace.path.join("fonts")],
+    };
+    let mut files = DiskFiles {
+        app_places: AppPlaces {
+            projects: vec![workspace.path.clone()],
+            ..AppPlaces::default()
+        },
+    };
+    let mut review = RecordingReview::default();
+    let mut api = Api::new();
+    let caller = ai_caller(&workspace.path);
+    let mut host = ApiHost {
+        documents: Some(&mut docs),
+        fonts: Some(&font_host),
+        files: Some(&mut files),
+        review: Some(&mut review),
+        ..ApiHost::default()
+    };
+    let result = api
+        .call(
+            &mut host,
+            &caller,
+            "fonts.attach",
+            &json!({ "attachUsed": true }),
+        )
+        .unwrap();
+    assert_eq!(result["missingFamilies"], json!([]));
+    let mut attached: Vec<(&str, u64)> = result["attached"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["name"].as_str().unwrap(), a["size"].as_u64().unwrap()))
+        .collect();
+    attached.sort_unstable();
+    assert_eq!(
+        attached.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        ["Regular-2_0.ttf", "Regular_0.ttf"]
+    );
+    let mut sizes: Vec<u64> = attached.iter().map(|(_, size)| *size).collect();
+    let mut source_sizes = sources.map(|path| fs::metadata(path).unwrap().len());
+    sizes.sort_unstable();
+    source_sizes.sort_unstable();
+    assert_eq!(sizes, source_sizes);
+    assert_eq!(attachments(docs.session.parts()).len(), 2);
 }
 
 #[test]

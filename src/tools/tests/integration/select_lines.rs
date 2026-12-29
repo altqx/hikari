@@ -6,6 +6,7 @@ use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::LineId;
 use hikari_tools::{
     SelectAction, SelectField, SelectLinesSettings, SelectMatch, SelectMode, select_lines,
+    styles_pattern,
 };
 
 const K_HEADER: &str =
@@ -183,6 +184,21 @@ fn regular_expressions_and_an_invalid_one() {
     s.mode = SelectMode::AddToSelection;
     assert_eq!(run_select(&mut session, &s, None), 0);
     assert_eq!(selected_rows(&session), BTreeSet::from([0, 2]));
+}
+
+#[test]
+fn chosen_styles_match_only_their_whole_names() {
+    let lines: String = ["Default", "Default-alt", "TopSign", "Sign", "What?", "Wha"]
+        .iter()
+        .map(|style| format!("Dialogue: 0,0:00:01.00,0:00:02.00,{style},,0,0,0,,x\n"))
+        .collect();
+    let mut session = DocumentSession::new(load_doc(&format!("{K_HEADER}{lines}")), false);
+    let chosen = ["Default", "Sign", "What?"].map(|name| name.as_bytes().to_vec());
+    let mut s = find_settings("", SelectField::Style);
+    s.find = styles_pattern(&chosen);
+    s.match_kind = SelectMatch::Regex;
+    run_select(&mut session, &s, None);
+    assert_eq!(selected_rows(&session), BTreeSet::from([0, 3, 4]));
 }
 
 #[test]

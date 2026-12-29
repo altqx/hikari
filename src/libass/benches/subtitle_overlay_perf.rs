@@ -87,8 +87,9 @@ fn print_result(r: &BenchmarkResult) {
 fn bench_subtitles(results: &mut Vec<BenchmarkResult>) {
     use hikari_libass::renderer::LibassRenderer;
     use hikari_perf::bench::run;
-    use hikari_video::overlay::{FontLease, RenderSnapshot};
-    use hikari_video::subtitle_render::{SubtitleRenderConfig, SubtitleRendererPort};
+    use hikari_video::subtitle_render::{
+        SubtitleRenderConfig, SubtitleRenderStatus, SubtitleSurface,
+    };
     use std::fs;
     use std::hint::black_box;
     use std::path::Path;
@@ -145,46 +146,13 @@ fn bench_subtitles(results: &mut Vec<BenchmarkResult>) {
     println!("subtitle_perf font: {}", font_path.display());
 
     let mut renderer = LibassRenderer::new();
-    renderer
-        .prepare(RenderSnapshot {
-            script: script.as_bytes().to_vec(),
-            fonts: vec![FontLease {
-                family: "Titillium Web".to_owned(),
-                bytes: Arc::clone(&font_bytes),
-            }],
-            default_family: "Titillium Web".to_owned(),
-            system_fonts: false,
-        })
-        .expect("prepare");
-
-    for (name, w, h, vw, vh) in [
-        ("video_1080p", 1920, 1080, 1920, 1080),
-        ("screen_1080p.video_720p", 1920, 1080, 1280, 720),
-        ("screen_4k.video_1080p", 3840, 2160, 1920, 1080),
-    ] {
-        let mut us = 0i64;
-        let spec = BenchSpec::standard(format!("subtitles.heavy.{name}"), BenchUnit::Ms);
-        let res = run(&spec, || {
-            us = (us + 41_708) % 60_000_000;
-            let frame = renderer
-                .render_scaled(us, w, h, vw, vh)
-                .expect("render_scaled");
-            assert!(!frame.empty);
-            black_box(frame.pixels.len())
-        })
-        .expect("bench");
-        print_result(&res);
-        results.push(res);
-    }
-
-    let mut atlas_renderer = LibassRenderer::new();
-    atlas_renderer.add_memory_font("Titillium Web", &font_bytes);
+    renderer.add_memory_font("Titillium Web", &font_bytes);
     for (name, w, h, vw, vh) in [
         ("video_1080p", 1920u32, 1080u32, 1920u32, 1080u32),
         ("screen_1080p.video_720p", 1920, 1080, 1280, 720),
         ("screen_4k.video_1080p", 3840, 2160, 1920, 1080),
     ] {
-        atlas_renderer
+        renderer
             .configure(&SubtitleRenderConfig {
                 frame_width: w,
                 frame_height: h,
@@ -195,9 +163,36 @@ fn bench_subtitles(results: &mut Vec<BenchmarkResult>) {
                 ..SubtitleRenderConfig::default()
             })
             .expect("configure");
-        atlas_renderer
-            .set_script(script.as_bytes())
-            .expect("set_script");
+        renderer.set_script(script.as_bytes()).expect("set_script");
+        let stride_bytes = w as usize * 4;
+        let blank = || (vec![0u8; stride_bytes * h as usize], None);
+        let mut pool = [blank(), blank()];
+        let mut us = 0i64;
+        let spec = BenchSpec::standard(format!("subtitles.heavy.{name}"), BenchUnit::Ms);
+        let res = run(&spec, || {
+            us = (us + 41_708) % 60_000_000;
+            pool.swap(0, 1);
+            let (pixels, drawn) = &mut pool[0];
+            let mut surface = SubtitleSurface {
+                width: w,
+                height: h,
+                stride_bytes,
+                rgba8_premul: pixels,
+            };
+            let status = renderer
+                .render_into(us / 1000, *drawn, &mut surface)
+                .expect("render_into");
+            match status {
+                SubtitleRenderStatus::Rendered { drawn_bounds, .. } => *drawn = Some(drawn_bounds),
+                SubtitleRenderStatus::Unchanged => {}
+                SubtitleRenderStatus::Empty { .. } => panic!("the heavy script draws nothing"),
+            }
+            black_box(pixels.len())
+        })
+        .expect("bench");
+        print_result(&res);
+        results.push(res);
+
         let mut us = 0i64;
         let spec = BenchSpec::standard(
             format!("subtitles.heavy.{name}.atlas_zerocopy"),
@@ -205,7 +200,7 @@ fn bench_subtitles(results: &mut Vec<BenchmarkResult>) {
         );
         let res = run(&spec, || {
             us = (us + 41_708) % 60_000_000;
-            atlas_renderer
+            renderer
                 .with_packed_atlas(us / 1000, 4096, 1, 8, |aw, ah, pages, buf, quads| {
                     black_box((aw, ah, pages, buf.len(), quads.len()));
                     quads.len()

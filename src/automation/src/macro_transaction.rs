@@ -388,6 +388,67 @@ fn same_fields(a: &MacroDialogueLine, b: &MacroDialogueLine) -> bool {
         && a.extra == b.extra
 }
 
+fn on_one_line(text: &str, instead: &str) -> String {
+    text.replace("\r\n", "\n").replace(['\r', '\n'], instead)
+}
+
+fn event_text(text: &str) -> String {
+    on_one_line(text, "\\N")
+}
+
+fn column_text(text: &str) -> String {
+    on_one_line(text, " ").replace(',', ";")
+}
+
+fn storable_info(info: &[MacroInfoLine]) -> Vec<MacroInfoLine> {
+    info.iter()
+        .map(|entry| MacroInfoLine {
+            key: on_one_line(&entry.key, " "),
+            value: on_one_line(&entry.value, " "),
+        })
+        .collect()
+}
+
+fn storable_styles(styles: &[MacroStyleLine], held: &[MacroStyleLine]) -> Vec<MacroStyleLine> {
+    styles
+        .iter()
+        .map(|style| {
+            if held.contains(style) {
+                return style.clone();
+            }
+            MacroStyleLine {
+                fields: style.fields.iter().map(|f| column_text(f)).collect(),
+            }
+        })
+        .collect()
+}
+
+fn storable_dialogues(
+    dialogues: &[MacroDialogueLine],
+    held: &[MacroDialogueLine],
+) -> Vec<MacroDialogueLine> {
+    let held: HashMap<u64, &MacroDialogueLine> = held.iter().map(|d| (d.id, d)).collect();
+    let mut lines = dialogues.to_vec();
+    for line in &mut lines {
+        let was = held.get(&line.id);
+        let store = |field: &mut String, before: Option<&String>, storable: fn(&str) -> String| {
+            if before != Some(&*field) {
+                *field = storable(field);
+            }
+        };
+        store(&mut line.style, was.map(|d| &d.style), column_text);
+        store(&mut line.actor, was.map(|d| &d.actor), column_text);
+        store(&mut line.effect, was.map(|d| &d.effect), column_text);
+        store(&mut line.text, was.map(|d| &d.text), event_text);
+        store(
+            &mut line.translation,
+            was.map(|d| &d.translation),
+            event_text,
+        );
+    }
+    lines
+}
+
 fn with_ids_of_lines_added_earlier(
     mut lines: Vec<MacroDialogueLine>,
     added_earlier: &[MacroDialogueLine],
@@ -521,10 +582,13 @@ pub fn apply_macro_result(
                           dialogues: &[MacroDialogueLine],
                           description: &str|
      -> Result<(), MacroApplyFailure> {
-        let lines = with_ids_of_lines_added_earlier(dialogues.to_vec(), &added_earlier);
+        let info = storable_info(info);
+        let styles = storable_styles(styles, &from.styles);
+        let lines = storable_dialogues(dialogues, &from.dialogues);
+        let lines = with_ids_of_lines_added_earlier(lines, &added_earlier);
         let step_name = format!("Automation: {caller}{description}");
         let added_step =
-            match apply_lists_as_a_step(session, &from, info, styles, &lines, step_name) {
+            match apply_lists_as_a_step(session, &from, &info, &styles, &lines, step_name) {
                 Ok(added) => added,
                 Err(err) => {
                     for _ in 0..steps {

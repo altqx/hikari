@@ -165,6 +165,14 @@ fn merge_blocks_joins_adjacent_tag_blocks() {
 }
 
 #[test]
+fn clean_tags_keeps_a_fractional_karaoke_time_whole() {
+    assert_eq!(
+        tag_cleanup::clean_tags("{\\i1\\k12.5}la"),
+        "{\\k12.5\\i1}la"
+    );
+}
+
+#[test]
 fn drop_redundant_keeps_what_renders() {
     assert_eq!(
         tag_cleanup::drop_redundant("{\\bord1\\b1\\bord2\\c&H1&\\1c&H2&}a"),

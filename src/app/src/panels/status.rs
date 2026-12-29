@@ -15,6 +15,7 @@ use hikari_shell::{
 use hikari_visual_tools::script_resolution;
 
 use super::keep_while_open;
+use crate::tab_media::tab_media;
 
 fn status_inputs(
     window: WindowId,
@@ -87,10 +88,18 @@ fn legacy_fps(timecodes: &Timecodes) -> f32 {
     }
 }
 
+fn timecodes_file(window: WindowId, cx: &App) -> String {
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_in(window))
+        .and_then(|document| tab_media(document, cx))
+        .map(|media| media.timecodes.clone())
+        .unwrap_or_default()
+}
+
 struct Feed {
     window: WindowId,
     session: Option<Entity<SharedSessionEntity>>,
-    last: Option<StatusBarInputs>,
+    last: Option<(StatusBarInputs, String)>,
     video_panel: Option<Entity<VideoPanelView>>,
     video_sub: Option<Subscription>,
     document_sub: Option<Subscription>,
@@ -100,17 +109,19 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     let Some(status_bar) = status_bar_in(feed.borrow().window, cx) else {
         return;
     };
-    let input = {
+    let shown = {
         let feed = feed.borrow();
         let (session, panel) = (feed.session.as_ref(), feed.video_panel.as_ref());
-        status_inputs(feed.window, session, panel, cx)
+        let input = status_inputs(feed.window, session, panel, cx);
+        (input, timecodes_file(feed.window, cx))
     };
-    if feed.borrow().last.as_ref() == Some(&input) {
+    if feed.borrow().last.as_ref() == Some(&shown) {
         return;
     }
-    feed.borrow_mut().last = Some(input.clone());
+    feed.borrow_mut().last = Some(shown.clone());
+    let (input, timecodes_file) = shown;
     status_bar.update(cx, |bar, cx| {
-        bar.set_document_and_video_status(&input, "", cx)
+        bar.set_document_and_video_status(&input, &timecodes_file, cx)
     });
 }
 

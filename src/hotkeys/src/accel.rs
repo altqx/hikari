@@ -421,6 +421,10 @@ pub fn accel_of_portable(keys: &str) -> String {
     if keys.is_empty() {
         return String::new();
     }
+    let is_stored_plus = matches!(split_accel_parts(keys).4, "+" | "Num +");
+    if is_stored_plus {
+        return keys.to_owned();
+    }
     let mut parts: Vec<&str> = Vec::new();
     let mut start = 0usize;
     while start < keys.len() {
@@ -492,11 +496,7 @@ pub fn accel_of_portable(keys: &str) -> String {
 }
 
 pub fn same_chord(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let pa = qt_keys_of_accel(a);
-    !pa.is_empty() && pa == qt_keys_of_accel(b)
+    split_accel_parts(a) == split_accel_parts(b)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

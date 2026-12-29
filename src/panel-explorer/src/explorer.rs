@@ -32,8 +32,8 @@ use hikari_shell::{
 use hikari_theme::{TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
 use hikari_workspace::explorer_model::{
-    ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem, ScannedFile,
-    TrashHandler,
+    EntryTransfer, ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem,
+    ScannedFile, TrashHandler,
 };
 use hikari_workspace::{PROJECT_FOLDER, Workspace};
 use serde_json::json;
@@ -77,7 +77,7 @@ pub fn to_native_path(path: &Path) -> String {
     }
     #[cfg(not(windows))]
     {
-        raw.replace('\\', "/")
+        raw.into_owned()
     }
 }
 
@@ -126,6 +126,19 @@ pub enum ExplorerKey {
 pub enum ExplorerClipboard {
     Cut(PathBuf),
     Copy(PathBuf),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum TransferKind {
+    PasteCut,
+    PasteCopy,
+    Duplicate,
+}
+
+struct TransferRequest {
+    source: PathBuf,
+    folder: PathBuf,
+    kind: TransferKind,
 }
 
 /// Outcome returned when activating or opening a row in the explorer.
@@ -1172,72 +1185,96 @@ impl ExplorerPanelController {
     }
 
     pub fn paste_into(&mut self, row: Option<usize>) -> Result<Option<PathBuf>, ExplorerOpError> {
-        let Some(item) = self.clipboard.clone() else {
-            return Ok(None);
-        };
-        let dst_folder = self.model.folder_at(row);
-        if dst_folder.as_os_str().is_empty() {
-            return Ok(None);
-        }
-        let (src, is_cut) = match item {
-            ExplorerClipboard::Cut(p) => (p, true),
-            ExplorerClipboard::Copy(p) => (p, false),
-        };
-        let res = if is_cut {
-            self.model.move_entry(&src, &dst_folder)
-        } else {
-            self.model.copy_entry(&src, &dst_folder)
-        };
-        match res {
-            Ok(target) => {
-                self.problem = None;
-                if is_cut {
-                    self.clipboard = None;
-                }
-                Ok(Some(target))
-            }
-            Err(err) => {
-                let name = src
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let mut args = FluentArgs::new();
-                args.set("arg1", name.as_str());
-                let key = match err {
-                    ExplorerOpError::IntoSelfOrDescendant => "explorer-into-itself",
-                    ExplorerOpError::AlreadyExists => "explorer-is-already-in-this-folder",
-                    _ => "explorer-couldn-t-paste",
-                };
-                self.problem = Some(self.i18n.format(key, &args));
-                Err(err)
-            }
+        match self.request_paste(row) {
+            Some(request) => self.transfer_now(request).map(Some),
+            None => Ok(None),
         }
     }
 
     pub fn duplicate_row(&mut self, row: usize) -> Result<Option<PathBuf>, ExplorerOpError> {
-        let Some(entry) = self.model.row_at(row).cloned() else {
-            return Ok(None);
+        match self.request_duplicate(row) {
+            Some(request) => self.transfer_now(request).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn request_paste(&mut self, row: Option<usize>) -> Option<TransferRequest> {
+        let folder = self.model.folder_at(row);
+        if folder.as_os_str().is_empty() {
+            return None;
+        }
+        let (source, kind) = match self.clipboard.clone()? {
+            ExplorerClipboard::Cut(source) => {
+                self.clipboard = None;
+                (source, TransferKind::PasteCut)
+            }
+            ExplorerClipboard::Copy(source) => (source, TransferKind::PasteCopy),
         };
+        Some(TransferRequest {
+            source,
+            folder,
+            kind,
+        })
+    }
+
+    fn request_duplicate(&self, row: usize) -> Option<TransferRequest> {
+        let entry = self.model.row_at(row)?;
         if entry.kind == ExplorerRowKind::ProjectSettings {
-            return Ok(None);
+            return None;
         }
-        let parent = entry
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| self.model.folder().to_path_buf());
-        match self.model.copy_entry(&entry.path, &parent) {
-            Ok(target) => {
+        let folder = entry.path.parent().unwrap_or(self.model.folder());
+        Some(TransferRequest {
+            source: entry.path.clone(),
+            folder: folder.to_path_buf(),
+            kind: TransferKind::Duplicate,
+        })
+    }
+
+    fn plan_transfer(&self, request: &TransferRequest) -> Result<EntryTransfer, ExplorerOpError> {
+        match request.kind {
+            TransferKind::PasteCut => self.model.plan_move(&request.source, &request.folder),
+            TransferKind::PasteCopy | TransferKind::Duplicate => {
+                self.model.plan_copy(&request.source, &request.folder)
+            }
+        }
+    }
+
+    fn finish_transfer(
+        &mut self,
+        request: TransferRequest,
+        done: Result<EntryTransfer, ExplorerOpError>,
+    ) -> Result<PathBuf, ExplorerOpError> {
+        let err = match done {
+            Ok(transfer) => {
                 self.problem = None;
-                Ok(Some(target))
+                return Ok(self.model.finish_transfer(&transfer));
             }
-            Err(err) => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", entry.name.as_str());
-                self.problem = Some(self.i18n.format("explorer-couldn-t-duplicate", &args));
-                Err(err)
-            }
+            Err(err) => err,
+        };
+        let name = request.source.file_name().unwrap_or_default();
+        let mut args = FluentArgs::new();
+        args.set("arg1", name.to_string_lossy().into_owned());
+        let key = match (request.kind, &err) {
+            (TransferKind::Duplicate, _) => "explorer-couldn-t-duplicate",
+            (_, ExplorerOpError::IntoSelfOrDescendant) => "explorer-into-itself",
+            (_, ExplorerOpError::AlreadyExists) => "explorer-is-already-in-this-folder",
+            _ => "explorer-couldn-t-paste",
+        };
+        self.problem = Some(self.i18n.format(key, &args));
+        if request.kind == TransferKind::PasteCut
+            && self.clipboard.is_none()
+            && request.folder.starts_with(self.model.folder())
+        {
+            self.clipboard = Some(ExplorerClipboard::Cut(request.source));
         }
+        Err(err)
+    }
+
+    fn transfer_now(&mut self, request: TransferRequest) -> Result<PathBuf, ExplorerOpError> {
+        let done = self
+            .plan_transfer(&request)
+            .and_then(|transfer| transfer.run().map(|()| transfer));
+        self.finish_transfer(request, done)
     }
 
     pub fn copy_relative_path(&mut self, row: usize) -> Option<String> {
@@ -1726,6 +1763,7 @@ pub struct ExplorerPanelView {
     git_status: ExplorerGitMap,
     git_status_gen: u64,
     _git_status_task: Option<Task<()>>,
+    last_transfer: Option<Task<()>>,
     // Drop `_rescan` before `watch`: `notify` drops `tx` on its own thread and wakes a live task.
     _rescan: Option<Task<()>>,
     watch: Option<FolderWatch>,
@@ -1795,6 +1833,7 @@ impl ExplorerPanelView {
             git_status: ExplorerGitMap::default(),
             git_status_gen: 0,
             _git_status_task: None,
+            last_transfer: None,
             _rescan: None,
             watch: None,
             _self_sub: cx.observe_self(|this, _| {
@@ -1848,6 +1887,58 @@ impl ExplorerPanelView {
             });
         });
         self._git_status_task = Some(task);
+    }
+
+    fn paste(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(request) = self.controller.request_paste(row) {
+            self.start_transfer(request, cx);
+        }
+    }
+
+    fn duplicate(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(request) = self.controller.request_duplicate(row) {
+            self.start_transfer(request, cx);
+        }
+    }
+
+    fn start_transfer(&mut self, request: TransferRequest, cx: &mut Context<Self>) {
+        let previous = self.last_transfer.take();
+        self.last_transfer = Some(cx.spawn(async move |this, cx| {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            let planned = this.update(cx, |this, _| {
+                let selected = this.controller.model().current_path();
+                (
+                    selected.map(Path::to_path_buf),
+                    this.controller.plan_transfer(&request),
+                )
+            });
+            let Ok((selected_before, planned)) = planned else {
+                return;
+            };
+            let done = match planned {
+                Ok(transfer) => {
+                    cx.background_executor()
+                        .spawn(async move { transfer.run().map(|()| transfer) })
+                        .await
+                }
+                Err(err) => Err(err),
+            };
+            let _ = this.update(cx, |this, cx| {
+                let selected = this.controller.model().current_path();
+                let selected = selected.map(Path::to_path_buf);
+                let _ = this.controller.finish_transfer(request, done);
+                let model = this.controller.model_mut();
+                if selected != selected_before
+                    && let Some(row) = selected.and_then(|path| model.row_of(&path))
+                {
+                    model.set_current_row(Some(row));
+                }
+                this.schedule_git_status_refresh(false, cx);
+                cx.notify();
+            });
+        }));
     }
 
     fn follow_settings(&mut self, cx: &App) {
@@ -2088,11 +2179,10 @@ impl ExplorerPanelView {
                     cx.write_to_clipboard(ClipboardItem::new_string(rel));
                 }
             }
+            "explorerMenuPaste" => self.paste(Some(row), cx),
+            "explorerMenuDuplicate" => self.duplicate(row, cx),
             other => {
                 self.controller.trigger_row_menu_action(row, other);
-                if matches!(other, "explorerMenuPaste" | "explorerMenuDuplicate") {
-                    self.schedule_git_status_refresh(false, cx);
-                }
             }
         }
         window.focus(&self.focus_handle, cx);
@@ -2109,10 +2199,11 @@ impl ExplorerPanelView {
             "explorerMenuShowInFolder" => {
                 cx.reveal_path(self.controller.model().folder());
             }
+            "explorerMenuPaste" => self.paste(None, cx),
             other => {
                 self.controller.trigger_root_menu_action(other);
-                if matches!(other, "explorerMenuPaste" | "explorerMenuRefresh") {
-                    self.schedule_git_status_refresh(other == "explorerMenuRefresh", cx);
+                if other == "explorerMenuRefresh" {
+                    self.schedule_git_status_refresh(true, cx);
                 }
             }
         }
@@ -2223,10 +2314,11 @@ impl ExplorerPanelView {
             };
             if let Some(k) = clip_key {
                 self.controller.set_focus(ExplorerFocusTarget::ExplorerList);
-                let is_paste = k == ExplorerKey::Paste;
-                let _ = self.controller.handle_key(k);
-                if is_paste {
-                    self.schedule_git_status_refresh(false, cx);
+                if k == ExplorerKey::Paste {
+                    let row = self.controller.model().current_row().unwrap_or(0);
+                    self.paste(Some(row), cx);
+                } else {
+                    let _ = self.controller.handle_key(k);
                 }
                 cx.stop_propagation();
                 cx.notify();
@@ -3505,6 +3597,63 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[gpui::test]
+    fn pastes_run_in_the_background_one_after_another(cx: &mut gpui::TestAppContext) {
+        use super::ExplorerClipboard;
+
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-panel-explorer-paste-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        for folder in ["a", "b", "c"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        fs::write(dir.join("a/ep01.mkv"), b"first").unwrap();
+        fs::write(dir.join("b/ep01.mkv"), b"second").unwrap();
+
+        let view = cx.update(|cx| {
+            install_shell_globals(cx);
+            let mut controller = ExplorerPanelController::new(
+                Settings::with_defaults(MemoryStorage::default(), Defaults::default()),
+                I18n::bundled(),
+            );
+            assert!(controller.open_project(&dir));
+            for folder in ["a", "b"] {
+                let row = controller.row_by_name(folder).unwrap();
+                controller.model_mut().toggle(row);
+            }
+            cx.new(|cx| ExplorerPanelView::new(controller, WindowId(0), cx))
+        });
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let model = view.controller.model();
+                let into = model.row_of(&dir.join("c"));
+                let first = model.row_of(&dir.join("a/ep01.mkv")).unwrap();
+                let second = model.row_of(&dir.join("b/ep01.mkv")).unwrap();
+                view.controller.copy_row(first);
+                view.paste(into, cx);
+                view.controller.cut_row(second);
+                view.paste(into, cx);
+                view.duplicate(first, cx);
+            });
+        });
+        assert!(!dir.join("c/ep01.mkv").exists());
+        cx.run_until_parked();
+
+        let read = |path: &str| fs::read(dir.join(path)).unwrap();
+        assert_eq!(read("c/ep01.mkv"), b"first");
+        assert_eq!(read("b/ep01.mkv"), b"second");
+        assert_eq!(read("a/ep01 copy.mkv"), b"first");
+        view.read_with(cx, |view, _| {
+            let source = ExplorerClipboard::Cut(dir.join("b/ep01.mkv"));
+            assert_eq!(view.controller.clipboard(), Some(&source));
+        });
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[gpui::test]

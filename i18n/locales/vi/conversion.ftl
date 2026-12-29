@@ -170,7 +170,7 @@ conversion-in-line-value-cannot-be = Dòng { $arg1 }: không thể co giãn "{ $
 
 conversion-value-s-could-not-be = Không thể co giãn { $count } giá trị.
 
-conversion-line-was-only-scaled-it = Dòng { $arg1 } chỉ được co giãn đơn thuần vì dòng có chuyển động, đổi hình theo thời gian hoặc không đo được.
+conversion-line-was-only-scaled-it = Dòng { $arg1 } chỉ được co giãn đơn thuần vì dòng có chuyển động, xếp chồng với dòng khác, đổi hình theo thời gian hoặc không đo được.
 
 conversion-rotated-line-s-could-not = { $count } dòng xoay 3D không giữ nguyên được hình dáng.
 

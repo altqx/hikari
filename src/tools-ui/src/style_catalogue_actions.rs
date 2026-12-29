@@ -845,14 +845,30 @@ impl StyleManagerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let reading = cx.background_spawn(async move {
-            std::fs::read(path)
-                .map(|bytes| styles_in_file(&bytes))
-                .unwrap_or_default()
-        });
+        let file = path.clone();
+        let reading =
+            cx.background_spawn(
+                async move { std::fs::read(file).map(|bytes| styles_in_file(&bytes)) },
+            );
         cx.spawn_in(window, async move |this, cx| {
-            let styles = reading.await;
+            let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let styles = match read {
+                    Ok(styles) => styles,
+                    Err(error) => {
+                        let title = this.t("styles-choose-ass-file", cx);
+                        let reason = this.tf(
+                            "qc-notes-could-not-be-read",
+                            &[
+                                ("arg1", path.display().to_string().into()),
+                                ("arg2", error.to_string().into()),
+                            ],
+                            cx,
+                        );
+                        log_notice(cx, LogSeverity::Error, title, reason);
+                        return;
+                    }
+                };
                 let choosing = Choosing::FromFile {
                     store,
                     styles,
@@ -1280,6 +1296,9 @@ impl StyleManagerView {
             return None;
         }
         let note = |key: &str| div().text_color(muted).child(self.t(key, cx));
+        if self.catalogs.unreadable() {
+            return Some(note("styles-this-catalogue-could-not-be-read").into_any_element());
+        }
         if !self.catalogs.from_plugin() {
             return Some(note("styles-hidden-by-the-project-s-3e498633").into_any_element());
         }

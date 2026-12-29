@@ -196,6 +196,8 @@ styles-hidden-by-the-project-s-3e498633 = Disembunyikan oleh salinan proyek. Sal
 
 styles-this-catalogue-comes-with-a = Disediakan oleh plugin dan bersifat hanya baca.
 
+styles-this-catalogue-could-not-be-read = Berkas katalog ini tidak dapat dibaca, sehingga tidak dapat diubah. Pilih katalog ini lagi untuk mencoba ulang.
+
 styles-copy-to-my-catalogues = Salin ke katalog saya
 
 styles-copy-the-selected-catalogue-styles-c65f49f9 = Salin gaya katalog terpilih ke berkas ini
@@ -244,7 +246,7 @@ styles-130-johab = 130 - Johab
 
 styles-134-chinese-gb2312 = 134 - Tionghoa GB2312
 
-styles-135-chinese-big5 = 135 - Tionghoa BIG5
+styles-136-chinese-big5 = 136 - Tionghoa BIG5
 
 styles-161-greek = 161 - Yunani
 

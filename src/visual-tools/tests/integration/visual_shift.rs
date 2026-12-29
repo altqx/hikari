@@ -7,10 +7,15 @@ use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Line, LineId, SharedLine};
 use hikari_visual_tools::{
     AllTagsCheck, AllTagsEdition, AllTagsNumber, AllTagsSetting, AllTagsStep, AllTagsTool, Family,
-    Gesture, HandleColours, LegacyTimebase, PointF, Pointer, PointerButton, PointerKind,
-    PointerShape, PositionShifterTool, SourceGeometry, Tier, ToolNotice, ToolValue, ValueEdit,
-    VideoView, VisualHost, VisualTool, all_tags_paste_mode::*, all_tags_set_preview,
-    default_all_tags, drawing::drawing_tags, family_info, shift_kind,
+    Gesture, HandleColours, LegacyTimebase, MoveTool, PointF, Pointer, PointerButton, PointerKind,
+    PointerShape, PositionShifterTool, PositionTool, RotationZTool, SourceGeometry, Tier,
+    ToolNotice, ToolValue, ValueEdit, VideoView, VisualHost, VisualTool,
+    all_tags_paste_mode::*,
+    all_tags_set_preview, default_all_tags,
+    drawing::drawing_tags,
+    family_info, shift_kind,
+    tools::{Key, keys},
+    transform::{TagFind, change_clip_rotation_z},
 };
 
 fn load_session(text: &str) -> DocumentSession {
@@ -605,4 +610,162 @@ fn tag_searches_pass_over_text_that_is_not_ascii() {
     );
     assert!(drawn.text.contains("\\fnฟอนต์ไทย"), "{}", drawn.text);
     assert!(drawn.text.contains("\\pos(5,6)"), "{}", drawn.text);
+}
+
+#[test]
+fn a_gradient_by_character_counts_adjacent_blocks_as_one() {
+    let gradient = |text: &str| {
+        let mut host = TestHost::default();
+        set_up(&mut host, &hydra_case(&[text], false));
+        host.caret = (3, 3);
+        let mut tool = AllTagsTool::new();
+        tool.set_toggled(PASTE_GRADIENT_TEXT_INCREASE << 20, None);
+        tool.selected(&mut host);
+        tool.reset(&mut host);
+        assert!(tool.set_value("to0", "8", &mut host, ValueEdit::Commit));
+        text_of(host.s.as_ref().unwrap(), host.targets[0])
+    };
+    let split = gradient("{\\blur2}{\\i1}abc");
+    assert!(split.contains("}{\\i1"), "{split}");
+    assert_eq!(split.replace("}{", ""), gradient("{\\blur2\\i1}abc"));
+}
+
+#[test]
+fn an_edit_reaches_the_text_the_mode_shows() {
+    let original = "{\\pos(100,100)\\frz10}A";
+    let translation = "{\\pos(100,100)\\frz10}B";
+    for tl in [false, true] {
+        for (family, name) in [("shift", "shiftX"), ("rotate", "frz")] {
+            let mut host = TestHost::default();
+            let mut case = hydra_case(&[original, original], true);
+            case.tl = tl;
+            case.translations = vec![translation.to_owned(); 2];
+            set_up(&mut host, &case);
+            let mut tool: Box<dyn VisualTool> = if family == "shift" {
+                let mut shifter = PositionShifterTool::new();
+                shifter.set_toggled(shift_kind::POSITION, None);
+                Box::new(shifter)
+            } else {
+                Box::new(RotationZTool::new())
+            };
+            tool.selected(&mut host);
+            tool.reset(&mut host);
+            assert!(tool.set_value(name, "30", &mut host, ValueEdit::Commit));
+            let edited = if family == "shift" {
+                "{\\pos(130,100)\\frz10}"
+            } else {
+                "{\\pos(100,100)\\frz30}"
+            };
+            let (text, shown) = if tl {
+                (original.to_owned(), format!("{edited}B"))
+            } else {
+                (format!("{edited}A"), translation.to_owned())
+            };
+            for &id in &host.targets {
+                let line = line_of(host.s.as_ref().unwrap(), id);
+                assert_eq!(String::from_utf8_lossy(&line.text), text, "{family}, {tl}");
+                assert_eq!(
+                    String::from_utf8_lossy(line.translation()),
+                    shown,
+                    "{family}, {tl}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dragged_drawing_follows_the_pointer_at_any_drawing_scale() {
+    let mut host = TestHost::default();
+    set_up(
+        &mut host,
+        &hydra_case(&["{\\an7\\pos(960,540)\\p2}m 0 0 l 200 0 200 200"], false),
+    );
+    let mut shifter = PositionShifterTool::new();
+    shifter.set_toggled(shift_kind::DRAWING, None);
+    shifter.selected(&mut host);
+    shifter.reset(&mut host);
+    for (kind, x, button, left) in [
+        (PointerKind::Press, 320, PointerButton::Left, true),
+        (PointerKind::Move, 330, PointerButton::None, true),
+        (PointerKind::Release, 330, PointerButton::Left, false),
+    ] {
+        shifter.pointer(&pointer_at(kind, x, 180, button, left), &mut host);
+    }
+    assert_eq!(
+        text_of(host.s.as_ref().unwrap(), host.targets[0]),
+        "{\\an7\\pos(960,540)\\p2}m 60 0 l 260 0 260 200"
+    );
+}
+
+#[test]
+fn moving_the_helper_point_leaves_the_lines_alone() {
+    let text = "{\\move(300,300,600,600)}x";
+    let tools: [Box<dyn VisualTool>; 2] =
+        [Box::new(PositionTool::new()), Box::new(MoveTool::new())];
+    for mut tool in tools {
+        let mut host = TestHost::default();
+        set_up(&mut host, &hydra_case(&[text, text], true));
+        tool.selected(&mut host);
+        tool.reset(&mut host);
+        let steps = host.s.as_ref().unwrap().history_size();
+        for (kind, x, button, left) in [
+            (PointerKind::Press, 300, PointerButton::Middle, false),
+            (PointerKind::Release, 300, PointerButton::Middle, false),
+            (PointerKind::Press, 300, PointerButton::Left, true),
+            (PointerKind::Move, 330, PointerButton::None, true),
+            (PointerKind::Release, 330, PointerButton::Left, false),
+        ] {
+            tool.pointer(&pointer_at(kind, x, 60, button, left), &mut host);
+        }
+        let session = host.s.as_ref().unwrap();
+        assert_eq!(session.history_size(), steps);
+        for &id in &host.targets {
+            assert_eq!(text_of(session, id), text);
+        }
+    }
+}
+
+#[test]
+fn each_move_nudge_adds_one_pixel_to_every_picked_line() {
+    let mut host = TestHost::default();
+    let text = "{\\move(300,300,600,600)}x";
+    set_up(&mut host, &hydra_case(&[text, text], true));
+    let mut tool = MoveTool::new();
+    tool.selected(&mut host);
+    tool.reset(&mut host);
+    for (alt, moved) in [
+        (false, "{\\move(301,300,600,600,"),
+        (false, "{\\move(302,300,600,600,"),
+        (true, "{\\move(302,300,601,600,"),
+        (true, "{\\move(302,300,602,600,"),
+    ] {
+        for release in [false, true] {
+            let key = Key {
+                key: keys::RIGHT,
+                release,
+                alt,
+                ..Key::default()
+            };
+            assert!(tool.key(&key, &mut host));
+        }
+        tool.reset(&mut host);
+        for &id in &host.targets {
+            let now = text_of(host.s.as_ref().unwrap(), id);
+            assert!(now.starts_with(moved), "{now}");
+        }
+    }
+}
+
+#[test]
+fn a_scaled_vector_clip_turns_about_the_same_origin() {
+    let mut text = "{\\clip(2,m 100 100 l 200 100 200 200)}x".to_owned();
+    change_clip_rotation_z(
+        &mut TagFind::default(),
+        &mut text,
+        PointF::new(50.1, 50.1),
+        0.0,
+        -1.0,
+    );
+    assert!(text.contains("(2,m 101 101 l 1 101 1 1"), "{text}");
 }

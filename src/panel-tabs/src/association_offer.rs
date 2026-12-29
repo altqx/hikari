@@ -259,7 +259,7 @@ fn native_display_path(raw: &str) -> String {
     }
     #[cfg(not(windows))]
     {
-        raw.replace('\\', "/")
+        raw.to_owned()
     }
 }
 

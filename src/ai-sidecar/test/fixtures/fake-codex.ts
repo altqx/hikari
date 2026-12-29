@@ -11,6 +11,8 @@ interface Script {
     fileChange?: string;
     /** The turn fails with this error after printing `stderr`. */
     fail?: { message: string; codexErrorInfo?: unknown; stderr?: string };
+    /** Codex answers `turn/start` with this error. */
+    refuse?: string;
 }
 
 const log = (line: string) => process.env.FAKE_CODEX_LOG && appendFileSync(process.env.FAKE_CODEX_LOG, line + "\n");
@@ -131,11 +133,16 @@ process.stdin.on("data", (chunk: Buffer) => {
             answer({ thread: { id: message.params!.threadId }, model: "gpt-fake" });
             break;
         case "turn/start": {
+            const text = (message.params!.input as { text: string }[])[0]!.text;
+            const refusal = text === "exit" ? undefined : (JSON.parse(text) as Script).refuse;
+            if (refusal) {
+                send({ id: message.id, error: { code: -32000, message: refusal } });
+                break;
+            }
             const turnId = `turn-${++turns}`;
             interrupted = false;
             onInterrupt = undefined;
             answer({ turn: { id: turnId, status: "inProgress", items: [], error: null } });
-            const text = (message.params!.input as { text: string }[])[0]!.text;
             if (text === "exit")
                 process.exit(3);
             void run(String(message.params!.threadId), turnId, JSON.parse(text) as Script);

@@ -1,2 +1,5 @@
 {"run": "refresh-marks", "args": {"baseline": ["Original"]}, "expect": {"marked": 2}}
 {"call": "marks.list", "expect": {"marks": [{"line": 1, "colour": "warning"}, {"line": 2, "colour": "success"}]}}
+{"run": "refresh-marks", "args": {"baseline": ["Brand new"]}, "expect": {"marked": 1}}
+{"call": "marks.list", "expect": {"marks": [{"line": 1, "colour": "success"}]}}
+{"run": "refresh-marks", "error": "isn't in a git"}

@@ -494,6 +494,12 @@ main-window-you-already-have-the-latest = 您已使用最新版本
 
 main-window-cannot-check-for-updates = 無法檢查更新
 
+main-window-update-skipped-unread = 已略過 { $arg1 }：無法讀取其更新資訊清單（{ $arg2 }）。
+
+main-window-update-skipped-signature = 已略過 { $arg1 }：無法驗證其更新資訊清單（{ $arg2 }）。
+
+main-window-update-skipped-invalid = 已略過 { $arg1 }：其更新資訊清單無效。
+
 main-window-a-new-version-is-available = 有可用的新版本
 
 main-window-this-version-needs-windows-or = 此版本需要 Windows { $arg1 } 或以上版本。

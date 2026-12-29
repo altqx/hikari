@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hikari_settings::migrations::AUDIO_HOTKEYS_SETTING;
 use hikari_settings::{FileStorage, SettingValue, Settings};
 use hikari_settings_import::{
-    Plan, PlanOptions, SettingsBackend, SettingsImportStore, Snapshot, StoreResult, build_plan,
+    Disposition, ImportStatus, MAX_SOURCE_FILE_BYTES, Plan, PlanOptions, SettingsBackend,
+    SettingsImportController, SettingsImportStore, Snapshot, StoreResult, build_plan,
     proposed_rows,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -147,6 +148,110 @@ fn generation_names(import_dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+#[test]
+fn a_root_that_cannot_be_read_leaves_nothing_of_the_previous_one_to_import() {
+    let folder = TempDir::new();
+    let readable = LegacyRoot::new();
+    let too_large = LegacyRoot::new();
+    fs::File::options()
+        .write(true)
+        .open(too_large.dir.join("Config/Config.txt"))
+        .unwrap()
+        .set_len(MAX_SOURCE_FILE_BYTES as u64 + 1)
+        .unwrap();
+    let store = SettingsImportStore::new(
+        Settings::new(FileStorage::open(folder.path())),
+        folder.path(),
+        "default",
+    );
+    let mut importer = SettingsImportController::new(Some(store), Vec::new());
+    for broken in [too_large.dir.path().to_owned(), folder.join("gone")] {
+        assert!(importer.choose(&readable.dir.path().to_string_lossy()));
+        assert!(!importer.chosen().is_empty());
+
+        assert!(!importer.choose(&broken.to_string_lossy()));
+        assert_ne!(importer.status(), &ImportStatus::Clear);
+        assert_eq!(importer.root(), Some(broken.as_path()));
+        assert!(importer.rows().is_empty() && importer.chosen().is_empty());
+        assert!(!importer.import_chosen());
+    }
+}
+
+#[test]
+fn an_oversized_dictionary_leaves_the_rest_to_import() {
+    let legacy = LegacyRoot::new();
+    for name in ["big.dic", "big.aff"] {
+        write_file(&legacy.dir.join("Dictionary").join(name), b"1\nword\n");
+    }
+    fs::File::options()
+        .write(true)
+        .open(legacy.dir.join("Dictionary/big.dic"))
+        .unwrap()
+        .set_len(MAX_SOURCE_FILE_BYTES as u64 + 1)
+        .unwrap();
+    let folder = TempDir::new();
+    {
+        let s = Session::new(folder.path());
+        let r = review(&s.store, legacy.dir.path());
+        let big = r.plan.row("file:Dictionary/big.dic").unwrap();
+        assert_eq!(big.disposition, Disposition::Unresolved);
+        assert_eq!(
+            s.store
+                .activate(&r.plan, &proposed_rows(&r.plan), &r.snapshot, &r.revision),
+            StoreResult::Activated
+        );
+    }
+    let mut next = Session::new(folder.path());
+    assert!(next.store.recover());
+    assert_eq!(next.store.settings().text("grid.font"), "Arial");
+    assert_eq!(
+        read_file(&folder.join("Dictionary/UserDic.udic")),
+        LEGACY_WORDS
+    );
+    assert!(!folder.join("Dictionary/big.dic").exists());
+}
+
+#[test]
+fn a_dictionary_that_could_not_be_written_is_written_at_a_later_start() {
+    let legacy = LegacyRoot::new();
+    let folder = TempDir::new();
+    {
+        let s = Session::new(folder.path());
+        let r = review(&s.store, legacy.dir.path());
+        assert_eq!(
+            s.store
+                .activate(&r.plan, &proposed_rows(&r.plan), &r.snapshot, &r.revision),
+            StoreResult::Activated
+        );
+    }
+    let words = folder.join("Dictionary/UserDic.udic");
+    fs::create_dir_all(&words).unwrap();
+    {
+        let mut blocked = Session::new(folder.path());
+        assert!(blocked.store.recover());
+        assert!(blocked.store.pending());
+        let next_review = blocked.store.destination();
+        assert_eq!(
+            next_review.files["Dictionary/UserDic.udic"].bytes,
+            LEGACY_WORDS
+        );
+        blocked
+            .store
+            .settings_mut()
+            .set("grid.font", SettingValue::Text("Mine".to_owned()))
+            .unwrap();
+        assert!(!blocked.store.recover());
+    }
+    fs::remove_dir(&words).unwrap();
+
+    let mut next = Session::new(folder.path());
+    assert!(next.store.recover());
+    assert_eq!(read_file(&words), LEGACY_WORDS);
+    assert_eq!(next.store.settings().text("grid.font"), "Mine");
+    assert!(!next.store.pending());
+    assert!(!next.store.recover());
 }
 
 #[test]

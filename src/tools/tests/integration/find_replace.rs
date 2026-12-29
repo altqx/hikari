@@ -478,8 +478,11 @@ fn translation_mode_marks_the_original_or_the_translation() {
 #[test]
 fn replace_in_files_changes_only_files_with_a_backup() {
     let (mut host, mut fr, mut window) = setup_find();
-    let line =
-        |text| format!("[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\r\n");
+    let line = |text| {
+        format!(
+            "[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,[visible]Ann,0,0,0,,{text}\r\n"
+        )
+    };
     let [first, second, third, damaged, unreadable] = [
         b"/subs/a.ass",
         b"/subs/b.ass",
@@ -548,4 +551,178 @@ fn replacing_in_a_text_file_changes_only_the_found_text() {
     fr.find_in_files(&mut host, &window);
     fr.replace_checked(&mut host, b"ox");
     assert_eq!(host.files[&path], text("ox"));
+}
+
+#[test]
+fn replacing_in_srt_files_keeps_times_and_lines_of_digits() {
+    let path = b"/subs/a.srt".to_vec();
+    let cues = |one: &str, [first, second]: [&str; 2]| {
+        format!(
+            "{first}00:00:01,000 --> 00:00:02,000\ntake {one}\nin --> out\n984\n\n\
+             {second}00:00:03,000 --> 00:00:04,100\nand {one}\n\n"
+        )
+    };
+    let numbers = ["1\n", "2\n"];
+    for (line_end, source_numbers) in [("\n", numbers), ("\r\n", numbers), ("\n", ["", ""])] {
+        let (mut host, mut fr, mut window) = setup_find();
+        let source = cues("1", source_numbers).replace('\n', line_end);
+        host.files
+            .insert(path.clone(), source.encode_utf16().collect());
+        host.listed.push(path.clone());
+        host.answers = VecDeque::from([FindAnswer::Yes]);
+        window.folder = b"/subs".to_vec();
+        window.find = b"1".to_vec();
+        window.replace = b"one".to_vec();
+        window.replace_shown = true;
+
+        fr.replace_in_files(&mut host, &window);
+        let written = String::from_utf16(&host.files[&path]).unwrap();
+        assert_eq!(written, cues("one", numbers).replace('\n', "\r\n"));
+
+        window.find = b"one".to_vec();
+        fr.find_in_files(&mut host, &window);
+        fr.replace_checked(&mut host, b"1");
+        let written = String::from_utf16(&host.files[&path]).unwrap();
+        assert_eq!(written, cues("1", numbers).replace('\n', "\r\n"));
+    }
+}
+
+fn texts(host: &TestHost) -> Vec<String> {
+    let lines = host.session_at(0).document().lines();
+    lines.map(|line| s(&line.text)).collect()
+}
+
+fn setup_lines(lines: &[&str]) -> (TestHost, FindReplace, FindReplaceSettings) {
+    let (mut host, fr, mut window) = setup_find();
+    let events: String = lines
+        .iter()
+        .map(|text| format!("Dialogue: 0,0:00:01.00,0:00:02.00,Default,Anna,0,0,0,,{text}\n"))
+        .collect();
+    host.docs.clear();
+    host.add(&format!("{K_HEADER}{events}"), "lines.ass");
+    window.replace_shown = true;
+    (host, fr, window)
+}
+
+#[test]
+fn replacing_with_an_expression_changes_each_match_once() {
+    use FindMatchAt::{Anywhere, End, Start};
+    for (find, match_at, replace, line, all) in [
+        ("\\d", Anywhere, "x", "12", "xx"),
+        ("\\w+", Anywhere, "word!", "hello you", "word! word!"),
+        ("a(b)", Anywhere, "\\1", "abab", "bb"),
+        ("x*", Anywhere, "-", "\u{1F600}a", "-\u{1F600}-a-"),
+        ("x", Start, "y", "xax", "yax"),
+        ("x", End, "y", "xax", "xay"),
+        ("", End, "2", "ab", "ab2"),
+    ] {
+        let (mut host, mut fr, mut window) = setup_lines(&[line]);
+        window.find = find.as_bytes().to_vec();
+        window.replace = replace.as_bytes().to_vec();
+        window.regex = true;
+        window.match_at = match_at;
+        fr.replace_all(&mut host, &window);
+        assert_eq!(texts(&host), [all], "{find:?} on {line:?}");
+    }
+
+    for checked in [false, true] {
+        let (mut host, mut fr, mut window) = setup_lines(&["ab", "cd"]);
+        window.regex = true;
+        window.match_at = End;
+        window.replace = b"!".to_vec();
+        if checked {
+            fr.find_all_in_current(&mut host, &window);
+            fr.replace_checked(&mut host, b"!");
+        } else {
+            fr.replace(&mut host, &window);
+            fr.replace(&mut host, &window);
+        }
+        assert_eq!(texts(&host), ["ab!", "cd!"]);
+    }
+}
+
+#[test]
+fn replace_checked_changes_what_replace_all_changes() {
+    for (find, regex, line, expected) in [
+        ("aa", false, "aaaaa", "--a"),
+        ("aa", false, "\u{e9}aaaaa", "\u{e9}--a"),
+        ("x*", true, "ab", "-a-b-"),
+        ("a(?=b)", true, "abaab", "-ba-b"),
+    ] {
+        for checked in [false, true] {
+            let (mut host, mut fr, mut window) = setup_lines(&[line]);
+            window.find = find.as_bytes().to_vec();
+            window.replace = b"-".to_vec();
+            window.regex = regex;
+            if checked {
+                fr.find_all_in_current(&mut host, &window);
+                fr.replace_checked(&mut host, b"-");
+            } else {
+                fr.replace_all(&mut host, &window);
+            }
+            assert_eq!(texts(&host), [expected], "{find:?} on {line:?}");
+        }
+    }
+}
+
+#[test]
+fn replace_goes_on_in_its_own_line_after_the_replacement() {
+    let (mut host, mut fr, mut window) = setup_lines(&["foo cat", "cat here", "a cat"]);
+    window.find = b"cat".to_vec();
+    window.replace = b"dog".to_vec();
+    fr.find(&mut host, &window);
+    fr.replace(&mut host, &window);
+    assert_eq!(host.last_match(0), (1, 1, 0, 3));
+    fr.replace(&mut host, &window);
+    fr.replace(&mut host, &window);
+    assert_eq!(texts(&host), ["foo dog", "dog here", "a dog"]);
+}
+
+#[test]
+fn replace_checked_writes_the_searched_field_after_a_folder_search() {
+    let (mut host, mut fr, mut window) = setup_lines(&["Anna sings"]);
+    let path = b"/subs/a.ass".to_vec();
+    let event = |actor: &str| {
+        format!("Dialogue: 0,0:00:01.00,0:00:02.00,Default,{actor},0,0,0,,Anna sings\r\n")
+    };
+    host.files
+        .insert(path.clone(), event("Anna").encode_utf16().collect());
+    host.listed.push(path.clone());
+    window.find = b"Anna".to_vec();
+    window.field = FindField::Actor;
+    window.folder = b"/subs".to_vec();
+
+    fr.find_in_files(&mut host, &window);
+    fr.replace_checked(&mut host, b"Ann");
+    assert_eq!(
+        String::from_utf16(&host.files[&path]).unwrap(),
+        event("Ann")
+    );
+
+    fr.find_all_in_current(&mut host, &window);
+    fr.replace_checked(&mut host, b"Ann");
+    let line = host.session_at(0).document().lines().next().unwrap();
+    assert_eq!(s(&line.actor), "Ann");
+    assert_eq!(s(&line.text), "Anna sings");
+    assert!(host.logs.is_empty());
+}
+
+#[test]
+fn count_find_all_and_replace_all_need_both_the_style_and_the_selection() {
+    let (mut host, mut fr, mut window) = setup_find();
+    window.find = b"hello".to_vec();
+    window.replace = b"bye".to_vec();
+    window.replace_shown = true;
+    window.styles = b"Sign".to_vec();
+    window.lines = FindLines::Selected;
+    for (selected, expected) in [(0, 0), (2, 1)] {
+        host.select(0, &[selected], selected);
+        assert_eq!(fr.count(&mut host, &window).total, expected);
+        fr.find_all_in_current(&mut host, &window);
+        let found = fr.results().iter().filter(|r| !r.header).count();
+        assert_eq!(found, expected);
+        fr.replace_all(&mut host, &window);
+        let replaced = host.questions.last().unwrap();
+        assert_eq!(s(&replaced.argument), expected.to_string());
+    }
 }

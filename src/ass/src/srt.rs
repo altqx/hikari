@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use hikari_subtitle::{
@@ -9,6 +10,7 @@ use hikari_subtitle::{
 use crate::legacy::atoi;
 use crate::reader::{Loaded, SubtitleLoadError, try_reserve_vec};
 use crate::text::{find, find_byte, split_all, trim, trim_right, valid_utf8, wx_sub_string};
+use crate::writer::{ends_with_blank_line, source_newline};
 
 struct PhysicalLine<'a> {
     span: SourceSpan,
@@ -97,30 +99,31 @@ fn parse_cue(raw: &[u8]) -> LegacyCue {
     }
 }
 
-struct NewlineTracker {
-    newline: &'static [u8],
-    open_end: bool,
-}
-
-impl Default for NewlineTracker {
-    fn default() -> Self {
-        Self {
-            newline: b"\n",
-            open_end: false,
-        }
+fn newline_of(span: SourceSpan) -> Option<&'static [u8]> {
+    match span.terminator_length {
+        2 => Some(b"\r\n"),
+        1 => Some(b"\n"),
+        _ => None,
     }
 }
 
-impl NewlineTracker {
-    fn see(&mut self, span: SourceSpan) {
-        if span.terminator_length == 2 {
-            self.newline = b"\r\n";
-        } else if span.terminator_length == 1 {
-            self.newline = b"\n";
-        }
-        if span.full_len() > 0 {
-            self.open_end = span.terminator_length == 0;
-        }
+fn end_open_line(out: &mut Vec<u8>, text_start: usize, newline: &[u8]) {
+    if out.len() > text_start && !out.ends_with(b"\n") {
+        out.extend_from_slice(newline);
+    }
+}
+
+fn separate_cue(out: &mut Vec<u8>, text_start: usize, newline: &[u8]) {
+    end_open_line(out, text_start, newline);
+    if out.len() > text_start && !ends_with_blank_line(out) {
+        out.extend_from_slice(newline);
+    }
+}
+
+fn number_before_first_cue(parts: &DocumentParts<SharedLine>) -> Option<i64> {
+    match parts.lines().find(|line| !line.inserted) {
+        Some(first) => first.cue_number().map(|n| atoi(n).saturating_sub(1)),
+        None => Some(0),
     }
 }
 
@@ -395,8 +398,11 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
     if parts.encoding == TextEncoding::Utf8WithBom && src.len() >= 3 {
         out.extend_from_slice(&src[..3]);
     }
-    let mut newlines = NewlineTracker::default();
-    let mut last_number: Option<i64> = None;
+    let text_start = out.len();
+    let mut nl = source_newline(src);
+    let mut last_number = number_before_first_cue(parts);
+    let mut renumbering = false;
+    let mut source_end = None;
 
     for section in parts.sections.iter() {
         for record in section.records.iter() {
@@ -404,17 +410,12 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
             if let Record::Line(line) = record
                 && line.inserted
             {
-                let nl = newlines.newline;
-                if newlines.open_end {
-                    out.extend_from_slice(nl);
-                    out.extend_from_slice(nl);
-                } else {
-                    out.extend_from_slice(nl);
-                }
+                separate_cue(&mut out, text_start, nl);
                 if let Some(ref mut num) = last_number {
                     *num = num.saturating_add(1);
                     out.extend_from_slice(num.to_string().as_bytes());
                     out.extend_from_slice(nl);
+                    renumbering = true;
                 }
                 out.extend_from_slice(&srt_time_text(line.start.value.microseconds() / 1_000));
                 out.extend_from_slice(b" --> ");
@@ -422,30 +423,41 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
                 out.extend_from_slice(nl);
                 out.extend_from_slice(&replace_hard_breaks(&line.text, nl));
                 out.extend_from_slice(nl);
-                newlines.open_end = false;
+                source_end = None;
                 continue;
             }
-            newlines.see(span);
-            if let Record::Line(line) = record
-                && let Some(cue_number) = line.cue_number()
-            {
-                last_number = Some(atoi(cue_number));
-            }
+            nl = newline_of(span).unwrap_or(nl);
+            let follows_its_source = source_end.replace(span.full_end()) == Some(span.offset);
             let Record::Line(line) = record else {
+                if !follows_its_source {
+                    end_open_line(&mut out, text_start, nl);
+                }
                 out.extend_from_slice(&src[span.offset..span.full_end()]);
                 continue;
             };
+            if !follows_its_source {
+                separate_cue(&mut out, text_start, nl);
+            }
+            let number = line.cue_number().map(|written| {
+                let next = last_number.map_or(1, |last| last.saturating_add(1));
+                let own = atoi(written);
+                renumbering &= own < next;
+                last_number = Some(if renumbering { next } else { own });
+                if renumbering {
+                    Cow::Owned(next.to_string().into_bytes())
+                } else {
+                    Cow::Borrowed(written)
+                }
+            });
+            if let Some(number) = &number {
+                out.extend_from_slice(number);
+            }
             if !line.edited {
-                out.extend_from_slice(&src[span.offset..span.full_end()]);
+                let number_length = line.cue_number().map_or(0, <[u8]>::len);
+                out.extend_from_slice(&src[span.offset + number_length..span.full_end()]);
                 continue;
             }
-            let nl: &[u8] = if span.terminator_length == 1 {
-                b"\n"
-            } else {
-                b"\r\n"
-            };
-            if let Some(cue_number) = line.cue_number() {
-                out.extend_from_slice(cue_number);
+            if number.is_some() {
                 out.extend_from_slice(nl);
             }
             out.extend_from_slice(&srt_time_text(line.start.value.microseconds() / 1_000));

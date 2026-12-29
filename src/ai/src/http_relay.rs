@@ -11,7 +11,9 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -30,6 +32,10 @@ const FILE_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_UPLOAD_BYTES: u64 = MAX_SINGLE_CLIP_BYTES;
 const KEY_MASK: &[u8] = b"[key]";
 const ALLOWED_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
+const TAILSCALE_SERVICE_ADDRESSES: [IpAddr; 2] = [
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 100)),
+    IpAddr::V6(Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0x53)),
+];
 const DROPPED_REQUEST_HEADERS: &[&str] = &[
     "host",
     "content-length",
@@ -495,20 +501,55 @@ impl RelayNetwork {
                     .map(|iter| iter.map(|sa| sa.ip()).collect())
                     .unwrap_or_default()
             }),
-            local_addresses: Arc::new(|| {
-                vec![
-                    IpAddr::V4(Ipv4Addr::LOCALHOST),
-                    IpAddr::V6(Ipv6Addr::LOCALHOST),
-                ]
-            }),
+            local_addresses: Arc::new(local_addresses),
             proxy: Arc::new(system_proxy_for),
         }
     }
 }
 
+fn local_addresses() -> Vec<IpAddr> {
+    let loopback = [
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ];
+    let towards_tailnet = TAILSCALE_SERVICE_ADDRESSES
+        .into_iter()
+        .filter_map(|peer| source_address_towards(peer).ok());
+    loopback.into_iter().chain(towards_tailnet).collect()
+}
+
+fn source_address_towards(peer: IpAddr) -> std::io::Result<IpAddr> {
+    const DNS_PORT: u16 = 53;
+    let unspecified: IpAddr = match peer {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let unsent = UdpSocket::bind((unspecified, 0))?;
+    unsent.connect((peer, DNS_PORT))?;
+    Ok(unsent.local_addr()?.ip())
+}
+
 enum Route {
-    Direct(SocketAddr),
+    Direct(Vec<SocketAddr>),
     Proxy(SystemProxy),
+}
+
+fn connect_to_any(
+    addresses: &[SocketAddr],
+    limit: Duration,
+    cancelled: &AtomicBool,
+) -> std::io::Result<TcpStream> {
+    let mut last = std::io::Error::from(std::io::ErrorKind::HostUnreachable);
+    for address in addresses {
+        if cancelled.load(Ordering::SeqCst) {
+            break;
+        }
+        match TcpStream::connect_timeout(address, limit) {
+            Ok(stream) => return Ok(stream),
+            Err(err) => last = err,
+        }
+    }
+    Err(last)
 }
 
 fn error_data(error: &AiError) -> Value {
@@ -875,6 +916,7 @@ impl HttpRelay {
                     return;
                 }
             };
+            let host_name = host_str.trim_matches(['[', ']']).to_owned();
             let port = url.port_or_known_default().unwrap_or(80);
             let is_https = url.scheme() == "https";
 
@@ -882,41 +924,31 @@ impl HttpRelay {
             let route = if let Some(proxy) = proxy {
                 Route::Proxy(proxy)
             } else {
-                let ip: IpAddr = if let Ok(literal) =
-                    host_str.trim_matches(['[', ']']).parse::<IpAddr>()
+                let mut addresses = match host_name.parse::<IpAddr>() {
+                    Ok(literal) => vec![literal],
+                    Err(_) => (network.resolve)(&host_str),
+                };
+                if addresses.is_empty() {
+                    fail_provider(AiError::with_detail(ErrorKind::Network, "host not found"));
+                    return;
+                }
+                if !destination.key.is_empty()
+                    && !is_https
+                    && !host_str.eq_ignore_ascii_case("localhost")
                 {
-                    if !destination.key.is_empty()
-                        && !is_https
-                        && !key_safe_over_plain_http(literal, &(network.local_addresses)())
-                    {
+                    let local = (network.local_addresses)();
+                    addresses.retain(|&address| key_safe_over_plain_http(address, &local));
+                    if addresses.is_empty() {
                         fail_provider(AiError::new(ErrorKind::InsecureKey));
                         return;
                     }
-                    literal
-                } else {
-                    let resolved = (network.resolve)(&host_str);
-                    if resolved.is_empty() {
-                        fail_provider(AiError::with_detail(ErrorKind::Network, "host not found"));
-                        return;
-                    }
-                    if !destination.key.is_empty()
-                        && !is_https
-                        && !host_str.eq_ignore_ascii_case("localhost")
-                    {
-                        let local = (network.local_addresses)();
-                        let Some(&safe) = resolved
-                            .iter()
-                            .find(|&&a| key_safe_over_plain_http(a, &local))
-                        else {
-                            fail_provider(AiError::new(ErrorKind::InsecureKey));
-                            return;
-                        };
-                        unmap_ip(safe)
-                    } else {
-                        unmap_ip(resolved[0])
-                    }
-                };
-                Route::Direct(SocketAddr::new(ip, port))
+                }
+                Route::Direct(
+                    addresses
+                        .into_iter()
+                        .map(|address| SocketAddr::new(unmap_ip(address), port))
+                        .collect(),
+                )
             };
 
             if cancelled_worker.load(Ordering::SeqCst) {
@@ -941,7 +973,9 @@ impl HttpRelay {
 
             let connected = match &route {
                 Route::Proxy(proxy) => proxy.connect(&host_str, port, connect_timeout),
-                Route::Direct(address) => TcpStream::connect_timeout(address, connect_timeout),
+                Route::Direct(addresses) => {
+                    connect_to_any(addresses, connect_timeout, &cancelled_worker)
+                }
             };
             let tcp = match connected {
                 Ok(s) => s,
@@ -999,7 +1033,7 @@ impl HttpRelay {
             let mut redactor = Redactor::new(destination.key.as_bytes().to_vec());
 
             let run_result = if is_https {
-                match ServerName::try_from(host_str.clone()) {
+                match ServerName::try_from(host_name) {
                     Ok(server_name) => {
                         match ClientConnection::new(tls_client_config(), server_name) {
                             Ok(conn) => {
@@ -1151,7 +1185,7 @@ fn open_body_file_nofollow(path: &std::path::Path) -> std::io::Result<File> {
         ))]
         const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
         #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x10000 | 0x800;
+        const NOFOLLOW_NONBLOCK: i32 = 0x8000 | 0x800;
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
         const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
         #[cfg(not(any(
@@ -1471,7 +1505,7 @@ fn drive_http_exchange<S: Read + Write>(
             }
             let to_read = tmp.len().min(remaining);
             match stream.read(&mut tmp[..to_read]) {
-                Ok(0) => break,
+                Ok(0) => return Err(cut_off()),
                 Ok(n) => {
                     emit_raw(&tmp[..n], observer, redactor);
                     remaining -= n;
@@ -1519,6 +1553,13 @@ fn drive_http_exchange<S: Read + Write>(
     Ok(())
 }
 
+fn cut_off() -> AiError {
+    AiError::with_detail(
+        ErrorKind::Network,
+        "connection closed before the response ended",
+    )
+}
+
 fn emit_data_chunks(notify: &RelayNotify, stream_id: &Value, bytes: &[u8]) {
     for slice in bytes.chunks(CHUNK_BYTES) {
         notify(
@@ -1561,7 +1602,7 @@ where
                 .read(&mut tmp)
                 .map_err(|e| AiError::with_detail(ErrorKind::Network, e.to_string()))?;
             if n == 0 {
-                return Ok(());
+                return Err(cut_off());
             }
             buf.extend_from_slice(&tmp[..n]);
         }
@@ -1591,7 +1632,7 @@ where
                 .read(&mut tmp[..to_read])
                 .map_err(|e| AiError::with_detail(ErrorKind::Network, e.to_string()))?;
             if n == 0 {
-                return Ok(());
+                return Err(cut_off());
             }
             emit_raw(&tmp[..n], observer, redactor);
             remaining -= n;
@@ -1604,7 +1645,7 @@ where
                 .read(&mut tmp)
                 .map_err(|e| AiError::with_detail(ErrorKind::Network, e.to_string()))?;
             if n == 0 {
-                return Ok(());
+                return Err(cut_off());
             }
             buf.extend_from_slice(&tmp[..n]);
         }
@@ -2030,6 +2071,91 @@ mod tests {
         assert!(out.result.is_ok());
         assert_eq!(out.body, b"pinned");
         assert_eq!(lookups.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn http_relay_tries_the_next_address_when_one_refuses() {
+        let (port, server) = spawn_one_shot_http(|_, mut stream| {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        });
+        let base = Url::parse(&format!("http://localhost:{port}/v1")).unwrap();
+        let target = RelayTarget::new(base.clone(), "sk-secret");
+        let net = RelayNetwork {
+            resolve: Arc::new(|_| vec!["::1".parse().unwrap(), "127.0.0.1".parse().unwrap()]),
+            ..RelayNetwork::system()
+        };
+        let relay = HttpRelay::new(Arc::new(move |_| Ok(target.clone())), net);
+        let out = run_relay(
+            &relay,
+            json!({
+                "stream": "next",
+                "target": { "kind": "provider", "id": "p" },
+                "method": "GET",
+                "url": format!("{base}/models"),
+            }),
+        );
+        assert!(out.result.is_ok(), "{:?}", out.result);
+        assert_eq!(out.body, b"ok");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn http_relay_starts_tls_with_an_ipv6_literal() {
+        const TLS_HANDSHAKE_RECORD: u8 = 22;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let first_byte = thread::spawn(move || {
+            let mut byte = [0];
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_exact(&mut byte).map(|()| byte[0])
+        });
+        let base = Url::parse(&format!("https://[::ffff:127.0.0.1]:{port}/v1")).unwrap();
+        let target = RelayTarget::new(base.clone(), "");
+        let net = RelayNetwork {
+            proxy: Arc::new(|_| None),
+            ..RelayNetwork::system()
+        };
+        let relay = HttpRelay::new(Arc::new(move |_| Ok(target.clone())), net);
+        run_relay(
+            &relay,
+            json!({
+                "stream": "v6",
+                "target": { "kind": "provider", "id": "p" },
+                "method": "GET",
+                "url": format!("{base}/models"),
+            }),
+        );
+        assert_eq!(first_byte.join().unwrap().unwrap(), TLS_HANDSHAKE_RECORD);
+    }
+
+    #[test]
+    fn http_relay_reports_a_cut_off_body_as_a_network_error() {
+        for answer in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\na\r\nhalf",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhalf",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n",
+        ] {
+            let (port, server) = spawn_one_shot_http(move |_, mut stream| {
+                let _ = stream.write_all(answer.as_bytes());
+            });
+            let base = Url::parse(&format!("http://127.0.0.1:{port}/v1")).unwrap();
+            let target = RelayTarget::new(base.clone(), "");
+            let relay = HttpRelay::with_system_network(Arc::new(move |_| Ok(target.clone())));
+            let out = run_relay(
+                &relay,
+                json!({
+                    "stream": "cut",
+                    "target": { "kind": "provider", "id": "p" },
+                    "method": "GET",
+                    "url": format!("{base}/models"),
+                }),
+            );
+            server.join().unwrap();
+            let (_, _, data) = out.result.expect_err(answer);
+            assert_eq!(data["kind"], json!("network"), "{answer:?}");
+            assert_eq!(out.body, b"half");
+        }
     }
 
     #[test]

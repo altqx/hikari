@@ -257,7 +257,10 @@ describe("document_script Code Mode", () => {
         const outcome = await runSandboxedScript(smallSnapshot(), `
             const raw = "{\\\\an8\\\\t(0,500,\\\\alpha&HFF&)}Hello{\\\\i1} world{\\\\i0}";
             const ast = tags.parse(raw);
+            const vsfm = "{\\\\movevc(1,2)\\\\moves4(3,4)\\\\fsc120\\\\rnds5}x";
             return {
+                vsfm: tags.parse(vsfm)[0].items.map((item) => item.name),
+                keptByRemove: ["move", "fs", "rnd"].reduce((text, name) => tags.remove(text, name), vsfm) === vsfm,
                 roundtrip: tags.format(ast),
                 stripped: tags.strip(raw),
                 an: tags.get(raw, "an"),
@@ -270,6 +273,8 @@ describe("document_script Code Mode", () => {
         expect(outcome.ok).toBe(true);
         if (!outcome.ok) return;
         expect(outcome.returnValue).toEqual({
+            vsfm: ["movevc", "moves4", "fsc", "rnds"],
+            keptByRemove: true,
             roundtrip: "{\\an8\\t(0,500,\\alpha&HFF&)}Hello{\\i1} world{\\i0}",
             stripped: "Hello world",
             an: "8",
@@ -278,6 +283,27 @@ describe("document_script Code Mode", () => {
             parsedMs: 3_723_450,
             snapped: 1000,
         });
+    });
+
+    test("findLines, updates after deletes and insert anchors reach exactly the lines they name", async () => {
+        const snap = { ...smallSnapshot(), lines: [40, 10, 30, 20, 50].map((id) => makeLine(id, 0, 1000, `foo ${id}`)) };
+        const edited = await runSandboxedScript(snap, `
+            const found = doc.findLines({ regex: /foo/g }).map((line) => line.id);
+            doc.deleteLine(10);
+            doc.deleteLine(50);
+            for (const line of doc.lines) doc.updateLine(line.id, { text: "bar " + line.id });
+            doc.insertLine({ text: "new" }, { before: 20 });
+            return { found, left: doc.lines.map((line) => line.text) };
+        `);
+        expect(edited.ok).toBe(true);
+        if (!edited.ok) return;
+        expect(edited.returnValue).toEqual({ found: [40, 10, 30, 20, 50], left: ["bar 40", "bar 30", "bar 20"] });
+        expect(edited.edits.at(-1)).toEqual({ op: "insert_line", before: 20, fields: { text: "new" } });
+
+        for (const call of [`{ text: "a" }, { after: "20" }`, `{ text: "a" }, { before: 0 }`, `{ text: "a" }, 20`, `0, { text: "a" }`]) {
+            const refused = await runSandboxedScript(snap, `doc.insertLine(${call});`);
+            expect(refused.ok, call).toBe(false);
+        }
     });
 
     test("sandbox confinement rejects FS, network, env, dynamic import, eval/Function host escapes, infinite loops, and mutation/payload bombs", async () => {

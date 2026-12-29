@@ -859,10 +859,6 @@ agent-visual-frame-unavailable = 画面预览不可用
 
 agent-clip-preview-title = 压制预览片段
 
-agent-clip-play = 播放
-
-agent-clip-pause = 暂停
-
 agent-clip-open = 打开预览
 
 agent-clip-jump = 跳至开头
@@ -878,6 +874,8 @@ agent-batch-mode-hss = HSS 补丁
 agent-batch-mode-apply = 批量编辑
 
 agent-batch-dry-run = 试运行
+
+agent-batch-not-applied = 未应用
 
 agent-batch-affected-lines = { $count } 行
 
@@ -1027,6 +1025,8 @@ agent-swarm-bible-empty = 尚未加载术语表或人物设定集。
 
 agent-swarm-bible-lock = 锁定
 
+agent-swarm-bible-lock-failed = 该术语仅在本次运行中锁定。无法更新 GLOSSARY.md。
+
 agent-swarm-bible-conflict = 冲突
 
 agent-swarm-bible-policy-locked = 已锁定
@@ -1090,6 +1090,8 @@ agent-swarm-board-placeholder-all = 在留言板发言或 @提及成员…
 agent-swarm-board-target-all = 全部
 
 agent-swarm-board-send = 发送
+
+agent-swarm-message-unsent = 无法将消息发送到协作集群。请重试。
 
 agent-swarm-board-seq = #{ $seq }
 
