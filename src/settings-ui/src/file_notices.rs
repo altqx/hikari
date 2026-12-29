@@ -1,11 +1,11 @@
-use std::path::Path;
-
 use gpui::App;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_settings::FileProblem;
 use hikari_shell::{
-    I18nHandle, LogNoticeRequest, LogSeverity, SettingsHandle, log_line, post_notice,
+    LogNoticeRequest, LogSeverity, SettingsHandle, file_name, log_line, post_notice,
 };
+
+use crate::open_notices::format;
 
 /// Tells the Log what opening the settings files did: moved from hikari.ini, unreadable files, ignored shortcuts.
 pub(crate) fn report_settings_files(cx: &mut App) {
@@ -83,17 +83,4 @@ fn problem_details(problem: &FileProblem, cx: &App) -> String {
         format("main-window-line-column", &args, cx)
     };
     format!("{place}: {}", failure.message)
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
-fn format(id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
-    match cx.try_global::<I18nHandle>() {
-        Some(i18n) => i18n.0.read(cx).format(id, args),
-        None => I18n::bundled().format(id, args),
-    }
 }

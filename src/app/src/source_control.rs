@@ -53,7 +53,7 @@ pub(crate) struct AppAround;
 impl SourceControlApp for AppAround {
     fn is_trusted(&self, folder: &Path, cx: &App) -> bool {
         let open = cx.try_global::<ProjectsHandle>().and_then(|open| {
-            let mut projects = open.0.read(cx).open_projects();
+            let mut projects = open.0.read(cx).projects();
             let (_, project) = projects.find(|(_, project)| project.root == folder)?;
             Some(project.trusted)
         });

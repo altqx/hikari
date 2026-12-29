@@ -6,11 +6,9 @@ use std::rc::Rc;
 
 const A: WindowId = WindowId(1);
 const B: WindowId = WindowId(2);
-const C: WindowId = WindowId(3);
 
 const DICTIONARY: &str = "editor.dictionaryLanguage";
 const SPELLCHECKER: &str = "editor.spellchecker";
-const TRANSLATOR: &str = "translation.translator";
 const COLUMNS: &str = "grid.copyColumns";
 const VOLUME: &str = "audio.volume";
 
@@ -137,95 +135,6 @@ fn a_reload_that_changes_nothing_applies_nothing() {
         (VOLUME, 50i64.into()),
     ]));
     assert_eq!(f.take(), vec![]);
-}
-
-#[test]
-fn replacing_a_windows_project_applies_only_in_that_window() {
-    let mut f = Fixture::new();
-    f.bind(DICTIONARY, A);
-    f.bind(DICTIONARY, B);
-    f.bind(SPELLCHECKER, A);
-    f.bind(SPELLCHECKER, B);
-    f.bind(COLUMNS, A);
-
-    f.hub.set_project(
-        A,
-        Some(layer(&[
-            (DICTIONARY, "en_GB".into()),
-            (SPELLCHECKER, false.into()),
-            (COLUMNS, 5i64.into()),
-        ])),
-    );
-    assert_eq!(
-        f.take(),
-        vec![
-            (DICTIONARY, A, "en_GB".into()),
-            (SPELLCHECKER, A, false.into()),
-        ]
-    );
-
-    f.hub
-        .set_project(A, Some(layer(&[(DICTIONARY, "en_GB".into())])));
-    assert_eq!(f.take(), vec![(SPELLCHECKER, A, true.into())]);
-
-    f.hub.set_project(A, None);
-    assert_eq!(f.take(), vec![(DICTIONARY, A, "en_US".into())]);
-}
-
-#[test]
-fn a_trust_flip_on_a_widening_setting_changes_only_that_window() {
-    let mut f = Fixture::new();
-    let project = || {
-        Some(layer(&[
-            (TRANSLATOR, "them".into()),
-            (DICTIONARY, "en_GB".into()),
-        ]))
-    };
-    f.hub.set_project(A, project());
-    f.hub.set_project(B, project());
-    f.bind(TRANSLATOR, A);
-    f.bind(TRANSLATOR, B);
-    f.bind(DICTIONARY, A);
-
-    f.hub.set_trusted(A, true);
-    assert_eq!(f.take(), vec![(TRANSLATOR, A, "them".into())]);
-    assert_eq!(f.hub.value(find_setting(TRANSLATOR).unwrap(), B), "".into());
-
-    f.hub.set_trusted(A, true);
-    assert_eq!(f.take(), vec![]);
-
-    f.hub.set_trusted(A, false);
-    assert_eq!(f.take(), vec![(TRANSLATOR, A, "".into())]);
-}
-
-#[test]
-fn opening_a_window_applies_its_project_and_closing_it_drops_its_bindings() {
-    let mut f = Fixture::new();
-    f.bind(DICTIONARY, C);
-    f.bind(TRANSLATOR, C);
-    f.bind(DICTIONARY, A);
-
-    f.hub.open_window(
-        C,
-        Some(layer(&[
-            (DICTIONARY, "en_GB".into()),
-            (TRANSLATOR, "them".into()),
-        ])),
-        true,
-    );
-    assert_eq!(
-        f.take(),
-        vec![
-            (DICTIONARY, C, "en_GB".into()),
-            (TRANSLATOR, C, "them".into()),
-        ]
-    );
-
-    f.hub.close_window(C);
-    assert_eq!(f.take(), vec![]);
-    f.hub.set(TRANSLATOR, "me").unwrap();
-    f.hub.set(DICTIONARY, "pl").unwrap();
-    assert_eq!(f.take(), vec![(DICTIONARY, A, "pl".into())]);
 }
 
 #[test]

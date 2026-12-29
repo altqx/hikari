@@ -15,11 +15,12 @@ use hikari_theme::Colour;
 
 use super::button::{ClickHandler, ToolButton};
 use super::style::{CONTROL_HEIGHT, ControlColours, RADIUS, body_text, rgba, with_opacity};
-use super::surface::list_surface;
+use super::surface::floating_surface;
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
 use crate::key_router::menu_is_open;
 use crate::menu_hosts::dialog_host_for;
-use crate::seams_adapters::I18nHandle;
+pub(super) use crate::program_text::tr as text;
+use crate::program_text::with_i18n;
 
 pub(super) const PADDING: f32 = 6.0;
 pub(super) const TITLE: f32 = 30.0;
@@ -174,7 +175,7 @@ pub(super) fn quick_panel(
     c: &ControlColours,
     cx: &App,
 ) -> Stateful<Div> {
-    list_surface(c)
+    floating_surface(c)
         .id(id)
         .occlude()
         .w(px(width))
@@ -351,19 +352,8 @@ impl QuickField<'_> {
     }
 }
 
-pub(super) fn text(cx: &App, id: &str) -> SharedString {
-    cx.try_global::<I18nHandle>()
-        .map_or_else(
-            || id.to_owned(),
-            |i18n| i18n.0.read(cx).get(id).into_owned(),
-        )
-        .into()
-}
-
 pub(super) fn text_with(cx: &App, id: &str, args: &FluentArgs<'_>) -> SharedString {
-    cx.try_global::<I18nHandle>()
-        .map_or_else(|| id.to_owned(), |i18n| i18n.0.read(cx).format(id, args))
-        .into()
+    with_i18n(cx, |i18n| i18n.format(id, args)).into()
 }
 
 pub(crate) fn announce(text: impl Into<SharedString>, assertive: bool, cx: &mut App) {

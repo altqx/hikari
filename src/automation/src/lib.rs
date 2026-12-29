@@ -10,13 +10,11 @@ pub mod export_filter_runner;
 pub mod extents_cache;
 pub mod filter_values;
 pub mod folders;
-pub mod frame_times;
 pub mod frequency_peaks;
 pub mod karaoke_layout;
 pub mod karaoke_presets;
 pub mod karaoke_preview_runner;
 pub mod karaoke_report;
-pub mod karaoke_syllables;
 pub mod karaoke_templates;
 pub mod language_servers;
 pub mod lsp_connection;
@@ -50,17 +48,20 @@ pub use document_scripts::{
 pub use export_filter_runner::{
     AutomationExportFilterRunner, export_scripts_info, settings_dialog,
 };
-pub use extents_cache::{ExtentsCache, ExtentsCacheResult, TextExtents, TextMeasurePort};
+pub use extents_cache::{ExtentsCache, ExtentsResult, TextExtents, TextMeasurePort};
 pub use folders::{
     AutomationFolders, BehindDrive, automation_folders, choose_autoload_scripts, folder_holding,
     script_in_folder,
 };
-pub use frame_times::{AegisubFrameTimes, TIMECODES_DENOMINATOR, Timecodes};
 pub use frequency_peaks::{
     AudioPcmSource, FrequencyPeaks, SPECTRUM_DOUBLE_LENGTH, SPECTRUM_LINE_LENGTH, SpectrumLine,
     legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
 };
 pub use hikari_node_effects::InsertOrigin;
+pub use hikari_node_effects::karaoke_layout::{
+    RawKaraokeSyllable as KaraokeSyllable, parse_karaoke_syllables as karaoke_syllables,
+};
+pub use hikari_tools::{AegisubFrameTimes, Timecodes};
 pub use karaoke_presets::{KaraokePreset, KaraokePresetLine, read_karaoke_preset};
 pub use karaoke_preview_runner::{
     KaraokePreviewRunner, LogHandler, PreviewDone, ProgressHandler, ReadyChangedHandler,
@@ -69,7 +70,6 @@ pub use karaoke_preview_runner::{
 pub use karaoke_report::{
     KaraokeReport, KaraokeReportIssue, KaraokeReportTemplate, read_karaoke_report,
 };
-pub use karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
 pub use language_servers::{
     CompletionItem, DiagnosticSeverity, HeldLanguageProblem, HoverText, LanguageField,
     LanguageProblem, LanguageProblemFix, LanguageProblemsSink, LanguageProblemsStore,
@@ -117,9 +117,7 @@ pub use script_host::{
 };
 pub use script_resolution::{
     Resolution, lacks_script_resolution, layout_resolution, layout_staged_resolution,
-    legacy_script_resolution, players_script_resolution, set_staged_script_info,
-    set_staged_script_resolution, suggested_script_resolution, written_script_resolution,
-    written_staged_script_resolution,
+    set_staged_script_info, set_staged_script_resolution, written_staged_script_resolution,
 };
 pub use services::{
     AutomationServiceRouter, ClipboardPort, EditorPort, FilePickerMode, FilePickerPort,

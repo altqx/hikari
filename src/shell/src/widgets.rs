@@ -1,7 +1,10 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, FontWeight, Img, InteractiveElement as _,
+    AnyView, App, AppContext as _, Bounds, Context, Div, FontWeight, Img, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Svg, Window, accesskit, div,
+    StatefulInteractiveElement as _, Styled as _, Svg, Window, accesskit, canvas, div,
     prelude::FluentBuilder as _, px, svg,
 };
 use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics, TypeRole, UiFont};
@@ -90,6 +93,27 @@ pub fn text_tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut 
         let text = text.clone();
         cx.new(|_| TextTooltip { text }).into()
     }
+}
+
+pub fn measured<B: From<Bounds<Pixels>> + 'static>(
+    first_child_bounds: &Rc<Cell<B>>,
+    parent: Div,
+) -> Div {
+    let bounds = first_child_bounds.clone();
+    parent.on_children_prepainted(move |children, _, _| {
+        if let Some(first) = children.first() {
+            bounds.set((*first).into());
+        }
+    })
+}
+
+pub fn record_bounds<B: From<Bounds<Pixels>> + 'static>(
+    bounds: &Rc<Cell<B>>,
+) -> impl IntoElement + use<B> {
+    let recorded = bounds.clone();
+    canvas(move |at, _, _| recorded.set(at.into()), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
 }
 
 const STATE_GROUP: &str = "hk-state-overlay";

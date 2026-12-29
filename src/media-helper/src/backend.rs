@@ -20,11 +20,11 @@ pub mod track {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackText {
-    Name,
-    Language,
-    Codec,
-    SubtitleFormat,
-    SubtitleExtradata,
+    Name = 0,
+    Language = 1,
+    Codec = 2,
+    SubtitleFormat = 3,
+    SubtitleExtradata = 4,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,3 +1,4 @@
+use crate::common::texts;
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_tools::tag_removal::{TagRemovalLines, remove_tags_with, tag_removal_changes_with};
@@ -33,14 +34,6 @@ fn select_rows(session: &mut DocumentSession, rows: &[usize]) {
         anchor: active,
         extent: None,
     });
-}
-
-fn texts(session: &DocumentSession) -> Vec<String> {
-    session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect()
 }
 
 fn without_blur(text: &[u8]) -> Vec<u8> {

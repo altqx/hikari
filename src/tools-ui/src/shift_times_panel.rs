@@ -24,8 +24,7 @@ use hikari_shell::{
     program_direction,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings};
-use hikari_tools::timebase::LegacyTimebase;
-use hikari_tools::{ShiftPreview, ShiftTool};
+use hikari_tools::{LegacyTimebase, ShiftPreview, ShiftTool};
 
 use crate::shift_parts::{
     ShiftLines, ShiftPresetBar, count_text, measure_width, shift_need, shift_preview, text,
@@ -53,27 +52,16 @@ const BESIDE_CHECK_BOX_LABEL: f32 =
     CHECK_BOX_PADDING + INDICATOR + LABEL_SPACING + CHECK_BOX_PADDING;
 const CHECK_BOX_PADDING: f32 = 6.0;
 
-fn first_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
-    let tl = media.timeline();
-    if !tl.has_exact_timebase() || tl.timecodes().frame_count() <= 0 {
-        return None;
-    }
-    let (start, end) = tl.frame_bounds_ms(0)?;
-    (end > start).then_some(end - start)
-}
-
 pub(crate) fn has_shift_timebase(media: &MediaSessionEntity) -> bool {
-    first_frame_ms(media).is_some()
+    media
+        .timeline()
+        .timecodes()
+        .frame_bounds_ms(0)
+        .is_some_and(|(start, end)| end > start)
 }
 
-pub(crate) fn build_shift_timebase(media: Option<&MediaSessionEntity>) -> Option<LegacyTimebase> {
-    let media = media?;
-    let fps = 1000.0 / first_frame_ms(media)? as f64;
-    let tl = media.timeline();
-    let pts = (0..tl.timecodes().frame_count())
-        .map(|frame| tl.ms_at_frame(frame).unwrap_or(0) as i32)
-        .collect();
-    Some(LegacyTimebase::new(pts, fps))
+pub fn build_shift_timebase(media: Option<&MediaSessionEntity>) -> Option<LegacyTimebase> {
+    LegacyTimebase::from_frame_starts(media?.timeline().timecodes())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

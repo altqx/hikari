@@ -1,7 +1,7 @@
+use crate::file_ops::read_regular_file_prefix;
 use crate::skill_check::{SkillCheck, SkillProblem, check_skill};
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs::{self, DirEntry, FileType};
 use std::path::{Path, PathBuf};
 
 pub const SKILL_FILE: &str = "SKILL.md";
@@ -64,52 +64,6 @@ pub fn is_skill_name(name: &str) -> bool {
     true
 }
 
-fn open_nofollow(path: &Path) -> Option<File> {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Linux x86_64 O_NOFOLLOW | O_NONBLOCK avoids following symlinks or blocking on FIFOs.
-        let file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(0x20000 | 0x800)
-            .open(path)
-            .ok()?;
-        file.metadata().ok()?.is_file().then_some(file)
-    }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-    {
-        if !fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
-            return None;
-        }
-        File::open(path).ok()
-    }
-}
-
-fn read_at_most(path: &Path, at_most: usize) -> Option<Vec<u8>> {
-    let mut file = open_nofollow(path)?;
-    let mut small = [0u8; 1024];
-    let first_want = small.len().min(at_most);
-    let first_n = file.read(&mut small[..first_want]).ok()?;
-    if first_n < first_want || first_n == at_most {
-        return Some(small[..first_n].to_vec());
-    }
-    let mut out = Vec::with_capacity(at_most.min(8192));
-    out.extend_from_slice(&small[..first_n]);
-    let mut chunk = [0u8; 4096];
-    while out.len() < at_most {
-        let want = chunk.len().min(at_most - out.len());
-        let n = file.read(&mut chunk[..want]).ok()?;
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&chunk[..n]);
-        if n < want {
-            break;
-        }
-    }
-    Some(out)
-}
-
 fn real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
 }
@@ -140,18 +94,24 @@ enum EntryKind {
     Dir,
 }
 
+fn visible_entry(entry: &DirEntry) -> Option<(String, FileType)> {
+    let file_type = entry.file_type().ok()?;
+    if file_type.is_symlink() {
+        return None;
+    }
+    let name = entry.file_name().into_string().ok()?;
+    (!name.starts_with('.')).then_some((name, file_type))
+}
+
 fn read_sorted_entries(dir: &Path) -> Vec<(String, PathBuf, EntryKind)> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for entry in rd.flatten() {
-        let Ok(ft) = entry.file_type() else {
+        let Some((name, ft)) = visible_entry(&entry) else {
             continue;
         };
-        if ft.is_symlink() {
-            continue;
-        }
         let kind = if ft.is_file() {
             EntryKind::File
         } else if ft.is_dir() {
@@ -159,12 +119,6 @@ fn read_sorted_entries(dir: &Path) -> Vec<(String, PathBuf, EntryKind)> {
         } else {
             continue;
         };
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
         out.push((name, entry.path(), kind));
     }
     out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -178,41 +132,31 @@ fn collect_files_fast(dir: &Path, prefix: &str, depth: usize, files: &mut Vec<St
     let mut has_skill_md = false;
     let mut subdirs: Vec<(String, PathBuf)> = Vec::new();
     for entry in rd.flatten() {
-        let Ok(ft) = entry.file_type() else {
+        let Some((name, ft)) = visible_entry(&entry) else {
             continue;
         };
-        if ft.is_symlink() {
-            continue;
-        }
-        let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
         if ft.is_file() {
             if depth == 0 && name == SKILL_FILE {
                 has_skill_md = true;
                 continue;
             }
             if prefix.is_empty() {
-                files.push(name.to_owned());
+                files.push(name);
             } else {
                 let mut rel = String::with_capacity(prefix.len() + 1 + name.len());
                 rel.push_str(prefix);
                 rel.push('/');
-                rel.push_str(name);
+                rel.push_str(&name);
                 files.push(rel);
             }
         } else if ft.is_dir() && depth + 1 < MAX_SKILL_DEPTH {
             let rel = if prefix.is_empty() {
-                name.to_owned()
+                name
             } else {
                 let mut rel = String::with_capacity(prefix.len() + 1 + name.len());
                 rel.push_str(prefix);
                 rel.push('/');
-                rel.push_str(name);
+                rel.push_str(&name);
                 rel
             };
             subdirs.push((rel, entry.path()));
@@ -227,34 +171,6 @@ fn collect_files_fast(dir: &Path, prefix: &str, depth: usize, files: &mut Vec<St
     true
 }
 
-fn count_files(dir: &Path, depth: usize) -> usize {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut count = 0usize;
-    for entry in rd.flatten() {
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        if entry
-            .file_name()
-            .to_str()
-            .is_none_or(|n| n.starts_with('.'))
-        {
-            continue;
-        }
-        if ft.is_file() {
-            count += 1;
-        } else if ft.is_dir() && depth + 1 < MAX_SKILL_DEPTH {
-            count += count_files(&entry.path(), depth + 1);
-        }
-    }
-    count
-}
-
 fn count_subtree_before(dir: &Path, depth: usize, before: &mut usize) {
     const OTHER_CAP: usize = MAX_SKILL_FILES - 1;
     let Ok(rd) = fs::read_dir(dir) else {
@@ -264,19 +180,9 @@ fn count_subtree_before(dir: &Path, depth: usize, before: &mut usize) {
         if *before >= OTHER_CAP {
             return;
         }
-        let Ok(ft) = entry.file_type() else {
+        let Some((_, ft)) = visible_entry(&entry) else {
             continue;
         };
-        if ft.is_symlink() {
-            continue;
-        }
-        if entry
-            .file_name()
-            .to_str()
-            .is_none_or(|n| n.starts_with('.'))
-        {
-            continue;
-        }
         if ft.is_file() {
             *before += 1;
         } else if ft.is_dir() && depth + 1 < MAX_SKILL_DEPTH {
@@ -308,19 +214,9 @@ fn listed_within_cap(
     let mut target_kind: Option<EntryKind> = None;
     let mut has_skill_md = depth > 0;
     for entry in rd.flatten() {
-        let Ok(ft) = entry.file_type() else {
+        let Some((name, ft)) = visible_entry(&entry) else {
             continue;
         };
-        if ft.is_symlink() {
-            continue;
-        }
-        let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
         if depth == 0 && name == SKILL_FILE {
             if ft.is_file() {
                 has_skill_md = true;
@@ -336,7 +232,7 @@ fn listed_within_cap(
         };
         if name == target {
             target_kind = Some(kind);
-        } else if path_order(name, kind).lt(path_order(target, target_kind_wanted)) {
+        } else if path_order(&name, kind).lt(path_order(target, target_kind_wanted)) {
             match kind {
                 EntryKind::File => {
                     *before += 1;
@@ -345,7 +241,7 @@ fn listed_within_cap(
                     }
                 }
                 EntryKind::Dir if depth + 1 < MAX_SKILL_DEPTH => {
-                    dir.push(name);
+                    dir.push(&name);
                     count_subtree_before(dir, depth + 1, before);
                     dir.pop();
                     if *before >= OTHER_CAP {
@@ -377,7 +273,7 @@ impl FolderSkills {
         Self { root, origin }
     }
 
-    fn load_folder(&self, name: String, dir: &Path) -> Option<SkillFolder> {
+    fn load_folder(&self, name: String, dir: &Path) -> Option<(SkillFolder, usize)> {
         if !is_skill_name(&name) {
             return None;
         }
@@ -385,17 +281,19 @@ impl FolderSkills {
         if !collect_files_fast(dir, "", 0, &mut others) {
             return None;
         }
+        let found = others.len() + 1;
         others.sort_unstable();
         others.truncate(MAX_SKILL_FILES - 1);
         let pos = others
             .binary_search_by(|s| s.as_str().cmp(SKILL_FILE))
             .unwrap_or_else(|i| i);
         others.insert(pos, SKILL_FILE.to_owned());
-        Some(SkillFolder {
+        let skill = SkillFolder {
             name,
             files: others,
             origin: self.origin,
-        })
+        };
+        Some((skill, found))
     }
 
     pub fn skills(&self) -> Vec<SkillFolder> {
@@ -405,7 +303,7 @@ impl FolderSkills {
                 break;
             }
             if kind == EntryKind::Dir
-                && let Some(skill) = self.load_folder(name, &path)
+                && let Some((skill, _)) = self.load_folder(name, &path)
             {
                 found.push(skill);
             }
@@ -413,14 +311,12 @@ impl FolderSkills {
         found
     }
 
-    pub fn offers(&self, skill: &str) -> bool {
-        let Some(text) = self
-            .read(skill, SKILL_FILE, MAX_SKILL_MD_BYTES + 1)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-        else {
-            return false;
-        };
-        text.len() <= MAX_SKILL_MD_BYTES && check_skill(skill, &text).problem == SkillProblem::None
+    fn offered_skill_md(&self, skill: &str) -> Option<Vec<u8>> {
+        let skill_md = self.read(skill, SKILL_FILE, MAX_SKILL_MD_BYTES + 1)?;
+        let is_offered = skill_md.len() <= MAX_SKILL_MD_BYTES
+            && std::str::from_utf8(&skill_md)
+                .is_ok_and(|text| check_skill(skill, text).problem == SkillProblem::None);
+        is_offered.then_some(skill_md)
     }
 
     pub fn report(&self) -> Vec<SkillReport> {
@@ -442,8 +338,9 @@ impl FolderSkills {
             };
             if !is_skill_name(&name) {
                 report.check.problem = SkillProblem::NotASkillName;
-            } else if let Some(skill) = self.load_folder(name.clone(), &path) {
-                let text = read_at_most(&path.join(SKILL_FILE), MAX_SKILL_MD_BYTES + 1)
+            } else if let Some((skill, found)) = self.load_folder(name.clone(), &path) {
+                let text = read_regular_file_prefix(&path.join(SKILL_FILE), MAX_SKILL_MD_BYTES + 1)
+                    .ok()
                     .and_then(|bytes| String::from_utf8(bytes).ok());
                 report.check = match text {
                     Some(t) if t.len() <= MAX_SKILL_MD_BYTES => check_skill(&name, &t),
@@ -453,7 +350,7 @@ impl FolderSkills {
                     },
                 };
                 report.files = skill.files.len();
-                report.found = count_files(&path, 0);
+                report.found = found;
                 offered += 1;
             } else {
                 report.check.problem = SkillProblem::NoSkillFile;
@@ -476,14 +373,14 @@ impl FolderSkills {
         }
         if file == SKILL_FILE {
             dir.push(SKILL_FILE);
-            return read_at_most(&dir, at_most);
+            return read_regular_file_prefix(&dir, at_most).ok();
         }
         let (segments, seg_len) = split_skill_file(file)?;
         let mut before = 0usize;
         if !listed_within_cap(&mut dir, &segments[..seg_len], 0, &mut before) {
             return None;
         }
-        read_at_most(&dir, at_most)
+        read_regular_file_prefix(&dir, at_most).ok()
     }
 }
 
@@ -551,41 +448,14 @@ impl SkillHost for SkillTiers {
     }
 
     fn read(&self, project: &Path, skill: &str, file: &str, at_most: usize) -> Option<Vec<u8>> {
-        if !is_skill_name(skill) {
-            return None;
-        }
-        if !project.as_os_str().is_empty() {
-            let mut path =
-                PathBuf::with_capacity(project.as_os_str().len() + 24 + skill.len() + file.len());
-            path.push(project);
-            path.push(".hikari");
-            if real_dir(&path) {
-                path.push("skills");
-                if real_dir(&path) {
-                    path.push(skill);
-                    if real_dir(&path) {
-                        path.push(SKILL_FILE);
-                        if let Some(mut skill_md) = read_at_most(&path, MAX_SKILL_MD_BYTES + 1)
-                            && skill_md.len() <= MAX_SKILL_MD_BYTES
-                            && std::str::from_utf8(&skill_md).is_ok_and(|text| {
-                                check_skill(skill, text).problem == SkillProblem::None
-                            })
-                        {
-                            if file == SKILL_FILE {
-                                skill_md.truncate(at_most);
-                                return Some(skill_md);
-                            }
-                            path.pop();
-                            let (segments, seg_len) = split_skill_file(file)?;
-                            let mut before = 0usize;
-                            if !listed_within_cap(&mut path, &segments[..seg_len], 0, &mut before) {
-                                return None;
-                            }
-                            return read_at_most(&path, at_most);
-                        }
-                    }
-                }
+        if let Some(project) = self.project_skills(project)
+            && let Some(mut skill_md) = project.offered_skill_md(skill)
+        {
+            if file == SKILL_FILE {
+                skill_md.truncate(at_most);
+                return Some(skill_md);
             }
+            return project.read(skill, file, at_most);
         }
         self.mine.read(skill, file, at_most)
     }

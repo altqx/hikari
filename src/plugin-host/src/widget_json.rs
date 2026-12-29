@@ -303,20 +303,9 @@ fn draw_json(op: &DrawOp) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widget::validate_widget_tree;
+    use crate::widget::{tests::node, validate_widget_tree};
     use crate::wit::hikari::plugin::ui::*;
     use hikari_plugin_protocol::surface::{dialog_problem, panel_tree_problem};
-
-    fn node(id: Option<&str>, kind: WidgetKind) -> WidgetNode {
-        WidgetNode {
-            id: id.map(str::to_owned),
-            name: None,
-            tooltip: None,
-            disabled: false,
-            grow: false,
-            kind,
-        }
-    }
 
     fn select() -> SelectWidget {
         SelectWidget {

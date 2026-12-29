@@ -2,6 +2,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
 };
+use hikari_ai::mentions::format_timecode_ms;
 use hikari_api::{CLIP_URI_PREFIX, ClipMetadata, is_valid_clip_id};
 use hikari_shell::controls::{Button, ButtonKind, theme_icon};
 use hikari_shell::{active_theme, colour_to_rgba};
@@ -9,8 +10,10 @@ use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 use serde_json::Value;
 
 use super::TimelineAction;
+use super::batch_edit_card::parse_output_json;
+use super::items::s;
 use super::threads::chip;
-use super::timeline::{TimelineView, card, str_of};
+use super::timeline::{TimelineView, card};
 use crate::direction::flow_row;
 use crate::tr_cx;
 
@@ -35,15 +38,6 @@ pub fn parse_confined_clip_id(uri: &str) -> Option<String> {
         return None;
     }
     Some(id.to_owned())
-}
-
-fn parse_json_output(item: &Value) -> Option<Value> {
-    let raw = item.get("output")?;
-    match raw {
-        Value::Object(_) => Some(raw.clone()),
-        Value::String(text) => serde_json::from_str::<Value>(text).ok(),
-        _ => None,
-    }
 }
 
 fn str_field<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -80,12 +74,12 @@ fn u32_field(obj: &Value, keys: &[&str]) -> Option<u32> {
 }
 
 pub fn parse_burned_clip_item(item: &Value) -> Option<BurnedClipSpec> {
-    if str_of(item, "kind") != "tool" {
+    if s(item, "kind") != "tool" {
         return None;
     }
-    let output_json = parse_json_output(item);
-    let is_burn_tool = str_of(item, "status") != "failed"
-        && matches!(str_of(item, "tool"), "media.burn_clip" | "media_burn_clip");
+    let output_json = parse_output_json(item);
+    let is_burn_tool = s(item, "status") != "failed"
+        && matches!(s(item, "tool"), "media.burn_clip" | "media_burn_clip");
     let payload = output_json.as_ref()?;
 
     let raw_uri = str_field(payload, &["uri", "clipUri", "clip_uri"])
@@ -134,22 +128,6 @@ pub fn parse_burned_clip_item(item: &Value) -> Option<BurnedClipSpec> {
         width,
         height,
     })
-}
-
-fn format_timestamp_ms(ms: i64) -> String {
-    let clamped = ms.max(0);
-    let total_cs = clamped / 10;
-    let cs = total_cs % 100;
-    let total_secs = total_cs / 100;
-    let secs = total_secs % 60;
-    let total_mins = total_secs / 60;
-    let mins = total_mins % 60;
-    let hours = total_mins / 60;
-    if hours > 0 {
-        format!("{hours}:{mins:02}:{secs:02}.{cs:02}")
-    } else {
-        format!("{mins:02}:{secs:02}.{cs:02}")
-    }
 }
 
 fn format_duration_ms(ms: i64) -> String {
@@ -216,11 +194,11 @@ impl TimelineView {
             if let Some(end) = spec.end_ms {
                 meta_parts.push(format!(
                     "{}–{}",
-                    format_timestamp_ms(start),
-                    format_timestamp_ms(end)
+                    format_timecode_ms(start),
+                    format_timecode_ms(end)
                 ));
             } else {
-                meta_parts.push(format_timestamp_ms(start));
+                meta_parts.push(format_timecode_ms(start));
             }
         }
 

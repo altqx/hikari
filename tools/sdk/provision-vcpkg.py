@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -110,11 +111,7 @@ def default_triplet(host_platform: str, host_arch: str = "x64") -> str:
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest().lower()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def git_cmd(repo: Path, args: list[str]) -> list[str]:
@@ -203,11 +200,7 @@ def download_vcpkg_tool(tool_path: Path, url: str, expected_sha256: str, expecte
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "hikari-vcpkg-provision"})
             with urllib.request.urlopen(req, timeout=300) as resp, part.open("wb") as out:
-                while True:
-                    chunk = resp.read(1 << 20)
-                    if not chunk:
-                        break
-                    out.write(chunk)
+                shutil.copyfileobj(resp, out, 1 << 20)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             errors.append(f"{attempt}. {url}: {exc}")
             continue

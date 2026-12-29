@@ -50,6 +50,6 @@ pub use sidebar::{
     SidebarEntry, SidebarEntryKind, build_sidebar_entries, builtin_page_order, parent_page_of,
 };
 pub use sync::{
-    FontUpdateState, SystemColorScheme, apply_settings_to_app, install_settings_live_sync,
-    resolve_theme_from_settings, title_bar_look,
+    FontUpdateState, SystemColorScheme, install_settings_live_sync, resolve_theme_from_settings,
+    title_bar_look,
 };

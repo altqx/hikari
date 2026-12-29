@@ -26,7 +26,7 @@ use super::super::changes::cells::{self, Column};
 use super::super::changes::rows::{Row, line_rows, step};
 use super::super::changes::{LineChanges, NEXT_CHANGE, PREVIOUS_CHANGE, ShownFile, show_changes};
 use super::super::flow::ask;
-use super::super::panel::{PANEL_SOURCE_CONTROL, direction};
+use super::super::panel::{PANEL_SOURCE_CONTROL, direction, focus_frame};
 use super::super::questions;
 use super::super::rows::can_change;
 use super::super::service::{Repository, RepositoryChecked, SourceControl};
@@ -623,15 +623,7 @@ impl MergeView {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .child(rows.size_full())
                     .child(scroll)
-                    .when(is_focused, |rows| {
-                        rows.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .border_1()
-                                .border_color(rgba(c.focus)),
-                        )
-                    }),
+                    .children(is_focused.then(|| focus_frame(cx))),
             )
             .into_any_element()
     }
@@ -654,29 +646,8 @@ impl MergeView {
             .when(is_selected, |row| row.bg(rgba(c.select)))
             .when(!is_selected, |row| row.hover(|row| row.bg(rgba(c.hover))))
             .on_click(cx.listener(move |this, _, _, cx| this.click_row(index, cx)));
-        let diff = all.changes.shown();
-        let row = match &all.rows[index] {
-            Row::Heading {
-                section,
-                source_line,
-            } => base
-                .items_center()
-                .child(cells::heading(section, *source_line, cx)),
-            Row::Fold(hidden) => {
-                cells::fold(base, hidden, "source-control-unchanged-lines", window, cx)
-            }
-            Row::Property(at) => cells::property(base, &diff.properties[*at], cx),
-            Row::Style(at) => cells::style(base, &diff.styles[*at], cx),
-            Row::Line(at) => {
-                let others = match &all.changes {
-                    LineChanges::Hss(changes) => changes.other_fields(*at).collect(),
-                    LineChanges::Ass(_) => Vec::new(),
-                };
-                cells::line(base, &diff.lines[*at], &all.columns, &others, cx)
-            }
-            Row::Text(_) | Row::Remark(_) => base,
-        };
-        row.into_any_element()
+        let row = &all.rows[index];
+        cells::row(base, row, &all.changes, &all.columns, window, cx).into_any_element()
     }
 
     fn side_names(&self, cx: &App) -> SideNames {

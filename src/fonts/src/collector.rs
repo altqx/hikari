@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use hikari_ass::legacy::atoi;
 use hikari_subtitle::{Document, LineFields, LinePayload, Record, SectionKind};
 
 use crate::catalogs::decode_trimmed_utf8;
@@ -567,29 +568,6 @@ fn is_c_double(s: &str) -> bool {
     trimmed.parse::<f64>().is_ok()
 }
 
-fn legacy_atoi(s: &str) -> i32 {
-    let trimmed = s.trim_start();
-    let mut chars = trimmed.chars().peekable();
-    let mut sign = 1i64;
-    if let Some(&c) = chars.peek() {
-        if c == '-' {
-            sign = -1;
-            chars.next();
-        } else if c == '+' {
-            chars.next();
-        }
-    }
-    let mut val = 0i64;
-    for c in chars {
-        if let Some(d) = c.to_digit(10) {
-            val = val.saturating_mul(10).saturating_add(d as i64);
-        } else {
-            break;
-        }
-    }
-    (sign * val) as i32
-}
-
 /// Parses `\fn`, `\b`, `\i`, `\p`, `\r` tags plus `plain` and `pvector` spans using legacy collector order and values.
 pub fn parse_tags(text: &str) -> Vec<Tag> {
     let chars: Vec<char> = text.chars().collect();
@@ -738,11 +716,11 @@ fn decode_document_styles<L: LineFields + LinePayload + Clone>(
                 let bold = style
                     .fields
                     .get(7)
-                    .is_some_and(|b| legacy_atoi(&decode_trimmed_utf8(b)) != 0);
+                    .is_some_and(|b| atoi(decode_trimmed_utf8(b).as_bytes()) != 0);
                 let italic = style
                     .fields
                     .get(8)
-                    .is_some_and(|b| legacy_atoi(&decode_trimmed_utf8(b)) != 0);
+                    .is_some_and(|b| atoi(decode_trimmed_utf8(b).as_bytes()) != 0);
                 out.push(DecodedStyle {
                     name,
                     fontname,
@@ -877,8 +855,8 @@ pub fn scan<L: LineFields + LinePayload + Clone>(
                             add_named(&mut s.families, &ifont);
                             new_font = true;
                         }
-                        "b" => bold = legacy_atoi(&tag.value),
-                        "i" => italic = legacy_atoi(&tag.value),
+                        "b" => bold = atoi(tag.value.as_bytes()) as i32,
+                        "i" => italic = atoi(tag.value.as_bytes()) as i32,
                         "r" => {
                             let reset = styles.get(tag.value.trim()).or(lstyle);
                             ifont = reset.map_or_else(String::new, |st| st.fontname.clone());

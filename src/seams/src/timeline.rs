@@ -1,5 +1,5 @@
 use crate::MediaIndex;
-use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance, VideoFrameIndex};
+use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, Provenance};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -112,10 +112,7 @@ impl Timecodes {
                     Some(*frame_count),
                 ))
             }
-            Self::Vfr {
-                pts_ms,
-                default_frame_ms,
-            } => {
+            Self::Vfr { pts_ms, .. } => {
                 if pts_ms.is_empty() {
                     return None;
                 }
@@ -126,13 +123,7 @@ impl Timecodes {
                             .unwrap_or_else(|_| DocumentTime::from_microseconds(i64::MAX))
                     })
                     .collect();
-                let last_end = pts_ms.last().and_then(|&last| {
-                    DocumentTime::from_milliseconds(
-                        last.saturating_add(default_frame_ms.round() as i64),
-                    )
-                    .ok()
-                });
-                Some(FrameTimeline::indexed(starts, last_end))
+                Some(FrameTimeline::indexed(starts))
             }
         }
     }
@@ -402,59 +393,19 @@ impl MediaTimeline {
 
     #[inline]
     pub fn frame_at_ms(&self, ms: i64) -> Option<i64> {
-        let tl = self.frame_timeline.as_ref()?;
-        let count = tl.frame_count()?;
-        if count <= 0 {
-            return None;
-        }
-        if ms <= 0 {
-            return Some(0);
-        }
-        let Ok(t) = DocumentTime::from_milliseconds(ms) else {
-            return Some(count - 1);
-        };
-        match tl.frame_containing(t) {
-            Ok(idx) => Some(idx.value()),
-            Err(_) => {
-                if let Ok(first_us) = tl.frame_start_microseconds(VideoFrameIndex::new(0))
-                    && i128::from(t.microseconds()) * i128::from(first_us.denominator())
-                        < i128::from(first_us.numerator())
-                {
-                    return Some(0);
-                }
-                Some(count - 1)
-            }
-        }
+        let frame = self.timecodes.frame_at_ms(ms)?;
+        Some(if ms <= 0 { 0 } else { frame })
     }
 
     #[inline]
     pub fn ms_at_frame(&self, frame: i64) -> Option<i64> {
-        if frame < 0 {
-            return None;
-        }
-        let tl = self.frame_timeline.as_ref()?;
-        let target = match self.timecodes {
-            Timecodes::Cfr { frame_count, .. } if frame_count > 0 => frame.min(frame_count - 1),
-            _ => frame,
-        };
-        let us = tl
-            .frame_start_microseconds(VideoFrameIndex::new(target))
-            .ok()?;
-        let num = i128::from(us.numerator());
-        let den = i128::from(us.denominator()) * 1000;
-        Some(((num + den / 2) / den).clamp(0, i128::from(i64::MAX)) as i64)
+        self.timecodes.ms_at_frame(frame).map(|ms| ms.max(0))
     }
 
     #[inline]
     pub fn frame_bounds_ms(&self, frame: i64) -> Option<(i64, i64)> {
-        let start = self.ms_at_frame(frame)?;
-        let count = self.frame_timeline.as_ref()?.frame_count()?;
-        let end = if frame + 1 < count {
-            self.ms_at_frame(frame + 1)?.max(start)
-        } else {
-            self.timecodes.frame_bounds_ms(frame)?.1
-        };
-        Some((start, end))
+        let (start, end) = self.timecodes.frame_bounds_ms(frame)?;
+        Some((start.max(0), end.max(0)))
     }
 
     pub fn set_video(

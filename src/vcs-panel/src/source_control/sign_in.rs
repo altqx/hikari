@@ -5,7 +5,7 @@ use std::sync::mpsc as blocking;
 
 use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _, select_biased};
-use gpui::{App, AsyncWindowContext, Window};
+use gpui::{App, AsyncWindowContext, Window, WindowId};
 use hikari_accounts::github_clone::GitHubCloneAskpass;
 use hikari_shell::{LogSeverity, dialog_host_for};
 use hikari_vcs::hosts::shared::Hosts;
@@ -132,11 +132,11 @@ pub(super) async fn answer_prompts<T>(
 }
 
 pub(crate) fn close_dialog(id: &str, window: &Window, cx: &mut App) {
-    press_in_dialog(id, None, window, cx);
+    press_in_dialog(id, None, window.window_handle().window_id(), cx);
 }
 
-pub(super) fn press_in_dialog(id: &str, button: Option<&str>, window: &Window, cx: &mut App) {
-    if let Some(host) = dialog_host_for(window.window_handle().window_id(), cx)
+pub(super) fn press_in_dialog(id: &str, button: Option<&str>, window: WindowId, cx: &mut App) {
+    if let Some(host) = dialog_host_for(window, cx)
         && host.read(cx).top_id() == Some(id)
     {
         host.update(cx, |host, cx| {

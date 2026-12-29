@@ -1,46 +1,17 @@
+use crate::support::{MemConfig, MemKeys, temp_dir};
 use hikari_ai::ApiCaller;
 use hikari_ai::inline::{Action, Ask, Neighbours, Outcome, Prepared, prepare};
 use hikari_ai::inline_run::*;
 use hikari_ai::providers::{
-    Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Price, Providers, Role,
-    preset_provider,
+    Config, Model, ModelRef, Preset, Price, Providers, Role, preset_provider,
 };
 use hikari_ai::requests::AiRequests;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_subtitle::Line;
 use serde_json::json;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-#[derive(Default)]
-struct MemConfig(Config);
-impl ConfigStore for MemConfig {
-    fn load(&self) -> Config {
-        self.0.clone()
-    }
-    fn save(&mut self, config: &Config) -> bool {
-        self.0 = config.clone();
-        true
-    }
-}
-
-#[derive(Default)]
-struct MemKeys(HashMap<String, String>);
-impl KeyStore for MemKeys {
-    fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        self.0.get(id).cloned().ok_or(KeyError::NotFound)
-    }
-    fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-        self.0.insert(id.to_owned(), key.to_owned());
-        Ok(())
-    }
-    fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-        self.0.remove(id);
-        Ok(())
-    }
-}
 
 type SharedProviders = Arc<Mutex<Providers<MemConfig, MemKeys>>>;
 type SharedRequests = Arc<AiRequests<MemConfig, MemKeys>>;
@@ -50,15 +21,7 @@ fn make_setup(
     model_id: &str,
     price: Option<Price>,
 ) -> (AiSidecarHost, SharedProviders, SharedRequests, PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "hikari-inline-{}-{}-{}",
-        tag,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
+    let dir = temp_dir(tag);
     let providers = Arc::new(Mutex::new(Providers::new(
         MemConfig::default(),
         MemKeys::default(),

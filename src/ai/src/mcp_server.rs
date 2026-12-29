@@ -2,6 +2,7 @@ use crate::policy::is_change;
 use crate::sandbox::{AgentPipe, PipeConnection};
 use crate::sidecar_host::WeakSidecarHost;
 use crate::{ApiCaller, ApiError, api_errors};
+use hikari_net_sys::constant_time_eq;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -111,17 +112,6 @@ pub fn new_mcp_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable for MCP token");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn same_secret(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 // Closing alone can leave the port busy: a process another thread is starting holds a copy of the
@@ -250,25 +240,14 @@ impl McpServer {
             for (_, c) in g.http_clients.drain() {
                 closers.push(c);
             }
-            let mut closed_conns: Vec<String> = g
-                .http_sessions
-                .drain()
-                .map(|(sid, _)| http_session_conn(&sid))
-                .collect();
-            if !g.channel.is_empty() && g.http_port != 0 {
-                closed_conns.push(format!("channel:{}", g.channel));
-            }
+            let closed_conns = drain_http_sessions(&mut g);
             let host = g.host.clone();
             (closers, host, closed_conns)
         };
         for c in closers {
             c.close();
         }
-        if let Some(host) = host_opt {
-            for conn in closed_conns {
-                host.notify(MCP_CLOSED, json!({ "connection": conn }));
-            }
-        }
+        notify_closed(host_opt, closed_conns);
     }
 
     pub fn caller_for(&self, mcp: &Value, operation: &str) -> Result<ApiCaller, ApiError> {
@@ -286,7 +265,7 @@ impl McpServer {
 
     pub fn listen_local(&self) -> Result<String, String> {
         #[cfg(unix)]
-        {
+        let (listener, socket, closer_of, socket_file) = {
             use std::os::unix::fs::PermissionsExt;
             use std::os::unix::net::UnixListener;
 
@@ -295,98 +274,53 @@ impl McpServer {
             let _ = fs::remove_file(&path);
             let listener = UnixListener::bind(&path).map_err(|e| e.to_string())?;
             let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-
-            let socket_str = path.to_string_lossy().into_owned();
-            let stop = Arc::new(AtomicBool::new(false));
-            {
-                let mut g = self.inner.lock().expect("mcp server mutex");
-                if let Some(prev) = g.local_stop.take() {
-                    prev.store(true, Ordering::SeqCst);
-                }
-                g.local_stop = Some(Arc::clone(&stop));
-            }
-
-            let inner = Arc::clone(&self.inner);
-            let sidecar_for = Arc::clone(&self.sidecar_for);
-            let path_cleanup = path;
-            thread::spawn(move || {
-                while !stop.load(Ordering::SeqCst) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let _ = stream.set_nonblocking(false);
-                            let inner_c = Arc::clone(&inner);
-                            let sc_c = Arc::clone(&sidecar_for);
-                            thread::spawn(move || {
-                                if let (Ok(to), Ok(closer)) =
-                                    (stream.try_clone(), stream.try_clone())
-                                {
-                                    handle_local_stream(
-                                        stream,
-                                        to,
-                                        ClientCloser::Unix(closer),
-                                        &inner_c,
-                                        &sc_c,
-                                    );
-                                }
-                            });
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(10));
-                        }
-                        Err(_) => break,
-                    }
-                }
-                let _ = fs::remove_file(&path_cleanup);
-            });
-            Ok(socket_str)
-        }
+            let socket = path.to_string_lossy().into_owned();
+            (listener, socket, ClientCloser::Unix, Some(path))
+        };
         #[cfg(not(unix))]
-        {
+        let (listener, socket, closer_of, socket_file) = {
             let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
             let addr = listener.local_addr().map_err(|e| e.to_string())?;
-            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-            let socket_str = format!("tcp://127.0.0.1:{}", addr.port());
-            let stop = Arc::new(AtomicBool::new(false));
-            {
-                let mut g = self.inner.lock().expect("mcp server mutex");
-                if let Some(prev) = g.local_stop.take() {
-                    prev.store(true, Ordering::SeqCst);
-                }
-                g.local_stop = Some(Arc::clone(&stop));
+            let socket = format!("tcp://127.0.0.1:{}", addr.port());
+            (listener, socket, ClientCloser::Tcp, None::<PathBuf>)
+        };
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut g = self.inner.lock().expect("mcp server mutex");
+            if let Some(prev) = g.local_stop.take() {
+                prev.store(true, Ordering::SeqCst);
             }
-            let inner = Arc::clone(&self.inner);
-            let sidecar_for = Arc::clone(&self.sidecar_for);
-            thread::spawn(move || {
-                while !stop.load(Ordering::SeqCst) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let _ = stream.set_nonblocking(false);
-                            let inner_c = Arc::clone(&inner);
-                            let sc_c = Arc::clone(&sidecar_for);
-                            thread::spawn(move || {
-                                if let (Ok(to), Ok(closer)) =
-                                    (stream.try_clone(), stream.try_clone())
-                                {
-                                    handle_local_stream(
-                                        stream,
-                                        to,
-                                        ClientCloser::Tcp(closer),
-                                        &inner_c,
-                                        &sc_c,
-                                    );
-                                }
-                            });
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(10));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
-            Ok(socket_str)
+            g.local_stop = Some(Arc::clone(&stop));
         }
+
+        let inner = Arc::clone(&self.inner);
+        let sidecar_for = Arc::clone(&self.sidecar_for);
+        thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let inner_c = Arc::clone(&inner);
+                        let sc_c = Arc::clone(&sidecar_for);
+                        thread::spawn(move || {
+                            if let (Ok(to), Ok(closer)) = (stream.try_clone(), stream.try_clone()) {
+                                handle_local_stream(stream, to, closer_of(closer), &inner_c, &sc_c);
+                            }
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+            if let Some(path) = socket_file {
+                let _ = fs::remove_file(path);
+            }
+        });
+        Ok(socket)
     }
 
     /// Serves this session's agent over `pipe`: the first client that `admits` allows and that sends
@@ -453,17 +387,9 @@ impl McpServer {
             if let Some(stop) = g.http_stop.take() {
                 stop.store(true, Ordering::SeqCst);
             }
-            let was_open = g.http_port != 0;
-            g.http_port = 0;
             let closers: Vec<ClientCloser> = g.http_clients.drain().map(|(_, c)| c).collect();
-            let mut closed_conns: Vec<String> = g
-                .http_sessions
-                .drain()
-                .map(|(sid, _)| http_session_conn(&sid))
-                .collect();
-            if was_open && !g.channel.is_empty() {
-                closed_conns.push(format!("channel:{}", g.channel));
-            }
+            let closed_conns = drain_http_sessions(&mut g);
+            g.http_port = 0;
             (closers, g.host.clone(), closed_conns, g.http_join.take())
         };
         if let Some(j) = join {
@@ -472,11 +398,7 @@ impl McpServer {
         for c in closers {
             c.close();
         }
-        if let Some(host) = host_opt {
-            for conn in closed_conns {
-                host.notify(MCP_CLOSED, json!({ "connection": conn }));
-            }
-        }
+        notify_closed(host_opt, closed_conns);
     }
 }
 
@@ -800,7 +722,7 @@ fn handle_local_stream(
     let still_reads_after_it_ends = !matches!(closer, ClientCloser::Pipe(_));
     let (client_id, conn_name) = {
         let mut g = inner.lock().expect("mcp server mutex");
-        if !same_secret(&token, g.token.as_bytes()) {
+        if !constant_time_eq(&token, g.token.as_bytes()) {
             return false;
         }
         if !g.channel.is_empty() && !g.local_clients.is_empty() {
@@ -1122,7 +1044,7 @@ fn answer_http(
         .unwrap_or("");
     let token_ok = auth
         .strip_prefix("Bearer ")
-        .map(|t| same_secret(t.trim().as_bytes(), expected_token.as_bytes()))
+        .map(|t| constant_time_eq(t.trim().as_bytes(), expected_token.as_bytes()))
         .unwrap_or(false);
     if !token_ok {
         return HttpResponse::text(401, "Unauthorized").with_header("WWW-Authenticate: Bearer\r\n");
@@ -1144,11 +1066,7 @@ fn answer_http(
             }
             (removed, g.host.clone(), closed)
         };
-        if let Some(host) = host_opt {
-            for conn in closed_conns {
-                host.notify(MCP_CLOSED, json!({ "connection": conn }));
-            }
-        }
+        notify_closed(host_opt, closed_conns);
         return if removed {
             HttpResponse::text(200, "")
         } else {
@@ -1212,11 +1130,7 @@ fn answer_http(
         };
         (session, g.host.clone(), closed)
     };
-    if let Some(host) = host_opt {
-        for conn in closed_conns {
-            host.notify(MCP_CLOSED, json!({ "connection": conn }));
-        }
-    }
+    notify_closed(host_opt, closed_conns);
     let Some((conn_name, response_sid, ephemeral)) = session else {
         return HttpResponse::text(404, "Unknown or expired Mcp-Session-Id");
     };
@@ -1278,6 +1192,26 @@ fn jsonrpc_method(body: &[u8]) -> Option<String> {
         .get("method")?
         .as_str()
         .map(str::to_owned)
+}
+
+fn drain_http_sessions(g: &mut ServerInner) -> Vec<String> {
+    let mut closed: Vec<String> = g
+        .http_sessions
+        .drain()
+        .map(|(sid, _)| http_session_conn(&sid))
+        .collect();
+    if !g.channel.is_empty() && g.http_port != 0 {
+        closed.push(format!("channel:{}", g.channel));
+    }
+    closed
+}
+
+fn notify_closed(host: Option<WeakSidecarHost>, closed: Vec<String>) {
+    if let Some(host) = host {
+        for conn in closed {
+            host.notify(MCP_CLOSED, json!({ "connection": conn }));
+        }
+    }
 }
 
 fn prune_http_sessions(g: &mut ServerInner, now: Instant) -> Vec<String> {

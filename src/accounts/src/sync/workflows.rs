@@ -1,18 +1,19 @@
-use std::path::{Component, Path};
-
+use hikari_plugin_protocol::reserved_on_windows;
+use hikari_settings::workflow_scrub::{
+    contains_secret_token, has_workflow_slug_form, is_safe_skill_ref,
+    looks_like_local_absolute_path, scrub_sync_text, truncate_utf8_bytes,
+};
 use serde_json::{Map as JsonMap, Value, json};
 
 pub const AI_WORKFLOWS_PRESET_CATEGORY: &str = "ai-workflows";
 pub const MAX_WORKFLOW_SYNC_BYTES: usize = 64 * 1024;
 pub const MAX_WORKFLOW_TEMPLATES: usize = 128;
 const WORKFLOW_SCHEMA_VERSION: u64 = 1;
-const MAX_SLUG_LEN: usize = 64;
 const MAX_NAME_LEN: usize = 120;
 const MAX_DESC_LEN: usize = 500;
 const MAX_PROMPT_LEN: usize = 16_000;
 const MAX_MODEL_LEN: usize = 128;
 const MAX_SKILL_REFS: usize = 16;
-const MAX_SKILL_REF_LEN: usize = 96;
 
 const VALID_WORKFLOW_MODES: [&str; 5] = ["ask", "edit", "plan", "honya", "swarm"];
 
@@ -24,63 +25,10 @@ const BUILTIN_WORKFLOW_IDS: [&str; 5] = [
     "cut-burn-15s-preview-clip",
 ];
 
-fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
-    if input.len() <= max_bytes {
-        return input.to_owned();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !input.is_char_boundary(end) {
-        end -= 1;
-    }
-    input[..end].to_owned()
-}
-
-fn is_windows_reserved(name: &str) -> bool {
-    let base = name.split('.').next().unwrap_or(name);
-    matches!(
-        base.to_ascii_uppercase().as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
-}
-
 pub fn is_valid_workflow_slug(slug: &str) -> bool {
-    if slug.is_empty()
-        || slug.len() > MAX_SLUG_LEN
-        || slug == "."
-        || slug == ".."
-        || slug.starts_with(['.', '-', '_'])
-        || slug.ends_with(['.', '-', '_'])
-        || !slug
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
-        || is_windows_reserved(slug)
-        || BUILTIN_WORKFLOW_IDS.contains(&slug)
-    {
-        return false;
-    }
-    let mut comps = Path::new(slug).components();
-    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+    has_workflow_slug_form(slug)
+        && !reserved_on_windows(slug)
+        && !BUILTIN_WORKFLOW_IDS.contains(&slug)
 }
 
 /// Validates that an `ai-workflows` preset key name strictly has the canonical `<slug>.json` form,
@@ -88,309 +36,6 @@ pub fn is_valid_workflow_slug(slug: &str) -> bool {
 pub fn workflow_slug_from_sync_name(name: &str) -> Option<&str> {
     let stem = name.strip_suffix(".json")?;
     is_valid_workflow_slug(stem).then_some(stem)
-}
-
-fn strip_wrappers(token: &str) -> &str {
-    token.trim_matches(|c: char| {
-        matches!(
-            c,
-            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';'
-        )
-    })
-}
-
-fn is_secret_key_name(key: &str) -> bool {
-    let k = strip_wrappers(key).to_ascii_lowercase();
-    matches!(
-        k.as_str(),
-        "api_key"
-            | "apikey"
-            | "key"
-            | "secret"
-            | "token"
-            | "access_token"
-            | "refresh_token"
-            | "id_token"
-            | "auth_token"
-            | "client_secret"
-            | "private_key"
-            | "password"
-            | "passwd"
-            | "pwd"
-            | "bearer"
-            | "authorization"
-            | "sig"
-            | "signature"
-            | "credential"
-            | "credentials"
-    ) || k.ends_with("_api_key")
-        || k.ends_with("_apikey")
-        || k.ends_with("_token")
-        || k.ends_with("_secret")
-        || k.ends_with("_password")
-        || k.ends_with("_passwd")
-        || k.ends_with("_private_key")
-}
-
-fn has_url_secret(token: &str) -> bool {
-    let t = strip_wrappers(token);
-    if let Some(idx) = t.find("://") {
-        let rest = &t[idx + 3..];
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.contains('@') {
-            return true;
-        }
-    }
-    if let Some((_, query)) = t.split_once('?') {
-        let query = query.split('#').next().unwrap_or(query);
-        for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=')
-                && is_secret_key_name(k)
-                && !v.is_empty()
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn has_pem_or_pgp_private_key(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("-----begin ") && lower.contains("private key")
-}
-
-fn contains_cloud_key_id(text: &str) -> bool {
-    let has_key = |prefix: &str, min_len: usize, in_key: fn(u8) -> bool| {
-        text.match_indices(prefix).any(|(at, _)| {
-            text.as_bytes()[at + prefix.len()..]
-                .iter()
-                .take_while(|b| in_key(**b))
-                .count()
-                >= min_len
-        })
-    };
-    let in_aws_key = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
-    let in_google_key = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
-    has_key("AKIA", 16, in_aws_key)
-        || has_key("ASIA", 16, in_aws_key)
-        || has_key("AIza", 15, in_google_key)
-}
-
-pub fn contains_secret_token(text: &str) -> bool {
-    if has_pem_or_pgp_private_key(text) || contains_cloud_key_id(text) {
-        return true;
-    }
-    let lower = text.to_ascii_lowercase();
-    const PREFIXES: [&str; 15] = [
-        "sk-ant-",
-        "sk-proj-",
-        "sk-live-",
-        "sk-test-",
-        "sk-or-",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "glpat-",
-        "npm_",
-    ];
-    if PREFIXES.iter().any(|p| {
-        lower.match_indices(*p).any(|(at, _)| {
-            !p.starts_with("sk-") || !lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
-        })
-    }) {
-        return true;
-    }
-    for raw in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
-        let t = strip_wrappers(raw);
-        if t.is_empty() {
-            continue;
-        }
-        if has_url_secret(t) {
-            return true;
-        }
-        let tl = t.to_ascii_lowercase();
-        if tl.starts_with("sk-")
-            && t.len() >= 15
-            && t[3..]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return true;
-        }
-        if tl.starts_with("eyj") && t.matches('.').count() == 2 && t.len() >= 24 {
-            return true;
-        }
-        if let Some((k, v)) = t.split_once('=') {
-            let v_clean = strip_wrappers(v);
-            if is_secret_key_name(k) && v_clean.len() >= 4 {
-                return true;
-            }
-            if !v_clean.is_empty()
-                && (has_url_secret(v_clean)
-                    || (v_clean.to_ascii_lowercase().starts_with("sk-") && v_clean.len() >= 15))
-            {
-                return true;
-            }
-        }
-    }
-    for scheme in ["bearer ", "basic "] {
-        if lower.contains(scheme) {
-            for part in lower.split(scheme).skip(1) {
-                let tok = strip_wrappers(part.split_whitespace().next().unwrap_or(""));
-                if tok.len() >= 8 {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
-fn raw_path_looks_local(t: &str) -> bool {
-    let lower = t.to_ascii_lowercase();
-    if lower.starts_with("/home/")
-        || lower.starts_with("/users/")
-        || lower.starts_with("/root/")
-        || lower.starts_with("/etc/")
-        || lower.starts_with("/var/")
-        || lower.starts_with("/tmp/")
-        || lower.starts_with("/opt/")
-        || lower.starts_with("/mnt/")
-        || lower.starts_with("/volumes/")
-        || lower.starts_with("/private/")
-        || t.starts_with("~/")
-        || t.starts_with("\\\\")
-        || lower.starts_with("file://")
-    {
-        return true;
-    }
-    let bytes = t.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
-}
-
-pub fn looks_like_local_absolute_path(token: &str) -> bool {
-    let t = strip_wrappers(token);
-    if raw_path_looks_local(t) {
-        return true;
-    }
-    if let Some((_, rhs)) = t.split_once('=') {
-        let rhs_clean = strip_wrappers(rhs);
-        if raw_path_looks_local(rhs_clean) {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_safe_skill_ref(skill: &str) -> bool {
-    let trimmed = skill.trim();
-    !trimmed.is_empty()
-        && trimmed.len() <= MAX_SKILL_REF_LEN
-        && !trimmed.starts_with(['/', '\\', '~'])
-        && !trimmed.contains("..")
-        && !trimmed.contains(':')
-        && !trimmed
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7f || matches!(b, b'/' | b'\\'))
-        && !contains_secret_token(trimmed)
-}
-
-fn looks_like_auth_credential(token: &str, is_bearer: bool) -> bool {
-    let t = strip_wrappers(token);
-    if t.len() < 8 {
-        return false;
-    }
-    if contains_secret_token(token) {
-        return true;
-    }
-    if !t.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b':')
-    }) {
-        return false;
-    }
-    let has_digit = t.bytes().any(|b| b.is_ascii_digit());
-    let has_cred_symbol = t
-        .bytes()
-        .any(|b| matches!(b, b'+' | b'/' | b'=' | b'_' | b':'));
-    let has_lower = t.bytes().any(|b| b.is_ascii_lowercase());
-    let has_inner_upper = t.as_bytes()[1..].iter().any(u8::is_ascii_uppercase);
-    has_digit || has_cred_symbol || (has_lower && has_inner_upper) || (is_bearer && t.len() >= 16)
-}
-
-fn split_words_with_gaps(line: &str) -> (Vec<(&str, &str)>, &str) {
-    let mut words = Vec::new();
-    let mut rest = line;
-    loop {
-        let tail = rest.trim_start();
-        let gap = &rest[..rest.len() - tail.len()];
-        if tail.is_empty() {
-            return (words, gap);
-        }
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-        words.push((gap, &tail[..end]));
-        rest = &tail[end..];
-    }
-}
-
-fn scrub_text(input: &str) -> String {
-    if has_pem_or_pgp_private_key(input) {
-        return String::new();
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut first_line = true;
-    for line in input.lines() {
-        if !first_line {
-            out.push('\n');
-        }
-        first_line = false;
-        let (tokens, trailing) = split_words_with_gaps(line);
-        let indent = tokens.first().map_or("", |(gap, _)| *gap);
-        let mut first_word = true;
-        let mut i = 0usize;
-        while i < tokens.len() {
-            let (gap, word) = tokens[i];
-            let clean = strip_wrappers(word);
-            let clean_lower = clean.to_ascii_lowercase();
-            if clean_lower == "authorization:"
-                && i + 1 < tokens.len()
-                && matches!(
-                    strip_wrappers(tokens[i + 1].1)
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "bearer" | "basic"
-                )
-            {
-                i += 3;
-                continue;
-            }
-            if matches!(clean_lower.as_str(), "bearer" | "basic")
-                && i + 1 < tokens.len()
-                && looks_like_auth_credential(tokens[i + 1].1, clean_lower == "bearer")
-            {
-                i += 2;
-                continue;
-            }
-            if contains_secret_token(word) || looks_like_local_absolute_path(word) {
-                i += 1;
-                continue;
-            }
-            out.push_str(if first_word { indent } else { gap });
-            out.push_str(word);
-            first_word = false;
-            i += 1;
-        }
-        out.push_str(trailing);
-    }
-    out
 }
 
 /// Validates and scrubs a workflow template JSON body using a strict field allowlist so API keys,
@@ -413,13 +58,13 @@ pub fn sanitize_workflow_template_value(slug: &str, raw: &Value) -> Option<Value
     }
 
     let raw_name = obj.get("name")?.as_str()?.trim();
-    let name = truncate_utf8_bytes(scrub_text(raw_name).trim(), MAX_NAME_LEN);
+    let name = truncate_utf8_bytes(scrub_sync_text(raw_name).trim(), MAX_NAME_LEN);
     if name.is_empty() {
         return None;
     }
 
     let raw_prompt = obj.get("promptTemplate")?.as_str()?.trim();
-    let prompt = truncate_utf8_bytes(scrub_text(raw_prompt).trim(), MAX_PROMPT_LEN);
+    let prompt = truncate_utf8_bytes(scrub_sync_text(raw_prompt).trim(), MAX_PROMPT_LEN);
     if prompt.is_empty() {
         return None;
     }
@@ -428,7 +73,7 @@ pub fn sanitize_workflow_template_value(slug: &str, raw: &Value) -> Option<Value
         .get("description")
         .and_then(Value::as_str)
         .map(str::trim)
-        .map(|s| truncate_utf8_bytes(scrub_text(s).trim(), MAX_DESC_LEN))
+        .map(|s| truncate_utf8_bytes(scrub_sync_text(s).trim(), MAX_DESC_LEN))
         .unwrap_or_default();
 
     let workflow_mode = obj
@@ -469,15 +114,7 @@ pub fn sanitize_workflow_template_value(slug: &str, raw: &Value) -> Option<Value
         .get("swarmPreset")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|p| {
-            !p.is_empty()
-                && p.len() <= MAX_SLUG_LEN
-                && p.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
-                })
-                && !p.starts_with(['-', '_'])
-                && !p.ends_with(['-', '_'])
-        })
+        .filter(|p| has_workflow_slug_form(p))
         .map(str::to_owned);
 
     let mut clean = JsonMap::new();
@@ -504,26 +141,12 @@ pub fn sanitize_workflow_template_value(slug: &str, raw: &Value) -> Option<Value
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use serde_json::json;
 
     use super::*;
+    use crate::sync::tests::temp_dir;
     use crate::sync::{PresetsSyncKind, SyncEntry, SyncKind as _, SyncPayload};
-
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-accounts-wf-{}-{}-{}",
-            tag,
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn workflow_sync_scrubs_secrets_urls_headers_paths_and_unknown_fields_in_presets_adapter() {
@@ -626,10 +249,10 @@ mod tests {
             "A risk-or-reward scene, mode=ask-or-answer",
             "Steps:\n  - check  signs\n\t- check fonts  \n\nDone",
         ] {
-            assert_eq!(scrub_text(kept), kept);
+            assert_eq!(scrub_sync_text(kept), kept);
         }
         assert_eq!(
-            scrub_text("  AKIAIOSFODNN7EXAMPLE - a\n  - b key=ASIAIOSFODNN7EXAMPLE  c"),
+            scrub_sync_text("  AKIAIOSFODNN7EXAMPLE - a\n  - b key=ASIAIOSFODNN7EXAMPLE  c"),
             "  - a\n  - b  c"
         );
         assert!(!basic_prompt.contains("dXNlcjpwYXNz"));

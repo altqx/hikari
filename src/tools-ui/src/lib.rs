@@ -46,8 +46,6 @@ mod timing_postprocessor_panel;
 pub mod translation_matching;
 pub mod translation_panel;
 
-use std::cell::OnceCell;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -57,38 +55,22 @@ use gpui::{App, BorrowAppContext as _};
 use hikari_document::{DocumentId, DocumentSession, DraftProblem, LineId};
 use hikari_export::{ExportFormat, ExportOptions, export_document};
 use hikari_hss::{has_changed_generated_lines, without_source_stamp};
-use hikari_i18n::I18n;
 use hikari_seams::{NoopRegexEngine, RegexEngine};
+pub(crate) use hikari_shell::with_i18n as with_app_i18n;
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
-    commit_pending_edits, needs_met,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
+    PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, commit_pending_edits,
+    needs_met,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
 };
 use hikari_tools::find_replace::{
-    FileWrite, FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
+    FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
     FindQuestionInfo, FindReplace, FindReplaceHost, FindReplaceSettings, FindScope,
 };
 use serde_json::{Value, json};
-
-thread_local! {
-    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
-    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
-}
-
-pub(crate) fn with_app_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
-    if let Some(handle) = cx.try_global::<I18nHandle>() {
-        f(handle.0.read(cx).runtime())
-    } else {
-        with_bundled_i18n(f)
-    }
-}
 
 pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str> {
     if session.is_protected() || session.is_read_only() {
@@ -101,14 +83,14 @@ pub(crate) fn refused_edit_key(session: &DocumentSession) -> Option<&'static str
 }
 
 pub use export_dialog::{
-    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS, EncodedBytes,
-    ExportDialogView, ExportFormatMeta, ExportFrameTimes, ExportLineScope, ExportLossGroup,
-    ExportQuestion, ExportQuestionKind, ExportReport, ExportScripts, ExportVideoFps,
-    LoadedExportScripts, PluginExport, PluginExportDone, PluginExportFormat, PluginExported,
-    PluginExports, ScriptSettingsRequest, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse,
-    TextEncodingEntry, encode_text_for_export, export_filters_to_save, format_meta,
-    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
-    is_valid_language_tag, loss_description_with, loss_kind_label_with, open_export_window,
+    BeforeExportState, EXPORT_COMMAND_ID, EXPORT_FORMATS, ExportDialogView, ExportFormatMeta,
+    ExportFrameTimes, ExportLineScope, ExportLossGroup, ExportQuestion, ExportQuestionKind,
+    ExportReport, ExportScripts, ExportVideoFps, LoadedExportScripts, PluginExport,
+    PluginExportDone, PluginExportFormat, PluginExported, PluginExports, ScriptSettingsRequest,
+    Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, encode_text_for_export,
+    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
+    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description_with,
+    loss_kind_label_with, open_export_window,
 };
 pub use external_problems::{
     ExternalProblems, ExternalProblemsChanged, ExternalSet, ExternalSetKey, external_problems,
@@ -147,7 +129,8 @@ pub use select_lines_dialog::{
 pub use shared_problems::{SharedProblems, SharedProblemsChanged, shared_problems};
 pub use shift_times_panel::{
     SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME, ShiftTimesPanel,
-    ShiftTimesPanelRegistration, TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, run_shift_times,
+    ShiftTimesPanelRegistration, TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, build_shift_timebase,
+    run_shift_times,
 };
 pub use shift_times_state::{apply_timing_layout_preset, set_audio_mark};
 pub use style_list_actions::CLEAN_STYLES_COMMAND_ID;
@@ -217,51 +200,6 @@ impl FindReplaceHost for ActiveDocReadHost<'_> {
             self.error = Some(String::from_utf8_lossy(&line.text).into_owned());
         }
     }
-
-    fn show_line(
-        &mut self,
-        _document: DocumentId,
-        _line: LineId,
-        _keep_selection: bool,
-        _role: i32,
-        _start: usize,
-        _end: usize,
-    ) {
-    }
-
-    fn list_files(
-        &mut self,
-        _folder: &[u8],
-        _filter: &[u8],
-        _subfolders: bool,
-        _hidden: bool,
-    ) -> Option<Vec<Vec<u8>>> {
-        None
-    }
-
-    fn read_file(&mut self, _path: &[u8]) -> Option<Vec<u16>> {
-        None
-    }
-
-    fn file_exists(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn backup_file(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
-        FileWrite::Failed
-    }
-
-    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
-        None
-    }
 }
 
 struct ActiveDocMutHost<'a> {
@@ -311,51 +249,6 @@ impl FindReplaceHost for ActiveDocMutHost<'_> {
         {
             self.error = Some(String::from_utf8_lossy(&line.text).into_owned());
         }
-    }
-
-    fn show_line(
-        &mut self,
-        _document: DocumentId,
-        _line: LineId,
-        _keep_selection: bool,
-        _role: i32,
-        _start: usize,
-        _end: usize,
-    ) {
-    }
-
-    fn list_files(
-        &mut self,
-        _folder: &[u8],
-        _filter: &[u8],
-        _subfolders: bool,
-        _hidden: bool,
-    ) -> Option<Vec<Vec<u8>>> {
-        None
-    }
-
-    fn read_file(&mut self, _path: &[u8]) -> Option<Vec<u16>> {
-        None
-    }
-
-    fn file_exists(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn backup_file(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
-        FileWrite::Failed
-    }
-
-    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
-        None
     }
 }
 
@@ -491,12 +384,6 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     }
 }
 
-fn is_symlink_path(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .ok()
-        .is_some_and(|meta| meta.file_type().is_symlink())
-}
-
 fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     let Some(map) = args.as_object() else {
         return Err(CommandError::Execution(
@@ -516,15 +403,12 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             "GLOBAL_EXPORT_SUBS_AS requires an absolute `path`".into(),
         ));
     }
-    if is_symlink_path(&dest) || dest.parent().is_some_and(is_symlink_path) {
+    if dest.is_symlink() || dest.parent().is_some_and(Path::is_symlink) {
         return Err(CommandError::Execution(
             "refusing to export through symlink path".into(),
         ));
     }
-    if fs::symlink_metadata(&dest)
-        .ok()
-        .is_some_and(|meta| meta.is_dir())
-    {
+    if dest.is_dir() {
         return Err(CommandError::Execution(
             "refusing to export over existing directory".into(),
         ));
@@ -732,22 +616,10 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             });
             reg.set_needs(EXPORT_COMMAND_ID, &[Need::Document]);
 
-            if reg.descriptor(FIND_REPLACE_COMMAND_ID).is_none() {
-                reg.register(CommandDescriptor::custom(
-                    FIND_REPLACE_COMMAND_ID,
-                    HotkeyWindow::Global,
-                ));
-            }
             reg.register_handler(FIND_REPLACE_COMMAND_ID, |args, _window, cx| {
                 run_find_replace_command(args, cx)
             });
 
-            if reg.descriptor(ADD_QC_NOTE_COMMAND_ID).is_none() {
-                reg.register(CommandDescriptor::custom(
-                    ADD_QC_NOTE_COMMAND_ID,
-                    HotkeyWindow::Global,
-                ));
-            }
             reg.register_handler(ADD_QC_NOTE_COMMAND_ID, |args, _window, cx| {
                 let ms = args.get("ms").and_then(Value::as_i64);
                 problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
@@ -791,23 +663,11 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 (problems_panel::NEXT_QC_NOTE_COMMAND_ID, true),
                 (problems_panel::PREVIOUS_QC_NOTE_COMMAND_ID, false),
             ] {
-                if reg.descriptor(cmd).is_none() {
-                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
-                }
                 reg.register_handler(cmd, move |_args, _window, cx| {
                     let moved = problems_panel::step_qc_note(forward, cx);
                     Ok(json!({ "moved": moved }))
                 });
                 reg.set_availability(cmd, require_open_document);
-            }
-            if reg
-                .descriptor(problems_panel::QUICK_FIX_COMMAND_ID)
-                .is_none()
-            {
-                reg.register(CommandDescriptor::custom(
-                    problems_panel::QUICK_FIX_COMMAND_ID,
-                    HotkeyWindow::Global,
-                ));
             }
             reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |_args, window, cx| {
                 let Some(window) = window else {
@@ -855,9 +715,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 ),
             ];
             for (cmd, run, availability) in qc_menu_commands {
-                if reg.descriptor(cmd).is_none() {
-                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
-                }
                 reg.register_handler(cmd, move |_args, _window, cx| {
                     problems_panel::in_shown_qc_notes_panel(cx, move |panel, _window, cx| {
                         run(panel, cx);
@@ -889,9 +746,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 ),
             ];
             for (cmd, dialog, needs, open) in dialogs {
-                if reg.descriptor(cmd).is_none() {
-                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
-                }
                 reg.register_handler(cmd, move |_args, window, cx| {
                     open(window, cx)?;
                     Ok(json!({ "dialog": dialog }))
@@ -899,12 +753,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 reg.set_needs(cmd, needs);
             }
 
-            if reg.descriptor(STYLE_MANAGER_COMMAND_ID).is_none() {
-                reg.register(CommandDescriptor::custom(
-                    STYLE_MANAGER_COMMAND_ID,
-                    HotkeyWindow::Global,
-                ));
-            }
             reg.register_handler(STYLE_MANAGER_COMMAND_ID, |args, window, cx| {
                 let request = if args.get("tier").and_then(Value::as_str) == Some("cloud") {
                     style_manager_window::StyleManagerRequest::ShowCloudTier

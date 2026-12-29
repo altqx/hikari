@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use hikari_ass::load_ass;
+use crate::common::load;
 use hikari_document::SubtitleDocument;
 use hikari_subtitle::Line;
 use hikari_tools::subtitle_comparison::{
@@ -23,10 +23,6 @@ fn styles_section(names: &[&str]) -> String {
         out.push_str(STYLE_REST);
     }
     out
-}
-
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
 }
 
 fn first_doc() -> SubtitleDocument {
@@ -160,18 +156,6 @@ fn legacy_compare_texts<T: PartialEq>(
         second_compare.marks.push(ssecond);
         second_compare.marks.push((l2 - i2) as i32 - 1);
     }
-}
-
-#[test]
-fn equal_texts_match() {
-    let mut x = LineComparison::default();
-    let mut y = LineComparison::default();
-    compare_elements(&mut x, &mut y, &u16s("same"), &u16s("same"));
-    assert!(!x.differences);
-    assert!(!y.differences);
-    assert!(x.marks.is_empty());
-    assert!(x.is_match());
-    assert!(!x.mismatch());
 }
 
 #[test]

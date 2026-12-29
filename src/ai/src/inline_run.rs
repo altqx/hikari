@@ -25,6 +25,21 @@ pub struct InlineResult {
     pub issues: Vec<String>,
 }
 
+impl InlineResult {
+    fn failed(key: u64, error: Option<AiError>) -> Self {
+        Self {
+            key,
+            answer: Answer {
+                outcome: Outcome::Empty,
+                text: String::new(),
+            },
+            error,
+            needs_review: false,
+            issues: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InlineEnd {
     Done,
@@ -327,16 +342,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> InlineCore<C
                     issues: Vec::new(),
                 }
             } else {
-                InlineResult {
-                    key,
-                    answer: Answer {
-                        outcome: Outcome::Empty,
-                        text: String::new(),
-                    },
-                    error: failed_ev,
-                    needs_review: false,
-                    issues: Vec::new(),
-                }
+                InlineResult::failed(key, failed_ev)
             };
             deliver_results(&self.wiring, &[result]);
         }
@@ -682,16 +688,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationC
                 let mut batch = Vec::with_capacity(self.jobs.len());
                 for job in &self.jobs {
                     if !dropped.contains(&job.key) {
-                        batch.push(InlineResult {
-                            key: job.key,
-                            answer: Answer {
-                                outcome: Outcome::Empty,
-                                text: String::new(),
-                            },
-                            error: Some(err.clone()),
-                            needs_review: false,
-                            issues: Vec::new(),
-                        });
+                        batch.push(InlineResult::failed(job.key, Some(err.clone())));
                     }
                 }
                 deliver_results(&self.wiring.lines, &batch);
@@ -736,19 +733,11 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> TranslationC
                     issues,
                 });
             } else {
-                batch.push(InlineResult {
-                    key: job.key,
-                    answer: Answer {
-                        outcome: Outcome::Empty,
-                        text: String::new(),
-                    },
-                    error: Some(AiError::with_detail(
-                        ErrorKind::Network,
-                        "the pipeline returned no translation",
-                    )),
-                    needs_review: false,
-                    issues: Vec::new(),
-                });
+                let error = AiError::with_detail(
+                    ErrorKind::Network,
+                    "the pipeline returned no translation",
+                );
+                batch.push(InlineResult::failed(job.key, Some(error)));
             }
         }
 

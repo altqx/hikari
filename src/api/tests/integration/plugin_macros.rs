@@ -4,16 +4,18 @@ use std::sync::{Arc, Mutex};
 
 use hikari_api::{
     Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
-    CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
-    MacroRequest, MacroStart, MediaHost, Problems, ProjectHost, ProjectList, ProjectState,
-    RowMarks, VcsFailure, VcsFile, VcsPort, VcsRefs, VideoFrameData, WorkspaceDocument, errors,
+    CommandState, DialogAnswer, FileHost, KeyframesHost, LuaRun, MacroInfo, MacroRequest,
+    MacroStart, MediaHost, Problems, ProjectHost, ProjectList, ProjectState, RowMarks, VcsFailure,
+    VcsFile, VcsPort, VcsRefs, VideoFrameData, errors,
 };
 use hikari_ass::load_ass;
 use hikari_automation::{BUILTIN_KARAOKE_TEMPLATER, script_file_name};
-use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession};
 use hikari_hotkeys::hotkey_actions;
 use hikari_subtitle::LineId;
 use serde_json::{Map, Value, json};
+
+use crate::support::TestDocs;
 
 const SAMPLE_ASS: &str = "\
 [Script Info]
@@ -30,63 +32,11 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,Second line
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Captain speaks
 ";
 
-struct FakeDocs {
-    sessions: BTreeMap<DocumentId, DocumentSession>,
-    target: DocumentId,
-}
-
-impl FakeDocs {
-    fn new() -> Self {
-        let mut sessions = BTreeMap::new();
-        let doc1 = SubtitleDocument::new(load_ass(SAMPLE_ASS.as_bytes()).document);
-        let doc2 = SubtitleDocument::new(load_ass(SAMPLE_ASS.as_bytes()).document);
-        sessions.insert(DocumentId(1), DocumentSession::new(doc1, false));
-        sessions.insert(DocumentId(2), DocumentSession::new(doc2, false));
-        Self {
-            sessions,
-            target: DocumentId(1),
-        }
-    }
-
-    fn target_session(&self) -> &DocumentSession {
-        self.sessions.get(&self.target).unwrap()
-    }
-}
-
-impl DocumentHost for FakeDocs {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.sessions
-            .keys()
-            .map(|&id| WorkspaceDocument {
-                id,
-                title: format!("doc-{}.ass", id.0),
-                path: None,
-                plugin_format: None,
-            })
-            .collect()
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        Some(self.target)
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.sessions.get(&document)
-    }
-
-    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        self.sessions.get_mut(&document)
-    }
-
-    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        let Some(s) = self.sessions.get_mut(&document) else {
-            return false;
-        };
-        s.set_selection(selection);
-        true
-    }
-
-    fn committed(&mut self, _document: DocumentId) {}
+fn two_unsaved_docs() -> TestDocs {
+    let mut docs = TestDocs::default();
+    docs.add_ass("doc-1.ass", None, SAMPLE_ASS);
+    docs.add_ass("doc-2.ass", None, SAMPLE_ASS);
+    docs
 }
 
 #[derive(Default)]
@@ -238,7 +188,7 @@ impl FileHost for OneFile {
 struct Fixture {
     files: OneFile,
     api: Api,
-    docs: FakeDocs,
+    docs: TestDocs,
     commands: FakeCommands,
     automation: FakeAutomation,
     media: FakeMedia,
@@ -252,7 +202,7 @@ impl Fixture {
         Self {
             files: OneFile("/kf/there.txt"),
             api: Api::new(),
-            docs: FakeDocs::new(),
+            docs: two_unsaved_docs(),
             commands: FakeCommands::default(),
             automation: FakeAutomation::default(),
             media: FakeMedia::default(),
@@ -431,10 +381,7 @@ fn no_caller_runs_the_templater_on_lua_the_user_has_not_trusted() {
 
     let with_code =
         format!("{SAMPLE_ASS}Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,x = 1\n");
-    f.docs.sessions.insert(
-        DocumentId(1),
-        DocumentSession::from_loaded(load_ass(with_code.as_bytes())),
-    );
+    *f.docs.target_mut() = DocumentSession::from_loaded(load_ass(with_code.as_bytes()));
     for (operation, params) in calls {
         let res = f.call(&chains(), operation, params);
         assert_eq!(err_code(&res), errors::REFUSED, "{operation}");
@@ -550,13 +497,13 @@ fn selection_set_replaces_the_previous_selection() {
     f.call(&chains(), "selection.set", json!({ "selected": [2] }))
         .unwrap();
     assert_eq!(
-        f.docs.target_session().selection().selected,
+        f.docs.target().selection().selected,
         BTreeSet::from([LineId(2)])
     );
     f.call(&chains(), "selection.set", json!({ "selected": [1, 3] }))
         .unwrap();
     assert_eq!(
-        f.docs.target_session().selection().selected,
+        f.docs.target().selection().selected,
         BTreeSet::from([LineId(1), LineId(3)])
     );
 }
@@ -719,7 +666,7 @@ fn marks_belong_to_the_calling_plugin_and_to_one_document() {
 #[test]
 fn problems_list_in_document_order_and_a_quick_fix_is_one_undo_step() {
     let mut f = Fixture::new();
-    let revision = f.docs.target_session().revision();
+    let revision = f.docs.target().revision();
     f.call(
         &chains(),
         "problems.set",
@@ -760,14 +707,14 @@ fn problems_list_in_document_order_and_a_quick_fix_is_one_undo_step() {
 
     let list = f.call(&ai_caller(), "problems.list", json!({})).unwrap();
     let id = list["problems"][1]["id"].clone();
-    let steps = f.docs.target_session().history_size();
+    let steps = f.docs.target().history_size();
     f.call(
         &ai_caller(),
         "problems.fix",
         json!({ "problem": id, "fix": 0 }),
     )
     .unwrap();
-    let session = f.docs.target_session();
+    let session = f.docs.target();
     assert_eq!(
         session.document().line(LineId(1)).unwrap().text,
         b"Hello here"
@@ -876,7 +823,7 @@ impl VcsPort for EchoGit {
 
 #[test]
 fn git_reads_the_project_of_the_window_an_unsaved_document_is_in() {
-    let mut docs = FakeDocs::new();
+    let mut docs = two_unsaved_docs();
     let mut host = ApiHost {
         documents: Some(&mut docs),
         project: Some(&TwoWindows),

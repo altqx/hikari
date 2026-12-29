@@ -848,22 +848,7 @@ impl Installer {
             return save_registry(&self.folders.registry, &registry)
                 .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()));
         }
-        let folder = self.folders.plugins.join(id);
-        if folder.exists() {
-            remove_path_all(&folder)
-                .map_err(|e| format!("cannot remove {}: {e}", folder.display()))?;
-        }
-        self.clear_caches(id);
-        let _ = remove_path_all(&self.previous_folder(id));
-        if remove_data {
-            let data = self.folders.data.join(id);
-            if data.exists() {
-                remove_path_all(&data)
-                    .map_err(|e| format!("cannot remove {}: {e}", data.display()))?;
-            }
-        }
-        save_registry(&self.folders.registry, &registry)
-            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))
+        self.remove_files_and_save(&registry, id, remove_data)
     }
 
     /// Uninstalls a persisted marketplace plugin `id` directly, never touching `.dev/` or file installs.
@@ -880,6 +865,16 @@ impl Installer {
             return Ok(false);
         }
         registry.remove(id);
+        self.remove_files_and_save(&registry, id, remove_data)?;
+        Ok(true)
+    }
+
+    fn remove_files_and_save(
+        &self,
+        registry: &Registry,
+        id: &str,
+        remove_data: bool,
+    ) -> Result<(), String> {
         let folder = self.folders.plugins.join(id);
         if folder.exists() {
             remove_path_all(&folder)
@@ -894,8 +889,7 @@ impl Installer {
                     .map_err(|e| format!("cannot remove {}: {e}", data.display()))?;
             }
         }
-        save_registry(&self.folders.registry, &registry)
-            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))?;
-        Ok(true)
+        save_registry(&self.folders.registry, registry)
+            .map_err(|e| format!("cannot write {}: {e}", self.folders.registry.display()))
     }
 }

@@ -1,41 +1,19 @@
 use crate::mcp_clients_tests::start_mcp_server;
+use crate::support::{MemConfig, local_sidecar, new_settings, set, spawn_fake_host, temp_dir};
 use hikari_ai::broker::{AGENT_START, AgentSpec, custom_acp_agent};
 use hikari_ai::cli::find_agent_cli;
-use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiFeatures, AiMcp, AiSettingsStore};
+use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiFeatures, AiMcp};
 use hikari_ai::mcp_clients::McpServerEntry;
 use hikari_ai::mcp_server::{McpBridgeClient, read_mcp_endpoint};
-use hikari_ai::providers::{
-    Config, ConfigStore, KeyError, KeyStore, ModelRef, Preset, Role, preset_provider,
-};
-use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
-use hikari_ai::updater::SidecarInstall;
-use hikari_ai::{AiApiHost, ApiCaller, ApiError};
-use hikari_settings::{MemoryStorage, ids as setting_ids};
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use hikari_ai::providers::{Config, KeyError, KeyStore, ModelRef, Preset, Role, preset_provider};
+use hikari_settings::ids as setting_ids;
+use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!(
-        "hikari-ai-features-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&p);
-    fs::create_dir_all(&p).expect("temp dir");
-    p
-}
-
-fn new_settings() -> Arc<Mutex<AiSettingsStore>> {
-    Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())))
-}
 
 #[derive(Default)]
 struct Counts {
@@ -62,53 +40,6 @@ impl KeyStore for CountingKeys {
     }
 }
 
-struct FixedConfig {
-    cfg: Config,
-}
-
-impl ConfigStore for FixedConfig {
-    fn load(&self) -> Config {
-        self.cfg.clone()
-    }
-    fn save(&mut self, config: &Config) -> bool {
-        self.cfg = config.clone();
-        true
-    }
-}
-
-struct NoopApi;
-impl AiApiHost for NoopApi {
-    fn call(&self, _caller: &ApiCaller, _method: &str, _params: Value) -> Result<Value, ApiError> {
-        Ok(json!({ "ok": true }))
-    }
-}
-
-fn local_fake_sidecar() -> SidecarInstall {
-    SidecarInstall {
-        version: "1.0.0-local".to_owned(),
-        runtime: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-        bundle: PathBuf::new(),
-        packages: BTreeMap::new(),
-    }
-}
-
-fn spawn_fake_host(dir: &Path, _install: &SidecarInstall) -> AiSidecarHost {
-    let opts = SidecarOptions {
-        program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-        arguments: vec!["--build-id".to_owned(), "test".to_owned()],
-        working_directory: Some(dir.join("work")),
-        build_id: "test".to_owned(),
-        hikari_api_version: 1,
-        shutdown_ms: 500,
-        ..SidecarOptions::default()
-    };
-    AiSidecarHost::new(
-        opts,
-        Some(Arc::new(NoopApi)),
-        ApiCaller::new("ai", "AI", false),
-    )
-}
-
 fn base_ports(dir: &Path, counts: Arc<Counts>, with_provider: bool) -> AiFeaturePorts {
     let mut cfg = Config::default();
     if with_provider {
@@ -129,13 +60,13 @@ fn base_ports(dir: &Path, counts: Arc<Counts>, with_provider: bool) -> AiFeature
         })),
         config_store: Some(Arc::new(move || {
             c2.config_stores.fetch_add(1, Ordering::SeqCst);
-            Box::new(FixedConfig { cfg: cfg.clone() })
+            Box::new(MemConfig(cfg.clone()))
         })),
-        sidecar_host: Some(Arc::new(move |install| {
+        sidecar_host: Some(Arc::new(move |_| {
             c3.sidecar_hosts.fetch_add(1, Ordering::SeqCst);
-            Some(spawn_fake_host(&d3, install))
+            Some(spawn_fake_host(&d3))
         })),
-        local_sidecar: Some(local_fake_sidecar()),
+        local_sidecar: Some(local_sidecar()),
         working_dir: Some(dir.to_path_buf()),
         ..AiFeaturePorts::default()
     }
@@ -165,16 +96,8 @@ fn mcp_clients_read_skills_only_with_grant_and_active_project() {
     let dir = temp_dir("mcp-skills");
     let counts = Arc::new(Counts::default());
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_SERVER, true)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
+    set(&settings, setting_ids::AI_MCP_SERVER, true);
     let ai = AiFeatures::new(Arc::clone(&settings), base_ports(&dir, counts, true));
     let active_project = Arc::new(Mutex::new("/show-a".to_owned()));
     let proj_c = Arc::clone(&active_project);
@@ -189,12 +112,9 @@ fn mcp_clients_read_skills_only_with_grant_and_active_project() {
     let meta = json!({ "connection": "c1", "client": "Claude" });
     let caller_off = srv.caller_for(&meta, "skills.list").unwrap();
     assert!(!caller_off.skills);
+    assert!(caller_off.project.is_none());
 
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_SKILLS, true)
-        .unwrap();
+    set(&settings, setting_ids::AI_MCP_SKILLS, true);
     let caller_on = srv.caller_for(&meta, "skills.list").unwrap();
     assert!(caller_on.skills);
     assert_eq!(caller_on.project.as_deref(), Some("/show-a"));
@@ -202,6 +122,11 @@ fn mcp_clients_read_skills_only_with_grant_and_active_project() {
     *active_project.lock().unwrap() = "/show-b".to_owned();
     let caller_b = srv.caller_for(&meta, "skills.list").unwrap();
     assert_eq!(caller_b.project.as_deref(), Some("/show-b"));
+
+    set(&settings, setting_ids::AI_MCP_SKILLS, false);
+    let caller_revoked = srv.caller_for(&meta, "skills.list").unwrap();
+    assert!(!caller_revoked.skills);
+    assert!(caller_revoked.project.is_none());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -209,11 +134,7 @@ fn mcp_clients_read_skills_only_with_grant_and_active_project() {
 fn callers_racing_to_start_the_sidecar_share_one_live_host() {
     let dir = temp_dir("race");
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
     let mut ports = base_ports(&dir, Arc::new(Counts::default()), true);
     let build = ports.sidecar_host.take().unwrap();
     let both_building = Barrier::new(2);
@@ -236,11 +157,7 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
     let dir = temp_dir("acp-list");
     let counts = Arc::new(Counts::default());
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
     let mut ports = base_ports(&dir, counts, true);
     ports.acp_cli = Some(Arc::new(|cmd| match cmd {
         "opencode" => Some(PathBuf::from("/usr/bin/opencode")),
@@ -265,11 +182,7 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
     let stored = Arc::clone(&settings);
     let stored = || stored.lock().unwrap().list(setting_ids::AI_AGENTS_CUSTOM);
     let rows = vec![unknown.clone()];
-    let set = settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_AGENTS_CUSTOM, rows);
-    set.unwrap();
+    set(&settings, setting_ids::AI_AGENTS_CUSTOM, rows);
     ai.save_custom_agent(&AcpAgent {
         id: "custom-1".to_owned(),
         name: "My ACP".to_owned(),
@@ -289,11 +202,7 @@ fn acp_agents_found_and_users_own_added_again_when_list_changes() {
 fn signing_out_or_quitting_ends_the_agents_and_takes_back_what_they_were_lent() {
     let dir = temp_dir("close");
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
     let returned = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&returned);
     let mut ports = base_ports(&dir, Arc::new(Counts::default()), true);
@@ -340,11 +249,7 @@ fn without_file_sandboxing_only_claude_offered_and_codex_refused() {
     let dir = temp_dir("no-sandbox");
     let counts = Arc::new(Counts::default());
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
     let mut ports = base_ports(&dir, counts, true);
     ports.agent_on_path = Some(Arc::new(|_| true));
     ports.file_sandbox_missing = Some(Arc::new(|| vec!["user namespaces disabled".to_owned()]));
@@ -361,21 +266,9 @@ fn mcp_token_and_port_survive_restart_and_http_turns_off_alone() {
     let ep_file = dir.join("mcp.json");
     let counts = Arc::new(Counts::default());
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_SERVER, true)
-        .unwrap();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_HTTP, true)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
+    set(&settings, setting_ids::AI_MCP_SERVER, true);
+    set(&settings, setting_ids::AI_MCP_HTTP, true);
     let ai = AiFeatures::new(
         Arc::clone(&settings),
         base_ports(&dir, Arc::clone(&counts), true),
@@ -401,11 +294,7 @@ fn mcp_token_and_port_survive_restart_and_http_turns_off_alone() {
     let mcp2 = AiMcp::new(Arc::clone(&settings), ai, Some(ep_file), None, false);
     assert_eq!(mcp2.endpoint().token, token1);
     assert_eq!(mcp2.endpoint().port, port1);
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_HTTP, false)
-        .unwrap();
+    set(&settings, setting_ids::AI_MCP_HTTP, false);
     mcp2.apply();
     assert_eq!(mcp2.server().unwrap().http_port(), 0);
     assert!(mcp2.server().is_some());
@@ -418,21 +307,9 @@ fn reset_token_saves_new_one_used_by_server_and_json_setup() {
     let ep_file = dir.join("ep.json");
     let counts = Arc::new(Counts::default());
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_SERVER, true)
-        .unwrap();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_MCP_HTTP, true)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
+    set(&settings, setting_ids::AI_MCP_SERVER, true);
+    set(&settings, setting_ids::AI_MCP_HTTP, true);
     let ai = AiFeatures::new(Arc::clone(&settings), base_ports(&dir, counts, true));
     let mcp = AiMcp::new(
         Arc::clone(&settings),
@@ -478,11 +355,7 @@ fn panel_finds_agent_where_external_agents_finds_it() {
 
     let counts = Arc::new(Counts::default());
     let settings = new_settings();
-    settings
-        .lock()
-        .unwrap()
-        .set(setting_ids::AI_OFF, false)
-        .unwrap();
+    set(&settings, setting_ids::AI_OFF, false);
     let mut ports = base_ports(&dir, counts, true);
     let ps = path_str.clone();
     ports.agent_on_path = Some(Arc::new(move |name| {
@@ -505,12 +378,9 @@ fn the_users_own_mcp_servers_start_in_the_home_folder() {
         arguments: vec!["agent".to_owned()],
         ..McpServerEntry::default()
     };
-    {
-        let mut settings = settings.lock().unwrap();
-        settings.set(setting_ids::AI_OFF, false).unwrap();
-        let rows = vec![server.to_json().to_string()];
-        settings.set(setting_ids::AI_MCP_SERVERS, rows).unwrap();
-    }
+    set(&settings, setting_ids::AI_OFF, false);
+    let rows = vec![server.to_json().to_string()];
+    set(&settings, setting_ids::AI_MCP_SERVERS, rows);
     let mut ports = base_ports(&dir, Arc::default(), true);
     ports.working_dir = None;
     let ai = AiFeatures::new(settings, ports);

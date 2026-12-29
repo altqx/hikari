@@ -2,7 +2,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_minisign::PublicKey;
+use hikari_plugin_runtime::package::this_platform;
 use ring::signature::{Ed25519KeyPair, KeyPair};
+
+pub fn other_platform() -> &'static str {
+    if this_platform() == "linux-x64" {
+        "windows-x64"
+    } else {
+        "linux-x64"
+    }
+}
 
 pub struct TestSigner {
     pair: Ed25519KeyPair,

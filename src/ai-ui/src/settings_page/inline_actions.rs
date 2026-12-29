@@ -17,7 +17,7 @@ use hikari_shell::controls::{
 use super::AiSettingsPageView;
 use super::agent::{SHORT_CHOICE_WIDTH, SettingSpinBox};
 use super::models::{CHOICE_WIDTH, role_name};
-use super::parts::{form_row, muted_text, row, section};
+use super::parts::{edit_button, form_row, muted_text, row, section};
 use crate::tr_cx;
 
 const INSTRUCTION_HEIGHT: f32 = 60.0;
@@ -260,14 +260,11 @@ impl AiSettingsPageView {
         .on_click(cx.listener(move |this, _, _, cx| {
             this.move_inline_action(index, index + 1, cx);
         }));
-        let edit = ToolButton::new(
-            ("aiInlineEdit", index),
-            "edit",
-            tr_cx(cx, "options-edit-62ea6522"),
-        )
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.edit_inline_action(Some(index), window, cx);
-        }));
+        let edit = edit_button(("aiInlineEdit", index), cx).on_click(cx.listener(
+            move |this, _, window, cx| {
+                this.edit_inline_action(Some(index), window, cx);
+            },
+        ));
         let delete = ToolButton::new(
             ("aiInlineDelete", index),
             "remove",

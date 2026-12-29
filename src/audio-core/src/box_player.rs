@@ -18,6 +18,11 @@ pub const STRETCH_SEQUENCE_MS: i32 = 40;
 pub const STRETCH_SEEK_WINDOW_MS: i32 = 15;
 pub const STRETCH_OVERLAP_MS: i32 = 8;
 
+const NO_FORMAT: OutputFormat = OutputFormat {
+    sample_rate: 0,
+    channels: 0,
+};
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Pumping {
     #[default]
@@ -409,14 +414,8 @@ impl PlayerState {
                 true
             }
             Err(error) => {
-                self.src_format = OutputFormat {
-                    sample_rate: 0,
-                    channels: 0,
-                };
-                self.out_format = OutputFormat {
-                    sample_rate: 0,
-                    channels: 0,
-                };
+                self.src_format = NO_FORMAT;
+                self.out_format = NO_FORMAT;
                 self.emit_failure(AudioPlayerFailure::OpenFailed(error));
                 false
             }
@@ -497,13 +496,7 @@ impl PlayerState {
             out.stop();
         }
         self.rescan = true;
-        self.base = frame;
-        self.next = frame;
-        self.written = 0;
-        self.pending.clear();
-        self.primed = false;
-        self.phase = 0.0;
-        self.started = false;
+        self.rewind(frame);
         self.retry_at = None;
         let opened = self.open_device(want);
         self.src_format = want;
@@ -514,14 +507,8 @@ impl PlayerState {
                 self.attempts += 1;
                 if self.attempts >= self.max_attempts {
                     self.halt(playing_flag);
-                    self.src_format = OutputFormat {
-                        sample_rate: 0,
-                        channels: 0,
-                    };
-                    self.out_format = OutputFormat {
-                        sample_rate: 0,
-                        channels: 0,
-                    };
+                    self.src_format = NO_FORMAT;
+                    self.out_format = NO_FORMAT;
                     self.emit_failure(AudioPlayerFailure::PlaybackFailed(error));
                     return;
                 }
@@ -532,19 +519,28 @@ impl PlayerState {
                 self.out_format = fmt;
                 self.waiting = false;
                 self.refused = None;
-                self.base_consumed = self.output_mut().status().frames_consumed;
-                let rem = (self.end - frame).max(0);
-                let out_frames = rem * i64::from(self.out_format.sample_rate)
-                    / i64::from(self.src_format.sample_rate.max(1));
-                self.range_frames = (out_frames as f64 / self.play_speed()) as i64;
-                self.reset_stretch();
-                self.fill(playing_flag);
+                self.refill(frame, playing_flag);
             }
         }
     }
 
+    fn close_output(&mut self) {
+        if self.src_format.sample_rate > 0
+            && let Some(out) = self.output.as_deref_mut()
+        {
+            out.close();
+        }
+        self.src_format = NO_FORMAT;
+        self.out_format = NO_FORMAT;
+    }
+
     fn restart_locked(&mut self, frame: i64, playing_flag: &AtomicBool) {
         self.output_mut().stop();
+        self.rewind(frame);
+        self.refill(frame, playing_flag);
+    }
+
+    fn rewind(&mut self, frame: i64) {
         self.base = frame;
         self.next = frame;
         self.written = 0;
@@ -552,6 +548,9 @@ impl PlayerState {
         self.primed = false;
         self.phase = 0.0;
         self.started = false;
+    }
+
+    fn refill(&mut self, frame: i64, playing_flag: &AtomicBool) {
         self.base_consumed = self.output_mut().status().frames_consumed;
         let rem = (self.end - frame).max(0);
         let out_frames = rem * i64::from(self.out_format.sample_rate)
@@ -746,14 +745,8 @@ impl AudioBoxPlayer {
             attempts: 0,
             max_attempts: 12,
             retry_ms: 250,
-            src_format: OutputFormat {
-                sample_rate: 0,
-                channels: 0,
-            },
-            out_format: OutputFormat {
-                sample_rate: 0,
-                channels: 0,
-            },
+            src_format: NO_FORMAT,
+            out_format: NO_FORMAT,
             started: false,
             one_shot: false,
             volume: 1.0,
@@ -827,19 +820,7 @@ impl AudioBoxPlayer {
             s.resume_locked(frame, &self.inner.playing);
             return;
         }
-        if s.src_format.sample_rate > 0
-            && let Some(out) = s.output.as_deref_mut()
-        {
-            out.close();
-        }
-        s.src_format = OutputFormat {
-            sample_rate: 0,
-            channels: 0,
-        };
-        s.out_format = OutputFormat {
-            sample_rate: 0,
-            channels: 0,
-        };
+        s.close_output();
     }
 
     pub fn set_recovery(&self, attempts: i32, interval_ms: i32) {
@@ -851,19 +832,7 @@ impl AudioBoxPlayer {
     pub fn close(&self) {
         let mut s = self.inner.lock.lock().unwrap();
         s.stop_locked(&self.inner.playing);
-        if s.src_format.sample_rate > 0
-            && let Some(out) = s.output.as_deref_mut()
-        {
-            out.close();
-        }
-        s.src_format = OutputFormat {
-            sample_rate: 0,
-            channels: 0,
-        };
-        s.out_format = OutputFormat {
-            sample_rate: 0,
-            channels: 0,
-        };
+        s.close_output();
     }
 
     pub fn play(&self, start: i64, count: i64) {
@@ -1212,13 +1181,7 @@ mod tests {
         }
 
         fn format(&self) -> OutputFormat {
-            self.engine.as_ref().map_or(
-                OutputFormat {
-                    sample_rate: 0,
-                    channels: 0,
-                },
-                OutputEngine::format,
-            )
+            self.engine.as_ref().map_or(NO_FORMAT, OutputEngine::format)
         }
 
         fn write(&mut self, s: &[f32]) -> usize {

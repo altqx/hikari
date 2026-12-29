@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div,
-    Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global, HighlightStyle,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, HighlightStyle,
     InteractiveElement, IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
     Size, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, TextRun,
     WeakEntity, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px, relative, size,
@@ -26,11 +26,12 @@ use hikari_shell::controls::{
     SegmentedButtons, TextField, TierSaveArrow, button_height, field_frame, over, paint_chevron,
     rgba, with_tooltip,
 };
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, Need, PANEL_CONTENT_PADDING, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton,
-    ToastHandle, ToastLevel, WorkspaceHandle, active_shell_window, active_theme, dictionary_tier,
+    ToastLevel, WorkspaceHandle, active_shell_window, active_theme, dictionary_tier, post_toast,
     register_panel_menu, remember_dictionary_tier, set_current_misspell, shell_window_of,
     show_line_in_grid, type_role_size,
 };
@@ -102,10 +103,6 @@ pub(crate) fn program_text(element: Div, cx: &App) -> Div {
         .font_family(font.family)
         .text_size(font.size)
         .line_height(relative(font.line_height / font.size))
-}
-
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
 }
 
 fn text_width(
@@ -1435,20 +1432,6 @@ fn refusal_text(refusal: CommandRefusal) -> &'static str {
         CommandRefusal::ReadOnly => "documents-a-macro-is-running-on",
         CommandRefusal::InvalidDraft => "documents-the-edited-line-cannot-be",
         _ => "documents-the-change-was-refused",
-    }
-}
-
-fn post_toast(
-    level: ToastLevel,
-    title: String,
-    text: String,
-    actions: Vec<ToastButton>,
-    cx: &mut App,
-) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |toasts, cx| {
-            toasts.push_notice_with_actions(level, title, text, actions, cx);
-        });
     }
 }
 

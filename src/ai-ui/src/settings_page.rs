@@ -22,7 +22,7 @@ use hikari_shell::{
     I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, SettingsChanged, SettingsHandle,
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
-    SettingsSectionMeta, SettingsTab, panel_padding_px,
+    SettingsSectionMeta, SettingsTab, panel_padding_px, program_direction,
 };
 use url::Url;
 
@@ -46,13 +46,14 @@ mod skills;
 mod web_search;
 
 use agent::CostCaps;
+pub(crate) use agent_sign_ins::now_ms;
 use external_agents::ExternalAgents;
 use inline_actions::{ActionEditor, InlineFields};
 use mcp::OwnMcp;
 use mcp_servers::OpenMcpServerForm;
 use models::{RoleButton, RolePicker};
 pub(crate) use parts::failure_text;
-use parts::{bullet_box, check_note, direction, section, tracked};
+use parts::{bullet_box, check_note, section, tracked};
 use provider_form::ProviderFormView;
 use setting_rows::FileSetting;
 use skills::SkillsList;
@@ -520,7 +521,7 @@ impl Render for AiSettingsPageView {
             .w_full()
             .gap(px(SECTION_GAP))
             .text_color(text)
-            .text_align_for(direction(cx));
+            .text_align_for(program_direction(cx));
         let state = self.state.read(cx).clone();
         if state.tab == SettingsTab::Project {
             return page.child(self.project_page(&state, cx));

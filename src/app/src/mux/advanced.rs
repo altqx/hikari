@@ -18,7 +18,7 @@ use hikari_shell::controls::{
     Button, ComboBox, ScrollBar, Segment, SegmentedButtons, Tab, TabBar, TextField,
 };
 use hikari_shell::{
-    FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size,
+    FileDialogRole, FileFilter, OpenFileRequest, active_theme, dialog_text_size, file_name,
     framed_dialog_size, program_direction, video_filters,
 };
 
@@ -348,11 +348,6 @@ fn type_icon(kind: TrackType) -> &'static str {
     }
 }
 
-fn name_of(file: &Path) -> String {
-    let name = file.file_name().unwrap_or_default();
-    name.to_string_lossy().into_owned()
-}
-
 impl MuxWindow {
     pub(super) fn view_switch(&self, cx: &mut Context<Self>) -> Div {
         let segments = ["matroska-mux-view-simple", "matroska-mux-view-advanced"];
@@ -495,7 +490,7 @@ impl MuxWindow {
         let attachments = &mut self.plan.attachments;
         let removed = attachments.extract_if(.., |added| added.path == path);
         let mut names: Vec<String> = removed.map(|added| added.name).collect();
-        names.push(name_of(path));
+        names.push(file_name(path));
         for replaced in &mut self.plan.source_attachments {
             replaced.keep |= names.contains(&replaced.name);
         }
@@ -728,7 +723,7 @@ impl MuxWindow {
         }
         let added = self.video.iter().flat_map(|video| &video.added);
         let mut added = added.filter(|added| added.muxed == file);
-        name_of(added.next().map_or(file, |added| &added.file))
+        file_name(added.next().map_or(file, |added| &added.file))
     }
 
     pub(super) fn track_label(&self, track: &MuxTrackPlan, cx: &App) -> SharedString {
@@ -878,7 +873,7 @@ impl MuxWindow {
                 Button::new(("mux-remove-appended", at), label).on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.remove_appended(&removed, cx));
                 });
-            let name = tr_args(cx, "matroska-mux-appended", &[("file", name_of(file))]);
+            let name = tr_args(cx, "matroska-mux-appended", &[("file", file_name(file))]);
             row(cx)
                 .items_center()
                 .gap(px(6.0))
@@ -1213,13 +1208,7 @@ impl MuxWindow {
                     options.push(option.to_owned());
                 }
                 let text = this.plan.additional_options_text();
-                let mut outputs = this.advanced.outputs.iter_mut();
-                let shown = outputs.find(|output| output.field == OutputField::Options);
-                if let Some(output) = shown {
-                    output.is_read = true;
-                    let input = output.input.clone();
-                    input.update(cx, |input, cx| input.set_value(text, window, cx));
-                }
+                this.sync_output_box(OutputField::Options, text, window, cx);
                 cx.notify();
             });
         });

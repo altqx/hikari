@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ai::agent_controller::AgentController;
+use hikari_ai::mentions::format_timecode_ms;
 use hikari_ai::swarm::{QaArtifactKind, QaStatus, QaTimelineEntry, SwarmCommand, SwarmSnapshot};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind, TextField, theme_icon};
@@ -16,7 +17,7 @@ use hikari_shell::{
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
 use super::overview::SwarmOverviewView;
-use super::{format_timestamp_ms, keyboard_button, request_command};
+use super::{filter_chip, request_command};
 use crate::agent_panel::threads::chip;
 use crate::agent_panel::{TimelineAction, TimelineActionCb};
 use crate::direction::flow_row;
@@ -185,8 +186,7 @@ impl SwarmQaTimelineState {
         window: &Window,
         cx: &mut Context<SwarmOverviewView>,
     ) -> AnyElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
+        let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
 
         let entries: Vec<&QaTimelineEntry> = snapshot
@@ -225,28 +225,12 @@ impl SwarmQaTimelineState {
             ];
             let mut row = flow_row(cx).gap(px(4.0)).flex_wrap();
             for (kind, id, label_id) in defs {
-                let active = self.filter == kind;
-                let fill = if active {
-                    theme.tint_fill(roles.accent(), 0.16)
-                } else {
-                    roles.raised()
-                };
-                let border = if active { roles.accent() } else { roles.line() };
-                let label = tr_cx(cx, label_id);
                 row = row.child(
-                    keyboard_button(div().id(id), label.clone(), cx)
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(fill))
-                        .border_1()
-                        .border_color(colour_to_rgba(border))
-                        .type_role(TypeRole::SMALL, cx)
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    filter_chip(id, tr_cx(cx, label_id), self.filter == kind, cx).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.set_qa_filter(kind, cx);
-                        }))
-                        .child(label),
+                        }),
+                    ),
                 );
             }
             row
@@ -353,7 +337,7 @@ impl SwarmQaTimelineState {
             QaArtifactKind::Clip => ("video", "agent-swarm-qa-kind-clip"),
         };
         let (status_id, status_tint) = qa_status_style(entry.status, &roles);
-        let ts_text = SharedString::from(format_timestamp_ms(entry.timestamp_ms));
+        let ts_text = SharedString::from(format_timecode_ms(entry.timestamp_ms));
         let line_chip = entry
             .line_id
             .map(|line| SharedString::from(format!("L{line}")));

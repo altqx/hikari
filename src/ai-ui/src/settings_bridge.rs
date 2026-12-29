@@ -303,16 +303,54 @@ pub fn flush_ai_settings_outbound(cx: &mut App) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::settings_page::AiSettingsPageView;
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ai::agent_controller::AgentWorkspaceHost;
+    use hikari_ai::config_store::JsonConfigStore;
     use hikari_ai::features::{AcpAgent, AiFeaturePorts, AiMcpServers};
+    use hikari_ai::providers::{Model, Preset, preset_provider};
     use hikari_ai::settings_controller::AiSettingsController;
     use hikari_settings::{Defaults, WindowId};
     use hikari_shell::{SettingsHandle, SettingsPageState};
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    pub(crate) fn ready_features(
+        cfg_path: PathBuf,
+        cx: &mut TestAppContext,
+    ) -> (AiFeatures, Arc<Mutex<AiSettingsStore>>) {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
+        store
+            .lock()
+            .expect("settings")
+            .set(setting_ids::AI_OFF, false)
+            .expect("ai on");
+        let ports = AiFeaturePorts {
+            config_store: Some(Arc::new(move || {
+                Box::new(JsonConfigStore::new(cfg_path.clone()))
+            })),
+            ..AiFeaturePorts::default()
+        };
+        let features = AiFeatures::new(Arc::clone(&store), ports);
+        if let Some(providers) = features.providers() {
+            let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
+            provider.needs_key = false;
+            provider.models.push(Model {
+                id: "gpt-test".to_owned(),
+                name: "GPT Test".to_owned(),
+                ..Model::default()
+            });
+            providers
+                .lock()
+                .expect("providers")
+                .add(provider, "")
+                .expect("add provider");
+        }
+        (features, store)
+    }
 
     struct TestWorkspaceHost;
     impl AgentWorkspaceHost for TestWorkspaceHost {}

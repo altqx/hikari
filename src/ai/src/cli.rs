@@ -1,7 +1,13 @@
 use crate::HttpFetcher;
+use crate::broker::native;
+use crate::sandbox::spawn_with_retry;
 use hikari_agent_catalog::{
-    canonical_path, detect_shim_manager, normalize_separators, scan_agents,
+    canonical_path, complete_base_name, detect_shim_manager, is_executable_file,
+    normalize_separators, scan_agents,
 };
+use hikari_document::atomic_write;
+use hikari_package_info::{compare_semver, parse_semver};
+use hikari_tool_process::without_console;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -163,14 +169,6 @@ fn directory_of(path: &str) -> String {
     }
 }
 
-fn to_native_separators(path: &str) -> String {
-    if cfg!(windows) {
-        path.replace('/', "\\")
-    } else {
-        path.to_owned()
-    }
-}
-
 fn contains_ci(haystack: &str, needle: &str, ci: bool) -> bool {
     if ci {
         haystack
@@ -278,29 +276,6 @@ fn is_yarn_global_path(s: &str, ci: bool) -> bool {
         || contains_ci(s, "/yarn/data/global/node_modules/", ci)
 }
 
-fn base_name_without_ext(path: &str) -> &str {
-    let file = path.rsplit(['/', '\\']).next().unwrap_or("");
-    match file.rfind('.') {
-        Some(dot) => &file[..dot],
-        None => file,
-    }
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
-}
-
 fn parse_homebrew_keg(r: &str) -> Option<(&str, bool, &str)> {
     for (marker, cask) in [("/Cellar/", false), ("/Caskroom/", true)] {
         if let Some(pos) = r.find(marker) {
@@ -395,7 +370,7 @@ pub fn detect_agent_install(
         && at > 0
     {
         let mut env = BTreeMap::new();
-        env.insert("CODEX_HOME".to_owned(), to_native_separators(&r[..at]));
+        env.insert("CODEX_HOME".to_owned(), native(Path::new(&r[..at])));
         return AgentInstall {
             method: AgentInstallMethod::Native,
             program: path.to_owned(),
@@ -437,7 +412,7 @@ pub fn detect_agent_install(
             host,
         );
     }
-    if base_name_without_ext(&r) == "volta-shim"
+    if complete_base_name(&r) == "volta-shim"
         && !host.volta_home.is_empty()
         && Path::new(&format!(
             "{}/tools/image/packages/{package}",
@@ -465,7 +440,7 @@ pub fn detect_agent_install(
                 "install".to_owned(),
                 "-g".to_owned(),
                 "--prefix".to_owned(),
-                to_native_separators(prefix),
+                native(Path::new(prefix)),
                 latest,
             ],
             "npm",
@@ -569,77 +544,9 @@ pub fn version_in(output: &str) -> String {
     String::new()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SemVer {
-    major: u64,
-    minor: u64,
-    patch: u64,
-    prerelease: Vec<String>,
-}
-
-fn parse_semver(mut text: &str) -> Option<SemVer> {
-    if let Some(rest) = text.strip_prefix('v').or_else(|| text.strip_prefix('V')) {
-        text = rest;
-    }
-    if let Some((before, _)) = text.split_once('+') {
-        text = before;
-    }
-    let (core, prerelease) = match text.split_once('-') {
-        Some((c, pre)) if !pre.is_empty() => (
-            c,
-            pre.split('.').map(str::to_owned).collect::<Vec<String>>(),
-        ),
-        Some(_) => return None,
-        None => (text, Vec::new()),
-    };
-    let mut nums = core.split('.');
-    let major: u64 = nums.next()?.parse().ok()?;
-    let minor: u64 = nums.next()?.parse().ok()?;
-    let patch: u64 = nums.next()?.parse().ok()?;
-    if nums.next().is_some() {
-        return None;
-    }
-    Some(SemVer {
-        major,
-        minor,
-        patch,
-        prerelease,
-    })
-}
-
-fn compare_ident(a: &str, b: &str) -> Ordering {
-    let a_num = !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit());
-    let b_num = !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit());
-    match (a_num, b_num) {
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        (true, true) => a.len().cmp(&b.len()).then_with(|| a.cmp(b)),
-        (false, false) => a.cmp(b),
-    }
-}
-
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
     match (parse_semver(a), parse_semver(b)) {
-        (Some(va), Some(vb)) => {
-            let core = (va.major, va.minor, va.patch).cmp(&(vb.major, vb.minor, vb.patch));
-            if core != Ordering::Equal {
-                return core;
-            }
-            match (va.prerelease.is_empty(), vb.prerelease.is_empty()) {
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => {
-                    for (ia, ib) in va.prerelease.iter().zip(&vb.prerelease) {
-                        let cmp = compare_ident(ia, ib);
-                        if cmp != Ordering::Equal {
-                            return cmp;
-                        }
-                    }
-                    va.prerelease.len().cmp(&vb.prerelease.len())
-                }
-            }
-        }
+        (Some(va), Some(vb)) => compare_semver(&va, &vb),
         _ => a.cmp(b),
     }
 }
@@ -692,33 +599,13 @@ pub fn agent_shim_manager(path: &str) -> &'static str {
     detect_shim_manager(path)
 }
 
-fn spawn_with_retry(cmd: &mut Command) -> std::io::Result<std::process::Child> {
-    for attempt in 0..10 {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
-            Err(err)
-                if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt + 1 < 10 =>
-            {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    cmd.spawn()
-}
-
 pub fn agent_version(path: &str, timeout_ms: u64) -> String {
     let mut cmd = Command::new(path);
     cmd.arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    without_console(&mut cmd);
     let Ok(mut child) = spawn_with_retry(&mut cmd) else {
         return String::new();
     };
@@ -876,14 +763,8 @@ fn read_cache_map(path: &Path) -> Map<String, Value> {
 }
 
 fn write_cache_map(path: &Path, map: &Map<String, Value>) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(bytes) = serde_json::to_vec(&Value::Object(map.clone())) {
-        let tmp = path.with_file_name(format!(".agent-versions.tmp.{}", std::process::id()));
-        if fs::write(&tmp, &bytes).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
+    if let Ok(bytes) = serde_json::to_vec(map) {
+        let _ = atomic_write(path, &bytes, None);
     }
 }
 
@@ -1044,12 +925,7 @@ pub fn run_agent_update(
     for (k, v) in &install.environment {
         cmd.env(k, v);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    without_console(&mut cmd);
     let spawn_res = spawn_with_retry(&mut cmd);
     drop(cmd);
     let Ok(mut child) = spawn_res else {
@@ -1227,7 +1103,7 @@ mod tests {
                 "install".to_owned(),
                 "-g".to_owned(),
                 "--prefix".to_owned(),
-                to_native_separators("/home/u/.npm-global"),
+                native(Path::new("/home/u/.npm-global")),
                 "@anthropic-ai/claude-code@latest".to_owned(),
             ];
             assert_eq!(install.arguments, expected_args);

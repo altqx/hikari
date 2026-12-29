@@ -1,3 +1,4 @@
+use hikari_document::atomic_write;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -217,7 +218,7 @@ pub(crate) fn persist_groups(folder: &Path, groups: &[ThreadGroup]) -> bool {
         groups: sorted,
     };
     match serde_json::to_vec(&file) {
-        Ok(bytes) => crate::atomic_write(&folder.join(GROUPS_FILE), &bytes).is_ok(),
+        Ok(bytes) => atomic_write(&folder.join(GROUPS_FILE), &bytes, None).is_ok(),
         Err(_) => false,
     }
 }

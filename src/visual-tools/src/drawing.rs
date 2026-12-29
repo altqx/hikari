@@ -3,30 +3,27 @@ use std::cell::Cell;
 
 use hikari_seams::{CombineOp, JoinType};
 use hikari_shape::{Point, read_drawing};
-use hikari_subtitle::{Document, IntField, Line, LineId, SharedLine};
+use hikari_subtitle::{Document, Line, LineId, SharedLine};
 
-use crate::clip;
+use crate::clip::{
+    self, PointEdit, PointState, current_text, edited_text, ensure_gesture, find_tag_start, stage,
+};
+use crate::format::atoi_str;
 use crate::shape_presets::{ShapePreset, shape_list_choices};
 use crate::style::{StyleValues, decode_styles};
 use crate::tools::{
-    Family, Key, NamedHandle, Overlay, OverlayLine, OverlayPolygon, Pointer, PointerButton,
-    PointerKind, PointerShape, Segment, SegmentEdit, ToolNotice, ToolOption, ToolOptionKind,
-    ToolValue, ValueEdit, VisualHost, VisualTool, edge_pointer_shape, family_info, is_arrow_key,
-    keys, nudge_direction, parse_value, translation_mode, unit_of,
+    BOTTOM, Family, INSIDE, Key, LEFT, NamedHandle, OUTSIDE, Overlay, OverlayLine, OverlayPolygon,
+    Pointer, PointerButton, PointerKind, PointerShape, RIGHT, Segment, SegmentEdit, TOP,
+    ToolNotice, ToolOption, ToolOptionKind, ToolValue, ValueEdit, VisualHost, VisualTool,
+    edge_pointer_shape, family_info, hit_corners, nudge_direction, parse_value, sort_corners,
+    unit_of,
 };
-use crate::transform::{DrawingTag, FindData, TagFind, TagPattern, parse_drawing_tags};
+use crate::transform::{TagPattern, default_style};
 use crate::vector::{
-    DEFAULT_SMOOTHING, VectorCallbacks, VectorEditor, VectorFrame, VectorPoint, freehand_option,
-    freehand_values, legacy, parse_vector_points, serialize_vector_points, smoothing_of,
+    DEFAULT_SMOOTHING, VectorEditor, VectorFrame, VectorPoint, freehand_values, legacy,
+    parse_vector_points, point_mode_options, serialize_vector_points, set_point_mode, smoothing_of,
 };
 use crate::view::PointF;
-
-const LEFT: i32 = 1;
-const RIGHT: i32 = 2;
-const TOP: i32 = 4;
-const BOTTOM: i32 = 8;
-const INSIDE: i32 = 16;
-const OUTSIDE: i32 = 32;
 
 const SHAPE_RECTANGLE_COLOUR: u32 = 0xFFBB_0000;
 const PREVIEW_BORDER: u32 = 0xFF00_C8FF;
@@ -44,43 +41,9 @@ const PATHFINDER_OPS: [CombineOp; 4] = [
 
 const JOIN_TYPES: [JoinType; 3] = [JoinType::Miter, JoinType::Round, JoinType::Square];
 
-fn find_tag_start(text: &str, pattern: TagPattern<'_>) -> (FindData, bool) {
-    let mut finder = TagFind::default();
-    let ok = finder.find_tag(pattern, text, 1);
-    (finder.result().clone(), ok)
-}
-
-fn replace_found(found: &FindData, replace_txt: &str, text: &mut String) {
-    let mut units: Vec<u16> = text.encode_utf16().collect();
-    if units.is_empty() {
-        *text = format!("{{{replace_txt}}}");
-        return;
-    }
-    let x = found.x.max(0) as usize;
-    let y = found.y.max(0) as usize;
-    if !found.in_bracket {
-        let insert: Vec<u16> = format!("{{{replace_txt}}}").encode_utf16().collect();
-        let pos = x.min(units.len());
-        units.splice(pos..pos, insert);
-        *text = String::from_utf16_lossy(&units);
-        return;
-    }
-    if found.x < found.y {
-        if y + 1 >= units.len() {
-            units.truncate(x.min(units.len()));
-        } else {
-            units.drain(x..=y);
-        }
-    }
-    let insert: Vec<u16> = replace_txt.encode_utf16().collect();
-    let pos = x.min(units.len());
-    units.splice(pos..pos, insert);
-    *text = String::from_utf16_lossy(&units);
-}
-
 fn style_scale(value: &[u8]) -> f64 {
     let text = String::from_utf8_lossy(value);
-    legacy::c_double(&text).unwrap_or_else(|| f64::from(legacy::atoi(&text)))
+    legacy::c_double(&text).unwrap_or_else(|| f64::from(atoi_str(&text)))
 }
 
 fn line_style(document: &Document<SharedLine>, name: &[u8]) -> StyleValues {
@@ -88,88 +51,7 @@ fn line_style(document: &Document<SharedLine>, name: &[u8]) -> StyleValues {
     if let Some(found) = styles.iter().find(|s| s.name == name) {
         return found.clone();
     }
-    if let Some(first) = styles.into_iter().next() {
-        return first;
-    }
-    StyleValues {
-        name: b"Default".to_vec(),
-        fontname: b"Garamond".to_vec(),
-        fontsize: b"40".to_vec(),
-        scale_x: b"100".to_vec(),
-        scale_y: b"100".to_vec(),
-        spacing: b"0".to_vec(),
-        angle: b"0".to_vec(),
-        outline_width: b"2".to_vec(),
-        shadow: b"2".to_vec(),
-        alignment: b"2".to_vec(),
-        margin_left: b"20".to_vec(),
-        margin_right: b"20".to_vec(),
-        margin_vertical: b"20".to_vec(),
-        encoding: b"1".to_vec(),
-        complete: true,
-        ..StyleValues::default()
-    }
-}
-
-fn margin_or(field: &IntField, style_value: &[u8]) -> i32 {
-    if field.value != 0 {
-        field.value as i32
-    } else {
-        legacy::atoi(&String::from_utf8_lossy(style_value))
-    }
-}
-
-fn default_position(line: &Line, style: &StyleValues, an: i32, width: i32, height: i32) -> PointF {
-    let x = if an % 3 == 2 {
-        let ml = margin_or(&line.margin_left, &style.margin_left);
-        let mr = margin_or(&line.margin_right, &style.margin_right);
-        ((width + ml - mr) as f32) / 2.0
-    } else if an % 3 == 0 {
-        (width as f32) - (margin_or(&line.margin_right, &style.margin_right) as f32)
-    } else {
-        margin_or(&line.margin_left, &style.margin_left) as f32
-    };
-    let y = if an < 4 {
-        (height as f32) - (margin_or(&line.margin_vertical, &style.margin_vertical) as f32)
-    } else if an < 7 {
-        (height as f32) / 2.0
-    } else {
-        margin_or(&line.margin_vertical, &style.margin_vertical) as f32
-    };
-    PointF::new(x, y)
-}
-
-fn tokens(text: &str, delimiter: char) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    loop {
-        match text[start..].find(delimiter) {
-            None => {
-                out.push(&text[start..]);
-                break;
-            }
-            Some(rel) => {
-                let at = start + rel;
-                out.push(&text[start..at]);
-                start = at + delimiter.len_utf8();
-                if start == text.len() {
-                    break;
-                }
-            }
-        }
-    }
-    out
-}
-
-fn start_ms(line: &Line) -> i32 {
-    (line.start.value.microseconds() / 1000) as i32
-}
-
-fn end_ms(line: &Line) -> i32 {
-    (line.end.value.microseconds() / 1000) as i32
+    styles.into_iter().next().unwrap_or_else(default_style)
 }
 
 fn record_of(host: &dyn VisualHost, id: LineId) -> Option<Line> {
@@ -182,65 +64,16 @@ fn record_of(host: &dyn VisualHost, id: LineId) -> Option<Line> {
     session.document().line(id).map(|l| (**l).clone())
 }
 
-fn active_record(host: &dyn VisualHost) -> Option<Line> {
+pub(crate) fn active_record(host: &dyn VisualHost) -> Option<Line> {
     record_of(host, host.active_line()?)
 }
 
-fn edits_translation(host: &dyn VisualHost, line: &Line) -> bool {
-    host.session()
-        .is_some_and(|s| translation_mode(s) && !line.translation().is_empty())
-}
-
-fn edited_text(host: &dyn VisualHost, line: &Line) -> String {
-    let bytes = if edits_translation(host, line) {
-        line.translation()
-    } else {
-        &line.text
-    };
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn ensure_gesture(host: &mut dyn VisualHost, began: &mut bool) -> bool {
-    if host.gesture().is_some() {
-        return true;
-    }
-    if *began {
-        return false;
-    }
-    let targets = host.batch_targets();
-    let history = family_info(Family::Drawing).history.to_owned();
-    if host.begin_gesture(targets, history).is_err() {
-        return false;
-    }
-    *began = true;
-    true
-}
-
-fn stage(host: &mut dyn VisualHost, id: LineId, tl: bool, before: &str, after: &str) {
-    if let Some(g) = host.gesture_mut()
-        && (after != before || g.staged(id, tl).is_some())
-    {
-        g.stage(id, after.as_bytes().to_vec(), tl);
-    }
-}
-
-fn current_text(host: &dyn VisualHost, id: LineId) -> Option<(String, String, bool)> {
-    let g = host.gesture()?;
-    let before = g.before(id)?;
-    let tl = edits_translation(host, before);
-    let original = edited_text(host, before);
-    let current = g
-        .staged(id, tl)
-        .map(|b| String::from_utf8_lossy(b).into_owned())
-        .unwrap_or_else(|| original.clone());
-    Some((current, original, tl))
-}
-
 pub mod drawing_tags {
-    use super::{
-        DrawingTag, TagPattern, default_position, end_ms, find_tag_start, line_style,
-        parse_drawing_tags, replace_found, start_ms, style_scale, tokens,
-    };
+    use super::{line_style, style_scale};
+    use crate::clip::find_tag_start;
+    use crate::format::atoi_str;
+    use crate::script::{alignment_of, default_position, end_ms, find_pos_move, start_ms};
+    use crate::transform::{DrawingTag, TagPattern, parse_drawing_tags, tokens_legacy};
     use crate::vector::{VectorPoint, legacy};
     use crate::view::PointF;
     use hikari_cmath_sys::ExactMaths;
@@ -332,38 +165,12 @@ pub mod drawing_tags {
         }
     }
 
-    fn match_pos_or_move(txt: &str) -> Option<&str> {
-        let bytes = txt.as_bytes();
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if bytes[i] == b'\\' {
-                let after = &txt[i + 1..];
-                let prefix = if after.starts_with("pos(") {
-                    4
-                } else if after.starts_with("move(") {
-                    5
-                } else {
-                    i += 1;
-                    continue;
-                };
-                let start = i + 1 + prefix;
-                if let Some(close_rel) = txt[start..].find(')')
-                    && close_rel > 0
-                {
-                    return Some(&txt[start..start + close_rel]);
-                }
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn match_backslash_digits<'a>(txt: &'a str, prefix: &str) -> Option<&'a str> {
+    fn match_drawing_scale(txt: &str) -> Option<&str> {
         let bytes = txt.as_bytes();
         let mut i = 0usize;
         while i < bytes.len() {
             if bytes[i] == b'\\'
-                && let Some(rest) = txt[i + 1..].strip_prefix(prefix)
+                && let Some(rest) = txt[i + 1..].strip_prefix('p')
             {
                 let len = rest.bytes().take_while(u8::is_ascii_digit).count();
                 if len > 0 {
@@ -394,9 +201,9 @@ pub mod drawing_tags {
 
         let mut ppos = PointF::new(0.0, 0.0);
         let mut foundpos = false;
-        if let Some(txtpos) = match_pos_or_move(txt) {
+        if let Some(found) = find_pos_move(txt) {
             let mut ipos = 0usize;
-            for token in tokens(txtpos, ',') {
+            for token in tokens_legacy(found.args, ',', false) {
                 if ipos >= 6 {
                     break;
                 }
@@ -435,8 +242,8 @@ pub mod drawing_tags {
         out.scale.y = (fscy / 100.0) as f32;
 
         let mut dscale = 1i32;
-        if let Some(digits) = match_backslash_digits(txt, "p") {
-            dscale = legacy::atoi(digits);
+        if let Some(digits) = match_drawing_scale(txt) {
+            dscale = atoi_str(digits);
         }
         if dscale > 1 {
             dscale = legacy::to_int(2.0_f32.exact_powf((dscale as f32) - 1.0));
@@ -446,10 +253,7 @@ pub mod drawing_tags {
         out.scale.x /= dscale as f32;
         out.scale.y /= dscale as f32;
 
-        let mut tmpan = legacy::atoi(&String::from_utf8_lossy(&current_style.alignment));
-        if let Some(digits) = match_backslash_digits(txt, "an") {
-            tmpan = legacy::atoi(digits);
-        }
+        let tmpan = alignment_of(&current_style, txt);
         out.alignment = i32::from(tmpan as u8);
         out.position = if foundpos {
             ppos
@@ -519,7 +323,7 @@ pub mod drawing_tags {
         let mut has_p1 = true;
         let (found, isf) = find_tag_start(&txt, TagPattern::DigitsTag("p"));
         if !isf {
-            replace_found(&found, "\\p1", &mut txt);
+            found.replace("\\p1", &mut txt);
             has_p1 = false;
         }
         let (found, isf) = find_tag_start(&txt, TagPattern::PosOrMove);
@@ -529,12 +333,12 @@ pub mod drawing_tags {
                 legacy::getfloat(position.x, "5.3f"),
                 legacy::getfloat(position.y, "5.3f")
             );
-            replace_found(&found, &tag, &mut txt);
+            found.replace(&tag, &mut txt);
         }
         let (found, isf) = find_tag_start(&txt, TagPattern::SingleDigitTag("an"));
         if !isf {
             let tag = format!("\\an{}", legacy::getfloat(alignment as f32, "1.0f"));
-            replace_found(&found, &tag, &mut txt);
+            found.replace(&tag, &mut txt);
         }
 
         let mut units: Vec<u16> = txt.encode_utf16().collect();
@@ -709,12 +513,9 @@ struct DrawingState {
     diff_x: i32,
     diff_y: i32,
     placed: bool,
-    stroke_revision: u64,
     placed_start: usize,
     placed_end: usize,
-    began: bool,
-    in_key: bool,
-    key_commit: bool,
+    edit: PointEdit,
     preview: Vec<Vec<Point>>,
     offset: f64,
     join: JoinType,
@@ -744,12 +545,9 @@ impl Default for DrawingState {
             diff_x: 0,
             diff_y: 0,
             placed: false,
-            stroke_revision: 0,
             placed_start: 0,
             placed_end: 0,
-            began: false,
-            in_key: false,
-            key_commit: false,
+            edit: PointEdit::default(),
             preview: Vec::new(),
             offset: 0.0,
             join: JoinType::Round,
@@ -758,20 +556,6 @@ impl Default for DrawingState {
 }
 
 impl DrawingState {
-    fn frame(&self, host: &dyn VisualHost) -> VectorFrame {
-        let v = host.view();
-        VectorFrame {
-            unit: unit_of(host),
-            coeff_w: v.coeff_w() / self.scale.x,
-            coeff_h: v.coeff_h() / self.scale.y,
-            offset_x: self.x.get(),
-            offset_y: self.y.get(),
-            zoom_move: v.zoom_move(),
-            zoom_scale: v.zoom_scale(),
-            video_rect: v.video_rect(),
-        }
-    }
-
     fn sync_move(&self, host: &dyn VisualHost) {
         let mut mv = self.move_vals.get();
         if self.shape < 0 && mv[6] > 2.0 {
@@ -867,86 +651,17 @@ impl DrawingState {
                 "\\fscx{}",
                 legacy::getfloat(self.shape_scale.x * 100.0, "5.3f")
             );
-            replace_found(&f, &new_tag, txt);
+            f.replace(&new_tag, txt);
             if self.current.mode != ShapePreset::ONLY_SCALE_X {
                 let (f, _) = find_tag_start(txt, TagPattern::NumberTag("fscy"));
                 let new_tag = format!(
                     "\\fscy{}",
                     legacy::getfloat(self.shape_scale.y * 100.0, "5.3f")
                 );
-                replace_found(&f, &new_tag, txt);
+                f.replace(&new_tag, txt);
             }
         }
         (txt.encode_utf16().count() as isize) - (old_len as isize)
-    }
-
-    fn apply(&mut self, editor_points: &[VectorPoint], host: &mut dyn VisualHost, commit: bool) {
-        if commit && self.in_key {
-            self.key_commit = true;
-            return;
-        }
-        if !ensure_gesture(host, &mut self.began) {
-            if commit {
-                self.began = false;
-            }
-            return;
-        }
-        let clip_body = self.body(editor_points);
-        let position = PointF::new(self.x.get() * self.scale.x, self.y.get() * self.scale.y);
-        let targets: Vec<LineId> = host
-            .gesture()
-            .map(|g| g.targets().to_vec())
-            .unwrap_or_default();
-        let has_shape_selection = self.shape_selection != 0;
-        if targets.len() > 1 {
-            for id in targets {
-                let Some((_, original, tl)) = current_text(host, id) else {
-                    continue;
-                };
-                let mut next = drawing_tags::put_drawing(
-                    original.clone(),
-                    &clip_body,
-                    position,
-                    self.alignment,
-                )
-                .text;
-                if has_shape_selection {
-                    self.set_scale_tags(&mut next);
-                }
-                stage(host, id, tl, &original, &next);
-            }
-        } else if !commit
-            && let Some(&id) = targets.first()
-            && let Some((mut current, original, tl)) = current_text(host, id)
-        {
-            let cur_u16_len = current.encode_utf16().count();
-            let clip_u16_len = clip_body.encode_utf16().count();
-            if !self.placed || self.placed_start > cur_u16_len {
-                let mut put =
-                    drawing_tags::put_drawing(current, &clip_body, position, self.alignment);
-                if has_shape_selection {
-                    let shift = self.set_scale_tags(&mut put.text);
-                    put.start = put.start.wrapping_add_signed(shift);
-                }
-                current = put.text;
-                self.placed = true;
-                self.placed_start = put.start;
-                self.placed_end = put.start + clip_u16_len;
-            } else {
-                let mut units: Vec<u16> = current.encode_utf16().collect();
-                let start = self.placed_start.min(units.len());
-                let end = self.placed_end.min(units.len());
-                let rep: Vec<u16> = clip_body.encode_utf16().collect();
-                units.splice(start..end, rep);
-                current = String::from_utf16_lossy(&units);
-                self.placed_end = self.placed_start + clip_u16_len;
-            }
-            stage(host, id, tl, &original, &current);
-        }
-        if commit {
-            self.began = false;
-            let _ = host.commit_gesture();
-        }
     }
 
     fn point_to_video(&self, point: PointF, host: &dyn VisualHost) -> PointF {
@@ -966,72 +681,17 @@ impl DrawingState {
     }
 
     fn hit_test(&mut self, pos: PointF, diff: bool, host: &dyn VisualHost) -> i32 {
-        let (mut result_x, mut result_y, mut result_inside) = (0, 0, 0);
-        let (mut oldpointx, mut oldpointy) = (0, 0);
-        let grab = 5.0 * unit_of(host);
-        for i in 0..2 {
-            let point = self.point_to_video(self.rect[i], host);
-            if (pos.x - point.x).abs() < grab {
-                if diff {
-                    self.diff_x = legacy::to_int(point.x - pos.x);
-                }
-                result_x |= (i as i32) + 1;
-            }
-            if (pos.y - point.y).abs() < grab {
-                if diff {
-                    self.diff_y = legacy::to_int(point.y - pos.y);
-                }
-                result_y |= ((i as i32) + 1) * 4;
-            }
-            if i != 0 {
-                let x_in = result_x != 0
-                    || ((oldpointx as f32) <= point.x
-                        && (oldpointx as f32) <= pos.x
-                        && point.x >= pos.x)
-                    || ((oldpointx as f32) >= point.x
-                        && (oldpointx as f32) >= pos.x
-                        && point.x <= pos.x);
-                result_inside |= if x_in { INSIDE } else { OUTSIDE };
-                // MUST KILL: the y test compares oldpointx with point.x
-                let y_in = result_y != 0
-                    || ((oldpointx as f32) <= point.x
-                        && (oldpointy as f32) <= pos.y
-                        && point.y >= pos.y)
-                    || ((oldpointx as f32) >= point.x
-                        && (oldpointy as f32) >= pos.y
-                        && point.y <= pos.y);
-                result_inside |= if y_in { INSIDE } else { OUTSIDE };
-            } else {
-                oldpointx = legacy::to_int(point.x);
-                oldpointy = legacy::to_int(point.y);
-            }
-        }
-        let mut result_final = if (result_inside & OUTSIDE) != 0 {
-            OUTSIDE
-        } else {
-            INSIDE
-        };
-        if result_final == INSIDE {
-            result_final |= result_x;
-            result_final |= result_y;
-            if result_final > INSIDE {
-                result_final ^= INSIDE;
-            }
-        }
-        result_final
-    }
-
-    fn sort_points(&mut self) {
-        if self.rect[1].y < self.rect[0].y {
-            let tmp = self.rect[0].y;
-            self.rect[0].y = self.rect[1].y;
-            self.rect[1].y = tmp;
-        }
-        if self.rect[1].x < self.rect[0].x {
-            let tmp = self.rect[0].x;
-            self.rect[0].x = self.rect[1].x;
-            self.rect[1].x = tmp;
-        }
+        let corners = self.rect.map(|corner| self.point_to_video(corner, host));
+        let mut diffs = PointF::new(self.diff_x as f32, self.diff_y as f32);
+        let hit = hit_corners(
+            corners,
+            pos,
+            5.0 * unit_of(host),
+            diff.then_some(&mut diffs),
+        );
+        self.diff_x = legacy::to_int(diffs.x);
+        self.diff_y = legacy::to_int(diffs.y);
+        hit
     }
 
     fn set_drawing_scale(&mut self) {
@@ -1086,7 +746,7 @@ impl DrawingState {
         editor_points: &[VectorPoint],
         host: &dyn VisualHost,
     ) -> Vec<Vec<Point>> {
-        if self.shape >= 0 || editor_points.is_empty() {
+        if self.offset == 0.0 || self.shape >= 0 || editor_points.is_empty() {
             return Vec::new();
         }
         let scale = f64::from(self.scale.x + self.scale.y) / 2.0;
@@ -1196,22 +856,92 @@ impl DrawingState {
     }
 }
 
-struct DrawingCallbacks<'a> {
-    state: &'a mut DrawingState,
-    host: &'a mut dyn VisualHost,
-}
-
-impl VectorCallbacks for DrawingCallbacks<'_> {
-    fn apply(&mut self, points: &[VectorPoint], commit: bool) {
-        self.state.apply(points, self.host, commit);
+impl PointState for DrawingState {
+    fn edit(&mut self) -> &mut PointEdit {
+        &mut self.edit
     }
 
-    fn bell(&mut self) {
-        self.host.bell();
+    fn frame(&self, host: &dyn VisualHost) -> VectorFrame {
+        let v = host.view();
+        VectorFrame {
+            unit: unit_of(host),
+            coeff_w: v.coeff_w() / self.scale.x,
+            coeff_h: v.coeff_h() / self.scale.y,
+            offset_x: self.x.get(),
+            offset_y: self.y.get(),
+            zoom_move: v.zoom_move(),
+            zoom_scale: v.zoom_scale(),
+            video_rect: v.video_rect(),
+        }
     }
 
-    fn notice(&mut self, notice: ToolNotice) {
-        self.host.notice(notice);
+    fn apply(&mut self, editor_points: &[VectorPoint], host: &mut dyn VisualHost, commit: bool) {
+        if commit && self.edit.in_key {
+            self.edit.key_commit = true;
+            return;
+        }
+        if !ensure_gesture(host, Family::Drawing, &mut self.edit.began) {
+            if commit {
+                self.edit.began = false;
+            }
+            return;
+        }
+        let clip_body = self.body(editor_points);
+        let position = PointF::new(self.x.get() * self.scale.x, self.y.get() * self.scale.y);
+        let targets: Vec<LineId> = host
+            .gesture()
+            .map(|g| g.targets().to_vec())
+            .unwrap_or_default();
+        let has_shape_selection = self.shape_selection != 0;
+        if targets.len() > 1 {
+            for id in targets {
+                let Some((_, original, tl)) = current_text(host, id) else {
+                    continue;
+                };
+                let mut next = drawing_tags::put_drawing(
+                    original.clone(),
+                    &clip_body,
+                    position,
+                    self.alignment,
+                )
+                .text;
+                if has_shape_selection {
+                    self.set_scale_tags(&mut next);
+                }
+                stage(host, id, tl, &original, &next);
+            }
+        } else if !commit
+            && let Some(&id) = targets.first()
+            && let Some((mut current, original, tl)) = current_text(host, id)
+        {
+            let cur_u16_len = current.encode_utf16().count();
+            let clip_u16_len = clip_body.encode_utf16().count();
+            if !self.placed || self.placed_start > cur_u16_len {
+                let mut put =
+                    drawing_tags::put_drawing(current, &clip_body, position, self.alignment);
+                if has_shape_selection {
+                    let shift = self.set_scale_tags(&mut put.text);
+                    put.start = put.start.wrapping_add_signed(shift);
+                }
+                current = put.text;
+                self.placed = true;
+                self.placed_start = put.start;
+                self.placed_end = put.start + clip_u16_len;
+            } else {
+                let mut units: Vec<u16> = current.encode_utf16().collect();
+                let start = self.placed_start.min(units.len());
+                let end = self.placed_end.min(units.len());
+                let rep: Vec<u16> = clip_body.encode_utf16().collect();
+                units.splice(start..end, rep);
+                current = String::from_utf16_lossy(&units);
+                self.placed_end = self.placed_start + clip_u16_len;
+            }
+            stage(host, id, tl, &original, &current);
+        }
+        if commit {
+            self.edit.began = false;
+            let _ = host.commit_gesture();
+        }
     }
 }
 
@@ -1342,13 +1072,13 @@ impl DrawingTool {
                 {
                     self.state.rect_visible = false;
                 }
-                self.state.sort_points();
+                sort_corners(&mut self.state.rect);
             }
             if self.state.rect_visible {
                 self.state.set_drawing_scale();
                 self.state.apply(&self.editor.points, host, true);
-            } else if host.gesture().is_some() && self.state.began {
-                self.state.began = false;
+            } else if host.gesture().is_some() && self.state.edit.began {
+                self.state.edit.began = false;
                 host.cancel_gesture();
             }
             if !host.has_arrow() {
@@ -1369,7 +1099,7 @@ impl DrawingTool {
             && event.button == PointerButton::Left
             && host.gesture().is_none()
         {
-            self.state.began = false;
+            self.state.edit.began = false;
         }
         if click {
             self.state.shape_grabbed = OUTSIDE;
@@ -1450,15 +1180,6 @@ impl DrawingTool {
         }
     }
 
-    fn commit_points(&mut self, host: &mut dyn VisualHost) {
-        self.state.began = false;
-        self.state.apply(&self.editor.points, host, false);
-        if host.gesture().is_some() {
-            self.state.apply(&self.editor.points, host, true);
-        }
-        self.state.began = false;
-    }
-
     fn commit_contours(
         &mut self,
         result: &[Vec<Point>],
@@ -1510,8 +1231,8 @@ impl VisualTool for DrawingTool {
 
     fn reset(&mut self, host: &mut dyn VisualHost) {
         self.editor.end_drag();
-        self.state.in_key = false;
-        self.state.key_commit = false;
+        self.state.edit.in_key = false;
+        self.state.edit.key_commit = false;
         self.state.placed = false;
         self.change_shape(self.state.shape_selection, false, host);
         self.read_active(host);
@@ -1519,11 +1240,7 @@ impl VisualTool for DrawingTool {
             self.editor.normalise_first();
         }
         self.state.sync_move(host);
-        self.state.preview = if self.state.offset != 0.0 {
-            self.state.offset_result(&self.editor.points, host)
-        } else {
-            Vec::new()
-        };
+        self.state.preview = self.state.offset_result(&self.editor.points, host);
         self.editor.forget_stroke();
         self.editor.smoothing = host
             .freehand_smoothing(self.family())
@@ -1538,35 +1255,7 @@ impl VisualTool for DrawingTool {
             host.tool_changed();
             return;
         }
-        if event.kind == PointerKind::Wheel {
-            if event.control || event.wheel_steps == 0 {
-                return;
-            }
-            self.editor.wheel(event.wheel_steps);
-            host.tool_changed();
-            return;
-        }
-        if event.kind == PointerKind::Press && host.gesture().is_none() {
-            self.state.began = false;
-        }
-        self.state.in_key = false;
-        let stroking = self.editor.stroking();
-        let frame = self.state.frame(host);
-        {
-            let mut cb = DrawingCallbacks {
-                state: &mut self.state,
-                host,
-            };
-            self.editor.pointer(event, &frame, &mut cb);
-        }
-        self.editor.normalise_first();
-        if stroking
-            && !self.editor.stroking()
-            && let Some(session) = host.session()
-        {
-            self.state.stroke_revision = session.revision();
-        }
-        host.tool_changed();
+        self.state.pointer(&mut self.editor, event, host);
     }
 
     fn takes_key(&self, event: &Key) -> bool {
@@ -1576,41 +1265,7 @@ impl VisualTool for DrawingTool {
     fn key(&mut self, event: &Key, host: &mut dyn VisualHost) -> bool {
         // MUST KILL: with a shape chosen, keys move the Line's points but write the shape
         self.state.sync_move(host);
-        let nudge = is_arrow_key(event.key) || event.key == keys::DELETE;
-        if event.release {
-            if !nudge || !self.state.key_commit {
-                return false;
-            }
-            if event.auto_repeat {
-                return true;
-            }
-            self.state.key_commit = false;
-            self.state.in_key = false;
-            if host.gesture().is_some() && self.state.began {
-                self.state.began = false;
-                let _ = host.commit_gesture();
-            }
-            host.tool_changed();
-            return true;
-        }
-        if host.gesture().is_none() {
-            self.state.began = false;
-        }
-        self.state.in_key = true;
-        let frame = self.state.frame(host);
-        let used = {
-            let mut cb = DrawingCallbacks {
-                state: &mut self.state,
-                host,
-            };
-            self.editor.key(event, &frame, &mut cb)
-        };
-        self.state.in_key = false;
-        self.editor.normalise_first();
-        if used {
-            host.tool_changed();
-        }
-        used
+        self.state.key(&mut self.editor, event, host)
     }
 
     fn overlay(&self, host: &dyn VisualHost) -> Overlay {
@@ -1670,31 +1325,8 @@ impl VisualTool for DrawingTool {
     }
 
     fn options(&self, host: &dyn VisualHost) -> Vec<ToolOption> {
-        const MODES: [(&str, &str); 6] = [
-            ("vector-drag", "Move points"),
-            ("vector-line", "Add line"),
-            ("vector-bezier", "Add Bézier curve"),
-            ("vector-bspline", "Add B-spline"),
-            ("vector-point", "Add separate point"),
-            ("vector-delete", "Delete point"),
-        ];
         let free = self.state.shape_selection == 0;
-        let mut out = Vec::with_capacity(11);
-        for (i, &(icon, label)) in MODES.iter().enumerate() {
-            out.push(ToolOption {
-                name: format!("mode{i}"),
-                kind: ToolOptionKind::Toggle,
-                icon_role: icon.to_owned(),
-                tooltip_key: label.to_owned(),
-                checked: free && self.editor.mode == i as i32,
-                enabled: free,
-                group: "Points".to_owned(),
-                ..ToolOption::default()
-            });
-            if i as i32 == VectorEditor::SPLINE {
-                out.push(freehand_option(&self.editor, free));
-            }
-        }
+        let mut out = point_mode_options(&self.editor, free);
         let presets = host.shape_presets().unwrap_or(&[]);
         out.push(ToolOption {
             name: "shape".to_owned(),
@@ -1774,28 +1406,13 @@ impl VisualTool for DrawingTool {
         if self.state.shape_selection != 0 {
             return false;
         }
-        if let Some(digit) = name.strip_prefix("mode")
-            && digit.len() == 1
-        {
-            let b = digit.as_bytes()[0];
-            if (b'0'..=b'5').contains(&b) {
-                self.editor.mode = i32::from(b - b'0');
-                host.tool_changed();
-                return true;
-            }
-        }
-        if name == "freehand" {
-            self.editor.mode = VectorEditor::FREEHAND;
+        if set_point_mode(&mut self.editor, name) {
             host.tool_changed();
             return true;
         }
         if name == "join" && value >= 0 && (value as usize) < JOIN_TYPES.len() {
             self.state.join = JOIN_TYPES[value as usize];
-            self.state.preview = if self.state.offset != 0.0 {
-                self.state.offset_result(&self.editor.points, host)
-            } else {
-                Vec::new()
-            };
+            self.state.preview = self.state.offset_result(&self.editor.points, host);
             host.tool_changed();
             return true;
         }
@@ -1860,11 +1477,13 @@ impl VisualTool for DrawingTool {
         {
             self.editor.smoothing = smoothing;
             host.set_freehand_smoothing(self.family(), smoothing);
-            if self.editor.stroke_curves().is_some() && host.undo_step(self.state.stroke_revision) {
+            if self.editor.stroke_curves().is_some()
+                && host.undo_step(self.state.edit.stroke_revision)
+            {
                 self.editor.refit_stroke();
                 self.state.placed = false;
-                self.commit_points(host);
-                self.state.stroke_revision = host.session().map_or(0, |s| s.revision());
+                self.state.commit_points(&self.editor.points, host);
+                self.state.edit.stroke_revision = host.session().map_or(0, |s| s.revision());
             } else {
                 self.editor.forget_stroke();
             }
@@ -1878,11 +1497,7 @@ impl VisualTool for DrawingTool {
             return false;
         };
         self.state.offset = value;
-        self.state.preview = if self.state.offset != 0.0 {
-            self.state.offset_result(&self.editor.points, host)
-        } else {
-            Vec::new()
-        };
+        self.state.preview = self.state.offset_result(&self.editor.points, host);
         host.tool_changed();
         true
     }
@@ -1898,13 +1513,8 @@ impl VisualTool for DrawingTool {
         } else {
             None
         };
-        self.state.preview = result.unwrap_or_else(|| {
-            if self.state.offset != 0.0 {
-                self.state.offset_result(&self.editor.points, host)
-            } else {
-                Vec::new()
-            }
-        });
+        self.state.preview =
+            result.unwrap_or_else(|| self.state.offset_result(&self.editor.points, host));
     }
 
     fn segment_at(&self, pos: PointF, host: &dyn VisualHost) -> Option<Segment> {
@@ -1929,7 +1539,7 @@ impl VisualTool for DrawingTool {
             return false;
         }
         self.editor.normalise_first();
-        self.commit_points(host);
+        self.state.commit_points(&self.editor.points, host);
         host.tool_changed();
         true
     }

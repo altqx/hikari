@@ -13,6 +13,7 @@
 // DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+use hikari_subtitle::is_space;
 use std::fmt;
 
 const ESC: u8 = b'%';
@@ -82,10 +83,6 @@ fn is_lower(c: u8) -> bool {
 
 fn is_upper(c: u8) -> bool {
     c.is_ascii_uppercase()
-}
-
-fn is_space(c: u8) -> bool {
-    c == b' ' || (b'\t'..=b'\r').contains(&c)
 }
 
 fn is_cntrl(c: u8) -> bool {

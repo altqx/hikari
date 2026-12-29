@@ -2,13 +2,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_ass::{SaveOptions, encode_ass};
+use hikari_audio_core::SharedAudioPeaks;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_fonts::{FontAttachment, FontServicePort};
 use hikari_grammar::GrammarFinding;
 use hikari_hss_session::GeneratedView;
+pub use hikari_lua_protocol::DialogControlInfo;
 use hikari_matroska::ffmpeg::{AudioClipFormat, FfmpegTools, VideoClipFormat, find_ffmpeg};
 use hikari_matroska::mux::{ChapterSourceChoice, MkvToolNixTools, find_mkvtoolnix};
-use hikari_seams::{MorphAnalyzer, RegexEngine, SpellChecker};
+use hikari_seams::{
+    AudioPeaksError as SeamPeaksError, AudioPeaksPort as _, MorphAnalyzer, RegexEngine,
+    SpellChecker,
+};
 use hikari_tools::problems::Problems;
 use hikari_vcs::{AskedGit, VcsFailure, VcsPort};
 use serde_json::Value;
@@ -322,18 +327,6 @@ pub struct MacroInfo {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct DialogControlInfo {
-    pub name: String,
-    pub kind: String,
-    pub label: String,
-    pub hint: String,
-    pub items: Vec<String>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
-    pub step: Option<f64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DialogAnswer {
     pub key: String,
     pub values: serde_json::Map<String, Value>,
@@ -442,10 +435,45 @@ pub struct AudioInfo {
     pub channels: i32,
 }
 
+impl AudioInfo {
+    pub fn of(audio: &SharedAudioPeaks) -> Option<Self> {
+        let audio = audio.audio()?;
+        let rate = i64::from(audio.sample_rate());
+        (rate > 0).then(|| Self {
+            ready: audio.finished(),
+            duration_ms: audio.sample_count() * 1000 / rate,
+            sample_rate: rate,
+            channels: audio.channels(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioPeaks {
     pub min: Vec<i16>,
     pub max: Vec<i16>,
+}
+
+impl AudioPeaks {
+    pub fn of(
+        audio: &SharedAudioPeaks,
+        start_ms: i64,
+        end_ms: i64,
+        buckets: usize,
+    ) -> Result<Self, AudioPeaksError> {
+        audio
+            .peaks(start_ms, end_ms, buckets)
+            .map(|peaks| Self {
+                min: peaks.min,
+                max: peaks.max,
+            })
+            .map_err(|error| match error {
+                SeamPeaksError::NoAudio => AudioPeaksError::Unavailable,
+                SeamPeaksError::Loading | SeamPeaksError::TooLongWhileLoading => {
+                    AudioPeaksError::Loading
+                }
+            })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -736,13 +764,6 @@ pub trait KaraokeHost {
     /// is trusted.
     fn lua_trust(&self) -> hikari_automation::SharedLuaTrust {
         hikari_automation::SharedLuaTrust::default()
-    }
-    fn align(&mut self, _request: &AlignRequest) -> AlignResult {
-        AlignResult {
-            outcome: "missing".to_owned(),
-            message: "No aligner is configured.".to_owned(),
-            words: Vec::new(),
-        }
     }
 }
 

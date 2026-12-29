@@ -22,8 +22,8 @@ use std::sync::atomic::AtomicBool;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, Subscription};
 use hikari_fonts::{
-    FontAttachment, FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment,
-    FontServicePort, ReimportCheck, RequestReport, SystemFace,
+    FontCollection, FontError, FontReport, FontRequest, FontServiceEnvironment, FontServicePort,
+    ReimportCheck, RequestReport, SystemFace,
 };
 use hikari_shell::font_checks::{FontFamiliesWanted, FontFamilyChecks, FontFamilyChecksHandle};
 use hikari_shell::font_scan::FontScanHandle;
@@ -31,9 +31,10 @@ use hikari_shell::{
     CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, SettingsHandle,
     WorkspaceHandle, editbox_selection,
 };
-use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
+use hikari_subtitle::{Document, SharedLine};
 
 pub use catalog_bar_view::FontCatalogBarView;
+pub use catalog_notices::post_file_news;
 pub use catalog_window::{FontCatalogWindowState, FontsFromSubtitlesState};
 pub use catalog_window_view::{
     FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
@@ -54,12 +55,9 @@ pub use picker::{
     FONT_PICKER_DIALOG_ID, FontPickerSampleSource, FontPickerState, FontPickerView,
     open_font_picker,
 };
-pub use tiered_catalogs::{CatalogClash, CatalogKey, CatalogRow};
+pub use tiered_catalogs::{CatalogClash, CatalogKey, CatalogRow, FileNews, NotSaved};
 
 pub const EDITBOX_CHANGE_FONT: &str = "EDITBOX_CHANGE_FONT";
-
-const MAX_DECODED_ATTACHMENTS: usize = 256;
-const MAX_DECODED_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct FontServiceGlobal(pub Arc<dyn FontServicePort>);
 
@@ -160,148 +158,17 @@ impl FontServicePort for FallbackFontService {
     }
 }
 
-/// Decodes embedded ASS `[Fonts]` attachments from parsed document sections.
-pub fn decode_document_font_attachments(parts: &DocumentParts<SharedLine>) -> Vec<FontAttachment> {
-    let mut out = Vec::new();
-    let mut in_fonts = false;
-    let mut current_name: Option<String> = None;
-    let mut encoded = Vec::<u8>::new();
-
-    let flush = |name: &mut Option<String>, buf: &mut Vec<u8>, dest: &mut Vec<FontAttachment>| {
-        if let Some(font_name) = name.take()
-            && dest.len() < MAX_DECODED_ATTACHMENTS
-        {
-            let decoded = decode_ass_uuencode(buf, MAX_DECODED_ATTACHMENT_BYTES);
-            dest.push(FontAttachment {
-                name: font_name,
-                bytes: Arc::from(decoded),
-            });
-        }
-        buf.clear();
-    };
-
-    for section in &parts.sections {
-        if let Some(kind) = AttachmentKind::of_section(section.kind) {
-            if kind == AttachmentKind::Font {
-                in_fonts = true;
-            } else {
-                flush(&mut current_name, &mut encoded, &mut out);
-                in_fonts = false;
-            }
-        } else if !section.continues_attachment() {
-            flush(&mut current_name, &mut encoded, &mut out);
-            in_fonts = false;
-        }
-        if !in_fonts {
-            continue;
-        }
-
-        if section.continues_attachment() && current_name.is_some() {
-            append_uu_line(&section.header, &mut encoded);
-        }
-
-        for record in section.records.iter() {
-            let line = match record {
-                Record::Opaque(op) => {
-                    if let Some(ins) = op.inserted.as_deref() {
-                        ins
-                    } else {
-                        parts
-                            .source
-                            .get(op.span.offset..op.span.offset + op.span.length)
-                            .unwrap_or(&[])
-                    }
-                }
-                _ => continue,
-            };
-            let trimmed = trim_ascii_whitespace(line);
-            if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, b"fontname:") {
-                flush(&mut current_name, &mut encoded, &mut out);
-                let name = String::from_utf8_lossy(trim_ascii_whitespace(rest)).into_owned();
-                if !name.is_empty() {
-                    current_name = Some(name);
-                }
-            } else if current_name.is_some() && !trimmed.is_empty() {
-                append_uu_line(trimmed, &mut encoded);
-            }
-        }
-    }
-    flush(&mut current_name, &mut encoded, &mut out);
-    out
-}
-
-fn trim_ascii_whitespace(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .unwrap_or(bytes.len());
-    let end = bytes
-        .iter()
-        .rposition(|b| !b.is_ascii_whitespace())
-        .map_or(start, |i| i + 1);
-    &bytes[start..end]
-}
-
-fn strip_ascii_prefix_ignore_case<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
-    if bytes.len() < prefix.len() {
-        return None;
-    }
-    if bytes[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&bytes[prefix.len()..])
-    } else {
-        None
-    }
-}
-
-fn append_uu_line(line: &[u8], out: &mut Vec<u8>) {
-    let max_encoded = (MAX_DECODED_ATTACHMENT_BYTES / 3) * 4 + 4;
-    for &b in line {
-        if out.len() >= max_encoded {
-            break;
-        }
-        if (33..=96).contains(&b) {
-            out.push(b);
-        }
-    }
-}
-
-fn decode_ass_uuencode(encoded: &[u8], max_bytes: usize) -> Vec<u8> {
-    let estimated = ((encoded.len() / 4) * 3 + 3).min(max_bytes);
-    let mut out = Vec::with_capacity(estimated);
-    let (chunks, rem) = encoded.as_chunks::<4>();
-    for chunk in chunks {
-        if out.len() + 3 > max_bytes {
-            break;
-        }
-        let a = chunk[0].wrapping_sub(33);
-        let b = chunk[1].wrapping_sub(33);
-        let c = chunk[2].wrapping_sub(33);
-        let d = chunk[3].wrapping_sub(33);
-        out.push((a << 2) | (b >> 4));
-        out.push((b << 4) | (c >> 2));
-        out.push((c << 6) | d);
-    }
-    if rem.len() >= 2 && out.len() < max_bytes {
-        let a = rem[0].wrapping_sub(33);
-        let b = rem[1].wrapping_sub(33);
-        out.push((a << 2) | (b >> 4));
-        if rem.len() == 3 && out.len() < max_bytes {
-            let c = rem[2].wrapping_sub(33);
-            out.push((b << 4) | (c >> 2));
-        }
-    }
-    out
-}
-
 pub fn style_font_values(
     doc: &Document<SharedLine>,
     style_name: &str,
 ) -> hikari_editor_core::FontValues {
     for style in hikari_editor_core::decode_styles(doc) {
-        if style.name == style_name {
+        if String::from_utf8_lossy(&style.name) == style_name {
+            let utf16 =
+                |value: &[u8]| hikari_editor_core::to_utf16(&String::from_utf8_lossy(value));
             return hikari_editor_core::FontValues {
-                name: hikari_editor_core::to_utf16(&style.fontname),
-                size: hikari_editor_core::to_utf16(&style.fontsize),
+                name: utf16(&style.fontname),
+                size: utf16(&style.fontsize),
                 bold: style.bold,
                 italic: style.italic,
                 underline: style.underline,

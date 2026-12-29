@@ -1,6 +1,7 @@
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
-use hikari_editor_core::micro_dvd_field_time;
-use hikari_subtitle::{DocumentTime, FrameRate, LineId, SharedLine, SubtitleFormat, TimeField};
+use hikari_subtitle::{
+    DocumentTime, FrameRate, LineId, SharedLine, SubtitleFormat, TimeField, micro_dvd_field_time,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const US_PER_MS: i64 = 1000;

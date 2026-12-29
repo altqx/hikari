@@ -9,20 +9,17 @@ pub use groups::{
     normalize_episode_key, plan_episode_auto_grouping,
 };
 
-use fts::FtsIndex;
+use fts::{FtsIndex, clip_chars};
 use groups::{persist_groups, read_groups_file, sort_groups};
+use hikari_document::atomic_write;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, UNIX_EPOCH};
-
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+use std::time::UNIX_EPOCH;
 
 const INDEX_FILE: &str = "index.json";
 const INDEX_VERSION: u32 = 2;
@@ -208,42 +205,6 @@ fn file_stamp(path: &Path) -> Option<(u64, i64, u32)> {
     Some((meta.len(), secs, nanos))
 }
 
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".to_owned());
-    let tmp = path.with_file_name(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
-    let write_res = (|| -> io::Result<()> {
-        let mut file = File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    let mut last_err = None;
-    for attempt in 0..5 {
-        match fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                last_err = Some(err);
-                if attempt + 1 < 5 {
-                    thread::sleep(Duration::from_millis(10));
-                }
-            }
-        }
-    }
-    let _ = fs::remove_file(&tmp);
-    Err(last_err.unwrap_or_else(|| io::Error::other("rename failed")))
-}
-
 fn str_field(obj: &Map<String, Value>, key: &str) -> String {
     obj.get(key)
         .and_then(Value::as_str)
@@ -272,29 +233,6 @@ fn f64_field(obj: &Map<String, Value>, key: &str) -> f64 {
     obj.get(key).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-fn collapse_preview(text: &str) -> String {
-    let mut out = String::new();
-    let mut prev_space = false;
-    let mut count = 0usize;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            if !prev_space && !out.is_empty() {
-                out.push(' ');
-                count += 1;
-                prev_space = true;
-            }
-        } else {
-            out.push(ch);
-            count += 1;
-            prev_space = false;
-        }
-        if count >= PREVIEW_CHARS {
-            break;
-        }
-    }
-    out.trim().to_owned()
-}
-
 pub fn derive_preview(value: &Value) -> String {
     let Some(obj) = value.as_object() else {
         return String::new();
@@ -305,7 +243,7 @@ pub fn derive_preview(value: &Value) -> String {
             if matches!(kind, "text" | "user")
                 && let Some(text) = item.get("text").and_then(Value::as_str)
             {
-                let collapsed = collapse_preview(text);
+                let collapsed = clip_chars(text, PREVIEW_CHARS);
                 if !collapsed.is_empty() {
                     return collapsed;
                 }
@@ -317,7 +255,7 @@ pub fn derive_preview(value: &Value) -> String {
             if let Some(parts) = msg.get("parts").and_then(Value::as_array) {
                 for part in parts.iter().rev() {
                     if let Some(text) = part.get("text").and_then(Value::as_str) {
-                        let collapsed = collapse_preview(text);
+                        let collapsed = clip_chars(text, PREVIEW_CHARS);
                         if !collapsed.is_empty() {
                             return collapsed;
                         }
@@ -473,11 +411,6 @@ enum WorkerOp {
     Search {
         query: String,
         filter: ThreadFilter,
-        reply: Sender<Vec<ThreadSearchHit>>,
-    },
-    SearchAsync {
-        query: String,
-        filter: ThreadFilter,
         cb: SearchCallback,
     },
     Flush(Sender<()>),
@@ -516,7 +449,7 @@ fn persist_index(folder: &Path, entries: &HashMap<String, IndexEntry>) {
         threads: list,
     };
     if let Ok(bytes) = serde_json::to_vec(&file) {
-        let _ = atomic_write(&folder.join(INDEX_FILE), &bytes);
+        let _ = atomic_write(&folder.join(INDEX_FILE), &bytes, None);
     }
 }
 
@@ -542,6 +475,13 @@ fn scan_thread_ids(folder: &Path) -> HashSet<String> {
         }
     }
     ids
+}
+
+fn read_snapshot(path: &Path, id: &str) -> Option<(Vec<u8>, Value, ThreadIndexRow)> {
+    let bytes = fs::read(path).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let row = extract_index_row(&value).filter(|row| row.id == id)?;
+    Some((bytes, value, row))
 }
 
 struct WorkerState {
@@ -652,16 +592,9 @@ impl WorkerState {
                 continue;
             }
 
-            let bytes = fs::read(&snap_path).unwrap_or_default();
-            let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            let Some((bytes, value, row)) = read_snapshot(&snap_path, &id) else {
                 continue;
             };
-            let Some(row) = extract_index_row(&value) else {
-                continue;
-            };
-            if row.id != id {
-                continue;
-            }
             let eff_stamp = stamp.unwrap_or((bytes.len() as u64, row.updated, 0));
             if !fts_fresh {
                 self.ensure_fts_loaded()
@@ -700,7 +633,7 @@ impl WorkerState {
             return false;
         }
         let target = self.folder.join(format!("{id}.json"));
-        if atomic_write(&target, json_bytes).is_err() {
+        if atomic_write(&target, json_bytes, None).is_err() {
             return false;
         }
         if let Ok(value) = serde_json::from_slice::<Value>(json_bytes)
@@ -785,18 +718,7 @@ fn worker_loop(folder: PathBuf, rx: mpsc::Receiver<WorkerOp>) {
                 }
                 let _ = done.send(ok);
             }
-            WorkerOp::Search {
-                query,
-                filter,
-                reply,
-            } => {
-                let rows_by_id = state.reconcile();
-                let hits = state
-                    .ensure_fts_loaded()
-                    .search(&query, &filter, &rows_by_id);
-                let _ = reply.send(hits);
-            }
-            WorkerOp::SearchAsync { query, filter, cb } => {
+            WorkerOp::Search { query, filter, cb } => {
                 let rows_by_id = state.reconcile();
                 let hits = state
                     .ensure_fts_loaded()
@@ -873,7 +795,7 @@ impl ThreadStore {
             }
             return reply_rx.recv().unwrap_or(false);
         }
-        atomic_write(&self.folder.join(format!("{id}.json")), json_bytes).is_ok()
+        atomic_write(&self.folder.join(format!("{id}.json")), json_bytes, None).is_ok()
     }
 
     pub fn remove_thread(&self, id: &str) {
@@ -922,23 +844,10 @@ impl ThreadStore {
 
     /// Runs a full-text search on the store's background worker thread and waits for results.
     pub fn search(&self, query: &str, filter: &ThreadFilter) -> Vec<ThreadSearchHit> {
-        if self.folder.as_os_str().is_empty() {
-            return Vec::new();
-        }
-        let Some(tx) = &self.tx else {
-            return Vec::new();
-        };
         let (reply_tx, reply_rx) = mpsc::channel();
-        if tx
-            .send(WorkerOp::Search {
-                query: query.to_owned(),
-                filter: filter.clone(),
-                reply: reply_tx,
-            })
-            .is_err()
-        {
-            return Vec::new();
-        }
+        self.search_async(query, filter.clone(), move |hits| {
+            let _ = reply_tx.send(hits);
+        });
         reply_rx.recv().unwrap_or_default()
     }
 
@@ -955,7 +864,7 @@ impl ThreadStore {
         let Some(tx) = &self.tx else {
             return false;
         };
-        tx.send(WorkerOp::SearchAsync {
+        tx.send(WorkerOp::Search {
             query: query.into(),
             filter,
             cb: Box::new(cb),
@@ -1006,16 +915,9 @@ impl ThreadStore {
             }
 
             dirty = true;
-            let bytes = fs::read(&snap_path).unwrap_or_default();
-            let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            let Some((_, _, row)) = read_snapshot(&snap_path, &id) else {
                 continue;
             };
-            let Some(row) = extract_index_row(&value) else {
-                continue;
-            };
-            if row.id != id {
-                continue;
-            }
             rows.push(row.clone());
             if let Some((len, secs, nanos)) = stamp {
                 next_entries.push(IndexEntry {
@@ -1060,6 +962,9 @@ impl Drop for ThreadStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
     struct TempDir(PathBuf);
 

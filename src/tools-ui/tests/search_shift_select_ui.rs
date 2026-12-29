@@ -6,13 +6,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
+use common::{TestEnv, framed, open_ass_in_workspace, setup_env, temp_dir};
+use gpui::{App, AppContext as _, Context, TestAppContext, VisualTestContext};
 use hikari_document::{LineId, Selection};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{
-    CommandAvailability, CommandRegistry, FramedView, SearchHitsGlobal, WorkspaceHandle,
-};
+use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
 use hikari_subtitle::StyleValues;
 use hikari_tools::find_replace::{
     FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
@@ -40,6 +38,33 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,two
 ";
 
+fn find_replace_panel(
+    env: &TestEnv,
+    cx: &mut Context<FindReplacePanelView>,
+) -> FindReplacePanelView {
+    FindReplacePanelView::new(
+        env.workspace.clone(),
+        env.settings.clone(),
+        env.i18n.clone(),
+        env.editor_focus.clone(),
+        cx,
+    )
+}
+
+fn style_manager(
+    styles: PathBuf,
+    env: &TestEnv,
+    cx: &mut Context<StyleManagerView>,
+) -> StyleManagerView {
+    StyleManagerView::new(
+        styles,
+        env.workspace.clone(),
+        env.settings.clone(),
+        env.i18n.clone(),
+        cx,
+    )
+}
+
 #[cfg(unix)]
 #[gpui::test]
 fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
@@ -60,15 +85,7 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
-        let panel = cx.new(|cx| {
-            FindReplacePanelView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let panel = cx.new(|cx| find_replace_panel(&env, cx));
         panel.update(cx, |p, cx| {
             p.open_find(true, cx);
             p.set_find_text("needle", cx);
@@ -114,15 +131,7 @@ fn a_result_in_a_closed_file_opens_it_once_at_the_found_line(cx: &mut TestAppCon
     let (env, panel) = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         cx.set_global(OpenFoundFile(open_in_tests));
-        let panel = cx.new(|cx| {
-            FindReplacePanelView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let panel = cx.new(|cx| find_replace_panel(&env, cx));
         panel.update(cx, |p, cx| {
             p.set_find_text("two", cx);
             p.set_scope(FindScope::Folder, cx);
@@ -179,15 +188,7 @@ fn replace_all_waits_for_the_style_question_and_skips_filtered_lines(cx: &mut Te
                 .map(|line| line.text.clone())
                 .collect()
         };
-        let panel = cx.new(|cx| {
-            FindReplacePanelView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let panel = cx.new(|cx| find_replace_panel(&env, cx));
         panel.update(cx, |p, cx| {
             p.open_find(true, cx);
             p.set_find_text("o", cx);
@@ -224,15 +225,7 @@ fn replacing_in_open_documents_never_writes_the_reference(cx: &mut TestAppContex
             let session = env.workspace.read(cx).session(id, cx).expect("open");
             session.document().lines().next().map(|l| l.text.clone())
         };
-        let panel = cx.new(|cx| {
-            FindReplacePanelView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let panel = cx.new(|cx| find_replace_panel(&env, cx));
         panel.update(cx, |p, cx| {
             p.open_find(true, cx);
             p.set_scope(FindScope::OpenDocuments, cx);
@@ -269,15 +262,7 @@ fn marked_matches_follow_the_selection_only_when_the_search_does(cx: &mut TestAp
     let ids: Vec<LineId> = session.read_with(cx, |session, _| {
         session.document().lines().map(|line| line.id).collect()
     });
-    let window = cx.add_window(|_, cx| {
-        FindReplacePanelView::new(
-            env.workspace.clone(),
-            env.settings.clone(),
-            env.i18n.clone(),
-            env.editor_focus.clone(),
-            cx,
-        )
-    });
+    let window = cx.add_window(|_, cx| find_replace_panel(&env, cx));
     let marked = |cx: &mut TestAppContext| {
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -390,25 +375,9 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a . b . c . d . e . f . g . h 
         });
         problems_panel.update(cx, |p, cx| p.sync_sources(cx));
 
-        let style_manager = cx.new(|cx| {
-            StyleManagerView::new(
-                styles_dir.clone(),
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                cx,
-            )
-        });
+        let style_manager = cx.new(|cx| style_manager(styles_dir.clone(), &env, cx));
 
-        let find_panel = cx.new(|cx| {
-            FindReplacePanelView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let find_panel = cx.new(|cx| find_replace_panel(&env, cx));
 
         (
             env.settings,
@@ -749,15 +718,7 @@ fn a_catalogue_style_reaches_every_open_file_and_leaves_same_named_ones(cx: &mut
             open_ass_in_workspace(&env.workspace, &dir, name, &two_style_script(size), cx).0
         };
         let first = open("first.ass", "48", cx);
-        let view = cx.new(|cx| {
-            StyleManagerView::new(
-                dir.join("catalogues"),
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.i18n.clone(),
-                cx,
-            )
-        });
+        let view = cx.new(|cx| style_manager(dir.join("catalogues"), &env, cx));
         let second = open("second.ass", "20", cx);
         view.update(cx, |view, cx| {
             view.leave_for(
@@ -844,15 +805,8 @@ fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
                 let edited =
                     open_ass_in_workspace(&env.workspace, &dir, &file, &two_style_script("48"), cx)
                         .0;
-                let view = cx.new(|cx| {
-                    StyleManagerView::new(
-                        dir.join(format!("styles-{way}-{answer}")),
-                        env.workspace.clone(),
-                        env.settings.clone(),
-                        env.i18n.clone(),
-                        cx,
-                    )
-                });
+                let styles = dir.join(format!("styles-{way}-{answer}"));
+                let view = cx.new(|cx| style_manager(styles, &env, cx));
                 let other = view.update(cx, |view, cx| {
                     let copy_sign = StyleStep::CopyAcross {
                         to: CopyTarget::Catalogue,
@@ -925,10 +879,7 @@ fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestApp
                 .collect::<Vec<_>>()
         };
         let row = |name: &str, size: &str, shadow: &str| (name.into(), size.into(), shadow.into());
-        let view = cx.new(|cx| {
-            let (settings, i18n) = (env.settings.clone(), env.i18n.clone());
-            StyleManagerView::new(dir.join("own"), env.workspace.clone(), settings, i18n, cx)
-        });
+        let view = cx.new(|cx| style_manager(dir.join("own"), &env, cx));
         view.update(cx, |view, cx| {
             let both = StyleStep::Choose {
                 store: false,
@@ -980,11 +931,7 @@ fn the_open_manager_follows_changes_made_elsewhere(cx: &mut TestAppContext) {
             .expect("open")
     });
     cx.run_until_parked();
-    let manager = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| cx.update(|cx| FramedView::<StyleManagerView>::in_window(window, cx)))
-        .expect("the manager's window");
+    let manager = framed::<StyleManagerView>(cx);
     let sizes = |cx: &gpui::App| {
         let styles = document_styles(session.read(cx).session()).expect("ASS styles");
         let bytes = |b: &[u8]| String::from_utf8(b.to_vec()).expect("text");
@@ -1099,13 +1046,7 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
             .expect("open Select lines");
     });
     cx.run_until_parked();
-    let window = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| {
-            cx.update(|cx| FramedView::<SelectLinesDialogView>::in_window(window, cx))
-        })
-        .expect("the Select lines window");
+    let window = framed::<SelectLinesDialogView>(cx);
     let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_input("ähre");
     window
@@ -1183,11 +1124,7 @@ fn resample_keeps_cropping_when_the_target_changes(cx: &mut TestAppContext) {
             .expect("open Resample");
     });
     cx.run_until_parked();
-    let window = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| cx.update(|cx| FramedView::<ResampleDialogView>::in_window(window, cx)))
-        .expect("the Resample window");
+    let window = framed::<ResampleDialogView>(cx);
     window
         .update(cx, |view, window, cx| {
             view.set_target_resolution(1280, 1080, window, cx);
@@ -1225,13 +1162,7 @@ fn select_in_all_tabs_never_changes_the_reference(cx: &mut TestAppContext) {
         (reference, edited)
     });
     cx.run_until_parked();
-    let window = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| {
-            cx.update(|cx| FramedView::<SelectLinesDialogView>::in_window(window, cx))
-        })
-        .expect("the Select lines window");
+    let window = framed::<SelectLinesDialogView>(cx);
     let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_input("one");
     let run = |action, cx: &mut VisualTestContext| {

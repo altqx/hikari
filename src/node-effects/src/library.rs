@@ -2,6 +2,8 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use hikari_document::atomic_write;
+
 use crate::graph::{GraphProblem, NodeGraph, graph_json, is_graph_name, parse_graph};
 use crate::validation::holds_lua;
 
@@ -155,21 +157,11 @@ impl NodeGraphLibrary {
         if lua_asks && !self.mark_lua_asks(name) {
             return false;
         }
-        if fs::create_dir_all(&self.folder).is_err() {
-            return false;
-        }
         let Ok(mut payload) = serde_json::to_string_pretty(&graph_json(graph)) else {
             return false;
         };
         payload.push('\n');
-        let file = self.file_of(name);
-        let partial = self.folder.join(format!("{name}.json.partial"));
-        if fs::write(&partial, payload.as_bytes()).is_err() {
-            let _ = fs::remove_file(&partial);
-            return false;
-        }
-        if fs::rename(&partial, &file).is_err() {
-            let _ = fs::remove_file(&partial);
+        if atomic_write(&self.file_of(name), payload.as_bytes(), None).is_err() {
             return false;
         }
         lua_asks || self.clear_lua_asks(name)

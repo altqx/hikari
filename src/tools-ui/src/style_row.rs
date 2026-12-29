@@ -1,33 +1,32 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontFeatures, FontWeight, IntoElement, ParentElement as _,
-    Pixels, SharedString, Styled as _, Window, accesskit, canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, accesskit, canvas, div, prelude::*, px,
 };
+use hikari_hss_session::HssBinding;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::{over, with_opacity, with_tooltip};
 use hikari_shell::font_checks::font_family_substitute;
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
-    I18nEntity, LocaleDirectionExt as _, TypeRole, UiFont, active_theme, colour_to_rgba,
-    program_direction,
+    DocumentSessionEntity, I18nEntity, LocaleDirectionExt as _, TypeRole, UiFont, active_theme,
+    colour_to_rgba, program_direction,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
+use hikari_tools::style_manager::document_styles;
 
 use crate::qt_controls::{icon, role_px, text_width_at, ui_font_family};
+use crate::style_manager_window::text;
+use crate::style_use::StyleUse;
 
 const SAMPLE_WIDTH: f32 = 64.0;
 const SAMPLE_HEIGHT: f32 = 34.0;
 pub(crate) const ROW_MIN_HEIGHT: f32 = SAMPLE_HEIGHT + 16.0;
 const ROW_RADIUS: f32 = 6.0;
-
-fn tabular_features() -> FontFeatures {
-    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
-    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])))
-        .clone()
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct RowMarks {
@@ -54,6 +53,36 @@ pub(crate) fn included_file_label(rel_path: &str) -> String {
         .unwrap_or_else(|| rel_path.to_owned())
 }
 
+pub(crate) fn document_rows(
+    session: &Entity<DocumentSessionEntity>,
+    style_use: &StyleUse,
+    cx: &mut App,
+) -> Option<Vec<RowData>> {
+    let session = session.read(cx).session();
+    let styles = document_styles(session)?;
+    let mut included_files = HashMap::new();
+    if let Some(binding) = HssBinding::of(session.document()) {
+        for style in &styles {
+            if let Some(file) = binding.included_style_file(session.document(), &style.name) {
+                included_files.insert(style.name.clone(), included_file_label(file));
+            }
+        }
+    }
+    Some(
+        styles
+            .into_iter()
+            .map(|style| RowData {
+                lines: Some(style_use.lines(&style.name)),
+                missing: missing_font(&style, cx),
+                missing_extra_font: None,
+                cloud_fonts: Vec::new(),
+                included_from: included_files.get(&style.name).cloned(),
+                style,
+            })
+            .collect(),
+    )
+}
+
 pub(crate) struct StyleRowOptions<'a> {
     pub id: SharedString,
     pub row: &'a RowData,
@@ -68,10 +97,6 @@ fn label_height(size: gpui::Pixels, window: &Window, cx: &App) -> gpui::Pixels {
     let text = window.text_system();
     let font = text.resolve_font(&font);
     (text.ascent(font, size) + text.descent(font, size).abs()).ceil()
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 pub(crate) fn rgb(colour: StyleColour) -> gpui::Rgba {
@@ -350,7 +375,7 @@ pub(crate) fn style_row(
                 .child(
                     div()
                         .flex_none()
-                        .font_features(tabular_features())
+                        .font_features(tabular_figures())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(size_ink)
                         .whitespace_nowrap()
@@ -362,7 +387,7 @@ pub(crate) fn style_row(
                         meta.child(div().flex_none().child("·")).child(
                             div()
                                 .flex_none()
-                                .font_features(tabular_features())
+                                .font_features(tabular_figures())
                                 .whitespace_nowrap()
                                 .child(count_text),
                         )
@@ -431,7 +456,7 @@ pub(crate) fn style_row(
                 pill.when_some(pill_bg, |pill, bg| pill.bg(bg))
             })
             .text_size(small_px)
-            .font_features(tabular_features())
+            .font_features(tabular_figures())
             .text_color(colour_to_rgba(if lines > 0 {
                 if chosen { roles.text() } else { roles.muted() }
             } else {

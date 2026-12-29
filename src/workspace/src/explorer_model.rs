@@ -117,7 +117,7 @@ struct Node {
     children: Vec<Node>,
 }
 
-fn clean_path(path: &Path) -> PathBuf {
+pub fn clean_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -174,6 +174,16 @@ fn is_same_or_descendant(src: &Path, dst_folder: &Path) -> bool {
         return true;
     }
     false
+}
+
+fn moved_path(path: PathBuf, from: &Path, to: &Path) -> PathBuf {
+    if path == from {
+        to.to_path_buf()
+    } else if let Ok(tail) = path.strip_prefix(from) {
+        to.join(tail)
+    } else {
+        path
+    }
 }
 
 fn split_copy_name(name: &str, is_dir: bool) -> (&str, &str) {
@@ -686,38 +696,25 @@ impl ExplorerModel {
         let mut next_expanded = BTreeSet::new();
         for key in std::mem::take(&mut self.expanded) {
             let mapped = match key {
-                ExpandKey::Folder(p) => {
-                    if p == clean_src {
-                        ExpandKey::Folder(target.to_path_buf())
-                    } else if let Ok(tail) = p.strip_prefix(clean_src) {
-                        ExpandKey::Folder(target.join(tail))
-                    } else {
-                        ExpandKey::Folder(p)
-                    }
-                }
-                ExpandKey::Group(p) => {
-                    if p == clean_src {
-                        ExpandKey::Group(target.to_path_buf())
-                    } else if let Ok(tail) = p.strip_prefix(clean_src) {
-                        ExpandKey::Group(target.join(tail))
-                    } else {
-                        ExpandKey::Group(p)
-                    }
-                }
+                ExpandKey::Folder(p) => ExpandKey::Folder(moved_path(p, clean_src, target)),
+                ExpandKey::Group(p) => ExpandKey::Group(moved_path(p, clean_src, target)),
             };
             next_expanded.insert(mapped);
         }
         self.expanded = next_expanded;
 
-        if !self.current_project_settings
-            && let Some(cur) = &self.current_path
-        {
-            if *cur == clean_src {
-                self.current_path = Some(target.to_path_buf());
-            } else if let Ok(tail) = cur.strip_prefix(clean_src) {
-                self.current_path = Some(target.join(tail));
-            }
+        if !self.current_project_settings {
+            let current = self.current_path.take();
+            self.current_path = current.map(|p| moved_path(p, clean_src, target));
         }
+    }
+
+    fn show_new_entry(&mut self, folder: &Path, entry: &Path) {
+        self.expand_folder_ancestors(folder);
+        self.load_path(folder);
+        self.current_path = Some(entry.to_path_buf());
+        self.current_project_settings = false;
+        self.rebuild();
     }
 
     fn expand_folder_ancestors(&mut self, folder: &Path) {
@@ -799,11 +796,7 @@ impl ExplorerModel {
             let _ = std::fs::remove_file(target);
             return Err(ExplorerOpError::CreateFailed);
         }
-        self.expand_folder_ancestors(clean_folder);
-        self.load_path(clean_folder);
-        self.current_path = Some(target.to_path_buf());
-        self.current_project_settings = false;
-        self.rebuild();
+        self.show_new_entry(clean_folder, target);
         Ok(target.to_path_buf())
     }
 
@@ -821,11 +814,7 @@ impl ExplorerModel {
                 ExplorerOpError::CreateFailed
             }
         })?;
-        self.expand_folder_ancestors(&clean_parent);
-        self.load_path(&clean_parent);
-        self.current_path = Some(target.clone());
-        self.current_project_settings = false;
-        self.rebuild();
+        self.show_new_entry(&clean_parent, &target);
         Ok(target)
     }
 
@@ -927,12 +916,10 @@ impl ExplorerModel {
             }
         }
         if target.starts_with(&self.root) {
-            self.expand_folder_ancestors(&transfer.folder);
-            self.load_path(&transfer.folder);
-            self.current_path = Some(target.clone());
-            self.current_project_settings = false;
+            self.show_new_entry(&transfer.folder, &target);
+        } else {
+            self.rebuild();
         }
-        self.rebuild();
         target
     }
 

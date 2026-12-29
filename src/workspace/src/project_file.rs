@@ -1,7 +1,9 @@
 use crate::project_keys::{KeyName, ProjectKeyNames};
 use crate::toml_file::{
-    edit_toml_file, format_toml_file, from_toml, parse_toml_file, patch_toml_keys,
-    patch_toml_setting, path_of, toml_from_setting, toml_node, toml_value_to_json,
+    edit_toml_file, format_toml_file, patch_toml_keys, patch_toml_setting, path_of,
+};
+use hikari_settings::files::{
+    json_of_toml, parse_toml_document, setting_from_toml, toml_from_setting, toml_node,
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
@@ -104,7 +106,7 @@ impl ProjectFile {
         let mut this = Self::empty(root.into());
         for file in [ProjectFileKind::Shared, ProjectFileKind::Local] {
             let text = read_owned_file(&this.path(file));
-            let table = text.and_then(|text| parse_toml_file(&text, Self::VERSION).ok());
+            let table = text.and_then(|text| parse_toml_document(&text, Self::VERSION).ok());
             this.tables[file.index()] = table.unwrap_or_default();
         }
         this.plugins()
@@ -136,7 +138,7 @@ impl ProjectFile {
         }
         for file in [ProjectFileKind::Local, ProjectFileKind::Shared] {
             if let Some(node) = toml_node(&self.tables[file.index()], setting.id)
-                && from_toml(node).is_some()
+                && setting_from_toml(node).is_some()
             {
                 return Some(file);
             }
@@ -217,7 +219,7 @@ impl ProjectFile {
             }
         }
         for (id, table) in settings {
-            let json = serde_json::to_string(&toml_value_to_json(&toml::Value::Table(table)))
+            let json = serde_json::to_string(&json_of_toml(&toml::Value::Table(table)))
                 .unwrap_or_else(|_| String::from("{}"));
             out.settings_json.insert(id, json);
         }
@@ -357,7 +359,7 @@ impl ProjectFile {
                 }
             }
         }
-        serde_json::to_string(&toml_value_to_json(&toml::Value::Table(merged)))
+        serde_json::to_string(&json_of_toml(&toml::Value::Table(merged)))
             .unwrap_or_else(|_| String::from("{}"))
     }
 
@@ -480,7 +482,7 @@ impl ProjectFile {
         let path = self.path(file);
         let mut parsed_table = None;
         let loaded = load_owned_file_in_place(&path, |text| {
-            let mut table = parse_toml_file(text, Self::VERSION)?;
+            let mut table = parse_toml_document(text, Self::VERSION)?;
             if let Some(renamed) = renamed_export_format(&table)
                 && let Some(export) = table.get_mut("export").and_then(toml::Value::as_table_mut)
             {
@@ -522,7 +524,7 @@ impl ProjectFile {
     fn text_of(&self, kind: ProjectFileKind) -> Option<String> {
         let mut text = format_toml_file(&toml::Table::new(), Self::VERSION);
         let loaded = load_owned_file_in_place(&self.path(kind), |found| {
-            parse_toml_file(found, Self::VERSION)?;
+            parse_toml_document(found, Self::VERSION)?;
             found.clone_into(&mut text);
             Ok(())
         });
@@ -536,7 +538,7 @@ impl ProjectFile {
         if write_in_project(&self.root, &self.path(kind), text.as_bytes()).is_err() {
             return false;
         }
-        if let Ok(parsed) = parse_toml_file(text, Self::VERSION) {
+        if let Ok(parsed) = parse_toml_document(text, Self::VERSION) {
             self.tables[kind.index()] = parsed;
         }
         true
@@ -562,7 +564,7 @@ impl SettingsStorage for ProjectFile {
     fn read(&self, setting: &SettingDefinition) -> Option<SettingValue> {
         let file = self.source(setting)?;
         let node = toml_node(&self.tables[file.index()], setting.id)?;
-        Some(convert(&from_toml(node)?, setting.setting_type))
+        Some(convert(&setting_from_toml(node)?, setting.setting_type))
     }
 
     fn write(&mut self, setting: &SettingDefinition, value: SettingValue) {
@@ -586,7 +588,7 @@ fn renamed_export_format(table: &toml::Table) -> Option<String> {
 }
 
 fn with_current_export_format(text: String) -> String {
-    let Ok(table) = parse_toml_file(&text, ProjectFile::VERSION) else {
+    let Ok(table) = parse_toml_document(&text, ProjectFile::VERSION) else {
         return text;
     };
     let Some(renamed) = renamed_export_format(&table) else {
@@ -679,7 +681,7 @@ fn non_empty_strings(list: &[toml::Value]) -> Vec<String> {
         .collect()
 }
 
-fn clean_path(path: &Path) -> PathBuf {
+pub fn clean_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {

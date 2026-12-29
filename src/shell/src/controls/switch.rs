@@ -15,7 +15,7 @@ const THUMB_INSET: f32 = (SWITCH_HEIGHT - THUMB_SIZE) / 2.0;
 const BORDER_WIDTH: f32 = 1.5;
 const MOVE: Duration = Duration::from_millis(120);
 
-fn lerp_colour(from: Colour, to: Colour, t: f32) -> Colour {
+pub(crate) fn lerp_colour(from: Colour, to: Colour, t: f32) -> Colour {
     let t = t.clamp(0.0, 1.0);
     let mix = |a: u8, b: u8| {
         let v = f32::from(a) + (f32::from(b) - f32::from(a)) * t;
@@ -185,24 +185,6 @@ mod tests {
 
     use super::*;
 
-    fn relative_luminance(c: Colour) -> f32 {
-        let linear = |v: u8| {
-            let s = f32::from(v) / 255.0;
-            if s <= 0.03928 {
-                s / 12.92
-            } else {
-                ((s + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
-    }
-
-    fn contrast_ratio(a: Colour, b: Colour) -> f32 {
-        let (l1, l2) = (relative_luminance(a), relative_luminance(b));
-        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-        (hi + 0.05) / (lo + 0.05)
-    }
-
     #[test]
     fn pill_switch_states_have_distinct_contrast_and_rtl_geometry() {
         for builtin in BuiltinTheme::ALL {
@@ -217,15 +199,15 @@ mod tests {
             assert_eq!(on.track, c.accent, "{builtin:?} ON track uses solid accent");
             assert_eq!(on.thumb, c.on_accent, "{builtin:?} ON thumb uses on_accent");
             assert!(
-                contrast_ratio(on.track, on.thumb) >= 4.5,
+                on.track.contrast_ratio(on.thumb) >= 4.5,
                 "{builtin:?} ON thumb/track contrast too low"
             );
             assert!(
-                contrast_ratio(off.track, off.thumb) >= 3.0,
+                off.track.contrast_ratio(off.thumb) >= 3.0,
                 "{builtin:?} OFF thumb/track contrast too low"
             );
             assert!(
-                contrast_ratio(off.track, off.border) >= 3.0,
+                off.track.contrast_ratio(off.border) >= 3.0,
                 "{builtin:?} OFF border/track contrast too low"
             );
         }

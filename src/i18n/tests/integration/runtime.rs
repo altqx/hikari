@@ -10,23 +10,20 @@ use hikari_i18n::{
     native_name, resolve,
 };
 
-struct TempDir(PathBuf);
+pub(super) struct TempDir(pub(super) PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-i18n-runtime-{}-{}-{n}",
-            std::process::id(),
-            tag
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("hikari-i18n-{}-{}-{n}", std::process::id(), tag));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         Self(dir)
     }
 
-    fn write(&self, rel: &str, content: &str) {
+    pub(super) fn write(&self, rel: &str, content: &str) {
         let path = self.0.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).expect("create parent");
@@ -96,19 +93,6 @@ fn bundled_catalogs_and_lazy_caching() {
             "{locale}: {increase}"
         );
     }
-
-    assert!(i18n.set_language("ja"));
-    assert_eq!(i18n.language(), "ja");
-    assert_eq!(i18n.locale(), "ja");
-    assert_eq!(i18n.get("main-window-file"), "ファイル(&F)");
-    assert_eq!(i18n.get("grid-cut"), "切り取り");
-    assert_eq!(i18n.cached_locale_count(), 9);
-
-    assert!(i18n.set_language("ja_JP"));
-    assert_eq!(i18n.language(), "ja");
-    assert_eq!(i18n.locale(), "ja");
-    assert_eq!(i18n.get("main-window-file"), "ファイル(&F)");
-    assert_eq!(i18n.cached_locale_count(), 9);
 }
 
 #[test]
@@ -193,47 +177,17 @@ fn language_resolution_matches_qt_final() {
     assert_eq!(resolve("zh-TW", &shipped), ("", false));
     assert_eq!(resolve("ja", &shipped), ("", false));
 
-    for tag in [
-        "zh-Hant",
-        "zh_Hant",
-        "zh-Hant-TW",
-        "zh-TW",
-        "zh_TW",
-        "zh-HK",
-        "zh_HK",
-        "zh-MO",
-        "zh_MO",
-    ] {
-        assert_eq!(native_name(tag), Some("繁體中文"), "{tag}");
-    }
-    for tag in [
-        "zh-Hans",
-        "zh_Hans",
-        "zh-Hans-CN",
-        "zh-CN",
-        "zh_CN",
-        "zh-SG",
-        "zh_SG",
-        "zh",
-    ] {
-        assert_eq!(native_name(tag), Some("简体中文"), "{tag}");
-    }
     for (tag, expected) in [
+        ("zh-Hant", "繁體中文"),
+        ("zh-TW", "繁體中文"),
+        ("zh-Hans", "简体中文"),
+        ("zh-CN", "简体中文"),
+        ("zh", "简体中文"),
         ("ru", "Русский"),
-        ("ru_RU", "Русский"),
-        ("ru-RU", "Русский"),
         ("id", "Bahasa Indonesia"),
-        ("id_ID", "Bahasa Indonesia"),
-        ("id-ID", "Bahasa Indonesia"),
         ("ja", "日本語"),
-        ("ja-JP", "日本語"),
-        ("ja_JP", "日本語"),
         ("vi", "Tiếng Việt"),
-        ("vi_VN", "Tiếng Việt"),
-        ("vi-VN", "Tiếng Việt"),
         ("pt", "Português"),
-        ("pt_BR", "Português"),
-        ("pt_PT", "Português"),
     ] {
         assert_eq!(native_name(tag), Some(expected), "{tag}");
     }

@@ -91,22 +91,14 @@ impl SettingsPanelView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, Focusable as _, TestAppContext};
-    use hikari_settings::Defaults;
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use gpui::{Focusable as _, TestAppContext};
 
-    use super::*;
+    use crate::column::tests::{new_settings, open};
 
     #[gpui::test]
     fn the_page_list_works_from_the_keyboard(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let (panel, cx) =
-            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings, cx);
         cx.update(|window, cx| {
             window.activate_window();
             let focus = panel.focus_handle(cx);

@@ -174,6 +174,18 @@ impl Default for DialogControl {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct DialogControlInfo {
+    pub name: String,
+    pub kind: String,
+    pub label: String,
+    pub hint: String,
+    pub items: Vec<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DialogRequest {
     pub controls: Vec<DialogControl>,
     pub buttons: Vec<String>,
@@ -569,12 +581,8 @@ pub fn encode_guard_into(writer: &mut Writer, guard: Option<&ScriptGuard>) {
     let Some(guard) = guard else {
         return;
     };
-    for list in [&guard.free_folders, &guard.approved] {
-        writer.i32(list.len() as i32);
-        for item in list {
-            writer.str(item.as_bytes());
-        }
-    }
+    write_strings(writer, &guard.free_folders);
+    write_strings(writer, &guard.approved);
 }
 
 /// `None` when malformed; `Some(None)` for a script that isn't guarded.
@@ -586,17 +594,9 @@ pub fn decode_guard(reader: &mut Reader<'_>, payload_len: usize) -> Option<Optio
     if guarded == 0 {
         return Some(None);
     }
-    let mut lists = [Vec::new(), Vec::new()];
-    for list in &mut lists {
-        let count = read_count(reader, payload_len, 4)?;
-        for _ in 0..count {
-            list.push(read_string(reader));
-        }
-    }
-    let [free_folders, approved] = lists;
-    reader.ok().then_some(Some(ScriptGuard {
-        free_folders,
-        approved,
+    Some(Some(ScriptGuard {
+        free_folders: read_strings(reader, payload_len)?,
+        approved: read_strings(reader, payload_len)?,
     }))
 }
 
@@ -615,10 +615,7 @@ pub fn encode_info(info: &ScriptInfo) -> Vec<u8> {
             .u8(u8::from(m.has_validate))
             .u8(u8::from(m.has_is_active));
     }
-    writer.i32(info.loaded_files.len() as i32);
-    for f in &info.loaded_files {
-        writer.str(f.as_bytes());
-    }
+    write_strings(&mut writer, &info.loaded_files);
     writer.i32(info.filters.len() as i32);
     for f in &info.filters {
         writer
@@ -653,14 +650,7 @@ pub fn decode_info(payload: &[u8]) -> Option<ScriptInfo> {
             has_is_active: reader.u8() != 0,
         });
     }
-    let n_files = read_count(&mut reader, payload.len(), 4)?;
-    info.loaded_files.reserve(n_files.min(MAX_PREALLOC));
-    for _ in 0..n_files {
-        if !reader.ok() {
-            return None;
-        }
-        info.loaded_files.push(read_string(&mut reader));
-    }
+    info.loaded_files = read_strings(&mut reader, payload.len())?;
     let n_filters = read_count(&mut reader, payload.len(), 13)?;
     info.filters.reserve(n_filters.min(MAX_PREALLOC));
     for _ in 0..n_filters {
@@ -699,11 +689,8 @@ pub fn encode_dialog_request_into(writer: &mut Writer, request: &DialogRequest) 
             .f64(c.number_min)
             .f64(c.number_max)
             .f64(c.step)
-            .u8(u8::from(c.checked))
-            .i32(c.items.len() as i32);
-        for item in &c.items {
-            writer.str(item.as_bytes());
-        }
+            .u8(u8::from(c.checked));
+        write_strings(writer, &c.items);
     }
     writer.i32(request.buttons.len() as i32);
     for (i, button) in request.buttons.iter().enumerate() {
@@ -727,7 +714,7 @@ pub fn decode_dialog_request(payload: &[u8]) -> Option<DialogRequest> {
         if !reader.ok() {
             return None;
         }
-        let mut control = DialogControl {
+        request.controls.push(DialogControl {
             kind: read_string(&mut reader),
             name: read_string(&mut reader),
             hint: read_string(&mut reader),
@@ -745,17 +732,8 @@ pub fn decode_dialog_request(payload: &[u8]) -> Option<DialogRequest> {
             number_max: reader.f64(),
             step: reader.f64(),
             checked: reader.u8() != 0,
-            items: Vec::new(),
-        };
-        let n_items = read_count(&mut reader, payload.len(), 4)?;
-        control.items.reserve(n_items.min(MAX_PREALLOC));
-        for _ in 0..n_items {
-            if !reader.ok() {
-                return None;
-            }
-            control.items.push(read_string(&mut reader));
-        }
-        request.controls.push(control);
+            items: read_strings(&mut reader, payload.len())?,
+        });
     }
     let n_buttons = read_count(&mut reader, payload.len(), 8)?;
     request.buttons.reserve(n_buttons.min(MAX_PREALLOC));
@@ -912,10 +890,7 @@ fn write_lists(
     }
     writer.i32(styles.len() as i32);
     for style in styles {
-        writer.i32(style.fields.len() as i32);
-        for field in &style.fields {
-            writer.str(field.as_bytes());
-        }
+        write_strings(writer, &style.fields);
     }
     writer.i32(dialogues.len() as i32);
     let mut raw_buf = String::with_capacity(128);
@@ -1008,14 +983,7 @@ fn read_lists(
         if !reader.ok() {
             return None;
         }
-        let n_fields = read_count(reader, payload_size, 4)?;
-        let mut fields = Vec::with_capacity(n_fields.min(MAX_PREALLOC));
-        for _ in 0..n_fields {
-            if !reader.ok() {
-                return None;
-            }
-            fields.push(read_string(reader));
-        }
+        let fields = read_strings(reader, payload_size)?;
         styles.push(MacroStyleLine { fields });
     }
     let n_dialogues = read_count(reader, payload_size, 75)?;
@@ -1085,11 +1053,8 @@ pub fn encode_snapshot_into(writer: &mut Writer, snapshot: &MacroSnapshot) {
     }
     writer
         .i32(snapshot.active)
-        .u8(u8::from(snapshot.can_modify))
-        .i32(snapshot.random_seeds.len() as i32);
-    for seed in &snapshot.random_seeds {
-        writer.str(seed.as_bytes());
-    }
+        .u8(u8::from(snapshot.can_modify));
+    write_strings(writer, &snapshot.random_seeds);
 }
 
 pub fn encode_snapshot(snapshot: &MacroSnapshot) -> Vec<u8> {
@@ -1115,15 +1080,8 @@ fn decode_snapshot_inner(
     }
     let active = reader.i32();
     let can_modify = reader.u8() != 0;
-    let n_seeds = read_count(reader, payload_size, 4)?;
-    let mut random_seeds = Vec::with_capacity(n_seeds.min(MAX_PREALLOC));
-    for _ in 0..n_seeds {
-        if !reader.ok() {
-            return None;
-        }
-        random_seeds.push(String::from_utf8_lossy(reader.str()).into_owned());
-    }
-    reader.ok().then_some(MacroSnapshot {
+    let random_seeds = read_strings(reader, payload_size)?;
+    Some(MacroSnapshot {
         revision,
         info,
         styles,

@@ -130,38 +130,6 @@ pub mod legacy {
         Some(if negative { -value } else { value })
     }
 
-    pub fn atoi(text: &str) -> i32 {
-        let bytes = text.as_bytes();
-        let mut i = 0usize;
-        while i < bytes.len() && (bytes[i] == b' ' || (bytes[i] >= b'\t' && bytes[i] <= b'\r')) {
-            i += 1;
-        }
-        let mut negative = false;
-        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
-            negative = bytes[i] == b'-';
-            i += 1;
-        }
-        let mut value: i64 = 0;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            value = value * 10 + i64::from(bytes[i] - b'0');
-            if value > i64::from(i32::MAX) + 1 {
-                value = i64::from(i32::MAX) + 1;
-            }
-            i += 1;
-        }
-        if negative {
-            if value > i64::from(i32::MAX) {
-                i32::MIN
-            } else {
-                -(value as i32)
-            }
-        } else if value > i64::from(i32::MAX) {
-            i32::MAX
-        } else {
-            value as i32
-        }
-    }
-
     pub fn getfloat(value: f32, format: &str) -> String {
         let prec = format
             .rfind('.')
@@ -350,22 +318,16 @@ pub fn flatten_curve(control: &[PointF; 4], bspline: bool) -> Vec<PointF> {
     let (a, b) = if bspline {
         (
             [
-                ((f64::from(x[0]) + 4.0 * f64::from(x[1]) + f64::from(x[2])) / 6.0) as f32,
-                ((-3.0 * f64::from(x[0]) + 3.0 * f64::from(x[2])) / 6.0) as f32,
-                ((3.0 * f64::from(x[0]) - 6.0 * f64::from(x[1]) + 3.0 * f64::from(x[2])) / 6.0)
-                    as f32,
-                ((-f64::from(x[0]) + 3.0 * f64::from(x[1]) - 3.0 * f64::from(x[2])
-                    + f64::from(x[3]))
-                    / 6.0) as f32,
+                (f64::from(x[0] + 4.0 * x[1] + x[2]) / 6.0) as f32,
+                (f64::from(-3.0 * x[0] + 3.0 * x[2]) / 6.0) as f32,
+                (f64::from(3.0 * x[0] - 6.0 * x[1] + 3.0 * x[2]) / 6.0) as f32,
+                (f64::from(-x[0] + 3.0 * x[1] - 3.0 * x[2] + x[3]) / 6.0) as f32,
             ],
             [
-                ((f64::from(y[0]) + 4.0 * f64::from(y[1]) + f64::from(y[2])) / 6.0) as f32,
-                ((-3.0 * f64::from(y[0]) + 3.0 * f64::from(y[2])) / 6.0) as f32,
-                ((3.0 * f64::from(y[0]) - 6.0 * f64::from(y[1]) + 3.0 * f64::from(y[2])) / 6.0)
-                    as f32,
-                ((-f64::from(y[0]) + 3.0 * f64::from(y[1]) - 3.0 * f64::from(y[2])
-                    + f64::from(y[3]))
-                    / 6.0) as f32,
+                (f64::from(y[0] + 4.0 * y[1] + y[2]) / 6.0) as f32,
+                (f64::from(-3.0 * y[0] + 3.0 * y[2]) / 6.0) as f32,
+                (f64::from(3.0 * y[0] - 6.0 * y[1] + 3.0 * y[2]) / 6.0) as f32,
+                (f64::from(-y[0] + 3.0 * y[1] - 3.0 * y[2] + y[3]) / 6.0) as f32,
             ],
         )
     } else {
@@ -526,6 +488,14 @@ impl VectorFrame {
             (((p.y + self.offset_y) / self.coeff_h) - self.zoom_move.y) * self.zoom_scale.y,
         )
     }
+
+    #[inline]
+    fn to_picture(self, device: PointF) -> PointF {
+        PointF::new(
+            (device.x / self.zoom_scale.x) + self.zoom_move.x,
+            (device.y / self.zoom_scale.y) + self.zoom_move.y,
+        )
+    }
 }
 
 pub trait VectorCallbacks {
@@ -636,10 +606,6 @@ impl VectorEditor {
 
     pub const fn stroking(&self) -> bool {
         self.stroking
-    }
-
-    pub const fn grabbed(&self) -> i32 {
-        self.grabbed
     }
 
     pub const fn hovered(&self) -> i32 {
@@ -768,29 +734,14 @@ impl VectorEditor {
         false
     }
 
-    pub fn add_line(&mut self, pos: PointF, whereis: i32, frame: &VectorFrame) {
+    fn add_point(&mut self, pos: PointF, whereis: i32, kind: char, frame: &VectorFrame) {
         let w = whereis as usize;
         self.points.insert(
             w,
             VectorPoint {
                 x: (pos.x * frame.coeff_w) - frame.offset_x,
                 y: (pos.y * frame.coeff_h) - frame.offset_y,
-                kind: 'l',
-                start: true,
-                selected: false,
-            },
-        );
-        self.acpoint = self.points[w];
-    }
-
-    pub fn add_move(&mut self, pos: PointF, whereis: i32, frame: &VectorFrame) {
-        let w = whereis as usize;
-        self.points.insert(
-            w,
-            VectorPoint {
-                x: (pos.x * frame.coeff_w) - frame.offset_x,
-                y: (pos.y * frame.coeff_h) - frame.offset_y,
-                kind: 'm',
+                kind,
                 start: true,
                 selected: false,
             },
@@ -826,46 +777,20 @@ impl VectorEditor {
     }
 
     #[inline]
-    pub fn update_selection_drag(&mut self, x: i32, y: i32, frame: &VectorFrame) {
-        self.x = x;
-        self.y = y;
-        self.selection.right = x;
-        self.selection.bottom = y;
-        self.select_points(frame);
-    }
-
-    #[inline]
-    pub fn hover_move(&mut self, x: i32, y: i32, frame: &VectorFrame) {
-        self.x = x;
-        self.y = y;
-        let zx = if frame.zoom_scale.x == 1.0 {
-            x as f32 + frame.zoom_move.x
-        } else {
-            (x as f32 / frame.zoom_scale.x) + frame.zoom_move.x
-        };
-        let zy = if frame.zoom_scale.y == 1.0 {
-            y as f32 + frame.zoom_move.y
-        } else {
-            (y as f32 / frame.zoom_scale.y) + frame.zoom_move.y
-        };
-        let pos = self.check_pos(PointF::new(zx, zy), frame, false);
+    fn hover(&mut self, at: PointF, leaving: bool, frame: &VectorFrame) -> Option<i32> {
+        let pos = self.check_pos(at, frame, false);
         if pos != -1 {
             self.acpoint = self.points[pos as usize];
             self.lastpos = pos;
         } else if self.lastpos >= 0 && (self.lastpos as usize) < self.points.len() {
             self.lastpos = -1;
         }
-        if self.mode >= 1 && self.mode <= 3 && pos == -1 {
-            if self.points.is_empty() {
-                return;
-            }
-            self.draw_tool_lines = true;
-        } else if self.draw_tool_lines {
-            self.draw_tool_lines = false;
+        let adds_points = self.mode >= 1 && self.mode <= 3 && pos == -1 && !leaving;
+        if adds_points && self.points.is_empty() {
+            return None;
         }
-        if self.mode == 0 || pos != -1 || self.mode > 3 {
-            self.draw_cross = true;
-        }
+        self.draw_tool_lines = adds_points;
+        Some(pos)
     }
 
     pub fn change_selection(&mut self, select: bool) {
@@ -1093,54 +1018,21 @@ impl VectorEditor {
     ) {
         self.x = event.x;
         self.y = event.y;
+        let xy = frame.to_picture(PointF::new(self.x as f32, self.y as f32));
         if event.kind == PointerKind::Move
             && self.draw_selection
             && !self.stroking
             && self.grabbed == -1
         {
-            if !event.left_down {
-                let zx = if frame.zoom_scale.x == 1.0 {
-                    self.x as f32 + frame.zoom_move.x
-                } else {
-                    (self.x as f32 / frame.zoom_scale.x) + frame.zoom_move.x
-                };
-                let zy = if frame.zoom_scale.y == 1.0 {
-                    self.y as f32 + frame.zoom_move.y
-                } else {
-                    (self.y as f32 / frame.zoom_scale.y) + frame.zoom_move.y
-                };
-                let pos = self.check_pos(PointF::new(zx, zy), frame, false);
-                if pos != -1 {
-                    self.acpoint = self.points[pos as usize];
-                    self.lastpos = pos;
-                } else if self.lastpos >= 0 && (self.lastpos as usize) < self.points.len() {
-                    self.lastpos = -1;
-                }
-                if self.mode >= 1 && self.mode <= 3 && pos == -1 {
-                    if self.points.is_empty() {
-                        return;
-                    }
-                    self.draw_tool_lines = true;
-                } else if self.draw_tool_lines {
-                    self.draw_tool_lines = false;
-                }
+            if !event.left_down && self.hover(xy, false, frame).is_none() {
+                return;
             }
             self.selection.right = self.x;
             self.selection.bottom = self.y;
             self.select_points(frame);
             return;
         }
-        let mut zx = if frame.zoom_scale.x == 1.0 {
-            self.x as f32 + frame.zoom_move.x
-        } else {
-            (self.x as f32 / frame.zoom_scale.x) + frame.zoom_move.x
-        };
-        let mut zy = if frame.zoom_scale.y == 1.0 {
-            self.y as f32 + frame.zoom_move.y
-        } else {
-            (self.y as f32 / frame.zoom_scale.y) + frame.zoom_move.y
-        };
-        let xy = PointF::new(zx, zy);
+        let (mut zx, mut zy) = (xy.x, xy.y);
         let press = event.kind == PointerKind::Press;
         let click = press && event.button == PointerButton::Left;
         let leftisdown = event.left_down;
@@ -1150,21 +1042,9 @@ impl VectorEditor {
         let psize = self.points.len();
 
         if !press && !leftisdown {
-            let pos = self.check_pos(xy, frame, false);
-            if pos != -1 {
-                self.acpoint = self.points[pos as usize];
-                self.lastpos = pos;
-            } else if self.lastpos >= 0 && (self.lastpos as usize) < psize {
-                self.lastpos = -1;
-            }
-            if self.mode >= 1 && self.mode <= 3 && pos == -1 && !leaving {
-                if psize < 1 {
-                    return;
-                }
-                self.draw_tool_lines = true;
-            } else if self.draw_tool_lines {
-                self.draw_tool_lines = false;
-            }
+            let Some(pos) = self.hover(xy, leaving, frame) else {
+                return;
+            };
             if !self.draw_selection && (self.mode == 0 || pos != -1 || self.mode > 3) {
                 self.draw_cross = true;
             }
@@ -1271,7 +1151,7 @@ impl VectorEditor {
 
             if self.mode >= 1 && self.mode <= 3 && (self.grabbed == -1 || right) {
                 if self.points.is_empty() {
-                    self.add_move(xy, 0, frame);
+                    self.add_point(xy, 0, 'm', frame);
                     cb.apply(&self.points, false);
                     return;
                 }
@@ -1286,7 +1166,7 @@ impl VectorEditor {
                                 return;
                             }
                         }
-                        self.add_line(xy, pos, frame);
+                        self.add_point(xy, pos, 'l', frame);
                     }
                     Self::BEZIER => {
                         self.add_curve(xy, pos, 'b', frame);
@@ -1332,7 +1212,7 @@ impl VectorEditor {
                         return;
                     }
                 }
-                self.add_move(xy, pos, frame);
+                self.add_point(xy, pos, 'm', frame);
                 cb.apply(&self.points, false);
                 self.mode = Self::LINE;
             } else if self.grabbed == -1 {
@@ -1750,20 +1630,15 @@ impl VectorEditor {
     }
 
     fn to_points(&self, device: PointF, frame: &VectorFrame) -> PointF {
-        let zx = (device.x / frame.zoom_scale.x) + frame.zoom_move.x;
-        let zy = (device.y / frame.zoom_scale.y) + frame.zoom_move.y;
+        let at = frame.to_picture(device);
         PointF::new(
-            (zx * frame.coeff_w) - frame.offset_x,
-            (zy * frame.coeff_h) - frame.offset_y,
+            (at.x * frame.coeff_w) - frame.offset_x,
+            (at.y * frame.coeff_h) - frame.offset_y,
         )
     }
 
     pub fn segment_at(&self, pos: PointF, frame: &VectorFrame) -> Option<Segment> {
-        let zoomed_out = PointF::new(
-            (pos.x / frame.zoom_scale.x) + frame.zoom_move.x,
-            (pos.y / frame.zoom_scale.y) + frame.zoom_move.y,
-        );
-        if self.check_pos(zoomed_out, frame, false) != -1 {
+        if self.check_pos(frame.to_picture(pos), frame, false) != -1 {
             return None;
         }
         let at = self.to_points(pos, frame);
@@ -1892,6 +1767,43 @@ pub fn freehand_option(editor: &VectorEditor, enabled: bool) -> ToolOption {
         group: "Points".to_owned(),
         ..ToolOption::default()
     }
+}
+
+pub(crate) fn point_mode_options(editor: &VectorEditor, enabled: bool) -> Vec<ToolOption> {
+    const MODES: [(&str, &str); 6] = [
+        ("vector-drag", "Move points"),
+        ("vector-line", "Add line"),
+        ("vector-bezier", "Add Bézier curve"),
+        ("vector-bspline", "Add B-spline"),
+        ("vector-point", "Add separate point"),
+        ("vector-delete", "Delete point"),
+    ];
+    let mut out = Vec::with_capacity(11);
+    for (i, &(icon, label)) in MODES.iter().enumerate() {
+        out.push(ToolOption {
+            name: format!("mode{i}"),
+            kind: ToolOptionKind::Toggle,
+            icon_role: icon.to_owned(),
+            tooltip_key: label.to_owned(),
+            checked: enabled && editor.mode == i as i32,
+            enabled,
+            group: "Points".to_owned(),
+            ..ToolOption::default()
+        });
+        if i as i32 == VectorEditor::SPLINE {
+            out.push(freehand_option(editor, enabled));
+        }
+    }
+    out
+}
+
+pub(crate) fn set_point_mode(editor: &mut VectorEditor, option: &str) -> bool {
+    editor.mode = match option.as_bytes() {
+        b"freehand" => VectorEditor::FREEHAND,
+        [b'm', b'o', b'd', b'e', digit @ b'0'..=b'5'] => i32::from(digit - b'0'),
+        _ => return false,
+    };
+    true
 }
 
 pub fn freehand_values(editor: &VectorEditor) -> Vec<ToolValue> {

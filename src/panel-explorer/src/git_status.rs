@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use hikari_theme::{Colour, Roles};
 use hikari_vcs::{FileStatus, FileStatusKind, GitEngine, RepoStatus, in_repo};
+use hikari_workspace::explorer_model::clean_path;
 
 /// Git working-tree decoration for a file or aggregated ancestor folder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -201,16 +202,6 @@ fn classify_status(entry: &FileStatus) -> GitDecoration {
             }
         }
     }
-}
-
-fn clean_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        if !matches!(comp, std::path::Component::CurDir) {
-            out.push(comp);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

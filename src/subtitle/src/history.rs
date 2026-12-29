@@ -271,10 +271,6 @@ impl<L: LinePayload> History<L> {
         self.steps.get(index)
     }
 
-    pub fn steps(&self) -> impl Iterator<Item = &Step<L>> {
-        self.steps.iter()
-    }
-
     /// Oldest steps dropped so far to keep within the budget or the step capacity.
     pub fn dropped_steps(&self) -> usize {
         self.dropped

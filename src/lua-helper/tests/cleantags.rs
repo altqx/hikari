@@ -1,15 +1,8 @@
+mod common;
+
+use common::repo_root;
 use hikari_editor_core::tag_cleanup::{clean_tags, merge_blocks};
 use hikari_luajit::mlua::{Function, Lua};
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
-}
 
 struct CleanTagsLua {
     lua: Lua,

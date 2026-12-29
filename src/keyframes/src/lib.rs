@@ -23,10 +23,7 @@ pub fn parse_reader<R: Read>(mut reader: R) -> io::Result<Vec<i32>> {
     let mut buf = vec![0u8; CHUNK];
     let mut filled = 0usize;
     let mut eof = false;
-
-    let mut format: Option<Format> = None;
-    let mut keyframes = Vec::new();
-    let mut frame = 0i32;
+    let mut parser = Parser::default();
 
     loop {
         if !eof {
@@ -49,39 +46,9 @@ pub fn parse_reader<R: Read>(mut reader: R) -> io::Result<Vec<i32>> {
             continue;
         };
 
-        let mut slice = &buf[..complete_end];
-        if format.is_none() {
-            let mut pos = 0usize;
-            while pos < slice.len() {
-                let end = memchr::memchr(b'\n', &slice[pos..]).map_or(slice.len(), |i| pos + i);
-                let raw = &slice[pos..end];
-                pos = end.saturating_add(1);
-                let line = raw.strip_suffix(b"\r").unwrap_or(raw);
-                if !line.is_empty() {
-                    let Some(detected) = format_of(line) else {
-                        return Ok(Vec::new());
-                    };
-                    format = Some(detected);
-                    break;
-                }
-            }
-            slice = slice.get(pos..).unwrap_or(&[]);
-        }
-
-        if let Some(fmt) = format {
-            match fmt {
-                Format::Aegisub => {
-                    for line in lines(slice) {
-                        let line = line.strip_suffix(b"\r").unwrap_or(line);
-                        if !line.is_empty() {
-                            keyframes.push(atoi(line));
-                        }
-                    }
-                }
-                Format::X264 => parse_x264_chunk(slice, &mut keyframes, &mut frame),
-                Format::Divx => parse_divx_chunk(slice, &mut keyframes, &mut frame),
-                Format::Xvid => parse_xvid_chunk(slice, &mut keyframes, &mut frame),
-            }
+        let is_known_format = parser.feed_whole_lines(&buf[..complete_end]);
+        if !is_known_format {
+            return Ok(Vec::new());
         }
 
         let leftover = filled - complete_end;
@@ -93,7 +60,7 @@ pub fn parse_reader<R: Read>(mut reader: R) -> io::Result<Vec<i32>> {
             break;
         }
     }
-    Ok(keyframes)
+    Ok(parser.keyframes)
 }
 
 /// Aegisub's "# keyframe format v1" file listing `frames`, one per line.
@@ -113,32 +80,47 @@ pub fn format(frames: &[i64]) -> String {
 /// and DivX "##map version". Lines end at `\n`, one `\r` before it is dropped, and empty lines are
 /// skipped.
 pub fn parse(text: &[u8]) -> Vec<i32> {
-    let mut pos = 0usize;
-    let header = loop {
-        if pos >= text.len() {
-            return Vec::new();
+    let mut parser = Parser::default();
+    parser.feed_whole_lines(text);
+    parser.keyframes
+}
+
+#[derive(Default)]
+struct Parser {
+    format: Option<Format>,
+    keyframes: Vec<i32>,
+    frame: i32,
+}
+
+impl Parser {
+    fn feed_whole_lines(&mut self, mut text: &[u8]) -> bool {
+        while self.format.is_none() && !text.is_empty() {
+            let end = memchr::memchr(b'\n', text).unwrap_or(text.len());
+            let line = &text[..end];
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if !line.is_empty() {
+                let Some(detected) = format_of(line) else {
+                    return false;
+                };
+                self.format = Some(detected);
+            }
+            text = text.get(end + 1..).unwrap_or(&[]);
         }
-        let end = memchr::memchr(b'\n', &text[pos..]).map_or(text.len(), |i| pos + i);
-        let raw = &text[pos..end];
-        pos = end.saturating_add(1);
-        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
-        if !line.is_empty() {
-            break line;
+
+        let (keyframes, frame) = (&mut self.keyframes, &mut self.frame);
+        match self.format {
+            Some(Format::Aegisub) => keyframes.extend(
+                lines(text)
+                    .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+                    .filter(|line| !line.is_empty())
+                    .map(atoi),
+            ),
+            Some(Format::X264) => parse_x264_chunk(text, keyframes, frame),
+            Some(Format::Divx) => parse_divx_chunk(text, keyframes, frame),
+            Some(Format::Xvid) => parse_xvid_chunk(text, keyframes, frame),
+            None => {}
         }
-    };
-    let Some(format) = format_of(header) else {
-        return Vec::new();
-    };
-    let rest = text.get(pos..).unwrap_or(&[]);
-    match format {
-        Format::Aegisub => lines(rest)
-            .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
-            .filter(|line| !line.is_empty())
-            .map(atoi)
-            .collect(),
-        Format::X264 => parse_x264(rest),
-        Format::Divx => parse_divx(rest),
-        Format::Xvid => parse_xvid(rest),
+        true
     }
 }
 
@@ -171,13 +153,6 @@ fn parse_x264_chunk(rest: &[u8], keyframes: &mut Vec<i32>, frame: &mut i32) {
     }
 }
 
-fn parse_x264(rest: &[u8]) -> Vec<i32> {
-    let mut keyframes = Vec::with_capacity((rest.len() / 8192).max(16));
-    let mut frame = 0i32;
-    parse_x264_chunk(rest, &mut keyframes, &mut frame);
-    keyframes
-}
-
 fn parse_divx_chunk(rest: &[u8], keyframes: &mut Vec<i32>, frame: &mut i32) {
     for line in lines(rest) {
         if line.contains(&b'I') {
@@ -187,13 +162,6 @@ fn parse_divx_chunk(rest: &[u8], keyframes: &mut Vec<i32>, frame: &mut i32) {
             *frame += 1;
         }
     }
-}
-
-fn parse_divx(rest: &[u8]) -> Vec<i32> {
-    let mut keyframes = Vec::new();
-    let mut frame = 0i32;
-    parse_divx_chunk(rest, &mut keyframes, &mut frame);
-    keyframes
 }
 
 fn parse_xvid_chunk(rest: &[u8], keyframes: &mut Vec<i32>, frame: &mut i32) {
@@ -208,13 +176,6 @@ fn parse_xvid_chunk(rest: &[u8], keyframes: &mut Vec<i32>, frame: &mut i32) {
             _ => {}
         }
     }
-}
-
-fn parse_xvid(rest: &[u8]) -> Vec<i32> {
-    let mut keyframes = Vec::new();
-    let mut frame = 0i32;
-    parse_xvid_chunk(rest, &mut keyframes, &mut frame);
-    keyframes
 }
 
 fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {

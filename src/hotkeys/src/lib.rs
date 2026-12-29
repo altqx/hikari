@@ -11,12 +11,12 @@ pub mod scripts;
 pub use accel::{
     CaptureRefusal, HotkeyCapture, LegacyMacroBinding, accel_of_portable, alias_of_legacy_name,
     display_shortcut, invalid_hotkey_key, legacy_name_of, parse_legacy_script_hotkeys,
-    portable_keys, qt_keys_of_accel, same_chord, shown_keys,
+    portable_keys, qt_keys_of_accel, same_chord, shown_keys, split_accel_parts,
 };
 pub use data::{
     AUDIO_DEFAULTS, AUDIO_ORDER, EDITOR_ORDER, GLOBAL_ORDER, GRID_ORDER, HOTKEY_ACTIONS,
-    HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HotkeyActionDef, HotkeyDefaultDef,
-    MAIN_DEFAULTS, NODE_GRAPH_ORDER, VIDEO_ORDER,
+    HOTKEY_FTL_IDS, HOTKEY_NAMES, HotkeyActionDef, HotkeyDefaultDef, MAIN_DEFAULTS,
+    NODE_GRAPH_ORDER, VIDEO_ORDER,
 };
 pub use ids::{
     AUDIO_COMMIT_ALT_ID, AUDIO_COMMIT_ID, AUDIO_NEXT_ID, FIRST_SCRIPT_HOTKEY_ID,
@@ -38,8 +38,8 @@ pub use list::{
 };
 pub use map::{
     Hotkey, HotkeyMap, RawHotkeyKey, default_hotkey, default_hotkeys, hotkey_label_number,
-    hotkey_lines, load_default_hotkeys, read_hotkey_lines, read_hotkey_lines_for_platform,
-    read_hotkey_lines_raw,
+    hotkey_lines, labelled_action_id, load_default_hotkeys, read_hotkey_lines,
+    read_hotkey_lines_for_platform, read_hotkey_lines_raw,
 };
 pub use scripts::{
     CustomShortcutKind, LegacyScriptImport, MacroProblem, RegisteredMacroCommand,

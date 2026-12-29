@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -18,20 +18,21 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use hikari_shell::{
     DialogContent, FileDialogRole, LocaleDirectionExt as _, lyrics_filters, program_direction,
+    set_setting,
 };
 use hikari_text_encoding::{LyricsEncoding, detect_lyrics_encoding, lyrics_utf8};
 use hikari_theme::UiFont;
 use serde_json::{Map, Value, json};
 
-use super::active_session;
 use super::kit::{
     self, DialogBody, Palette, body_column, button, caption_cells, caption_grid, combo,
     field_error, label, menu_heading, mirrored_row, radio, spin_box, tr, tr_args,
 };
 use super::text_import::{
-    ImportTarget, choose_file, could_not_read, import_target, open_as_new_file,
+    ImportTarget, choose_file, could_not_read, import_target, open_as_new_file, read_capped,
+    target_picker,
 };
-use super::{set_setting_text, setting_text};
+use super::{active_session, setting_text};
 
 const DIALOG_ID: &str = "lyricsImport";
 const PREVIEW_ROWS: usize = 3;
@@ -51,9 +52,8 @@ pub(super) fn pick_and_open(shell: WindowId, cx: &mut App) {
         "documents-import-lyrics",
         FileDialogRole::Custom("lyrics"),
         lyrics_filters(),
-        shell,
         cx,
-        open_path,
+        move |path, cx| open_path(path, shell, cx),
     );
 }
 
@@ -61,7 +61,7 @@ pub(super) fn open_path(path: PathBuf, shell: WindowId, cx: &mut App) {
     let format = path
         .extension()
         .and_then(|e| lyrics_format_of(&e.to_string_lossy().to_lowercase()));
-    let bytes = format.and_then(|_| read_capped(&path).ok());
+    let bytes = format.and_then(|_| read_capped(&path, MAX_LYRICS_FILE_SIZE).ok());
     let (Some(format), Some(bytes)) = (format, bytes) else {
         could_not_read("documents-import-lyrics", &path, cx);
         return;
@@ -70,15 +70,6 @@ pub(super) fn open_path(path: PathBuf, shell: WindowId, cx: &mut App) {
     kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
         LyricsImportDialog::new(path, format, bytes, shell, window, cx)
     });
-}
-
-fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    let mut out = Vec::new();
-    std::fs::File::open(path)?
-        .take(MAX_LYRICS_FILE_SIZE as u64 + 1)
-        .read_to_end(&mut out)?;
-    Ok(out)
 }
 
 /// Why the lyrics file `name` could not be read, in the program language.
@@ -185,7 +176,6 @@ struct LyricsImportDialog {
     preview: Vec<(String, String, String)>,
     problem: Option<SharedString>,
     target: ImportTarget,
-    into_open_file: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -246,7 +236,6 @@ impl LyricsImportDialog {
             lyrics: None,
             preview: Vec::new(),
             problem: None,
-            into_open_file: target.open_file_available,
             target,
             _subs: subs,
         };
@@ -272,7 +261,7 @@ impl LyricsImportDialog {
     }
 
     fn options_changed(&mut self, cx: &mut Context<Self>) {
-        set_setting_text(
+        set_setting(
             ids::LYRICS_IMPORT_OPTIONS,
             json!({ "gapOn": self.gap_on, "gap": self.gap_ms, "lastLine": self.last_line_ms })
                 .to_string(),
@@ -373,13 +362,8 @@ impl LyricsImportDialog {
         let Some(lyrics) = &self.lyrics else {
             return;
         };
-        if self.into_open_file {
-            let style = self
-                .target
-                .styles
-                .get(self.target.style)
-                .cloned()
-                .unwrap_or_else(|| "Default".into());
+        if self.target.into_open_file {
+            let style = self.target.chosen_style();
             let document = SubtitleDocument::new(lyrics.load.document.clone());
             let Some((_, entity)) = active_session(self.shell, cx) else {
                 return;
@@ -618,7 +602,6 @@ impl Render for LyricsImportDialog {
             let more = lyrics.facts.lines.saturating_sub(rows.len());
             (rows, more)
         });
-        let styles = self.target.styles.clone();
         let mut body = body_column(cx)
             .child(grid)
             .children(encrypted)
@@ -638,48 +621,12 @@ impl Render for LyricsImportDialog {
                 });
         }
         if readable {
-            body = body
-                .child(menu_heading(tr(cx, "documents-add-the-lines-to"), cx))
-                .child(radio(
-                    "lyricsImportIntoOpen",
-                    tr(cx, "documents-after-the-last-line-of"),
-                    self.into_open_file,
-                    self.target.open_file_available,
-                    cx.listener(|this, _, _, cx| {
-                        this.into_open_file = this.target.open_file_available;
-                        cx.notify();
-                    }),
-                ))
-                .child(radio(
-                    "lyricsImportIntoNew",
-                    tr(cx, "documents-a-new-file"),
-                    !self.into_open_file,
-                    true,
-                    cx.listener(|this, _, _, cx| {
-                        this.into_open_file = false;
-                        cx.notify();
-                    }),
-                ))
-                .when(self.into_open_file, |d| {
-                    d.child(
-                        mirrored_row(cx)
-                            .items_center()
-                            .gap(px(8.0))
-                            .ms_for(program_direction(cx), px(24.0))
-                            .child(label(tr(cx, "documents-style")))
-                            .child(combo(
-                                "lyricsImportStyle",
-                                tr(cx, "documents-style"),
-                                &styles,
-                                Some(self.target.style),
-                                Some(220.0),
-                                cx.listener(|this, i: &usize, _, cx| {
-                                    this.target.style = *i;
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-                })
+            let ids = [
+                "lyricsImportIntoOpen",
+                "lyricsImportIntoNew",
+                "lyricsImportStyle",
+            ];
+            body = target_picker(body, &self.target, ids, |this| &mut this.target, cx)
                 .child(menu_heading(tr(cx, "documents-end-times"), cx))
                 .child(radio(
                     "lyricsImportEndAtNext",

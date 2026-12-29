@@ -25,10 +25,9 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, ButtonKind};
 use hikari_shell::{
     CommandRegistry, DialogWindowHandle, EmptyStateView, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nEntity, I18nHandle, LastDirMemory, LayoutDirection,
-    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SaveFileRequest,
-    SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
-    program_direction,
+    FileDialogService, FileFilter, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, SaveFileRequest, SettingsChanged,
+    SettingsHandle, ToastHandle, ToastLevel, active_theme, colour_to_rgba, program_direction,
 };
 use hikari_theme::{TypeRole, UiFontStyled};
 
@@ -67,6 +66,7 @@ pub use composer::ComposerView;
 pub use diff_card::{ChangeCardState, compute_word_diff_runs, word_diff_styled_text};
 pub use header::PanelHeaderView;
 pub use inspector::StudioInspectorView;
+pub(crate) use items::service_name;
 pub use items::{about_name, git_question};
 pub use markdown::{
     InlineSpan, MarkdownBlock, parse_inlines, parse_line_pill_at, parse_markdown,
@@ -80,8 +80,8 @@ pub use streaming_tail::StreamingTailView;
 pub use swarm::{
     BibleFilter, HonyaBibleDrawerState, OutcomeStage, OutcomeWorkGroup, QaFilter, SwarmBoardView,
     SwarmOverviewView, SwarmQaTimelineState, SwarmTab, classify_outcome_stage, format_scope_badge,
-    format_timestamp_ms, group_workers_by_outcome, parse_swarm_model_value,
-    swarm_run_state_label_id, worker_state_label_id,
+    group_workers_by_outcome, parse_swarm_model_value, swarm_run_state_label_id,
+    worker_state_label_id,
 };
 pub use threads::{ThreadRailView, ThreadScope, ThreadStatusFilter};
 pub use timeline::{TimelineRow, TimelineView, build_timeline_rows, is_groupable_read_tool};
@@ -298,8 +298,8 @@ pub struct AgentPanelView {
     side_rail_open: bool,
     inspector_open: bool,
     thread_search: Entity<InputState>,
-    rename_thread_dialog: Option<(Entity<popups::RenameThreadDialogView>, DialogWindowHandle)>,
-    create_group_dialog: Option<(Entity<popups::CreateGroupDialogView>, DialogWindowHandle)>,
+    rename_thread_dialog: Option<(Entity<popups::NamePromptDialogView>, DialogWindowHandle)>,
+    create_group_dialog: Option<(Entity<popups::NamePromptDialogView>, DialogWindowHandle)>,
     delete_thread_dialog: Option<(Entity<popups::DeleteThreadDialogView>, DialogWindowHandle)>,
     model_picker: Entity<ModelPickerView>,
     model_picker_refreshes: Cell<usize>,
@@ -336,6 +336,21 @@ impl Panel for AgentPanelView {
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         tr_cx(cx, "agent-agent")
     }
+}
+
+fn dialog_is_open<V>(dialog: &Option<(Entity<V>, DialogWindowHandle)>, cx: &App) -> bool {
+    dialog
+        .as_ref()
+        .is_some_and(|(_, handle)| handle.is_open(cx))
+}
+
+fn reject_dialog<V>(dialog: &mut Option<(Entity<V>, DialogWindowHandle)>, cx: &mut App) -> bool {
+    let Some((_, handle)) = dialog.take() else {
+        return false;
+    };
+    let was_open = handle.is_open(cx);
+    handle.reject(cx);
+    was_open
 }
 
 impl AgentPanelView {
@@ -517,39 +532,15 @@ impl AgentPanelView {
     }
 
     fn has_modal_dialog_open(&self, cx: &App) -> bool {
-        self.full_access_dialog
-            .as_ref()
-            .is_some_and(|(_, h)| h.is_open(cx))
-            || self
-                .delete_thread_dialog
-                .as_ref()
-                .is_some_and(|(_, h)| h.is_open(cx))
-            || self
-                .rename_thread_dialog
-                .as_ref()
-                .is_some_and(|(_, h)| h.is_open(cx))
-            || self
-                .create_group_dialog
-                .as_ref()
-                .is_some_and(|(_, h)| h.is_open(cx))
+        dialog_is_open(&self.full_access_dialog, cx)
+            || dialog_is_open(&self.delete_thread_dialog, cx)
+            || dialog_is_open(&self.rename_thread_dialog, cx)
+            || dialog_is_open(&self.create_group_dialog, cx)
     }
 
     fn close_all_dialogs(&mut self, cx: &mut App) {
-        if let Some((_, handle)) = self.workflow_manager_dialog.take() {
-            handle.reject(cx);
-        }
-        if let Some((_, handle)) = self.full_access_dialog.take() {
-            handle.reject(cx);
-        }
-        if let Some((_, handle)) = self.delete_thread_dialog.take() {
-            handle.reject(cx);
-        }
-        if let Some((_, handle)) = self.rename_thread_dialog.take() {
-            handle.reject(cx);
-        }
-        if let Some((_, handle)) = self.create_group_dialog.take() {
-            handle.reject(cx);
-        }
+        reject_dialog(&mut self.workflow_manager_dialog, cx);
+        self.dismiss_open_modal_dialog(cx);
     }
 
     pub(super) fn sync_header(&self, cx: &mut Context<Self>) {
@@ -682,29 +673,17 @@ impl AgentPanelView {
     }
 
     pub(super) fn sync_swarm_views(&mut self, cx: &mut Context<Self>) {
-        let snap = self.controller.active_swarm_snapshot();
-        let has_swarm = self.controller.ready() && !self.in_sub_agent() && snap.is_some();
-        let board_count = if has_swarm {
-            snap.as_ref().map_or(0, |s| s.board.len())
-        } else {
-            0
-        };
-        if !has_swarm && self.active_swarm_tab != SwarmTab::Thread {
-            self.active_swarm_tab = SwarmTab::Thread;
-        }
+        self.active_swarm_tab = self.active_swarm_tab();
         self.swarm_overview
             .update(cx, |view, cx| view.sync_from_controller(cx));
         self.swarm_board
             .update(cx, |view, cx| view.sync_from_controller(cx));
-        let presence_changed = self.header.update(cx, |header, cx| {
-            header.sync_swarm(has_swarm, self.active_swarm_tab, board_count, cx)
-        });
-        if presence_changed {
+        if self.sync_swarm_header(cx) {
             cx.notify();
         }
     }
 
-    fn sync_swarm_header(&self, cx: &mut Context<Self>) {
+    fn sync_swarm_header(&self, cx: &mut Context<Self>) -> bool {
         let snap = self.controller.active_swarm_snapshot();
         let has_swarm = self.controller.ready() && !self.in_sub_agent() && snap.is_some();
         let board_count = if has_swarm {
@@ -713,8 +692,8 @@ impl AgentPanelView {
             0
         };
         self.header.update(cx, |header, cx| {
-            header.sync_swarm(has_swarm, self.active_swarm_tab, board_count, cx);
-        });
+            header.sync_swarm(has_swarm, self.active_swarm_tab, board_count, cx)
+        })
     }
 
     pub(super) fn open_swarm_worker_model_picker(
@@ -975,7 +954,7 @@ impl AgentPanelView {
             && !self.controller.thread().is_some_and(|t| t.running)
             && self.double_escape.record_press(now_ms)
         {
-            return self.open_rewind_bar_for_latest(window, cx);
+            return self.open_rewind_bar(None, cx);
         }
         false
     }
@@ -1025,32 +1004,11 @@ impl AgentPanelView {
         }
     }
 
-    fn dismiss_open_modal_dialog(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut closed = false;
-        if let Some((_, handle)) = self.full_access_dialog.take()
-            && handle.is_open(cx)
-        {
-            handle.reject(cx);
-            closed = true;
-        }
-        if let Some((_, handle)) = self.rename_thread_dialog.take()
-            && handle.is_open(cx)
-        {
-            handle.reject(cx);
-            closed = true;
-        }
-        if let Some((_, handle)) = self.create_group_dialog.take()
-            && handle.is_open(cx)
-        {
-            handle.reject(cx);
-            closed = true;
-        }
-        if let Some((_, handle)) = self.delete_thread_dialog.take()
-            && handle.is_open(cx)
-        {
-            handle.reject(cx);
-            closed = true;
-        }
+    fn dismiss_open_modal_dialog(&mut self, cx: &mut App) -> bool {
+        let mut closed = reject_dialog(&mut self.full_access_dialog, cx);
+        closed |= reject_dialog(&mut self.rename_thread_dialog, cx);
+        closed |= reject_dialog(&mut self.create_group_dialog, cx);
+        closed |= reject_dialog(&mut self.delete_thread_dialog, cx);
         closed
     }
 
@@ -1342,9 +1300,7 @@ impl AgentPanelView {
     }
 
     pub fn is_full_access_prompt_open(&self, cx: &App) -> bool {
-        self.full_access_dialog
-            .as_ref()
-            .is_some_and(|(_, handle)| handle.is_open(cx))
+        dialog_is_open(&self.full_access_dialog, cx)
     }
 
     pub fn choose_mode(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1401,14 +1357,8 @@ impl AgentPanelView {
         else {
             return;
         };
-        let role = FileDialogRole::Custom("agentExport");
-        let initial_dir = cx
-            .try_global::<LastDirMemory>()
-            .and_then(|memory| memory.directory_for(role))
-            .map(PathBuf::from)
-            .unwrap_or_default();
         let request = SaveFileRequest {
-            role,
+            role: FileDialogRole::Custom("agentExport"),
             prompt_ftl: Cow::Borrowed("agent-export-as-markdown-cc0fbfd2"),
             filters: vec![FileFilter::new("agent-markdown-md", ["md"])],
             suggested_name: None,
@@ -1419,7 +1369,7 @@ impl AgentPanelView {
         let id = thread.id;
         backend.save_file(
             request,
-            initial_dir,
+            PathBuf::default(),
             prompt,
             cx,
             Box::new(move |outcome, cx| {
@@ -2048,9 +1998,7 @@ mod tests {
 
     use gpui::{TestAppContext, VisualTestContext};
     use hikari_ai::agent_controller::AgentWorkspaceHost;
-    use hikari_ai::config_store::JsonConfigStore;
     use hikari_ai::features::{AiFeaturePorts, AiFeatures};
-    use hikari_ai::providers::{Model, Preset, preset_provider};
     use hikari_ai::thread::ThreadKind;
     use hikari_dock::{
         DockLayout, DockPanelMeta, DockWorkspace, FloatingWindowConfig, PanelCatalog,
@@ -2062,6 +2010,7 @@ mod tests {
 
     use super::*;
     use crate::new_ai_settings_store;
+    use crate::settings_bridge::tests::ready_features;
 
     static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -2146,36 +2095,87 @@ mod tests {
         user_folder: PathBuf,
         cx: &mut TestAppContext,
     ) -> AgentController {
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
-        store
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_OFF, false)
-            .expect("ai on");
-        let cfg_path = user_folder.join("providers.json");
-        let ports = AiFeaturePorts {
-            config_store: Some(Arc::new(move || {
-                Box::new(JsonConfigStore::new(cfg_path.clone()))
-            })),
-            ..AiFeaturePorts::default()
-        };
-        let features = AiFeatures::new(Arc::clone(&store), ports);
-        if let Some(providers) = features.providers() {
-            let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
-            provider.needs_key = false;
-            provider.models.push(Model {
-                id: "gpt-test".to_owned(),
-                name: "GPT Test".to_owned(),
-                ..Model::default()
-            });
-            providers
-                .lock()
-                .expect("providers")
-                .add(provider, "")
-                .expect("add provider");
-        }
+        let (features, store) = ready_features(user_folder.join("providers.json"), cx);
         AgentController::new(features, store, host, Some(user_folder))
+    }
+
+    fn dock_beside_sibling(
+        id: &'static str,
+        agent: Entity<AgentPanelView>,
+        sibling: Entity<SiblingPanel>,
+        window: &mut Window,
+        cx: &mut Context<DockWorkspace>,
+    ) -> DockWorkspace {
+        let agent_entry = DockPanelEntry::new(DockPanelMeta::new(PANEL_AGENT, PANEL_AGENT), agent)
+            .with_self_cached(true);
+        let sibling_entry = DockPanelEntry::new(DockPanelMeta::new("Sibling", "Sibling"), sibling);
+        let catalog = PanelCatalog::new();
+        catalog.insert(agent_entry.clone());
+        catalog.insert(sibling_entry.clone());
+        let agent_view = agent_entry.panel_view();
+        let sibling_view = sibling_entry.panel_view();
+        DockWorkspace::new(
+            id,
+            catalog,
+            move |area, window, cx| {
+                area.update(cx, |area, cx| {
+                    let layout = DockLayout::h_split()
+                        .child(DockLayout::tabs().panel_view(sibling_view, cx), None)
+                        .child(DockLayout::tabs().panel_view(agent_view, cx), None);
+                    area.set_center(layout, window, cx);
+                });
+                WorkspaceEnvelope::new("test", area.read(cx).dump(cx))
+            },
+            SideBarFrameState::with_defaults(&[], &[], 1280.0),
+            FloatingWindowConfig::default(),
+            window,
+            cx,
+        )
+    }
+
+    struct PanelWithDialogs {
+        panel: Entity<AgentPanelView>,
+        dialogs: Entity<hikari_shell::DialogHost>,
+    }
+
+    impl Render for PanelWithDialogs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(self.panel.clone())
+                .child(self.dialogs.clone())
+        }
+    }
+
+    fn open_panel_with_dialogs<'a>(
+        controller: &AgentController,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<AgentPanelView>,
+        Entity<hikari_shell::DialogHost>,
+        &'a mut VisualTestContext,
+    ) {
+        let i18n = cx.update(|cx| {
+            let entity = cx.new(|_| I18nEntity::new(hikari_i18n::I18n::bundled()));
+            cx.set_global(I18nHandle(entity.clone()));
+            entity
+        });
+        let (root, vcx) = cx.add_window_view(|window, cx| PanelWithDialogs {
+            panel: cx.new(|cx| AgentPanelView::new(controller.clone(), window, cx)),
+            dialogs: cx.new(|_| hikari_shell::DialogHost::new(i18n)),
+        });
+        let (panel, dialogs) = vcx.read(|cx| {
+            let root = root.read(cx);
+            (root.panel.clone(), root.dialogs.clone())
+        });
+        settle_dialogs(vcx);
+        (panel, dialogs, vcx)
+    }
+
+    fn settle_dialogs(vcx: &mut VisualTestContext) {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        vcx.run_until_parked();
     }
 
     #[gpui::test]
@@ -2206,36 +2206,7 @@ mod tests {
             });
             agent_slot = Some(agent.clone());
             sibling_slot = Some(sibling.clone());
-
-            let agent_entry =
-                DockPanelEntry::new(DockPanelMeta::new(PANEL_AGENT, PANEL_AGENT), agent)
-                    .with_self_cached(true);
-            let sibling_entry =
-                DockPanelEntry::new(DockPanelMeta::new("Sibling", "Sibling"), sibling);
-
-            let catalog = PanelCatalog::new();
-            catalog.insert(agent_entry.clone());
-            catalog.insert(sibling_entry.clone());
-
-            let agent_view = agent_entry.panel_view();
-            let sibling_view = sibling_entry.panel_view();
-            DockWorkspace::new(
-                "agent-cache-test",
-                catalog,
-                move |area, window, cx| {
-                    area.update(cx, |area, cx| {
-                        let layout = DockLayout::h_split()
-                            .child(DockLayout::tabs().panel_view(sibling_view, cx), None)
-                            .child(DockLayout::tabs().panel_view(agent_view, cx), None);
-                        area.set_center(layout, window, cx);
-                    });
-                    WorkspaceEnvelope::new("test", area.read(cx).dump(cx))
-                },
-                SideBarFrameState::with_defaults(&[], &[], 1280.0),
-                FloatingWindowConfig::default(),
-                window,
-                cx,
-            )
+            dock_beside_sibling("agent-cache-test", agent, sibling, window, cx)
         });
 
         let panel = agent_slot.expect("agent panel");
@@ -3480,7 +3451,7 @@ mod tests {
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                assert!(p.open_rewind_for_review_turn(10, window, cx));
+                assert!(p.open_rewind_bar(Some(10), cx));
                 p.execute_rewind(RewindScope::ForkThreadHere, window, cx)
                     .expect("fork thread here");
             })
@@ -3493,7 +3464,7 @@ mod tests {
         controller.open(&thread_id);
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| {
-                assert!(p.open_rewind_for_review_turn(20, window, cx));
+                assert!(p.open_rewind_bar(Some(20), cx));
                 p.execute_rewind(RewindScope::SubtitlesAndChat, window, cx)
                     .expect("subtitles and chat");
             })
@@ -3642,10 +3613,11 @@ mod tests {
         reject_actions.store(true, Ordering::Relaxed);
         vcx.update(|_, cx| {
             timeline.update(cx, |tv, cx| {
-                assert!(!tv.keep_inline_change(1, None, Some(1), cx));
-                assert!(!tv.undo_inline_change(1, None, Some(1), cx));
+                let (kept, undone) = (ChangeCardState::Kept, ChangeCardState::Undone);
+                assert!(!tv.resolve_inline_change(1, None, Some(1), kept, cx));
+                assert!(!tv.resolve_inline_change(1, None, Some(1), undone, cx));
                 assert!(!tv.undo_batch_edit(2, None, Some(1), cx));
-                assert!(!tv.keep_inline_change(1, Some(99), Some(1), cx));
+                assert!(!tv.resolve_inline_change(1, Some(99), Some(1), kept, cx));
                 assert!(!tv.undo_batch_edit(2, Some(105), Some(1), cx));
             });
         });
@@ -3658,8 +3630,8 @@ mod tests {
         reject_actions.store(false, Ordering::Relaxed);
         vcx.update(|_, cx| {
             timeline.update(cx, |tv, cx| {
-                tv.toggle_batch_script_expanded(2, cx);
-                assert!(tv.keep_inline_change(1, Some(99), Some(1), cx));
+                tv.toggle_expanded(2, batch_edit_card::TAG_BATCH_SCRIPT, cx);
+                assert!(tv.resolve_inline_change(1, Some(99), Some(1), ChangeCardState::Kept, cx));
                 assert!(tv.undo_batch_edit(2, Some(105), Some(1), cx));
                 assert!(!tv.undo_batch_edit(2, Some(105), Some(1), cx));
             });
@@ -4741,34 +4713,8 @@ mod tests {
                     renders: Rc::clone(&sibling_renders_for_panel),
                 }
             });
-            let agent_entry =
-                DockPanelEntry::new(DockPanelMeta::new(PANEL_AGENT, PANEL_AGENT), panel)
-                    .with_self_cached(true);
-            let sibling_entry =
-                DockPanelEntry::new(DockPanelMeta::new("Sibling", "Sibling"), sibling);
-            let catalog = PanelCatalog::new();
-            catalog.insert(agent_entry.clone());
-            catalog.insert(sibling_entry.clone());
-            let agent_view = agent_entry.panel_view();
-            let sibling_view = sibling_entry.panel_view();
             let dock_entity = cx.new(|cx| {
-                DockWorkspace::new(
-                    "quick-action-cache-test",
-                    catalog,
-                    move |area, window, cx| {
-                        area.update(cx, |area, cx| {
-                            let layout = DockLayout::h_split()
-                                .child(DockLayout::tabs().panel_view(sibling_view, cx), None)
-                                .child(DockLayout::tabs().panel_view(agent_view, cx), None);
-                            area.set_center(layout, window, cx);
-                        });
-                        WorkspaceEnvelope::new("test", area.read(cx).dump(cx))
-                    },
-                    SideBarFrameState::with_defaults(&[], &[], 1280.0),
-                    FloatingWindowConfig::default(),
-                    window,
-                    cx,
-                )
+                dock_beside_sibling("quick-action-cache-test", panel, sibling, window, cx)
             });
             OverlayHostRoot {
                 dock: dock_entity,
@@ -5047,38 +4993,8 @@ mod tests {
         fs::create_dir_all(&project_dir).unwrap();
         let host = Arc::new(TestHost::new(Some(project_dir.to_str().unwrap())));
         let controller = build_ready_controller(host, user_dir.clone(), cx);
-
-        struct PanelWithDialogs {
-            panel: Entity<AgentPanelView>,
-            dialogs: Entity<hikari_shell::DialogHost>,
-        }
-        impl Render for PanelWithDialogs {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .child(self.panel.clone())
-                    .child(self.dialogs.clone())
-            }
-        }
-        let i18n = cx.update(|cx| {
-            let entity = cx.new(|_| I18nEntity::new(hikari_i18n::I18n::bundled()));
-            cx.set_global(I18nHandle(entity.clone()));
-            entity
-        });
-        let (root, vcx) = cx.add_window_view(|window, cx| PanelWithDialogs {
-            panel: cx.new(|cx| AgentPanelView::new(controller.clone(), window, cx)),
-            dialogs: cx.new(|_| hikari_shell::DialogHost::new(i18n.clone())),
-        });
-        let (panel, dialogs) = vcx.read(|cx| {
-            let root = root.read(cx);
-            (root.panel.clone(), root.dialogs.clone())
-        });
-        let settle = |vcx: &mut VisualTestContext| {
-            vcx.run_until_parked();
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            vcx.run_until_parked();
-        };
-        settle(vcx);
+        let (panel, dialogs, vcx) = open_panel_with_dialogs(&controller, cx);
+        let settle = settle_dialogs;
 
         assert_eq!(controller.workflow_templates().len(), 5);
 
@@ -5386,19 +5302,6 @@ mod tests {
 
     #[gpui::test]
     fn agent_panel_modal_dialogs_open_native_dialog_windows(cx: &mut TestAppContext) {
-        struct Host {
-            panel: Entity<AgentPanelView>,
-            dialogs: Entity<hikari_shell::DialogHost>,
-        }
-        impl Render for Host {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .child(self.panel.clone())
-                    .child(self.dialogs.clone())
-            }
-        }
-
         cx.update(|cx| {
             hikari_dock::init(cx);
             ensure_theme_initialized(cx);
@@ -5409,25 +5312,8 @@ mod tests {
         let thread_id = controller.new_thread().expect("thread");
         controller.rename(&thread_id, "Original title");
 
-        let i18n = cx.update(|cx| {
-            let entity = cx.new(|_| I18nEntity::new(hikari_i18n::I18n::bundled()));
-            cx.set_global(I18nHandle(entity.clone()));
-            entity
-        });
-        let (root, vcx) = cx.add_window_view(|window, cx| Host {
-            panel: cx.new(|cx| AgentPanelView::new(controller.clone(), window, cx)),
-            dialogs: cx.new(|_| hikari_shell::DialogHost::new(i18n.clone())),
-        });
-        let (panel, dialogs) = vcx.read(|cx| {
-            let root = root.read(cx);
-            (root.panel.clone(), root.dialogs.clone())
-        });
-        let settle = |vcx: &mut VisualTestContext| {
-            vcx.run_until_parked();
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            vcx.run_until_parked();
-        };
-        settle(vcx);
+        let (panel, dialogs, vcx) = open_panel_with_dialogs(&controller, cx);
+        let settle = settle_dialogs;
 
         vcx.update(|window, cx| {
             panel.update(cx, |p, cx| p.choose_mode("full", window, cx));
@@ -5569,7 +5455,7 @@ mod tests {
         assert_eq!(
             matching_groups.len(),
             1,
-            "Enter or double-commit in CreateGroupDialogView must create exactly one group"
+            "Enter or double-commit in NamePromptDialogView must create exactly one group"
         );
         let group_id = matching_groups[0].id.clone();
         assert_eq!(

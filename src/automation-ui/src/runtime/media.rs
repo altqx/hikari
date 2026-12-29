@@ -10,6 +10,7 @@ use hikari_document::{DocumentId, DocumentSession};
 use hikari_seams::{MediaTimeline, Timecodes};
 use hikari_settings::WindowId;
 use hikari_shell::{WorkspaceEntity, WorkspaceHandle, active_shell_window, media_session_in};
+use hikari_subtitle::gcd_u64;
 
 pub type FrameReply = Box<dyn FnOnce(Option<VideoFrame>)>;
 
@@ -148,14 +149,6 @@ pub(super) fn path_text(path: Option<&Path>) -> String {
         .unwrap_or_default()
 }
 
-fn greatest_common_divisor(a: i32, b: i32) -> i32 {
-    if b == 0 {
-        a.max(1)
-    } else {
-        greatest_common_divisor(b, a % b)
-    }
-}
-
 impl MacroMediaPort for Media<'_> {
     fn frame_times(&self) -> Option<AegisubFrameTimes> {
         self.timeline(|timeline| {
@@ -166,7 +159,7 @@ impl MacroMediaPort for Media<'_> {
     fn video_size(&self) -> Option<VideoSize> {
         self.timeline(|timeline| {
             let video = timeline.video().filter(|v| v.width > 0 && v.height > 0)?;
-            let divisor = greatest_common_divisor(video.width, video.height);
+            let divisor = gcd_u64(video.width as u64, video.height as u64) as i32;
             Some(VideoSize {
                 width: video.width,
                 height: video.height,

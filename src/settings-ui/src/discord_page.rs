@@ -14,12 +14,12 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldInput, SpinBox, SpinBoxEvent, TextField,
     icon_element, label_height, rgba,
 };
-use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, SettingsChanged, program_direction};
+use hikari_shell::{LocaleDirectionExt as _, SettingsChanged, program_direction};
 use hikari_theme::Colour;
 
 use crate::column::CONTENT_X;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{ROW_PAD_X, TEXT_FIELD_WIDTH};
+use crate::qt_page::{ROW_PAD_X, TEXT_FIELD_WIDTH, control_row};
 use crate::sidebar::SIDEBAR_WIDTH_PX;
 
 const ENABLED: &str = "privacy.discordPresence";
@@ -269,21 +269,6 @@ fn measured(element: Div, extent: &Rc<Cell<Extent>>, scrolled: Pixels) -> Div {
     )
 }
 
-fn indented(el: Div, cx: &App) -> Div {
-    match program_direction(cx) {
-        LayoutDirection::Ltr => el.pl(px(INDENT)),
-        LayoutDirection::Rtl => el.pr(px(INDENT)),
-    }
-}
-
-fn row(cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_row_for(program_direction(cx))
-        .items_center()
-        .gap(px(8.0))
-}
-
 fn column(gap: f32) -> Div {
     div().flex().flex_col().gap(px(gap))
 }
@@ -441,7 +426,9 @@ impl SettingsPanelView {
         ));
         let rows = column(8.0)
             .child(self.check(MODE, "options-the-mode", cx).disabled(off))
-            .when(self.is_on(MODE, cx), |el| el.child(indented(modes, cx)))
+            .when(self.is_on(MODE, cx), |el| {
+                el.child(modes.ps_for(program_direction(cx), px(INDENT)))
+            })
             .child(
                 self.check(MODE_ICON, "options-the-mode-s-icon", cx)
                     .disabled(off),
@@ -480,7 +467,7 @@ impl SettingsPanelView {
                     this.put(ACTIVITIES, SettingValue::List(keys), cx);
                 });
             });
-        row(cx)
+        control_row(cx)
             .child(div().w(px(ACTIVITY_CHECK.0)).flex_shrink_0().child(check))
             .child(mode_badge(mode, 20.0, 12.0, window, cx))
             .child(self.caption(mode.name, window, cx).flex_shrink_0())
@@ -538,7 +525,7 @@ impl SettingsPanelView {
                     .text_align_for(program_direction(cx)),
             )
             .child(
-                row(cx)
+                control_row(cx)
                     .child(
                         div().w(px(LINE_WIDTH)).child(
                             TextField::new(format!("setting-{id}"), state)
@@ -563,7 +550,7 @@ impl SettingsPanelView {
         let (details, state) = (views.details.clone(), views.state.clone());
         let can_insert = self.is_on(ENABLED, cx) && views.last_line.is_some();
         let own = (self.stored_text(TEXT, cx) == "own").then(|| {
-            let mut inserts = row(cx)
+            let mut inserts = control_row(cx)
                 .flex_wrap()
                 .items_start()
                 .gap(px(6.0))
@@ -610,7 +597,7 @@ impl SettingsPanelView {
             ))
             .children(own)
             .child(
-                row(cx)
+                control_row(cx)
                     .child(
                         self.caption("options-text-from-plugin", window, cx)
                             .w(px(160.0)),
@@ -650,7 +637,7 @@ impl SettingsPanelView {
         });
         let rows = column(8.0)
             .child(
-                row(cx)
+                control_row(cx)
                     .child(self.caption("options-after-no-input-for", window, cx))
                     .child(div().w(px(COUNT_WIDTH)).flex().flex_col().child(minutes))
                     .child(self.note(self.tr("options-min", cx), window, cx)),
@@ -687,7 +674,7 @@ impl SettingsPanelView {
                 .items_center()
                 .child(self.caption(id, window, cx))
         };
-        let link = row(cx)
+        let link = control_row(cx)
             .items_start()
             .child(
                 column(6.0)
@@ -725,7 +712,9 @@ impl SettingsPanelView {
                 self.check(LINK, "options-a-link-of-your-own", cx)
                     .disabled(off),
             )
-            .when(self.is_on(LINK, cx), |el| el.child(indented(link, cx)));
+            .when(self.is_on(LINK, cx), |el| {
+                el.child(link.ps_for(program_direction(cx), px(INDENT)))
+            });
         self.sub_section("options-buttons", rows, window, cx)
     }
 
@@ -794,7 +783,7 @@ impl SettingsPanelView {
                     .child(text(label.into()))
             });
             card.child(
-                row(cx)
+                control_row(cx)
                     .gap(px(12.0))
                     .child(
                         div()

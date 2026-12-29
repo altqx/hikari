@@ -10,7 +10,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{
     CATALOGUE_PAGES, CatalogueSearchResult, SettingValue, Tier, WindowId, catalogue_description,
-    catalogue_label, catalogue_section_title, find_setting, ids,
+    catalogue_label, find_setting, ids,
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, TierChip, ToolButton, field_frame,
@@ -24,11 +24,11 @@ use hikari_shell::{
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
 use crate::catalogue_text;
-use crate::column::{Content, Item as ColumnItem, SECTION_TOP};
+use crate::column::{Content, Item as ColumnItem};
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{
     FIELD_TEXT_INSET, NOTE_TEXT, ROW_PAD_X, RowInput, SaveTyped, body_text_px, card_divider,
-    card_note_block, input_frame, line_of, modified_badge, section_card, sized_input,
+    card_note_block, control_row, input_frame, line_of, modified_badge, section_card, sized_input,
 };
 
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -66,7 +66,7 @@ fn field_text(
         .when(!enabled, |el| el.text_color(rgba(ink)))
 }
 
-pub(crate) const EXPORT_FORMATS: [(&str, &str); 12] = [
+const EXPORT_FORMATS: [(&str, &str); 12] = [
     ("", "project-not-set"),
     ("ass", "Advanced SubStation Alpha (ASS)"),
     ("srt", "SubRip (SRT)"),
@@ -162,7 +162,7 @@ fn elsewhere(values: &ProjectValues, setting: &str) -> Elsewhere {
     }
 }
 
-fn text_of(value: Option<&SettingValue>) -> String {
+pub(crate) fn text_of(value: Option<&SettingValue>) -> String {
     match value {
         Some(SettingValue::Text(t)) => t.clone(),
         Some(SettingValue::List(items)) => items.join(", "),
@@ -181,6 +181,20 @@ impl SettingsPanelView {
         let mut args = FluentArgs::new();
         args.set("arg1", arg.to_owned());
         self.i18n.read(cx).format(id, &args).into()
+    }
+
+    pub(crate) fn export_format_choices(&self, cx: &App) -> Vec<(String, SharedString)> {
+        EXPORT_FORMATS
+            .iter()
+            .map(|(value, label)| {
+                let shown = if label.contains('-') && !label.contains(' ') {
+                    self.tr(label, cx)
+                } else {
+                    SharedString::new_static(label)
+                };
+                ((*value).to_owned(), shown)
+            })
+            .collect()
     }
 
     pub(crate) fn set_shell_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
@@ -335,20 +349,7 @@ impl SettingsPanelView {
                 key: "conversion.export",
                 items: vec![Item::Row(Row::new(
                     ids::EXPORT_FORMAT,
-                    Control::Pick(
-                        EXPORT_FORMATS
-                            .iter()
-                            .map(|(value, label)| {
-                                let shown = if label.contains('-') && !label.contains(' ') {
-                                    self.tr(label, cx)
-                                } else {
-                                    SharedString::new_static(label)
-                                };
-                                ((*value).to_owned(), shown)
-                            })
-                            .collect(),
-                        CHOICE_WIDTH,
-                    ),
+                    Control::Pick(self.export_format_choices(cx), CHOICE_WIDTH),
                 ))],
             }],
             "subtitleProperties" => {
@@ -507,10 +508,6 @@ impl SettingsPanelView {
             return div().into_any_element();
         };
         let c = ControlColours::active(cx);
-        let title = {
-            let i18n = self.i18n.read(cx);
-            catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
-        };
         let mut card = section_card(&c);
         for (idx, item) in section.items.into_iter().enumerate() {
             if idx > 0 {
@@ -534,21 +531,7 @@ impl SettingsPanelView {
                     .into_any_element(),
             });
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .when(index > 0, |el| el.mt(px(SECTION_TOP)))
-            .child(
-                div()
-                    .px(px(2.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(px(label_height(window, cx)))
-                    .text_color(rgba(c.text))
-                    .child(title),
-            )
-            .child(card)
-            .into_any_element()
+        self.titled_section(index, section.key, card, window, cx)
     }
 
     fn render_project_row(
@@ -822,11 +805,7 @@ impl SettingsPanelView {
                     window,
                     cx,
                 );
-                div()
-                    .flex()
-                    .flex_row_for(program_direction(cx))
-                    .items_center()
-                    .gap(px(8.0))
+                control_row(cx)
                     .flex_1()
                     .child(check)
                     .child(
@@ -839,11 +818,7 @@ impl SettingsPanelView {
             Control::Value => {
                 let shown = text_of(value);
                 let open_id = id.to_owned();
-                div()
-                    .flex()
-                    .flex_row_for(program_direction(cx))
-                    .items_center()
-                    .gap(px(8.0))
+                control_row(cx)
                     .flex_1()
                     .child(
                         field_frame(FieldLook::default(), &c)
@@ -1005,24 +980,15 @@ mod tests {
     use std::fs;
 
     use gpui::TestAppContext;
-    use hikari_settings::Defaults;
-    use hikari_shell::{
-        I18nEntity, OpenProject, ProjectsEntity, ProjectsHandle, SettingsEntity,
-        ensure_theme_initialized,
-    };
+    use hikari_shell::{OpenProject, ProjectsEntity, ProjectsHandle};
 
     use super::*;
+    use crate::column::tests::{new_settings, open};
 
     #[gpui::test]
     fn a_search_leaves_only_the_matching_project_rows(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
-        });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let (panel, cx) =
-            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings, cx);
 
         panel.update(cx, |panel, cx| {
             panel.set_tab(SettingsTab::Project, cx);
@@ -1057,9 +1023,8 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("hikari-project-tab-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let windows = [WindowId(0), WindowId(1)];
+        let settings = new_settings(cx);
         cx.update(|cx| {
-            hikari_dock::init(cx);
-            ensure_theme_initialized(cx);
             let projects = cx.new(|_| ProjectsEntity::new());
             cx.set_global(ProjectsHandle(projects.clone()));
             for window in windows {
@@ -1074,10 +1039,7 @@ mod tests {
                 projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
             }
         });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let i18n = cx.new(|_| I18nEntity::bundled());
-        let (panel, cx) =
-            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+        let (panel, cx) = open(settings, cx);
 
         let setting = ids::TRANSLATION_SOURCE_LANGUAGE;
         cx.update(|window, cx| {

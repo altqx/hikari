@@ -1,6 +1,8 @@
 use hikari_document::SubtitleDocument;
 use hikari_subtitle::{PropertyRecord, PropertySlot, Record, SectionKind};
 
+use crate::flat::push_hex_upper;
+
 pub const SRV3_GLOW: u8 = 1 << 0;
 pub const SRV3_HARD_SHADOW: u8 = 1 << 1;
 pub const SRV3_SOFT_SHADOW: u8 = 1 << 2;
@@ -15,7 +17,7 @@ const SHADOW_WORDS: [(&[u8], u8); 4] = [
     (b"bevel", SRV3_BEVEL),
 ];
 
-const BUILT_INS: [(&[u8], u8); 15] = [
+pub(crate) const BUILT_INS: [(&[u8], u8); 15] = [
     (b"YTPlain", 0),
     (b"YTPlainBox", 0),
     (b"YTGlow", SRV3_GLOW),
@@ -139,13 +141,9 @@ fn key_for(number: usize) -> Vec<u8> {
 }
 
 fn push_colour_text(out: &mut Vec<u8>, rgb: Option<u32>) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let Some(rgb) = rgb else {
-        return;
-    };
-    out.push(b'#');
-    for shift in [20u32, 16, 12, 8, 4, 0] {
-        out.push(HEX[((rgb >> shift) & 0xF) as usize]);
+    if let Some(rgb) = rgb {
+        out.push(b'#');
+        push_hex_upper(out, rgb);
     }
 }
 

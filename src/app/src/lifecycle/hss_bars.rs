@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
+use hikari_document::document_files::relative_file_path;
 use hikari_document::{Command, DocumentId, SaveTarget, SubtitleDocument, atomic_write};
 use hikari_hss::{HssDiagnostic, HssSeverity, IncludeError, IncludeSpec, ReadOnlyReason};
 use hikari_hss_session::{
@@ -15,7 +16,7 @@ use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome,
     FileDialogRole, FileDialogService, FileFilter, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, LogNoticeRequest, LogSeverity, OpenFileRequest, PushButtonKind, SaveAnswer,
-    ToastHandle, ToastLevel, WorkspaceHandle, inline_bar_order, post_notice,
+    ToastHandle, ToastLevel, WorkspaceHandle, file_name, inline_bar_order,
     register_inline_bar_source,
 };
 use hikari_subtitle::LineId;
@@ -29,7 +30,7 @@ use super::hss_lua_bar::lua_bar;
 use super::hss_video;
 use super::saving::pick_save_path;
 use crate::background_save::is_writing;
-use crate::document_commands::{document_to_save, window_of};
+use crate::document_commands::{document_to_save, post_document_notice, window_of};
 
 const CHECK_FOR_UPDATES: &str = "GLOBAL_CHECK_FOR_UPDATES";
 const SAVE_COPY: &str = "app.hss.save_copy";
@@ -50,12 +51,6 @@ struct IncludeChecks(HashMap<DocumentId, bool>);
 
 impl Global for IncludeChecks {}
 
-fn name_of(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 fn binding(id: DocumentId, cx: &App) -> Option<&HssBinding> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
     HssBinding::of(workspace.session(id, cx)?.document())
@@ -64,7 +59,7 @@ fn binding(id: DocumentId, cx: &App) -> Option<&HssBinding> {
 fn title_of(id: DocumentId, cx: &App) -> String {
     let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
     match workspace.destination(id) {
-        Some(file) => name_of(file),
+        Some(file) => file_name(file),
         None => super::saving::tab_title(id, cx),
     }
 }
@@ -197,15 +192,7 @@ fn bars(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
 
 fn include_path(folder: &Path, file: &Path) -> Option<String> {
     let (folder, file) = (fs::canonicalize(folder).ok()?, fs::canonicalize(file).ok()?);
-    let shared = folder.components().zip(file.components());
-    let shared = shared.take_while(|(a, b)| a == b).count();
-    if shared == 0 {
-        return None;
-    }
-    let up = folder.components().skip(shared).map(|_| "..".to_owned());
-    let down = file.components().skip(shared);
-    let down = down.map(|part| part.as_os_str().to_string_lossy().into_owned());
-    Some(up.chain(down).collect::<Vec<_>>().join("/"))
+    relative_file_path(&folder, &file)
 }
 
 fn find_include(id: DocumentId, include: String, cx: &mut App) {
@@ -259,7 +246,7 @@ fn change_include(id: DocumentId, include: String, file: Option<PathBuf>, cx: &m
         };
         let resolver = FsIncludeResolver::new(&hss, nearest_project_root(&hss).as_deref());
         let source = IncludeSource {
-            root_path: &name_of(&hss),
+            root_path: &file_name(&hss),
             resolver: &resolver,
             unsaved: false,
             folder: Some(folder),
@@ -324,7 +311,7 @@ pub(crate) fn check_changed_includes(id: DocumentId, cx: &mut App) {
         let resolver =
             FsIncludeResolver::new(&hss_path, nearest_project_root(&hss_path).as_deref());
         let source = IncludeSource {
-            root_path: &name_of(&hss_path),
+            root_path: &file_name(&hss_path),
             resolver: &resolver,
             unsaved: false,
             folder: Some(folder),
@@ -428,9 +415,8 @@ fn tell_not_changed(id: DocumentId, why: &NotChanged, cx: &mut App) {
         NotChanged::Unusable(error) => file_text(error, cx),
     };
     let text = tr_args(cx, "hss-include-not-changed", &[("why", why.to_string())]);
-    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title_of(id, cx), text);
-    notice.window = window_of(id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Error, title_of(id, cx), text);
+    post_document_notice(id, notice, cx);
 }
 
 pub(super) fn save_copy(id: DocumentId, done: SaveAnswer, cx: &mut App) {
@@ -469,10 +455,8 @@ fn write_copy(id: DocumentId, copy: PathBuf, done: SaveAnswer, cx: &mut App) {
                 Ok(()) => tell_copied(id, &copy, cx),
                 Err(why) => {
                     let text = tr(cx, why);
-                    let mut notice =
-                        LogNoticeRequest::new(LogSeverity::Error, name_of(&copy), text);
-                    notice.window = window_of(id, cx);
-                    post_notice(cx, notice);
+                    let notice = LogNoticeRequest::new(LogSeverity::Error, file_name(&copy), text);
+                    post_document_notice(id, notice, cx);
                 }
             }
             done(written.is_ok(), cx);
@@ -485,7 +469,7 @@ fn tell_copied(id: DocumentId, copy: &Path, cx: &mut App) {
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let title = tr_args(cx, "hss-copy-saved", &[("file", name_of(copy))]);
+    let title = tr_args(cx, "hss-copy-saved", &[("file", file_name(copy))]);
     let text = tr_args(cx, "hss-copy-stays-open", &[("file", title_of(id, cx))]);
     toasts.update(cx, |host, cx| {
         host.push_notice_with_actions(ToastLevel::Success, title, text, Vec::new(), cx);
@@ -633,9 +617,7 @@ mod tests {
             let open = |name: &str, text: &str, cx: &mut App| {
                 let file = desk.folder.join(name);
                 fs::write(&file, text).unwrap();
-                let args = json!({ "file": file });
-                CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-                desk.workspace.read(cx).active_document().unwrap()
+                desk.open_file(&file, cx)
             };
             let newer = open("newer.hss", &GOOD.replace("Source 1", "Source 99"), cx);
             let (text, commands) = shown(newer, cx).unwrap();
@@ -686,9 +668,7 @@ mod tests {
             fs::write(desk.folder.join("songs/op.hss"), op).unwrap();
             let file = desk.folder.join("ep04.hss");
             fs::write(&file, GOOD.replace("\n\n@", "\ninclude: op.hss\ninclude: ed.hss\n\n@")).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
             desk.type_text(id, "Yours", cx);
             assert!(include_bar(id, cx).unwrap().text.contains("op.hss"));
             let found = desk.folder.join("songs/op.hss");
@@ -743,9 +723,7 @@ mod tests {
             fs::write(&target, op).unwrap();
             let file = desk.folder.join("ep04.hss");
             fs::write(&file, GOOD.replace("\n\n@", "\ninclude: songs/op.hss\n\n@")).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let id = desk.workspace.read(cx).active_document().unwrap();
+            let id = desk.open_file(&file, cx);
             let lines: Vec<LineId> = desk
                 .workspace
                 .read(cx)
@@ -799,13 +777,8 @@ mod tests {
             let inc = desk.folder.join("inc.hss");
             fs::write(&op, op_v1).unwrap();
             fs::write(&inc, GOOD.replace("\n\n@", "\ninclude: op.hss\n\n@")).unwrap();
-            let open = |file: &Path, cx: &mut App| {
-                let args = json!({ "file": file });
-                CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-                desk.workspace.read(cx).active_document().unwrap()
-            };
-            let op_id = open(&op, cx);
-            let inc_id = open(&inc, cx);
+            let op_id = desk.open_file(&op, cx);
+            let inc_id = desk.open_file(&inc, cx);
             desk.type_text(op_id, "From tab", cx);
             desk.save(op_id, "save-op", None, cx);
             crate::background_save::drain(cx);

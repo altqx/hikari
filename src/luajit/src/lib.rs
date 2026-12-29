@@ -493,10 +493,10 @@ mod runtime {
 pub use runtime::*;
 #[cfg(feature = "vcpkg")]
 pub use subs_ffi::{
-    ByteRange, DialogueLuaView, FastDialogueSlots, FastInfoSlots, FastStyleSlots, FastSubsBackend,
-    FastSubsItem, FastSubsScratch, RawDialogueScratch, RawStyleField, RawStyleScratch,
-    StyleLuaView, create_fast_subs_userdata, push_dialogue_table, push_info_table,
-    push_style_table, try_read_plain_dialogue_table, try_read_plain_style_table,
+    ByteRange, DialogueFields, FastInfoSlots, FastStyleSlots, FastSubsBackend, FastSubsItem,
+    FastSubsScratch, RawDialogueScratch, RawStyleField, RawStyleScratch, create_fast_subs_userdata,
+    push_dialogue_table, push_info_table, push_style_table, try_read_plain_dialogue_table,
+    try_read_plain_style_table,
 };
 
 #[cfg(test)]

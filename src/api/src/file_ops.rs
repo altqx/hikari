@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use hikari_ass::load_subtitle;
 use hikari_base64::{decode as b64_decode, encode as b64_encode};
-use hikari_document::SubtitleDocument;
+use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_hss_session::{IncludeSource, open_hss};
 use hikari_workspace::is_video_extension;
 use serde_json::{Value, json};
@@ -14,14 +15,15 @@ use crate::guarded_places::{GuardedPath, guarded_path};
 use crate::host::{ApiHost, FileHost, ProjectHost, StagedFile};
 use crate::hss_patch_ops::ConfinedIncludeResolver;
 use crate::kept_files::{Kept, KeptFiles, ProjectList};
+use crate::operations::target;
 use crate::registry::{
-    Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err,
-    err_with, errors, fail, fail_with,
+    Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, bad_param,
+    err, err_with, errors, fail, fail_with,
 };
 
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
-const AUDIO_EXTENSIONS: [&str; 13] = [
+pub(crate) const AUDIO_EXTENSIONS: [&str; 13] = [
     "wav", "mp3", "flac", "ogg", "opus", "m4a", "aac", "ac3", "eac3", "dts", "wma", "mka", "aiff",
 ];
 
@@ -60,7 +62,7 @@ pub(crate) fn granted_folder(
         })
 }
 
-fn inside(folder: &GrantedFolder, path: &str) -> Result<PathBuf, Box<ApiError>> {
+pub(crate) fn inside(folder: &GrantedFolder, path: &str) -> Result<PathBuf, Box<ApiError>> {
     path_inside(Path::new(&folder.path), path).map_err(|why| {
         err_with(
             errors::NOT_GRANTED,
@@ -144,10 +146,12 @@ pub(crate) fn may_read(api: &Api, host: &ApiHost<'_>, caller: &Caller, file: &Pa
     };
     let grants = api.caller_grants(&caller.id);
     let is_it = |path: &str| std::fs::canonicalize(path).is_ok_and(|path| path == real);
-    if (grants.into_iter().flat_map(|grants| &grants.files)).any(|granted| is_it(&granted.path)) {
+    if grants.is_some_and(|grants| grants.files.iter().any(|granted| is_it(&granted.path))) {
         return true;
     }
-    let folders = grants.into_iter().flat_map(|grants| grants.folders.clone());
+    let folders = grants
+        .into_iter()
+        .flat_map(|grants| grants.folders.to_vec());
     folders.chain(project_folder(host, caller)).any(|folder| {
         std::fs::canonicalize(&folder.path).is_ok_and(|root| real.starts_with(root))
             && KeptInFolder::new(host, caller, &folder).is_none_or(|kept| {
@@ -175,41 +179,35 @@ fn is_media_file(path: &str) -> bool {
     is_video_extension(&extension) || AUDIO_EXTENSIONS.contains(&extension.as_str())
 }
 
-fn named(
-    api: &mut Api,
+pub(crate) fn granted_file(
+    api: &Api,
+    caller: &Caller,
+    handle: &str,
+) -> Result<GrantedFile, Box<ApiError>> {
+    api.caller_grants(&caller.id)
+        .and_then(|grants| grants.find_file(handle).cloned())
+        .ok_or_else(|| {
+            err_with(
+                errors::NOT_GRANTED,
+                format!("No file \"{handle}\" was granted to this caller; see files.list."),
+                json!({ "file": handle }),
+            )
+        })
+}
+
+fn granted_folder_file(
+    api: &Api,
     host: &ApiHost<'_>,
     caller: &Caller,
-    params: &Value,
-) -> Result<GrantedFile, Box<ApiError>> {
-    let text = |key: &str| params.get(key).and_then(Value::as_str);
-    let (handle, path) = match (text("file"), text("folder"), text("path")) {
-        (Some(handle), None, None) => {
-            return api
-                .caller_grants(&caller.id)
-                .and_then(|grants| grants.find_file(handle).cloned())
-                .ok_or_else(|| {
-                    err_with(
-                        errors::NOT_GRANTED,
-                        format!("No file \"{handle}\" was granted to this caller; see files.list."),
-                        json!({ "file": handle }),
-                    )
-                });
-        }
-        (None, Some(folder), Some(path)) => (folder, path),
-        _ => {
-            return Err(err_with(
-                errors::INVALID_PARAMS,
-                "Name a file, or a folder and a path.",
-                json!({ "pointer": "" }),
-            ));
-        }
-    };
+    handle: &str,
+    path: &str,
+    path_key: &str,
+) -> Result<(GrantedFolder, PathBuf), Box<ApiError>> {
     let folder = granted_folder(api, host, caller, handle)?;
     if path.is_empty() {
-        return Err(err_with(
-            errors::INVALID_PARAMS,
-            "Parameter /path: name a file inside the folder.",
-            json!({ "pointer": "/path" }),
+        return Err(bad_param(
+            format!("/{path_key}"),
+            "name a file inside the folder",
         ));
     }
     let real = inside(&folder, path)?;
@@ -223,6 +221,28 @@ fn named(
     if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
         kept.check(path, &real, false)?;
     }
+    Ok((folder, real))
+}
+
+fn named(
+    api: &mut Api,
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> Result<GrantedFile, Box<ApiError>> {
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let (handle, path) = match (text("file"), text("folder"), text("path")) {
+        (Some(handle), None, None) => return granted_file(api, caller, handle),
+        (None, Some(folder), Some(path)) => (folder, path),
+        _ => {
+            return Err(err_with(
+                errors::INVALID_PARAMS,
+                "Name a file, or a folder and a path.",
+                json!({ "pointer": "" }),
+            ));
+        }
+    };
+    let (folder, real) = granted_folder_file(api, host, caller, handle, path, "path")?;
     let resolved = real.to_string_lossy().into_owned();
     Ok(GrantedFile {
         handle: api.grant_file(&caller.id, &resolved, folder.writable),
@@ -279,7 +299,7 @@ pub(crate) fn op_files_list(
     let grants = api.caller_grants(&caller.id);
     let files: Vec<Value> = grants
         .into_iter()
-        .flat_map(|grants| &grants.files)
+        .flat_map(|grants| grants.files.iter())
         .map(|file| {
             json!({
                 "file": file.handle,
@@ -386,7 +406,7 @@ pub(crate) fn op_files_read(
     }))
 }
 
-fn canonical_or_raw(path: &str) -> PathBuf {
+pub(crate) fn canonical_or_raw(path: &str) -> PathBuf {
     let path = Path::new(path);
     weakly_canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -473,38 +493,12 @@ pub(crate) fn resolve_granted_media_input(
     match (text(file_key), text(folder_key), text(path_key)) {
         (None, None, None) => Ok(None),
         (Some(handle), None, None) => {
-            let granted = api
-                .caller_grants(&caller.id)
-                .and_then(|grants| grants.find_file(handle).cloned())
-                .ok_or_else(|| {
-                    err_with(
-                        errors::NOT_GRANTED,
-                        format!("No file \"{handle}\" was granted to this caller; see files.list."),
-                        json!({ "file": handle }),
-                    )
-                })?;
+            let granted = granted_file(api, caller, handle)?;
             Ok(Some((PathBuf::from(&granted.path), granted.name)))
         }
         (None, Some(folder_handle), Some(rel_path)) => {
-            if rel_path.is_empty() {
-                return Err(err_with(
-                    errors::INVALID_PARAMS,
-                    format!("Parameter /{path_key}: name a file inside the folder."),
-                    json!({ "pointer": format!("/{path_key}") }),
-                ));
-            }
-            let folder = granted_folder(api, host, caller, folder_handle)?;
-            let real = inside(&folder, rel_path)?;
-            if real.is_dir() {
-                return Err(err_with(
-                    errors::REFUSED,
-                    format!("\"{rel_path}\" is a folder."),
-                    json!({ "reason": "folder" }),
-                ));
-            }
-            if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
-                kept.check(rel_path, &real, false)?;
-            }
+            let (_, real) =
+                granted_folder_file(api, host, caller, folder_handle, rel_path, path_key)?;
             Ok(Some((real, rel_path.to_owned())))
         }
         _ => Err(err_with(
@@ -680,23 +674,29 @@ pub(crate) fn op_files_write(
 }
 
 /// Failure kinds from reading a bounded regular file without following symlinks or blocking on FIFOs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegularReadError {
     NotFound,
     Symlink,
     NotRegularFile,
     TooLarge,
-    Io,
+    Io(String),
 }
 
-fn open_regular_file_checked(path: &Path) -> Result<(fs::File, fs::Metadata), RegularReadError> {
-    let pre = fs::symlink_metadata(path).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            RegularReadError::NotFound
+impl From<io::Error> for RegularReadError {
+    fn from(err: io::Error) -> Self {
+        if err.kind() == io::ErrorKind::NotFound {
+            Self::NotFound
         } else {
-            RegularReadError::Io
+            Self::Io(err.to_string())
         }
-    })?;
+    }
+}
+
+pub fn open_regular_file_checked(
+    path: &Path,
+) -> Result<(fs::File, fs::Metadata), RegularReadError> {
+    let pre = fs::symlink_metadata(path)?;
     if pre.file_type().is_symlink() {
         return Err(RegularReadError::Symlink);
     }
@@ -717,14 +717,10 @@ fn open_regular_file_checked(path: &Path) -> Result<(fs::File, fs::Metadata), Re
         if e.raw_os_error() == Some(libc::ELOOP) {
             return RegularReadError::Symlink;
         }
-        if e.kind() == io::ErrorKind::NotFound {
-            RegularReadError::NotFound
-        } else {
-            RegularReadError::Io
-        }
+        RegularReadError::from(e)
     })?;
 
-    let fd_meta = file.metadata().map_err(|_| RegularReadError::Io)?;
+    let fd_meta = file.metadata()?;
     if !fd_meta.is_file() {
         return Err(RegularReadError::NotRegularFile);
     }
@@ -750,9 +746,7 @@ pub fn read_regular_file_bounded(
     }
 
     let mut bytes = Vec::with_capacity((fd_meta.len() as usize).min(max_bytes));
-    file.take(max_bytes as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| RegularReadError::Io)?;
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
         return Err(RegularReadError::TooLarge);
     }
@@ -764,9 +758,7 @@ pub fn read_regular_file_bounded(
 pub fn read_regular_file_prefix(path: &Path, at_most: usize) -> Result<Vec<u8>, RegularReadError> {
     let (file, fd_meta) = open_regular_file_checked(path)?;
     let mut bytes = Vec::with_capacity((fd_meta.len() as usize).min(at_most));
-    file.take(at_most as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| RegularReadError::Io)?;
+    file.take(at_most as u64).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -779,7 +771,10 @@ pub(crate) struct ConfinedFile {
     pub(crate) from_staged: bool,
 }
 
-fn reject_symlink_chain_confined(root: &Path, relative: &str) -> Result<(), Box<ApiError>> {
+pub(crate) fn reject_symlink_chain_confined(
+    root: &Path,
+    relative: &str,
+) -> Result<(), Box<ApiError>> {
     let mut cur = fs::canonicalize(root).map_err(|_| {
         err_with(
             errors::NOT_FOUND,
@@ -1046,7 +1041,7 @@ pub(crate) fn read_confined_file(
         });
     }
     let bytes = read_regular_file_bounded(&real, MAX_FILE_BYTES).map_err(|why| match why {
-        RegularReadError::NotFound | RegularReadError::Io => err_with(
+        RegularReadError::NotFound | RegularReadError::Io(_) => err_with(
             errors::NOT_FOUND,
             format!("\"{display_path}\" cannot be read."),
             json!({ "path": display_path }),
@@ -1132,31 +1127,62 @@ pub(crate) fn load_confined_subtitle_document(
     Ok((doc, file))
 }
 
+pub(crate) fn path_instead_of_document(
+    params: &Value,
+) -> Result<Option<(&str, Option<&str>)>, Box<ApiError>> {
+    let path = params.get("path").and_then(Value::as_str);
+    let folder = params.get("folder").and_then(Value::as_str);
+    if params.get("document").is_some() && path.is_some() {
+        return Err(err_with(
+            errors::INVALID_PARAMS,
+            "Provide either document or path, not both.",
+            json!({ "pointer": "" }),
+        ));
+    }
+    if folder.is_some() && path.is_none() {
+        return Err(bad_param("/folder", "folder is only used with path"));
+    }
+    Ok(path.map(|path| (path, folder)))
+}
+
+pub(crate) struct DocumentToRead<'a> {
+    pub id: Option<DocumentId>,
+    pub revision: u64,
+    pub display_path: Option<String>,
+    pub document: Cow<'a, SubtitleDocument>,
+}
+
+pub(crate) fn document_to_read<'a>(
+    api: &Api,
+    host: &'a ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> Result<DocumentToRead<'a>, Box<ApiError>> {
+    if let Some((path, folder)) = path_instead_of_document(params)? {
+        let (document, file) =
+            load_confined_subtitle_document(api, host, caller, path, folder, "/path")?;
+        return Ok(DocumentToRead {
+            id: None,
+            revision: 0,
+            display_path: Some(file.display_path),
+            document: Cow::Owned(document),
+        });
+    }
+    let (id, session) = target(host, caller, params)?;
+    Ok(DocumentToRead {
+        id: Some(id),
+        revision: session.revision(),
+        display_path: None,
+        document: Cow::Borrowed(session.document()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
     use super::*;
     use crate::AppPlaces;
-    use crate::host::{SettingInfo, SettingRefusal, SettingsHost};
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new(tag: &str) -> Self {
-            static SEQ: AtomicU64 = AtomicU64::new(0);
-            let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir()
-                .join(format!("hikari-file-ops-{tag}-{}-{n}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Self(fs::canonicalize(&path).unwrap())
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_dir::TempDir;
+    use crate::test_hosts::StaticExcludeSettings;
 
     struct DiskFiles;
     impl FileHost for DiskFiles {
@@ -1171,26 +1197,12 @@ mod tests {
         }
     }
 
-    struct ExcludeSettings(Vec<String>);
-    impl SettingsHost for ExcludeSettings {
-        fn list(&self) -> Vec<SettingInfo> {
-            vec![SettingInfo {
-                key: "ai.exclude".to_owned(),
-                value: Value::Array(self.0.iter().cloned().map(Value::String).collect()),
-                ..SettingInfo::default()
-            }]
-        }
-        fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-            Err(SettingRefusal::Refused)
-        }
-        fn open(&mut self, _setting: &str, _project: bool) {}
-    }
-
     #[test]
     fn confined_read_hides_excluded_existence_and_refuses_fifo_and_symlinks() {
         let dir = TempDir::new("oracle-fifo");
-        let project = dir.0.join("project");
-        let outside = dir.0.join("outside");
+        let root = fs::canonicalize(&dir.0).unwrap();
+        let project = root.join("project");
+        let outside = root.join("outside");
         fs::create_dir_all(&project).unwrap();
         fs::create_dir_all(&outside).unwrap();
 
@@ -1208,7 +1220,9 @@ mod tests {
             ..Caller::default()
         };
         let mut files = DiskFiles;
-        let mut settings = ExcludeSettings(vec!["secret/*.txt".to_owned()]);
+        let mut settings = StaticExcludeSettings {
+            patterns: vec!["secret/*.txt".to_owned()],
+        };
         let host = ApiHost {
             files: Some(&mut files),
             settings: Some(&mut settings),

@@ -10,9 +10,9 @@ use hikari_panel_video::video_loaded;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LastDirMemory, Need, OpenFileRequest,
-    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters,
-    keyframes_filters, picker_folder, video_filters, with_picker_folder,
+    FileDialogService, FileFilter, I18nHandle, Need, OpenFileRequest, SaveFileRequest,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters, keyframes_filters,
+    video_filters,
 };
 use hikari_subtitle::{LineId, LineVisibility};
 use hikari_tools::center_times_in_frames;
@@ -31,7 +31,7 @@ pub(crate) mod next_file;
 mod recent;
 mod timecodes;
 
-pub(crate) use recent::remember_recent;
+pub(crate) use recent::{native_separators, remember_recent};
 pub(crate) use timecodes::{
     active_frame_times, close_timecodes, open_timecodes_path, read_tab_timecodes,
     show_tab_frame_times, timecodes_of_file, video_fps, warn_short_timecodes,
@@ -102,8 +102,8 @@ pub fn register_media_commands(cx: &mut App) {
         });
         let timing: [(&str, Handler); 10] = [
             ("GLOBAL_SELECT_FROM_VIDEO", |_, _, cx| {
-                let selected = crate::video_wiring::select_line_from_video(cx);
-                Ok(json!({ "selected": selected }))
+                let applied = crate::video_wiring::select_line_from_video(cx);
+                Ok(json!({ "applied": applied }))
             }),
             ("GLOBAL_SET_START_TIME", |_, _, cx| {
                 set_time_from_video(false, cx)
@@ -244,10 +244,6 @@ const AUDIO_CLIP_ROLE: FileDialogRole = FileDialogRole::Custom("audioClip");
 const SAVE_AUDIO_TITLE_FTL: &str = "audio-save-audio-of-selected-lines";
 
 fn save_selected_audio_command(cx: &mut App) -> Result<Value, CommandError> {
-    let start = audio_dialog_folder(cx).or_else(|| {
-        settings_list(ids::WORKSPACE_PICKER_FOLDERS, cx)
-            .and_then(|rows| picker_folder(&rows, AUDIO_CLIP_ROLE.key()))
-    });
     pick_save_file(
         SaveFileRequest {
             role: AUDIO_CLIP_ROLE,
@@ -256,7 +252,7 @@ fn save_selected_audio_command(cx: &mut App) -> Result<Value, CommandError> {
             suggested_name: None,
             default_extension: Some("wav".into()),
         },
-        start,
+        audio_dialog_folder(cx),
         cx,
         |path, cx| save_selected_audio_to(&path, cx),
     )
@@ -313,7 +309,9 @@ fn keyframes_dialog_folder(cx: &App) -> Option<PathBuf> {
 }
 
 pub(super) fn first_recent(id: &str, cx: &App) -> Option<PathBuf> {
-    settings_list(id, cx)?.into_iter().next().map(PathBuf::from)
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    let recent = settings.list(id, WindowId(0));
+    recent.into_iter().next().map(PathBuf::from)
 }
 
 pub(super) fn folder_of(file: &Path) -> Option<PathBuf> {
@@ -321,10 +319,6 @@ pub(super) fn folder_of(file: &Path) -> Option<PathBuf> {
 }
 
 fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
-    let start = keyframes_dialog_folder(cx).or_else(|| {
-        settings_list(ids::WORKSPACE_PICKER_FOLDERS, cx)
-            .and_then(|rows| picker_folder(&rows, FileDialogRole::Keyframes.key()))
-    });
     pick_save_file(
         SaveFileRequest {
             role: FileDialogRole::Keyframes,
@@ -336,7 +330,7 @@ fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
             suggested_name: None,
             default_extension: Some("txt".into()),
         },
-        start,
+        keyframes_dialog_folder(cx),
         cx,
         |path, cx| {
             let frames: Vec<i64> = window_session(cx)
@@ -381,7 +375,6 @@ pub(super) fn pick_save_file(
         .try_global::<FileDialogService>()
         .map(|s| Arc::clone(s.backend()))
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
-    let kind = request.role.key();
     let prompt = translate(&request.prompt_ftl, cx);
     let window = media_window(cx);
     backend.save_file(
@@ -393,34 +386,11 @@ pub(super) fn pick_save_file(
             if let FileDialogOutcome::Selected(paths) = outcome
                 && let Some(path) = paths.into_iter().next()
             {
-                remember_picker_folder(kind, &path, cx);
                 for_window(window, cx, |cx| on_pick(path, cx));
             }
         }),
     );
     Ok(json!({ "picker": true }))
-}
-
-pub(super) fn settings_list(id: &str, cx: &App) -> Option<Vec<String>> {
-    let settings = cx.try_global::<SettingsHandle>()?;
-    Some(settings.0.read(cx).list(id, WindowId(0)))
-}
-
-fn remember_picker_folder(kind: &str, file: &Path, cx: &mut App) {
-    let Some(folder) = file.parent().filter(|dir| dir.is_dir()) else {
-        return;
-    };
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    settings.update(cx, |settings, cx| {
-        let rows = settings.list(ids::WORKSPACE_PICKER_FOLDERS, WindowId(0));
-        let _ = settings.set(
-            ids::WORKSPACE_PICKER_FOLDERS,
-            with_picker_folder(rows, kind, folder),
-            cx,
-        );
-    });
 }
 
 pub(crate) fn translate_args(ftl: &str, args: &FluentArgs, cx: &App) -> SharedString {
@@ -572,14 +542,6 @@ pub(super) fn pick_file_from(
         .try_global::<FileDialogService>()
         .map(|s| Arc::clone(s.backend()))
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
-    let initial_dir = start
-        .or_else(|| {
-            cx.try_global::<LastDirMemory>()
-                .and_then(|mem| mem.directory_for(role))
-                .map(PathBuf::from)
-        })
-        .unwrap_or_default();
-    let kind = role.key();
     let prompt = translate(prompt_ftl, cx);
     let window = media_window(cx);
     let request = OpenFileRequest {
@@ -590,7 +552,7 @@ pub(super) fn pick_file_from(
     };
     backend.open_files(
         request,
-        initial_dir,
+        start.unwrap_or_default(),
         prompt,
         cx,
         Box::new(move |outcome, cx| {
@@ -598,12 +560,6 @@ pub(super) fn pick_file_from(
                 return;
             };
             if let Some(path) = paths.into_iter().next() {
-                if cx.has_global::<LastDirMemory>() {
-                    cx.update_global::<LastDirMemory, _>(|mem, _| {
-                        mem.remember_chosen(role, &path, false);
-                    });
-                }
-                remember_picker_folder(kind, &path, cx);
                 for_window(window, cx, |cx| on_pick(path, cx));
             }
         }),
@@ -611,16 +567,18 @@ pub(super) fn pick_file_from(
     Ok(json!({ "picker": true }))
 }
 
+fn file_arg(args: &Value) -> Option<&str> {
+    args.get("file")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
 fn open_video_command(
     args: &Value,
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(file) = args
-        .get("file")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(file) = file_arg(args) {
         open_video(PathBuf::from(file), cx);
         return Ok(json!({ "opening": file }));
     }
@@ -673,11 +631,7 @@ fn open_audio_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(file) = args
-        .get("file")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(file) = file_arg(args) {
         open_audio(PathBuf::from(file), cx);
         return Ok(json!({ "opening": file }));
     }
@@ -848,11 +802,7 @@ fn open_keyframes_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    if let Some(file) = args
-        .get("file")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(file) = file_arg(args) {
         open_keyframes(PathBuf::from(file), cx);
         return Ok(json!({ "opened": file }));
     }

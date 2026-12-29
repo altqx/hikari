@@ -2,10 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Bounds, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ObjectFit, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Window, accesskit, canvas, div, img,
-    prelude::FluentBuilder as _, px,
+    Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, accesskit, canvas, div, prelude::FluentBuilder as _, px,
 };
 use hikari_accounts::AccountStatus;
 use hikari_shell::widgets::icon;
@@ -15,7 +14,8 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 
 use crate::{
-    AccountActionCallback, AccountController, account_controller, render_account_popover, tr,
+    AccountActionCallback, AccountController, account_controller, avatar, render_account_popover,
+    tr,
 };
 
 const AVATAR_SIZE_PX: f32 = 22.0;
@@ -163,38 +163,10 @@ impl Render for AccountTitleBarButton {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_or_sign_in(cx)))
             }
             AccountStatus::SignedIn(profile) => {
-                let initials: SharedString = profile.initials().into();
                 let tip: SharedString = format!("@{}", profile.github_login).into();
                 let aria = tr(cx, "accounts-account-menu-label");
-                let avatar_bg = colour_to_rgba(roles.accent());
-                let avatar_fg = colour_to_rgba(roles.on_accent());
                 let warn_col = colour_to_rgba(roles.warning());
                 let bg_col = colour_to_rgba(roles.background());
-
-                let avatar = if let Some(image) = avatar_image {
-                    div()
-                        .size(px(AVATAR_SIZE_PX))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .child(
-                            img(image)
-                                .size(px(AVATAR_SIZE_PX))
-                                .rounded_full()
-                                .object_fit(ObjectFit::Cover),
-                        )
-                } else {
-                    div()
-                        .size(px(AVATAR_SIZE_PX))
-                        .rounded_full()
-                        .bg(avatar_bg)
-                        .text_color(avatar_fg)
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(initials)
-                };
 
                 div()
                     .id("title-bar-account-button")
@@ -211,7 +183,10 @@ impl Render for AccountTitleBarButton {
                     .cursor_pointer()
                     .when(open, |d| d.bg(raised))
                     .hover(move |s| s.bg(raised))
-                    .child(avatar)
+                    .child(
+                        avatar(avatar_image, profile.initials().into(), AVATAR_SIZE_PX, cx)
+                            .text_size(px(10.0)),
+                    )
                     .when(needs_attention, |d| {
                         d.child(
                             div()

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use hikari_shape::Point;
+pub use hikari_shape::{CombineOp, JoinType};
 use hikari_subtitle::SubtitleFormat;
 
 pub const SERVICE_SLOTS: [&str; 11] = [
@@ -287,21 +288,6 @@ impl SubtitleRendererFactory for NoopSubtitleRendererFactory {
     fn create(&self) -> Result<Box<dyn SubtitleRenderer>, ServiceError> {
         Ok(Box::new(NoopSubtitleRenderer))
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CombineOp {
-    Unite,
-    Subtract,
-    Intersect,
-    Exclude,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JoinType {
-    Miter,
-    Round,
-    Square,
 }
 
 /// Polygon boolean and offset engine.

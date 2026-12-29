@@ -56,12 +56,7 @@ fn find_first_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 #[test]
 fn moon_script_macros_load_and_map_error_lines() {
     let h = Harness::load(fixture("moon-macro.moon"));
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert_eq!(h.host.info().name, "Moon");
     assert!(h.run_to_end("Moon"));
     assert_eq!(h.outcome(), Some(RunOutcome::Ok), "{}", h.message());
@@ -85,12 +80,7 @@ fn moon_script_loads_from_the_compile_cache_and_keeps_its_error_lines() {
             include_dir(),
             cache_str.clone(),
         );
-        assert_eq!(
-            h.host.state(),
-            ScriptHostState::Ready,
-            "{}",
-            h.host.last_error()
-        );
+        h.assert_ready();
     }
     let entries = cache_entries(cache.path());
     assert_eq!(entries.len(), 1, "{entries:?}");
@@ -104,12 +94,7 @@ fn moon_script_loads_from_the_compile_cache_and_keeps_its_error_lines() {
     std::fs::write(&entry_path, &bytes).unwrap();
 
     let h = Harness::load_with(fixture("moon-macro.moon"), None, include_dir(), cache_str);
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.run_to_end("Moon"));
     assert_eq!(h.logs(), vec!["from hit 2,4,6"]);
     assert!(h.run_to_end("Moon error"));
@@ -157,12 +142,7 @@ fn shared_includes_are_searched_in_order() {
         shared,
         String::new(),
     );
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert_eq!(h.host.info().name, "user,depctrl");
     assert_eq!(h.host.info().description, "user include,table");
 }
@@ -267,12 +247,7 @@ fn script_values_reach_the_host_as_aegisub_reads_them() {
     let script = dir.join("script-values.lua");
     std::fs::write(&script, SCRIPT_VALUES).unwrap();
     let h = Harness::load(script.to_string_lossy().into_owned());
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     let shown = Arc::new(Mutex::new(None));
     let shown_cb = Arc::clone(&shown);
     h.host.set_dialog_handler(Some(Arc::new(
@@ -324,12 +299,7 @@ fn script_values_reach_the_host_as_aegisub_reads_them() {
 fn undo_points_split_the_run_into_named_steps() {
     let mut session = macro_session();
     let h = Harness::load(fixture("undo_points.lua"));
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     let steps = session.history_size();
 
     let snap = snapshot_for_macro(&mut session).unwrap();
@@ -384,12 +354,7 @@ fn undo_points_split_the_run_into_named_steps() {
 #[test]
 fn registered_filters_are_listed_with_their_priorities() {
     let h = Harness::load(fixture("export_filters.lua"));
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.host.info().macros.is_empty());
     assert_eq!(
         h.host.info().filters,
@@ -432,12 +397,7 @@ fn registered_filters_are_listed_with_their_priorities() {
 fn a_filter_gets_its_settings_and_changes_the_copy() {
     let mut session = macro_session();
     let h = Harness::load(fixture("export_filters.lua"));
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     let snap = snapshot_for_macro(&mut session).unwrap();
 
     h.reset_record();
@@ -494,12 +454,7 @@ fn progress_task_throttle_and_skew_gradient() {
     .unwrap();
 
     let h = Harness::load(script_path.to_string_lossy().into_owned());
-    assert_eq!(
-        h.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        h.host.last_error()
-    );
+    h.assert_ready();
     assert!(h.run_to_end("Flood"));
     assert_eq!(h.outcome(), Some(RunOutcome::Ok), "{}", h.message());
     let tasks = h.tasks();
@@ -579,12 +534,7 @@ fn progress_task_throttle_and_skew_gradient() {
         include_dir(),
         String::new(),
     );
-    assert_eq!(
-        skew.host.state(),
-        ScriptHostState::Ready,
-        "{}",
-        skew.host.last_error()
-    );
+    skew.assert_ready();
     skew.host
         .set_dialog_handler(Some(Arc::new(|req: DialogRequest, reply: DialogReply| {
             let mut res = initial_dialog_result(&req);

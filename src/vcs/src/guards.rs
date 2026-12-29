@@ -169,7 +169,7 @@ impl GitEngine {
         limit: u64,
     ) -> Result<Vec<LargeFile>, VcsFailure> {
         let mut staged = self.staged_blobs(repo, None)?;
-        if let Some(merged) = self.merge_head(repo)? {
+        if let Some(merged) = self.commit_named(repo, "MERGE_HEAD")? {
             let own = self.staged_blobs(repo, Some(merged))?;
             staged.retain(|blob| own.contains(blob));
         }

@@ -11,7 +11,7 @@ const WINDOWS_RESERVED: [&str; 22] = [
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-fn reserved_on_windows(part: &str) -> bool {
+pub fn reserved_on_windows(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part);
     WINDOWS_RESERVED
         .iter()
@@ -35,7 +35,7 @@ fn in_quotes(s: &str) -> String {
     format!("\u{201C}{s}\u{201D}")
 }
 
-fn weakly_canonical(path: &Path) -> std::io::Result<PathBuf> {
+pub fn weakly_canonical(path: &Path) -> std::io::Result<PathBuf> {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return Ok(canon);
     }
@@ -50,11 +50,7 @@ fn weakly_canonical(path: &Path) -> std::io::Result<PathBuf> {
             break;
         }
     }
-    let mut out = if existing.as_os_str().is_empty() {
-        PathBuf::new()
-    } else {
-        std::fs::canonicalize(&existing)?
-    };
+    let mut out = std::fs::canonicalize(&existing)?;
     for part in missing.into_iter().rev() {
         out.push(part);
     }
@@ -110,7 +106,7 @@ pub struct FolderEntries {
     pub truncated: bool,
 }
 
-/// Lists directory entries inside `real` while filtering out any symlink escaping `root`.
+/// Lists up to `MAX_FOLDER_ENTRIES` UTF-8 entries inside `real`, omitting symlinks that escape `root`.
 pub fn folder_entries(root: &Path, real: &Path) -> Option<FolderEntries> {
     let canonical_root = std::fs::canonicalize(root).ok()?;
     let read_dir = std::fs::read_dir(real).ok()?;
@@ -119,22 +115,24 @@ pub fn folder_entries(root: &Path, real: &Path) -> Option<FolderEntries> {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        let path = entry.path();
-        if let Ok(meta) = std::fs::symlink_metadata(&path)
-            && meta.file_type().is_symlink()
-        {
-            let Ok(target) = weakly_canonical(&path) else {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let is_dir = if file_type.is_symlink() {
+            let Ok(target) = weakly_canonical(&entry.path()) else {
                 continue;
             };
             if !target.starts_with(&canonical_root) {
                 continue;
             }
-        }
+            target.is_dir()
+        } else {
+            file_type.is_dir()
+        };
         if out.entries.len() == MAX_FOLDER_ENTRIES {
             out.truncated = true;
             break;
         }
-        let is_dir = std::fs::metadata(&path).is_ok_and(|m| m.is_dir());
         out.entries.push(FolderEntry {
             name,
             folder: is_dir,

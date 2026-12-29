@@ -9,7 +9,7 @@ use crate::line_runs::RunCache;
 /// Default section for QC notes written before any `[Section]` header.
 pub const QC_GENERAL_SECTION: &[u8] = b"General";
 
-const KEY_PREFIX: &[u8] = b"Hikari QC ";
+pub(crate) const KEY_PREFIX: &[u8] = b"Hikari QC ";
 const NEAREST_START_LIMIT_MS: i64 = 15_000;
 
 /// One QC note anchored to a video timestamp, section, state, and `\N`-joined text.
@@ -31,24 +31,6 @@ pub struct QcImport {
 
 fn is_blank_byte(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r')
-}
-
-fn trimmed(mut s: &[u8]) -> &[u8] {
-    while let Some(&first) = s.first() {
-        if is_blank_byte(first) {
-            s = &s[1..];
-        } else {
-            break;
-        }
-    }
-    while let Some(&last) = s.last() {
-        if is_blank_byte(last) {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
-        }
-    }
-    s
 }
 
 fn parse_i64(digits: &[u8]) -> Option<i64> {
@@ -102,7 +84,7 @@ fn take_time(s: &mut &[u8]) -> Option<i64> {
 }
 
 fn section_name(name: &[u8]) -> Vec<u8> {
-    let mut out = trimmed(name).to_vec();
+    let mut out = name.trim_ascii().to_vec();
     for b in &mut out {
         if *b == b',' {
             *b = b' ';
@@ -117,7 +99,7 @@ fn section_name(name: &[u8]) -> Vec<u8> {
 
 fn note_text(mut rest: &[u8]) -> &[u8] {
     loop {
-        rest = trimmed(rest);
+        rest = rest.trim_ascii();
         if matches!(rest.first(), Some(b'-' | b':' | b'.')) {
             rest = &rest[1..];
         } else if let Some(after) = rest
@@ -172,7 +154,7 @@ fn parse_mpvqc(lines: &[&[u8]]) -> Vec<QcNote> {
             ms,
             section: section_name(&rest[..close]),
             done: false,
-            text: trimmed(&rest[close + 1..]).to_vec(),
+            text: rest[close + 1..].trim_ascii().to_vec(),
         });
     }
     notes
@@ -216,7 +198,7 @@ fn parse_note_browser(lines: &[&[u8]]) -> Vec<QcNote> {
             }
             continue;
         }
-        if trimmed(line).is_empty() {
+        if line.trim_ascii().is_empty() {
             if current.is_some() && previous_indented {
                 blank_kept = true;
             } else if let Some(note) = current.take() {
@@ -231,7 +213,7 @@ fn parse_note_browser(lines: &[&[u8]]) -> Vec<QcNote> {
             note.text.extend_from_slice(b"\\N");
         }
         note.text.extend_from_slice(b"\\N");
-        note.text.extend_from_slice(trimmed(line));
+        note.text.extend_from_slice(line.trim_ascii());
         previous_indented = is_blank_byte(line[0]);
         blank_kept = false;
     }
@@ -263,7 +245,7 @@ fn note_from_value(mut value: &[u8]) -> Option<QcNote> {
         b"done" => true,
         _ => return None,
     };
-    let mut t = trimmed(time);
+    let mut t = time.trim_ascii();
     let ms = take_time(&mut t)?;
     if !t.is_empty() {
         return None;
@@ -291,7 +273,7 @@ fn sort_by_time(notes: &mut [QcNote]) {
     notes.sort_by_key(|note| note.ms);
 }
 
-fn script_info_properties(document: &SubtitleDocument) -> Vec<&PropertyRecord> {
+pub(crate) fn script_info_properties(document: &SubtitleDocument) -> Vec<&PropertyRecord> {
     let mut out = Vec::new();
     for section in document.parts().sections.iter() {
         if section.kind != SectionKind::ScriptInfo {
@@ -383,7 +365,7 @@ pub fn normalised_qc_note(mut note: QcNote) -> QcNote {
         }
         text.extend_from_slice(line);
     }
-    note.text = trimmed(&text).to_vec();
+    note.text = text.trim_ascii().to_vec();
     note
 }
 

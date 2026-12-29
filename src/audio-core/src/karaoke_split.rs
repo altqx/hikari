@@ -4,7 +4,8 @@ use std::sync::{Arc, OnceLock};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::audio_karaoke::karaoke_letter_end;
+use crate::audio_karaoke::{find_u16, karaoke_letter_end};
+use crate::furigana::{code_point_at, is_small_kana};
 
 pub const KARAOKE_AUTO_SPLIT_MOST: usize = 4096;
 
@@ -51,29 +52,13 @@ pub(crate) fn grapheme_end(text: &[u16], at: usize) -> usize {
         let mut valid_len = 0usize;
         let mut hit_lone = false;
         let mut buf = String::with_capacity(len * 2);
-        let mut i = 0usize;
-        while i < len {
-            let u = text[at + i];
-            if (0xD800..=0xDBFF).contains(&u) {
-                if i + 1 < len && (0xDC00..=0xDFFF).contains(&text[at + i + 1]) {
-                    let cp = 0x10000
-                        + ((u32::from(u) - 0xD800) << 10)
-                        + (u32::from(text[at + i + 1]) - 0xDC00);
-                    buf.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
-                    i += 2;
-                    valid_len = i;
-                } else {
-                    hit_lone = true;
-                    break;
-                }
-            } else if (0xDC00..=0xDFFF).contains(&u) {
+        for decoded in char::decode_utf16(text[at..at + len].iter().copied()) {
+            let Ok(c) = decoded else {
                 hit_lone = true;
                 break;
-            } else {
-                buf.push(char::from_u32(u32::from(u)).unwrap_or('\u{FFFD}'));
-                i += 1;
-                valid_len = i;
-            }
+            };
+            buf.push(c);
+            valid_len += c.len_utf16();
         }
         if valid_len == 0 {
             return at + 1;
@@ -385,29 +370,6 @@ fn is_apostrophe(c: u32) -> bool {
     c == b'\'' as u32 || c == 0x2019
 }
 
-fn code_point_at(text: &[u16], at: usize) -> (u32, usize) {
-    let c = text[at];
-    if (0xD800..=0xDBFF).contains(&c)
-        && at + 1 < text.len()
-        && (0xDC00..=0xDFFF).contains(&text[at + 1])
-    {
-        (
-            0x10000 + ((u32::from(c) - 0xD800) << 10) + (u32::from(text[at + 1]) - 0xDC00),
-            2,
-        )
-    } else {
-        (u32::from(c), 1)
-    }
-}
-
-fn find_u16(haystack: &[u16], needle: u16, from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .iter()
-        .position(|&c| c == needle)
-        .map(|p| from + p)
-}
-
 fn each_unit(text: &[u16], classes: &KaraokeCharClass, mut take: impl FnMut(&Unit) -> bool) {
     let mut held: Option<Unit> = None;
     let mut before: Option<Kind> = None;
@@ -541,39 +503,22 @@ fn opens_quote(c: u32) -> bool {
 }
 
 fn small_kana(c: u32) -> bool {
-    matches!(
-        c,
-        0x3041
-            | 0x3043
-            | 0x3045
-            | 0x3047
-            | 0x3049
-            | 0x3083
-            | 0x3085
-            | 0x3087
-            | 0x308E
-            | 0x30A1
-            | 0x30A3
-            | 0x30A5
-            | 0x30A7
-            | 0x30A9
-            | 0x30E3
-            | 0x30E5
-            | 0x30E7
-            | 0x30EE
-            | 0xFF67..=0xFF6E
-            | 0xFF9E
-            | 0xFF9F
-            | 0x3095
-            | 0x3096
-            | 0x30F5
-            | 0x30F6
-            | 0x31F0..=0x31FF
-            | 0x1B132
-            | 0x1B150..=0x1B152
-            | 0x1B155
-            | 0x1B164..=0x1B167
-    )
+    u16::try_from(c).is_ok_and(is_small_kana)
+        || matches!(
+            c,
+            0xFF67..=0xFF6E
+                | 0xFF9E
+                | 0xFF9F
+                | 0x3095
+                | 0x3096
+                | 0x30F5
+                | 0x30F6
+                | 0x31F0..=0x31FF
+                | 0x1B132
+                | 0x1B150..=0x1B152
+                | 0x1B155
+                | 0x1B164..=0x1B167
+        )
 }
 
 fn sokuon(c: u32) -> bool {

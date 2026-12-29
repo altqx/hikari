@@ -1,3 +1,4 @@
+use crate::mentions::fuzzy_contains;
 use crate::providers::Capabilities;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,27 +119,6 @@ pub struct ModelPickerItem {
 
 const NO_REASON: &str = " ";
 
-fn fuzzy_matches(needle: &str, haystack: &str) -> bool {
-    let query: Vec<char> = needle
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect();
-    if query.is_empty() {
-        return true;
-    }
-    let mut q_idx = 0;
-    for ch in haystack.chars().flat_map(char::to_lowercase) {
-        if ch == query[q_idx] {
-            q_idx += 1;
-            if q_idx == query.len() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn id_unless_name(model: &ModelPickerModel) -> String {
     if model.id == model.name {
         String::new()
@@ -148,7 +128,7 @@ fn id_unless_name(model: &ModelPickerModel) -> String {
 }
 
 fn matches_group(filter: &str, group: &ModelPickerGroup) -> bool {
-    !filter.trim().is_empty() && fuzzy_matches(filter, &group.name)
+    !filter.trim().is_empty() && fuzzy_contains(filter, &group.name)
 }
 
 struct Builder<'a> {

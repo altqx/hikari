@@ -1,10 +1,10 @@
 use hikari_document::SubtitleDocument;
 use hikari_editor_core::{
-    MAX_TAG_TRANSFER_STYLES, MAX_TAG_TRANSFER_UNITS, StyleValues, decode_styles, has_unplaced_runs,
+    MAX_TAG_TRANSFER_STYLES, MAX_TAG_TRANSFER_UNITS, decode_styles, has_unplaced_runs,
     read_original_tags,
 };
 use hikari_grid_core::UnplacedRunsFn;
-use hikari_subtitle::{Line, style_count};
+use hikari_subtitle::{Line, StyleValues, style_count};
 
 pub(crate) fn unplaced_runs_rule(document: &SubtitleDocument) -> Option<UnplacedRunsFn> {
     if style_count(document) > MAX_TAG_TRANSFER_STYLES {
@@ -28,7 +28,7 @@ fn line_has_unplaced_runs(line: &Line, styles: &[StyleValues]) -> bool {
     let name = String::from_utf8_lossy(&line.style);
     let base = styles
         .iter()
-        .find(|style| style.name == name)
+        .find(|style| String::from_utf8_lossy(&style.name) == name)
         .or_else(|| styles.first());
     let tags = read_original_tags(&units(&line.text), base, styles);
     has_unplaced_runs(&tags, &units(line.translation()))

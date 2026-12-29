@@ -8,6 +8,7 @@ use gpui::{
     canvas, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
+use hikari_editor_core::ass_colour_text;
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
@@ -97,10 +98,6 @@ fn ass_rgb(text: &str) -> Option<(u8, u8, u8)> {
     let tail = &hex[hex.len() - 6..];
     let byte = |at: usize| u8::from_str_radix(&tail[at..at + 2], 16).ok();
     Some((byte(4)?, byte(2)?, byte(0)?))
-}
-
-fn ass_text(r: u8, g: u8, b: u8) -> String {
-    format!("&H{b:02X}{g:02X}{r:02X}&")
 }
 
 pub(crate) struct DummyVideoWindow {
@@ -236,7 +233,7 @@ impl DummyVideoWindow {
             |this, _, event: &ColourPopoverEvent, window, cx| {
                 match event {
                     ColourPopoverEvent::Preview(c) | ColourPopoverEvent::Accept(c) => {
-                        this.set_colour(ass_text(c.r, c.g, c.b), window, cx);
+                        this.set_colour(ass_colour_text(*c, false, false), window, cx);
                     }
                     ColourPopoverEvent::Cancel => {
                         this.set_colour(this.colour_before.clone(), window, cx);
@@ -255,7 +252,7 @@ impl DummyVideoWindow {
             return;
         };
         if let Some(c) = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx)) {
-            self.set_colour(ass_text(c.r, c.g, c.b), window, cx);
+            self.set_colour(ass_colour_text(c, false, false), window, cx);
         }
         self.colour_before = self.colour.read(cx).value();
         let (r, g, b) = self.rgb(cx);

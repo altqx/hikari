@@ -1,6 +1,7 @@
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id, string_at};
 use crate::providers::{ModelRef, ReasoningEffort};
 use crate::tasks::{AgentTask, task_from_json, task_to_json};
+use hikari_document::atomic_write;
 pub use hikari_thread_store::{
     EpisodeGroupingPlan, QueuedAttachment, QueuedMessage, QueuedMessageMode, ThreadFilter,
     ThreadGroup, ThreadIndexRow, ThreadKind, ThreadSearchHit, ThreadStore, WorkflowMode,
@@ -324,41 +325,10 @@ pub struct ThreadRepository {
     spend: BTreeMap<String, f64>,
 }
 
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400) as u64;
-    let m = u64::from(month);
-    let d = u64::from(day);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + (doe as i64) - 719_468
-}
-
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (y + i64::from(m <= 2), m as u32, d as u32)
-}
-
 fn iso_day_minus(iso_day: &str, days: i64) -> Option<String> {
-    let mut parts = iso_day.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: u32 = parts.next()?.parse().ok()?;
-    let day: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let shifted = days_from_civil(year, month, day) - days;
-    let (y, m, d) = civil_from_days(shifted);
-    Some(format!("{y:04}-{m:02}-{d:02}"))
+    let day: jiff::civil::Date = iso_day.parse().ok()?;
+    let earlier = day.checked_sub(jiff::Span::new().days(days)).ok()?;
+    Some(earlier.to_string())
 }
 
 impl ThreadRepository {
@@ -448,7 +418,7 @@ impl ThreadRepository {
         {
             self.spend.retain(|k, _| k.as_str() >= oldest.as_str());
         }
-        if self.folder.as_os_str().is_empty() || fs::create_dir_all(&self.folder).is_err() {
+        if self.folder.as_os_str().is_empty() {
             return;
         }
         let mut obj = Map::new();
@@ -456,13 +426,7 @@ impl ThreadRepository {
             obj.insert(k.clone(), json!(v));
         }
         if let Ok(bytes) = serde_json::to_vec(&Value::Object(obj)) {
-            let target = self.folder.join("spend.json");
-            let tmp = self
-                .folder
-                .join(format!(".spend.json.tmp.{}", std::process::id()));
-            if fs::write(&tmp, &bytes).is_ok() {
-                let _ = fs::rename(&tmp, &target);
-            }
+            let _ = atomic_write(&self.folder.join("spend.json"), &bytes, None);
         }
     }
 }

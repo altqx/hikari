@@ -4,9 +4,7 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::thread;
 
-use futures::channel::oneshot;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle, Focusable as _,
     Global, Render, SharedString, Window, div, prelude::*, px,
@@ -39,7 +37,7 @@ use hikari_text_encoding::{suggested_encoding, utf8_from};
 use serde_json::Value;
 
 use super::{can_add, has_chapters_file, session_in, tr};
-use crate::mux::{chosen_folder, error_text, find_tools};
+use crate::mux::{chosen_folder, error_text, find_tools, on_own_thread};
 use crate::panels::in_shell_window;
 use crate::window_media::{for_window, window_session};
 
@@ -484,10 +482,7 @@ fn bring_in_when_read(
         .or_default();
     *latest += 1;
     let this = *latest;
-    let (done, chapters) = oneshot::channel();
-    thread::spawn(move || {
-        let _ = done.send(read());
-    });
+    let chapters = on_own_thread(read);
     cx.spawn(async move |cx| {
         let Ok(chapters) = chapters.await else {
             return;

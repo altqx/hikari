@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState};
 use hikari_shell::controls::{
-    Button, ComboBox, FooterRole, TextField, control_scope, footer_order, int_input,
+    Button, ComboBox, FooterRole, TextField, control_scope, footer_buttons, int_input,
 };
 use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
@@ -24,7 +24,8 @@ use crate::state::{COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
     CONTROL_HEIGHT, Menu, MenuEntry, MenuItem, MenuKey, Pal, alpha, button, icon, label,
-    menu_popup, on_press, popup_frame, primary_button, tab_stop, tnum, tool_button,
+    menu_popup, on_press, popup_frame, primary_button, severity_notice, tab_stop, tnum,
+    tool_button,
 };
 
 const RENAME_DIALOG_ID: &str = "nodeRenameGraph";
@@ -179,24 +180,21 @@ impl Render for RenameGraphDialogView {
 impl DialogContent for RenameGraphDialogView {
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let invalid = !self.problem(cx).is_empty();
-        let buttons = [
-            Button::new("node-rename-cancel", tr(cx, "node-effects-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-                .into_any_element(),
-            Button::new(
-                "node-rename-confirm",
-                tr(cx, "node-effects-rename-6e69cb43"),
-            )
-            .primary()
-            .disabled(invalid)
-            .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
-            .into_any_element(),
-        ];
-        let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-        footer_order(&[FooterRole::Reject, FooterRole::Accept])
-            .into_iter()
-            .filter_map(|i| slots[i].take())
-            .collect()
+        let cancel = Button::new("node-rename-cancel", tr(cx, "node-effects-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            .into_any_element();
+        let confirm = Button::new(
+            "node-rename-confirm",
+            tr(cx, "node-effects-rename-6e69cb43"),
+        )
+        .primary()
+        .disabled(invalid)
+        .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
+        .into_any_element();
+        footer_buttons(vec![
+            (FooterRole::Reject, cancel),
+            (FooterRole::Accept, confirm),
+        ])
     }
 }
 
@@ -693,11 +691,7 @@ impl NodeModeBarView {
                     .child(SharedString::from(heading)),
             );
         for (i, p) in problems.iter().enumerate() {
-            let (role, colour) = match p.severity.as_str() {
-                "error" => ("notice-error", pal.danger),
-                "info" => ("notice-info", pal.accent),
-                _ => ("notice-warning", pal.warning),
-            };
+            let (role, colour) = severity_notice(&p.severity, pal);
             let place = if p.port.is_empty() {
                 p.node.clone()
             } else {
@@ -1221,20 +1215,14 @@ impl Render for NodeModeBarView {
             let has_warning = problems
                 .iter()
                 .any(|p| p.severity == "warning" || p.severity.is_empty());
-            let colour = if has_error {
-                pal.danger
+            let worst = if has_error {
+                "error"
             } else if has_warning {
-                pal.warning
+                "warning"
             } else {
-                pal.accent
+                "info"
             };
-            let role = if has_error {
-                "notice-error"
-            } else if has_warning {
-                "notice-warning"
-            } else {
-                "notice-info"
-            };
+            let (role, colour) = severity_notice(worst, &pal);
             let text = match count {
                 0 => tr(cx, "node-effects-no-problems"),
                 1 => tr(cx, "node-effects-1-problem"),

@@ -2,9 +2,9 @@ use crate::fixtures;
 use hikari_ass::load_ass;
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{
-    BlockMeta, CompileOptions, HssBlock, HssId, ImportOptions, IncludeError, IncludeLimits,
-    IncludeResolver, NoopGeneratorProvider, TemplateBlock, TemplateBlockSubtitleExt, TemplaterKind,
-    ass_uu_encode, compile_to_ass, import_ass, parse_hss, resolve_includes,
+    BlockMeta, CompileOptions, HssBlock, HssDocument, HssId, ImportOptions, IncludeError,
+    IncludeLimits, IncludeResolver, NoopGeneratorProvider, TemplateBlock, TemplateBlockSubtitleExt,
+    TemplaterKind, ass_uu_encode, compile_to_ass, import_ass, parse_hss, resolve_includes,
 };
 use hikari_hss_session::{
     BeforeBlocks, Conversion, ConvertError, HeadlessConvertError, HeadlessConvertOptions,
@@ -56,6 +56,25 @@ fn converted(ass: &[u8], file: &Path) -> (SubtitleDocument, Conversion) {
     (document, conversion)
 }
 
+fn compiled(hss: &HssDocument) -> Vec<u8> {
+    compile_to_ass(
+        hss,
+        None,
+        &NoopGeneratorProvider,
+        &CompileOptions::default(),
+    )
+    .unwrap()
+    .ass_bytes
+}
+
+fn with_translation_as_text(line: &SharedLine) -> Line {
+    let mut line = Line::clone(line);
+    if !line.translation().is_empty() {
+        line.text = line.take_translation();
+    }
+    line
+}
+
 fn saved(document: &SubtitleDocument) -> Vec<u8> {
     let binding = HssBinding::of(document).unwrap();
     binding.encode(document).unwrap().bytes
@@ -73,22 +92,10 @@ fn convert_gives_the_expected_hss_and_compiles_back_every_line_and_style() {
     assert_eq!(with_fixed_ids(&bytes), expected);
 
     let hss = parse_hss(&bytes).document;
-    let compiled = compile_to_ass(
-        &hss,
-        None,
-        &NoopGeneratorProvider,
-        &CompileOptions::default(),
-    )
-    .unwrap();
+    let compiled_ass = compiled(&hss);
     let original = load_ass(&ass).document;
-    let kept = events(original.lines().map(|l| {
-        let mut line: Line = (**l).clone();
-        if !line.translation().is_empty() {
-            line.text = line.take_translation();
-        }
-        line
-    }));
-    let compiled_doc = load_ass(&compiled.ass_bytes).document;
+    let kept = events(original.lines().map(with_translation_as_text));
+    let compiled_doc = load_ass(&compiled_ass).document;
     assert_eq!(events(compiled_doc.lines().map(|l| (**l).clone())), kept);
     assert_eq!(style_names(&compiled_doc), style_names(&original));
     assert!(expected.contains("source: どこへ行くの？"));
@@ -429,34 +436,16 @@ fn headless_convert_roundtrips_ass_to_hss_and_respects_karaoke_blocks_flag() {
             .iter()
             .any(|b| matches!(b, HssBlock::Template(t) if t.templater == TemplaterKind::Karaok))
     );
-    let compiled = compile_to_ass(
-        &parsed.document,
-        None,
-        &NoopGeneratorProvider,
-        &CompileOptions::default(),
-    )
-    .unwrap();
+    let compiled_ass = compiled(&parsed.document);
     let original = load_ass(&ass).document;
-    let kept = events(original.lines().map(|l| {
-        let mut line: Line = (**l).clone();
-        if !line.translation().is_empty() {
-            line.text = line.take_translation();
-        }
-        line
-    }));
+    let kept = events(original.lines().map(with_translation_as_text));
     let kept_without_templates = events(
         original
             .lines()
             .filter(|l| !TemplateBlock::is_aegisub_subtitle_line(&l.view()))
-            .map(|l| {
-                let mut line: Line = (**l).clone();
-                if !line.translation().is_empty() {
-                    line.text = line.take_translation();
-                }
-                line
-            }),
+            .map(with_translation_as_text),
     );
-    let compiled_doc = load_ass(&compiled.ass_bytes).document;
+    let compiled_doc = load_ass(&compiled_ass).document;
     assert_eq!(
         events(compiled_doc.lines().map(|l| (**l).clone())),
         kept_without_templates
@@ -491,14 +480,8 @@ fn headless_convert_roundtrips_ass_to_hss_and_respects_karaoke_blocks_flag() {
             .iter()
             .any(|b| matches!(b, HssBlock::Karaoke(_) | HssBlock::Template(_)))
     );
-    let compiled_off = compile_to_ass(
-        &parsed_off,
-        None,
-        &NoopGeneratorProvider,
-        &CompileOptions::default(),
-    )
-    .unwrap();
-    let compiled_off_doc = load_ass(&compiled_off.ass_bytes).document;
+    let compiled_off = compiled(&parsed_off);
+    let compiled_off_doc = load_ass(&compiled_off).document;
     assert_eq!(
         events(compiled_off_doc.lines().map(|l| (**l).clone())),
         kept

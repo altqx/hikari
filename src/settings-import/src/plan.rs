@@ -4,8 +4,8 @@ use hikari_hotkeys::{
     AUDIO_COMMIT_ALT_ID, AUDIO_COMMIT_ID, AUDIO_NEXT_ID, FIRST_SCRIPT_HOTKEY_ID, Hotkey, HotkeyKey,
     HotkeyMap, HotkeyWindow, MacroProblem, alias_of_legacy_name, default_hotkey, hotkey_alias_of,
     hotkey_id_of, hotkey_label_number, hotkey_lines, hotkey_symbol, imported_action_id,
-    invalid_hotkey_key, load_default_hotkeys, portable_keys, qt_keys_of_accel, read_hotkey_file,
-    read_hotkey_lines_for_platform,
+    invalid_hotkey_key, labelled_action_id, load_default_hotkeys, portable_keys, qt_keys_of_accel,
+    read_hotkey_file, read_hotkey_lines_for_platform, same_chord,
 };
 use hikari_settings::migrations::{
     AUDIO_HOTKEYS_SETTING, AUTOMATION_HOTKEYS_SETTING, HOTKEYS_SETTING, grid_tags_mode_of_hide_tags,
@@ -342,28 +342,23 @@ fn is_plain_integer(s: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_number_label(label: &str) -> bool {
-    let digits = label
-        .strip_prefix('-')
-        .or_else(|| label.strip_prefix('+'))
-        .unwrap_or(label);
-    digits.bytes().all(|b| b.is_ascii_digit())
+fn accel_in(map: &HotkeyMap, key: HotkeyKey) -> String {
+    map.get(&key).map(|h| h.accel.clone()).unwrap_or_default()
 }
 
-fn labelled_action(label: &str, windows: bool) -> i32 {
-    if is_number_label(label) {
-        hotkey_label_number(label, windows)
-    } else {
-        hotkey_id_of(label).unwrap_or(0)
+fn unbind_row(key: HotkeyKey, current: String) -> PlanRow {
+    let symbol = hotkey_symbol(key.id).unwrap_or("");
+    PlanRow {
+        kind: RowKind::Shortcut,
+        binding: Some(key),
+        id: format!("shortcut:{symbol}:{}", key.window.letter()),
+        source_key: symbol.to_owned(),
+        destination: format!("{symbol} ({})", key.window.display_name()),
+        value: Some(SettingValue::Text(String::new())),
+        current: Some(SettingValue::Text(current)),
+        disposition: Disposition::Missing,
+        ..PlanRow::default()
     }
-}
-
-fn same_keys(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let qa = qt_keys_of_accel(a);
-    !qa.is_empty() && qa == qt_keys_of_accel(b)
 }
 
 fn effective_value(def: &SettingDefinition, destination: &Destination) -> SettingValue {
@@ -594,6 +589,17 @@ pub fn build_plan(
         });
     };
 
+    let reset_audio_defaults = |effective: &mut BTreeMap<String, Effective>,
+                                files: &[ConfigFile],
+                                out: &mut Vec<PlanRow>| {
+        let is_audio_default =
+            |key: &String, _: &mut Effective| audio_default_keys().contains(&key.as_str());
+        for (_, prev) in effective.extract_if(.., is_audio_default) {
+            let note = RowNote::ftl("settings-import-note-audio-reset");
+            supersede(&prev, files, note, out);
+        }
+    };
+
     let mut read_config_source = |s: &SourceFile, audio: bool| {
         let decoded = decode_settings_text(&s.bytes, options.read_by, options.interpretation);
         let Some(text) = decoded.text else {
@@ -632,21 +638,7 @@ pub fn build_plan(
         config_files.push(parsed);
 
         if audio && config_read && parsed_header != config_header {
-            let reset_keys: Vec<String> = effective
-                .keys()
-                .filter(|k| audio_default_keys().contains(&k.as_str()))
-                .cloned()
-                .collect();
-            for key in reset_keys {
-                if let Some(prev) = effective.remove(&key) {
-                    supersede(
-                        &prev,
-                        &config_files,
-                        RowNote::ftl("settings-import-note-audio-reset"),
-                        &mut superseded_rows,
-                    );
-                }
-            }
+            reset_audio_defaults(&mut effective, &config_files, &mut superseded_rows);
         }
 
         for rec_idx in 0..rec_count {
@@ -688,21 +680,7 @@ pub fn build_plan(
     if let Some(audio_cfg) = find_source(SourceKind::AudioConfig) {
         read_config_source(audio_cfg, true);
     } else if config_read {
-        let reset_keys: Vec<String> = effective
-            .keys()
-            .filter(|k| audio_default_keys().contains(&k.as_str()))
-            .cloned()
-            .collect();
-        for key in reset_keys {
-            if let Some(prev) = effective.remove(&key) {
-                supersede(
-                    &prev,
-                    &config_files,
-                    RowNote::ftl("settings-import-note-audio-reset"),
-                    &mut superseded_rows,
-                );
-            }
-        }
+        reset_audio_defaults(&mut effective, &config_files, &mut superseded_rows);
     }
 
     let swap_character: Option<String> = effective
@@ -1070,7 +1048,7 @@ pub fn build_plan(
 
         row.kind = RowKind::Shortcut;
         let id = imported_action_id(record, windows);
-        if id != labelled_action(&record.label, windows) {
+        if id != labelled_action_id(&record.label, windows) {
             row.note_ftl("settings-import-note-exit-closes");
         }
         let Some(win) = record.window else {
@@ -1121,10 +1099,7 @@ pub fn build_plan(
             continue;
         }
         row.value = Some(SettingValue::Text(record.accel.clone()));
-        let current_accel = current_map
-            .get(&key)
-            .map(|h| h.accel.clone())
-            .unwrap_or_default();
+        let current_accel = accel_in(&current_map, key);
         row.current = Some(SettingValue::Text(current_accel.clone()));
         if qt_keys_of_accel(&record.accel).is_empty() {
             row.note_ftl("settings-import-note-keys-as-text");
@@ -1152,22 +1127,10 @@ pub fn build_plan(
             if legacy_bindings.contains_key(&key) {
                 continue;
             }
-            let symbol = hotkey_symbol(key.id).unwrap_or("");
-            let current_accel = current_map
-                .get(&key)
-                .map(|h| h.accel.clone())
-                .unwrap_or_default();
+            let current_accel = accel_in(&current_map, key);
             let mut row = PlanRow {
-                kind: RowKind::Shortcut,
-                binding: Some(key),
-                id: format!("shortcut:{symbol}:{}", key.window.letter()),
                 source: path.to_owned(),
-                source_key: symbol.to_owned(),
-                destination: format!("{symbol} ({})", key.window.display_name()),
-                value: Some(SettingValue::Text(String::new())),
-                current: Some(SettingValue::Text(current_accel.clone())),
-                disposition: Disposition::Missing,
-                ..PlanRow::default()
+                ..unbind_row(key, current_accel.clone())
             };
             if let Some(retired) = retired_action_reason(key.id) {
                 row.disposition = Disposition::Retired;
@@ -1328,12 +1291,9 @@ pub fn build_plan(
                         row.id = format!("shortcut:{symbol}:{}", key.window.letter());
                         row.destination = format!("{symbol} ({})", key.window.display_name());
                         row.value = Some(SettingValue::Text(accel.clone()));
-                        let current = current_map
-                            .get(&key)
-                            .map(|hk| hk.accel.clone())
-                            .unwrap_or_default();
+                        let current = accel_in(&current_map, key);
                         row.current = Some(SettingValue::Text(current.clone()));
-                        if same_keys(&current, &accel) {
+                        if same_chord(&current, &accel) {
                             row.disposition = Disposition::Unchanged;
                         } else {
                             row.disposition = Disposition::Change;
@@ -1364,28 +1324,15 @@ pub fn build_plan(
                         if !targets.contains(&command) || aegisub_command_of.contains_key(&key) {
                             continue;
                         }
-                        let current = current_map
-                            .get(&key)
-                            .map(|hk| hk.accel.clone())
-                            .unwrap_or_default();
+                        let current = accel_in(&current_map, key);
                         if current.is_empty() {
                             continue;
                         }
-                        let symbol = hotkey_symbol(key.id).unwrap_or("");
                         let row = PlanRow {
-                            kind: RowKind::Shortcut,
-                            binding: Some(key),
-                            id: format!("shortcut:{symbol}:{}", key.window.letter()),
                             source: aegisub.path.clone(),
-                            source_key: symbol.to_owned(),
-                            destination: format!("{symbol} ({})", key.window.display_name()),
-                            value: Some(SettingValue::Text(String::new())),
-                            current: Some(SettingValue::Text(current)),
-                            disposition: Disposition::Missing,
                             notes: vec![RowNote::ftl("settings-import-note-aegisub-unbound")],
                             selectable: true,
-                            proposed_import: false,
-                            ..PlanRow::default()
+                            ..unbind_row(key, current)
                         };
                         missing_rows.push(plan.rows.len());
                         plan.rows.push(row);
@@ -1409,7 +1356,7 @@ pub fn build_plan(
         };
         for (&key, hotkey) in &current_map {
             let same = if from_aegisub {
-                same_keys(&hotkey.accel, &accel)
+                same_chord(&hotkey.accel, &accel)
             } else {
                 hotkey.accel == accel
             };
@@ -1417,7 +1364,7 @@ pub fn build_plan(
                 continue;
             }
             if let Some(imp) = imported_keys.get(&key)
-                && !same_keys(imp, &accel)
+                && !same_chord(imp, &accel)
             {
                 continue;
             }
@@ -1448,25 +1395,18 @@ pub fn build_plan(
             }
             if from_aegisub && !found_missing {
                 let row_proposed = plan.rows[i].proposed_import;
-                let id = format!("shortcut:{holder}:{}", key.window.letter());
-                if let Some(existing) = unbound_holders.iter_mut().find(|r| r.id == id) {
+                let row = PlanRow {
+                    source: "hotkey.json".to_owned(),
+                    disposition: Disposition::Change,
+                    selectable: true,
+                    proposed_import: row_proposed,
+                    notes: vec![gave],
+                    ..unbind_row(key, hotkey.accel.clone())
+                };
+                if let Some(existing) = unbound_holders.iter_mut().find(|r| r.id == row.id) {
                     existing.proposed_import = existing.proposed_import || row_proposed;
                 } else {
-                    unbound_holders.push(PlanRow {
-                        kind: RowKind::Shortcut,
-                        binding: Some(key),
-                        id,
-                        source: "hotkey.json".to_owned(),
-                        source_key: holder.to_owned(),
-                        destination: format!("{holder} ({})", key.window.display_name()),
-                        value: Some(SettingValue::Text(String::new())),
-                        current: Some(SettingValue::Text(hotkey.accel.clone())),
-                        disposition: Disposition::Change,
-                        selectable: true,
-                        proposed_import: row_proposed,
-                        notes: vec![gave],
-                        ..PlanRow::default()
-                    });
+                    unbound_holders.push(row);
                 }
             }
         }

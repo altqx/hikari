@@ -1,22 +1,18 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, accesskit, div, px,
+    AnyElement, App, ClickEvent, Context, FontWeight, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
 };
-use hikari_document::DocumentId;
-use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, theme_icon};
-use hikari_shell::{LayoutDirection, active_theme, colour_to_rgba, program_direction};
-use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
+use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_theme::{TypeRole, UiFontStyled as _};
 use serde_json::{Map, Value, json};
 
 use super::TimelineAction;
 use super::diff_card::render_word_diff_rows;
-use super::items::{code_box_view, s};
+use super::items::{args1, code_box_view, count, disclosure_chevron, s};
 use super::threads::chip;
-use super::timeline::{TimelineView, card, str_of};
+use super::timeline::{TimelineView, card};
 use crate::direction::flow_row;
-use crate::review::AiReviewHub;
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) const TAG_BATCH_SCRIPT: u32 = 20;
@@ -66,7 +62,7 @@ impl BatchEditSpec {
     }
 }
 
-fn parse_output_json(item: &Value) -> Option<Value> {
+pub(super) fn parse_output_json(item: &Value) -> Option<Value> {
     let raw = item.get("output")?;
     match raw {
         Value::Object(_) => Some(raw.clone()),
@@ -193,16 +189,16 @@ fn normalize_sample_rows(values: &[Value]) -> Vec<Value> {
 }
 
 pub fn parse_batch_edit_item(item: &Value) -> Option<BatchEditSpec> {
-    if str_of(item, "kind") != "tool" {
+    if s(item, "kind") != "tool" {
         return None;
     }
-    let mode = match str_of(item, "tool") {
+    let mode = match s(item, "tool") {
         "document_script" | "document.script" => BatchEditMode::DocumentScript,
         "hss.patch" | "hss_patch" => BatchEditMode::HssPatch,
         _ => return None,
     };
 
-    let status = str_of(item, "status");
+    let status = s(item, "status");
     let running = status == "running";
     let failed = status == "failed";
     let stale = status == "stale" || item.get("stale").and_then(Value::as_bool).unwrap_or(false);
@@ -355,33 +351,14 @@ pub fn parse_batch_edit_item(item: &Value) -> Option<BatchEditSpec> {
 
 fn format_exec_time(ms: i64, cx: &App) -> SharedString {
     if ms >= 1000 {
-        let mut args = FluentArgs::new();
-        args.set("arg1", format!("{:.2}", ms as f64 / 1000.0));
-        tr_fmt_cx(cx, "agent-batch-duration-seconds", &args)
+        let seconds = format!("{:.2}", ms as f64 / 1000.0);
+        tr_fmt_cx(cx, "agent-batch-duration-seconds", &args1(seconds))
     } else {
-        let mut args = FluentArgs::new();
-        args.set("arg1", ms.to_string());
-        tr_fmt_cx(cx, "agent-batch-duration-ms", &args)
+        tr_fmt_cx(cx, "agent-batch-duration-ms", &args1(ms.to_string()))
     }
 }
 
 impl TimelineView {
-    pub fn toggle_batch_script_expanded(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.timeline_unfolds = true;
-        if !self.expanded.remove(&(index, TAG_BATCH_SCRIPT)) {
-            self.expanded.insert((index, TAG_BATCH_SCRIPT));
-        }
-        cx.notify();
-    }
-
-    pub fn toggle_batch_diff_expanded(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.timeline_unfolds = true;
-        if !self.expanded.remove(&(index, TAG_BATCH_DIFF)) {
-            self.expanded.insert((index, TAG_BATCH_DIFF));
-        }
-        cx.notify();
-    }
-
     pub fn undo_batch_edit(
         &mut self,
         index: usize,
@@ -395,21 +372,13 @@ impl TimelineView {
         let Some(change_id) = change_id else {
             return false;
         };
-        let undone = if let Some(cb) = self.timeline_action_cb.clone() {
-            cb(
-                TimelineAction::UndoBatchEdit {
-                    change_id,
-                    document,
-                },
-                cx,
-            )
-        } else if let Some(hub) = AiReviewHub::global(cx) {
-            hub.update(cx, |hub, cx| {
-                hub.undo_change(change_id, document.map(DocumentId), false, cx)
-            })
-        } else {
-            false
-        };
+        let undone = self.dispatch_timeline_action(
+            TimelineAction::UndoBatchEdit {
+                change_id,
+                document,
+            },
+            cx,
+        );
         if undone {
             self.batch_undone.insert(index);
             cx.notify();
@@ -426,7 +395,6 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let rtl = program_direction(cx) == LayoutDirection::Rtl;
         let undone = self.batch_undone.contains(&index);
         let script_open = self.expanded.contains(&(index, TAG_BATCH_SCRIPT));
         let diff_open = self.expanded.contains(&(index, TAG_BATCH_DIFF));
@@ -500,21 +468,17 @@ impl TimelineView {
 
         let mut stats = Vec::new();
         if spec.affected_lines > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", spec.affected_lines as i64);
+            let args = count(spec.affected_lines);
             stats.push(tr_fmt_cx(cx, "agent-batch-affected-lines", &args).to_string());
         }
         if spec.affected_styles > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", spec.affected_styles as i64);
+            let args = count(spec.affected_styles);
             stats.push(tr_fmt_cx(cx, "agent-batch-affected-styles", &args).to_string());
         }
         if let Some(blocks) = spec.block_count
             && blocks > 0
         {
-            let mut args = FluentArgs::new();
-            args.set("count", blocks as i64);
-            stats.push(tr_fmt_cx(cx, "agent-batch-blocks", &args).to_string());
+            stats.push(tr_fmt_cx(cx, "agent-batch-blocks", &count(blocks)).to_string());
         }
         if let Some(ms) = spec.duration_ms {
             stats.push(format_exec_time(ms, cx).to_string());
@@ -536,47 +500,27 @@ impl TimelineView {
         }
 
         if let Some(script) = &spec.script_preview {
-            let chevron = if script_open {
-                "chevron-down"
-            } else if rtl {
-                "chevron-left"
-            } else {
-                "chevron-right"
-            };
-            let raised = colour_to_rgba(roles.raised());
             view = view.child(
-                flow_row(cx)
-                    .id(("agentBatchScriptToggle", index))
-                    .role(accesskit::Role::Button)
-                    .aria_label(tr_cx(cx, "agent-batch-script-preview"))
-                    .tab_index(0)
-                    .w_full()
-                    .p(px(2.0))
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(raised))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            if !event.is_held {
-                                this.toggle_batch_script_expanded(index, cx);
-                            }
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if !matches!(event, ClickEvent::Keyboard(_)) {
-                            this.toggle_batch_script_expanded(index, cx);
-                        }
-                    }))
-                    .child(theme_icon(chevron, 12.0, true, window, cx))
-                    .child(
-                        div()
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr_cx(cx, "agent-batch-script-preview")),
-                    ),
+                Self::disclosure_row(
+                    "agentBatchScriptToggle",
+                    "agent-batch-script-preview",
+                    (index, TAG_BATCH_SCRIPT),
+                    2.0,
+                    cx,
+                )
+                .child(theme_icon(
+                    disclosure_chevron(script_open, cx),
+                    12.0,
+                    true,
+                    window,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .type_role(TypeRole::SMALL, cx)
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(tr_cx(cx, "agent-batch-script-preview")),
+                ),
             );
             if script_open {
                 let trimmed = script.strip_suffix('\n').unwrap_or(script);
@@ -586,49 +530,31 @@ impl TimelineView {
         }
 
         if !spec.sample_rows.is_empty() {
-            let chevron = if diff_open {
-                "chevron-down"
-            } else if rtl {
-                "chevron-left"
-            } else {
-                "chevron-right"
-            };
-            let raised = colour_to_rgba(roles.raised());
-            let mut diff_args = FluentArgs::new();
-            diff_args.set("count", spec.sample_rows.len() as i64);
             view = view.child(
-                flow_row(cx)
-                    .id(("agentBatchDiffToggle", index))
-                    .role(accesskit::Role::Button)
-                    .aria_label(tr_cx(cx, "agent-batch-diff-preview"))
-                    .tab_index(0)
-                    .w_full()
-                    .p(px(2.0))
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(raised))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            if !event.is_held {
-                                this.toggle_batch_diff_expanded(index, cx);
-                            }
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if !matches!(event, ClickEvent::Keyboard(_)) {
-                            this.toggle_batch_diff_expanded(index, cx);
-                        }
-                    }))
-                    .child(theme_icon(chevron, 12.0, true, window, cx))
-                    .child(
-                        div()
-                            .type_role(TypeRole::SMALL, cx)
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(tr_fmt_cx(cx, "agent-batch-diff-preview-count", &diff_args)),
-                    ),
+                Self::disclosure_row(
+                    "agentBatchDiffToggle",
+                    "agent-batch-diff-preview",
+                    (index, TAG_BATCH_DIFF),
+                    2.0,
+                    cx,
+                )
+                .child(theme_icon(
+                    disclosure_chevron(diff_open, cx),
+                    12.0,
+                    true,
+                    window,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .type_role(TypeRole::SMALL, cx)
+                        .text_color(colour_to_rgba(roles.muted()))
+                        .child(tr_fmt_cx(
+                            cx,
+                            "agent-batch-diff-preview-count",
+                            &count(spec.sample_rows.len()),
+                        )),
+                ),
             );
             if diff_open {
                 view = view.child(render_word_diff_rows(

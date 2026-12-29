@@ -80,13 +80,7 @@ impl AudioPanelView {
         if self.onsets.found.is_some() || self.onsets.search.is_some() {
             return;
         }
-        let audio = self
-            .shared
-            .audio
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(audio) = audio.filter(|audio| audio.finished()) else {
+        let Some(audio) = self.open_audio().filter(|audio| audio.finished()) else {
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));

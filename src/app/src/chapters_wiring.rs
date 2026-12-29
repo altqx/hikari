@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Subscription};
-use hikari_panel_video::format_video_timecode;
+use hikari_ass::ass_time_text;
 use hikari_seams::ChapterMarker;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
@@ -167,7 +167,7 @@ fn chapter_menu_items(cx: &App) -> Vec<MenuItem> {
             LiteralMenuItem::new(VIDEO_SEEK_CHAPTER, chapter.title.clone())
                 .args(json!({ "index": index }))
                 .radio(current == Some(index))
-                .detail(format_video_timecode(chapter.start_ms))
+                .detail(ass_time_text(chapter.start_ms.max(0)))
                 .into()
         })
         .collect()

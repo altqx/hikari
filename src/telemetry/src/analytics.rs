@@ -8,11 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hikari_settings::{SettingValue, Settings, SettingsStorage, write_file_atomically};
+use hikari_settings::user_folder::sha256_hex_file;
+use hikari_settings::{SettingValue, Settings, SettingsStorage, uuid_v4, write_file_atomically};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-
-use crate::uuid_v4;
 
 pub const DEFAULT_ENDPOINT: &str = "https://i.hikarisub.org/batch/";
 pub const WHAT_IS_SENT_URL: &str = "https://hikarisub.org/en/docs/help/what-is-sent";
@@ -45,10 +43,12 @@ pub const FRAME_BUCKETS: [&str; 6] = [
 
 const ENABLED_SETTING: &str = "privacy.usageData";
 const ID_SETTING: &str = "privacy.usageDataId";
-const MAX_CRASH_FRAMES: usize = 32;
-const FREEZE_TYPE: &str = "APP_HANG";
-const SLOW_START_TYPE: &str = "APP_SLOW_START";
-const FREEZE_RENDER_THREAD_TYPE: &str = "APP_HANG_RENDER_THREAD";
+pub const MAX_CRASH_FRAMES: usize = 32;
+pub const LOG_CHARS: usize = 64 * 1024;
+pub const NOTE_CHARS: usize = 4000;
+pub const FREEZE_TYPE: &str = "APP_HANG";
+pub const SLOW_START_TYPE: &str = "APP_SLOW_START";
+pub const FREEZE_RENDER_THREAD_TYPE: &str = "APP_HANG_RENDER_THREAD";
 
 const TIME_BUCKETS: [&str; 8] = [
     "<250ms",
@@ -341,17 +341,7 @@ fn bundled_script(path: &str, manifest_path: &Path) -> Option<String> {
         return None;
     }
     let manifest = String::from_utf8(manifest_bytes).ok()?;
-    let mut file = File::open(script_path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 8192];
-    loop {
-        let read = file.read(&mut buf).ok()?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-    }
-    let digest = hex_lower(&hasher.finalize());
+    let digest = sha256_hex_file(script_path)?;
     let suffix = format!("/{name}");
     for raw in manifest.lines() {
         let line = raw.trim();
@@ -507,21 +497,8 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         if !self.active() || !conforms(event, &properties) {
             return false;
         }
-        let mut all = self.common();
-        let distinct = all
-            .get("distinct_id")
-            .cloned()
-            .unwrap_or_else(|| Value::String(String::new()));
-        for (key, value) in properties {
-            all.insert(key, value);
-        }
-        let entry = json!({
-            "event": event,
-            "distinct_id": distinct,
-            "properties": Value::Object(all),
-            "timestamp": format_iso8601_utc((self.config.now_secs)()),
-        });
-        self.enqueue(entry);
+        let timestamp = format_iso8601_utc((self.config.now_secs)());
+        self.enqueue(envelope(event, self.common(), properties, &timestamp));
         true
     }
 
@@ -543,35 +520,13 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         let base = if self.active() {
             self.common()
         } else {
-            let mut obj = Map::new();
-            obj.insert("distinct_id".into(), Value::String(uuid_v4()));
-            obj.insert("$process_person_profile".into(), Value::Bool(false));
-            obj.insert("$geoip_disable".into(), Value::Bool(true));
-            obj.insert("$lib".into(), Value::String(String::from("hikarisub")));
-            obj.insert(
-                "$lib_version".into(),
-                Value::String(self.config.version.clone()),
-            );
-            obj
+            self.sessionless(uuid_v4())
         };
         let timestamp = format_iso8601_utc((self.config.now_secs)());
-        let mut batch = Vec::with_capacity(events.len());
-        for (event, props) in events {
-            let mut all = base.clone();
-            let distinct = all
-                .get("distinct_id")
-                .cloned()
-                .unwrap_or_else(|| Value::String(String::new()));
-            for (k, v) in props {
-                all.insert(k.clone(), v.clone());
-            }
-            batch.push(json!({
-                "event": event,
-                "distinct_id": distinct,
-                "properties": Value::Object(all),
-                "timestamp": timestamp,
-            }));
-        }
+        let batch: Vec<Value> = events
+            .iter()
+            .map(|(event, props)| envelope(event, base.clone(), props.clone(), &timestamp))
+            .collect();
         let body = serde_json::to_vec(&json!({
             "api_key": self.config.key,
             "batch": batch,
@@ -595,29 +550,25 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         if !valid_symbol || (via != "key" && via != "pointer") {
             return;
         }
-        let once = format!("command:{symbol}:{via}");
-        if !self.active() || self.once.contains(&once) {
-            return;
-        }
-        self.once.insert(once);
         let mut props = Map::new();
         props.insert("command".into(), Value::String(symbol.to_owned()));
         props.insert("via".into(), Value::String(via.to_owned()));
-        self.capture("command_used", props);
+        self.capture_once(format!("command:{symbol}:{via}"), "command_used", props);
+    }
+
+    fn capture_once(&mut self, key: String, event: &str, properties: Map<String, Value>) {
+        if self.active() && self.once.insert(key) {
+            self.capture(event, properties);
+        }
     }
 
     pub fn panel_opened(&mut self, dock: &str) {
         let Some(id) = panel_id(dock) else {
             return;
         };
-        let once = format!("panel:{id}");
-        if !self.active() || self.once.contains(&once) {
-            return;
-        }
-        self.once.insert(once);
         let mut props = Map::new();
         props.insert("panel".into(), Value::String(id.to_owned()));
-        self.capture("panel_opened", props);
+        self.capture_once(format!("panel:{id}"), "panel_opened", props);
     }
 
     pub fn dialog_opened(&mut self, id: &str) {
@@ -629,14 +580,9 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
         if !is_known_dialog(dialog_id) {
             return;
         }
-        let once = format!("dialog:{dialog_id}");
-        if !self.active() || self.once.contains(&once) {
-            return;
-        }
-        self.once.insert(once);
         let mut props = Map::new();
         props.insert("dialog".into(), Value::String(dialog_id.to_owned()));
-        self.capture("dialog_opened", props);
+        self.capture_once(format!("dialog:{dialog_id}"), "dialog_opened", props);
     }
 
     pub fn layout_changed(&mut self, layout: &str) {
@@ -900,11 +846,16 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
                 .borrow_mut()
                 .set(ID_SETTING, SettingValue::Text(id.clone()));
         }
+        let mut obj = self.sessionless(id);
+        obj.insert("$session_id".into(), Value::String(self.session_id.clone()));
+        obj
+    }
+
+    fn sessionless(&self, id: String) -> Map<String, Value> {
         let mut obj = Map::new();
         obj.insert("distinct_id".into(), Value::String(id));
         obj.insert("$process_person_profile".into(), Value::Bool(false));
         obj.insert("$geoip_disable".into(), Value::Bool(true));
-        obj.insert("$session_id".into(), Value::String(self.session_id.clone()));
         obj.insert("$lib".into(), Value::String(String::from("hikarisub")));
         obj.insert(
             "$lib_version".into(),
@@ -1000,6 +951,22 @@ impl<S: SettingsStorage, T: BatchTransport> Analytics<S, T> {
     }
 }
 
+fn envelope(
+    event: &str,
+    mut base: Map<String, Value>,
+    properties: Map<String, Value>,
+    timestamp: &str,
+) -> Value {
+    let distinct = base["distinct_id"].clone();
+    base.extend(properties);
+    json!({
+        "event": event,
+        "distinct_id": distinct,
+        "properties": base,
+        "timestamp": timestamp,
+    })
+}
+
 fn system_now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1057,16 +1024,6 @@ fn resolve_language(code: &str) -> &'static str {
         }
     }
     "en"
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }
 
 fn format_iso8601_utc(secs: i64) -> String {
@@ -1137,7 +1094,7 @@ fn is_hex_lower(b: u8) -> bool {
     b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
 }
 
-fn matches_uuid(s: &str) -> bool {
+pub fn matches_uuid(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.len() != 36 {
         return false;
@@ -1154,7 +1111,7 @@ fn matches_uuid(s: &str) -> bool {
     true
 }
 
-fn matches_debug_id(s: &str) -> bool {
+pub fn is_debug_id(s: &str) -> bool {
     if !s.is_ascii() || s.len() < 36 {
         return false;
     }
@@ -1171,7 +1128,7 @@ fn matches_debug_id(s: &str) -> bool {
     (1..=8).contains(&tail.len()) && tail.bytes().all(is_hex_lower)
 }
 
-fn matches_version(s: &str) -> bool {
+pub fn matches_version(s: &str) -> bool {
     let (core, suffix) = match s.find(['-', '+']) {
         Some(pos) => (&s[..pos], Some(&s[pos + 1..])),
         None => (s, None),
@@ -1212,7 +1169,7 @@ fn matches_qt_version(s: &str) -> bool {
         && c.bytes().all(|x| x.is_ascii_digit())
 }
 
-fn matches_os_version(s: &str) -> bool {
+pub fn matches_os_version(s: &str) -> bool {
     (1..=24).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -1241,20 +1198,20 @@ fn matches_automation_script(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
-fn matches_module(s: &str) -> bool {
+pub fn matches_module(s: &str) -> bool {
     (1..=80).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-'))
 }
 
-fn matches_address(s: &str) -> bool {
+pub fn matches_address(s: &str) -> bool {
     let Some(hex) = s.strip_prefix("0x") else {
         return false;
     };
     (1..=16).contains(&hex.len()) && hex.bytes().all(is_hex_lower)
 }
 
-fn matches_exception_type(s: &str) -> bool {
+pub fn matches_exception_type(s: &str) -> bool {
     if let Some(rest) = s.strip_prefix("SIG") {
         return (2..=6).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_uppercase());
     }
@@ -1269,7 +1226,7 @@ fn matches_exception_fingerprint(s: &str) -> bool {
     let (Some(kind), Some(phase), Some(diag)) = (parts.next(), parts.next(), parts.next()) else {
         return false;
     };
-    if !matches!(kind, "APP_HANG" | "APP_SLOW_START")
+    if !matches!(kind, FREEZE_TYPE | SLOW_START_TYPE)
         || !matches!(phase, "startup" | "running")
         || !matches!(diag, "busy" | "starved" | "blocked")
     {
@@ -1419,7 +1376,7 @@ fn debug_images_conform(value: &Value) -> bool {
         };
         if file == "other"
             || !matches_module(file)
-            || !matches_debug_id(debug_id)
+            || !is_debug_id(debug_id)
             || !matches_address(addr)
         {
             return false;
@@ -1607,8 +1564,8 @@ fn property_conforms(event: &str, key: &str, value: &Value) -> bool {
             match key {
                 "report_id" => s.is_some_and(matches_uuid),
                 "kind" => matches!(s, Some("crash" | "freeze" | "ai_component")),
-                "note" => s.is_some_and(|v| v.chars().count() <= 4000),
-                "log" => s.is_some_and(|v| v.chars().count() <= 64 * 1024),
+                "note" => s.is_some_and(|v| v.chars().count() <= NOTE_CHARS),
+                "log" => s.is_some_and(|v| v.chars().count() <= LOG_CHARS),
                 "settings" => settings_summary_conforms(value, 64),
                 "windows" => windows_summary_conforms(value, 64),
                 "ai_failed_version" => s.is_some_and(matches_version),
@@ -1731,7 +1688,7 @@ mod tests {
         assert_eq!(sent(&list), "user script");
         std::fs::write(&list, [0xff, 0xfe, b'\n']).unwrap();
         assert_eq!(sent(&list), "user script");
-        let digest = hex_lower(&Sha256::digest(b"bundled"));
+        let digest = hikari_settings::user_folder::sha256_hex_bytes(b"bundled");
         std::fs::write(
             &list,
             format!("{digest} Automation/automation/Autoload/my secret.lua\n"),

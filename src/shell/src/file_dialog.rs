@@ -9,6 +9,7 @@ use gpui::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
+pub use hikari_workspace::VIDEO_EXTENSIONS;
 
 use crate::app_log::{LogNoticeRequest, LogSeverity, post_notice};
 use crate::launch::parse_file_url;
@@ -17,12 +18,7 @@ use crate::overlays::{
     DialogButton, DialogButtonRole, DialogSpec, any_dialog_host, dialog_host_of,
 };
 use crate::popup_window::hold_popups_open;
-use crate::{I18nHandle, SettingsHandle};
-
-pub const VIDEO_EXTENSIONS: [&str; 18] = [
-    "mkv", "mp4", "avi", "mov", "webm", "ts", "m2ts", "wmv", "y4m", "m4v", "flv", "ogm", "asf",
-    "rmvb", "rm", "3gp", "mpg", "mpeg",
-];
+use crate::{SettingsHandle, tr, tr_args, with_i18n};
 
 pub const AUDIO_EXTENSIONS: [&str; 14] = [
     "wav", "w64", "flac", "ac3", "aac", "ogg", "opus", "mp3", "mp4", "m4a", "mka", "mkv", "webm",
@@ -33,6 +29,12 @@ pub fn is_video_extension(extension: &str) -> bool {
     VIDEO_EXTENSIONS
         .iter()
         .any(|cand| cand.eq_ignore_ascii_case(extension))
+}
+
+pub fn file_name(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// Extension filter presented in a native file dialog.
@@ -297,13 +299,6 @@ impl LastDirMemory {
         self.dirs.get(role.key()).map(PathBuf::as_path)
     }
 
-    pub fn remember_directory(&mut self, role: FileDialogRole, dir: impl Into<PathBuf>) {
-        let dir = dir.into();
-        if !dir.as_os_str().is_empty() {
-            self.dirs.insert(role.key().to_owned(), dir);
-        }
-    }
-
     /// Records the parent directory of a chosen file (or `chosen` itself when `is_directory` is true).
     pub fn remember_chosen(&mut self, role: FileDialogRole, chosen: &Path, is_directory: bool) {
         if chosen.as_os_str().is_empty() {
@@ -370,7 +365,7 @@ impl LastDirMemory {
     }
 }
 
-pub fn path_to_file_url(path: &Path) -> String {
+fn path_to_file_url(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
     let mut encoded = String::with_capacity(raw.len() + 8);
     if raw.starts_with('/') {
@@ -392,7 +387,7 @@ pub fn path_to_file_url(path: &Path) -> String {
 }
 
 /// The folder `kind` last picked, from `workspace.pickerFolders` rows (`<role>\t<folder url>`).
-pub fn picker_folder(rows: &[String], kind: &str) -> Option<PathBuf> {
+fn picker_folder(rows: &[String], kind: &str) -> Option<PathBuf> {
     let prefix = format!("{kind}\t");
     rows.iter().find_map(|row| {
         let raw = row.strip_prefix(&prefix)?;
@@ -401,7 +396,7 @@ pub fn picker_folder(rows: &[String], kind: &str) -> Option<PathBuf> {
 }
 
 /// `rows` with `kind`'s `workspace.pickerFolders` entry replaced by `folder`.
-pub fn with_picker_folder(rows: Vec<String>, kind: &str, folder: &Path) -> Vec<String> {
+fn with_picker_folder(rows: Vec<String>, kind: &str, folder: &Path) -> Vec<String> {
     let prefix = format!("{kind}\t");
     let mut rows: Vec<String> = rows
         .into_iter()
@@ -628,16 +623,9 @@ pub fn tell_dialog_failed(reason: &str, cx: &mut App) {
         "documents-file-dialog",
         "documents-the-file-dialog-did-not-open",
     ]
-    .map(|id| translated(id, &FluentArgs::new(), cx));
+    .map(|id| tr(cx, id));
     let notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
     post_notice(cx, notice.details(reason));
-}
-
-fn translated(id: &str, args: &FluentArgs, cx: &App) -> String {
-    match cx.try_global::<I18nHandle>() {
-        Some(i18n) => i18n.0.read(cx).format(id, args),
-        None => I18n::bundled().format(id, args),
-    }
 }
 
 /// Called with the file to write, or `None` when the user keeps the existing one.
@@ -664,9 +652,11 @@ pub fn confirm_completed_name(
         return;
     };
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned());
-    let mut args = FluentArgs::new();
-    args.set("arg1", name.unwrap_or_default());
-    let text = translated("attachments-already-exists-replace-it", &args, cx);
+    let text = tr_args(
+        cx,
+        "attachments-already-exists-replace-it",
+        &[("arg1", name.unwrap_or_default())],
+    );
     let replace = DialogButton {
         id: "replace".into(),
         label_ftl: "attachments-replace".into(),
@@ -686,18 +676,10 @@ fn dialog_title(prompt: SharedString) -> Option<SharedString> {
 }
 
 fn prompt_filters(filters: &[FileFilter], cx: &App) -> Vec<PathPromptFilter> {
-    let bundled;
-    let i18n = match cx.try_global::<I18nHandle>() {
-        Some(handle) => handle.0.read(cx).runtime(),
-        None => {
-            bundled = I18n::bundled();
-            &bundled
-        }
-    };
     filters
         .iter()
         .map(|filter| PathPromptFilter {
-            name: filter.dialog_name(i18n).into(),
+            name: with_i18n(cx, |i18n| filter.dialog_name(i18n)).into(),
             patterns: filter
                 .patterns()
                 .split(' ')

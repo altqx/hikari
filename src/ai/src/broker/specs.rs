@@ -6,6 +6,7 @@ use crate::mcp_bridge::MCP_TOKEN_VARIABLE;
 use crate::providers::KeyStore;
 use crate::sandbox::{SandboxLauncher, SandboxProfile, low_rights_helper_beside};
 use crate::signin::CodexLease;
+use hikari_agent_catalog::is_executable_file;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 const CODEX_TOOL_TIMEOUT_SECONDS: u32 = 24 * 60 * 60;
 
 /// A path as this system's programs write it.
-pub(super) fn native(path: &Path) -> String {
+pub(crate) fn native(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         text.replace('/', "\\")
@@ -67,18 +68,6 @@ fn is_script(program: &Path) -> bool {
         .is_ok_and(|()| &start == b"#!")
 }
 
-fn is_executable(program: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::metadata(program).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        program.is_file()
-    }
-}
-
 fn claude_binary(program: &Path) -> PathBuf {
     if is_cmd(program) {
         let native =
@@ -110,7 +99,7 @@ fn codex_binary(program: &Path) -> Option<PathBuf> {
         })
         .flat_map(|package| folders_in(&package.join("vendor")))
         .map(|target| target.join("bin").join(name))
-        .find(|binary| is_executable(binary))
+        .find(|binary| is_executable_file(binary))
         .map(|binary| installed(&binary))
 }
 

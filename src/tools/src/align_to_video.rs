@@ -26,9 +26,9 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 use crate::retime::US_PER_MS;
-use crate::timebase::LegacyTimebase;
 use hikari_cmath_sys::ExactMaths;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{DocumentTime, SharedLine};
 use std::collections::BTreeSet;
 

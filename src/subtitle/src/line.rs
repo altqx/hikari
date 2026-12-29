@@ -384,20 +384,22 @@ impl Line {
         }
     }
 
+    fn set_rare(&mut self, is_empty: bool, write: impl FnOnce(&mut LineRare)) {
+        if !is_empty {
+            write(self.rare_mut());
+        } else if let Some(rare) = self.rare.as_deref_mut() {
+            write(rare);
+            self.compact_rare();
+        }
+    }
+
     #[inline]
     pub fn outer_groups(&self) -> &[GroupMarker] {
         &self.rare_or_empty().outer_groups
     }
 
     pub fn set_outer_groups(&mut self, groups: Vec<GroupMarker>) {
-        if groups.is_empty() {
-            if let Some(rare) = self.rare.as_deref_mut() {
-                rare.outer_groups.clear();
-                self.compact_rare();
-            }
-        } else {
-            self.rare_mut().outer_groups = groups;
-        }
+        self.set_rare(groups.is_empty(), |rare| rare.outer_groups = groups);
     }
 
     #[inline]
@@ -406,14 +408,7 @@ impl Line {
     }
 
     pub fn set_cue_number(&mut self, cue: Option<Vec<u8>>) {
-        if cue.is_none() {
-            if let Some(rare) = self.rare.as_deref_mut() {
-                rare.cue_number = None;
-                self.compact_rare();
-            }
-        } else {
-            self.rare_mut().cue_number = cue;
-        }
+        self.set_rare(cue.is_none(), |rare| rare.cue_number = cue);
     }
 
     #[inline]
@@ -422,14 +417,7 @@ impl Line {
     }
 
     pub fn set_start_frame(&mut self, frame: Option<i64>) {
-        if frame.is_none() {
-            if let Some(rare) = self.rare.as_deref_mut() {
-                rare.start_frame = None;
-                self.compact_rare();
-            }
-        } else {
-            self.rare_mut().start_frame = frame;
-        }
+        self.set_rare(frame.is_none(), |rare| rare.start_frame = frame);
     }
 
     #[inline]
@@ -438,14 +426,7 @@ impl Line {
     }
 
     pub fn set_end_frame(&mut self, frame: Option<i64>) {
-        if frame.is_none() {
-            if let Some(rare) = self.rare.as_deref_mut() {
-                rare.end_frame = None;
-                self.compact_rare();
-            }
-        } else {
-            self.rare_mut().end_frame = frame;
-        }
+        self.set_rare(frame.is_none(), |rare| rare.end_frame = frame);
     }
 
     #[inline]
@@ -454,14 +435,7 @@ impl Line {
     }
 
     pub fn set_original_span(&mut self, span: Option<SourceSpan>) {
-        if span.is_none() {
-            if let Some(rare) = self.rare.as_deref_mut() {
-                rare.original_span = None;
-                self.compact_rare();
-            }
-        } else {
-            self.rare_mut().original_span = span;
-        }
+        self.set_rare(span.is_none(), |rare| rare.original_span = span);
     }
 
     #[inline]
@@ -505,14 +479,7 @@ impl Line {
     }
 
     pub fn set_generated_from(&mut self, id: LineId) {
-        if id.0 == 0 {
-            if let Some(rare) = self.rare.as_deref_mut() {
-                rare.generated_from = LineId(0);
-                self.compact_rare();
-            }
-        } else {
-            self.rare_mut().generated_from = id;
-        }
+        self.set_rare(id.0 == 0, |rare| rare.generated_from = id);
     }
 
     #[inline]

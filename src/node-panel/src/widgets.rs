@@ -1,41 +1,24 @@
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontFeatures, FontWeight, Hsla,
-    IntoElement, Keystroke, ParentElement as _, Pixels, Rgba, SharedString, Stateful, Styled as _,
-    Window, accesskit, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Keystroke,
+    ParentElement as _, Pixels, Rgba, SharedString, Stateful, Styled as _, Window, accesskit, div,
+    prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
-use hikari_shell::controls::with_tooltip;
+use hikari_shell::controls::{tinted_icon, with_tooltip};
+pub(crate) use hikari_shell::status_bar::tabular_figures as tnum;
 use hikari_shell::{
     LayoutDirection, LocaleDirectionExt as _, TextMenu, active_theme, program_direction,
-    show_menu_help,
+    record_bounds, show_menu_help,
 };
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
-use hikari_theme::{Colour, IconBridge, PortKind, ResolvedTheme};
+use hikari_theme::{Colour, PortKind, ResolvedTheme};
 
-/// A border of any pixel width on every edge.
-pub trait BorderPx: gpui::Styled + Sized {
-    fn border_px(mut self, width: Pixels) -> Self {
-        let edges = &mut self.style().border_widths;
-        edges.top = Some(width.into());
-        edges.right = Some(width.into());
-        edges.bottom = Some(width.into());
-        edges.left = Some(width.into());
-        self
-    }
-}
-
-impl<T: gpui::Styled> BorderPx for T {}
 pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
 pub const POPUP_RADIUS: f32 = 6.0;
 const KEYCAP: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::BOLD);
-
-pub(crate) fn tnum() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
-}
 
 #[derive(Clone, Copy)]
 pub struct Pal {
@@ -149,19 +132,22 @@ pub fn icon(
     cx: &App,
 ) -> AnyElement {
     let pal = Pal::of(cx);
-    IconBridge::try_global(cx)
-        .and_then(|b| {
-            b.icon_element(
-                role,
-                px(size),
-                pal.colour(colour),
-                pal.colour(accent),
-                program_direction(cx).is_rtl(),
-                window,
-            )
-        })
-        .map(IntoElement::into_any_element)
-        .unwrap_or_else(|| div().size(px(size)).flex_shrink_0().into_any_element())
+    tinted_icon(
+        role,
+        size,
+        pal.colour(colour),
+        pal.colour(accent),
+        window,
+        cx,
+    )
+}
+
+pub fn severity_notice(severity: &str, pal: &Pal) -> (&'static str, Rgba) {
+    match severity {
+        "error" => ("notice-error", pal.danger),
+        "info" => ("notice-info", pal.accent),
+        _ => ("notice-warning", pal.warning),
+    }
 }
 
 pub fn label(text: impl Into<SharedString>, colour: Rgba) -> Div {
@@ -412,7 +398,7 @@ pub fn port_marker(port_type: &str, hollow: bool, pal: &Pal) -> AnyElement {
         .rounded(px(if port_type == "Tags" { 1.0 } else { d / 2.0 }))
         .bg(fill)
         .border_color(edge)
-        .border_px(px(width))
+        .border(px(width))
         .into_any_element()
 }
 
@@ -590,14 +576,6 @@ pub struct Menu {
     /// The highlighted row of the menu and of each open submenu. A level opens from the row
     /// highlighted in the level before it.
     levels: Vec<Option<usize>>,
-}
-
-pub fn bounds_probe(slot: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>) -> impl IntoElement {
-    gpui::canvas(move |b, _, _| slot.set(b), |_, _, _, _| {})
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
 }
 
 /// What a key did to an open menu.
@@ -813,9 +791,9 @@ pub fn menu_popup<V: 'static>(
         )
         .occlude()
         .child(hikari_shell::covers_web_views());
-        let bounds = Rc::new(std::cell::Cell::default());
+        let bounds = Rc::new(std::cell::Cell::<gpui::Bounds<Pixels>>::default());
         level_bounds.push(Rc::clone(&bounds));
-        let mut shown = div().relative().child(rows).child(bounds_probe(bounds));
+        let mut shown = div().relative().child(rows).child(record_bounds(&bounds));
         if let Some(at) = row
             && level + 1 < menu.levels.len()
         {

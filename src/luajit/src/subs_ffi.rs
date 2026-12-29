@@ -99,52 +99,22 @@ const K_TEXT_TRANSLATION: lua_Integer = 43;
 const K_EXTRA: lua_Integer = 44;
 const K_CLS_DIALOGUE: lua_Integer = 45;
 
-/// Borrowed dialogue fields passed across the Lua C boundary without per-field `protect_lua` calls.
-#[derive(Clone, Copy)]
-pub struct DialogueLuaView<'a> {
-    pub raw: &'a [u8],
+/// Dialogue fields passed across the Lua C boundary without per-field `protect_lua` calls, with strings held as `S`.
+#[derive(Clone, Copy, Default)]
+pub struct DialogueFields<S> {
+    pub raw: S,
     pub comment: bool,
     pub layer: i32,
     pub start_ms: i64,
     pub end_ms: i64,
-    pub style: &'a [u8],
-    pub actor: &'a [u8],
+    pub style: S,
+    pub actor: S,
     pub margin_l: i32,
     pub margin_r: i32,
     pub margin_v: i32,
-    pub effect: &'a [u8],
-    pub text: &'a [u8],
-    pub translation: &'a [u8],
-    pub extra: &'a [(String, String)],
-}
-
-/// Borrowed style fields passed across the Lua C boundary without per-field `protect_lua` calls.
-#[derive(Clone, Copy)]
-pub struct StyleLuaView<'a> {
-    pub raw: &'a [u8],
-    pub name: &'a [u8],
-    pub fontname: &'a [u8],
-    pub fontsize: f64,
-    pub color1: &'a [u8],
-    pub color2: &'a [u8],
-    pub color3: &'a [u8],
-    pub color4: &'a [u8],
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strikeout: bool,
-    pub scale_x: f64,
-    pub scale_y: f64,
-    pub spacing: f64,
-    pub angle: f64,
-    pub borderstyle: f64,
-    pub outline: f64,
-    pub shadow: f64,
-    pub align: f64,
-    pub margin_l: f64,
-    pub margin_r: f64,
-    pub margin_v: f64,
-    pub encoding: f64,
+    pub effect: S,
+    pub text: S,
+    pub translation: S,
 }
 
 #[inline]
@@ -216,6 +186,24 @@ unsafe fn set_raw_str(state: *mut lua_State, key: &[u8], val: &[u8]) {
     }
 }
 
+unsafe fn push_info_fields(
+    state: *mut lua_State,
+    keys: c_int,
+    key: &[u8],
+    value: &[u8],
+    raw: &[u8],
+) {
+    // SAFETY: Caller guarantees 4 free stack slots and that `keys` is the interned keys table; only Copy values live here.
+    unsafe {
+        ffi::lua_createtable(state, 0, 5);
+        set_k_k(state, keys, K_SECTION, K_SEC_INFO);
+        set_k_str(state, keys, K_RAW, raw);
+        set_k_str(state, keys, K_KEY, key);
+        set_k_str(state, keys, K_VALUE, value);
+        set_k_k(state, keys, K_CLASS, K_CLS_INFO);
+    }
+}
+
 /// Constructs an Aegisub `[Script Info]` Lua table in a single protected Lua call.
 pub fn push_info_table(lua: &Lua, key: &[u8], value: &[u8], raw: &[u8]) -> Result<Table> {
     // SAFETY: Only Copy references live inside `exec_raw`; leaves 1 table on the Lua stack.
@@ -223,90 +211,113 @@ pub fn push_info_table(lua: &Lua, key: &[u8], value: &[u8], raw: &[u8]) -> Resul
         lua.exec_raw((), move |state| {
             ffi::lua_checkstack(state, 6);
             let keys = push_keys_table(state);
-            ffi::lua_createtable(state, 0, 5);
-            set_k_k(state, keys, K_SECTION, K_SEC_INFO);
-            set_k_str(state, keys, K_RAW, raw);
-            set_k_str(state, keys, K_KEY, key);
-            set_k_str(state, keys, K_VALUE, value);
-            set_k_k(state, keys, K_CLASS, K_CLS_INFO);
+            push_info_fields(state, keys, key, value, raw);
             ffi::lua_remove(state, keys);
         })
     }
 }
 
-/// Constructs an Aegisub `[V4+ Styles]` Lua table in a single protected Lua call.
-pub fn push_style_table(lua: &Lua, s: StyleLuaView<'_>) -> Result<Table> {
-    // SAFETY: Only Copy fields live inside `exec_raw`; leaves 1 table on the Lua stack.
+unsafe fn push_style_fields(state: *mut lua_State, keys: c_int, b: &[u8], s: FastStyleSlots) {
+    // SAFETY: Caller guarantees 4 free stack slots and that `keys` is the interned keys table; only Copy values live here.
+    unsafe {
+        ffi::lua_createtable(state, 0, 27);
+        set_k_k(state, keys, K_SECTION, K_SEC_STYLES);
+        set_k_str(state, keys, K_RAW, s.raw.slice(b));
+        set_k_str(state, keys, K_NAME, s.name.slice(b));
+        set_k_str(state, keys, K_FONTNAME, s.fontname.slice(b));
+        set_k_num(state, keys, K_FONTSIZE, s.fontsize);
+        set_k_str(state, keys, K_COLOR1, s.color1.slice(b));
+        set_k_str(state, keys, K_COLOR2, s.color2.slice(b));
+        set_k_str(state, keys, K_COLOR3, s.color3.slice(b));
+        set_k_str(state, keys, K_COLOR4, s.color4.slice(b));
+        set_k_bool(state, keys, K_BOLD, s.bold);
+        set_k_bool(state, keys, K_ITALIC, s.italic);
+        set_k_bool(state, keys, K_UNDERLINE, s.underline);
+        set_k_bool(state, keys, K_STRIKEOUT, s.strikeout);
+        set_k_num(state, keys, K_SCALE_X, s.scale_x);
+        set_k_num(state, keys, K_SCALE_Y, s.scale_y);
+        set_k_num(state, keys, K_SPACING, s.spacing);
+        set_k_num(state, keys, K_ANGLE, s.angle);
+        set_k_num(state, keys, K_BORDERSTYLE, s.borderstyle);
+        set_k_num(state, keys, K_OUTLINE, s.outline);
+        set_k_num(state, keys, K_SHADOW, s.shadow);
+        set_k_num(state, keys, K_ALIGN, s.align);
+        set_k_num(state, keys, K_MARGIN_L, s.margin_l);
+        set_k_num(state, keys, K_MARGIN_R, s.margin_r);
+        set_k_num(state, keys, K_MARGIN_T, s.margin_v);
+        set_k_num(state, keys, K_MARGIN_B, s.margin_v);
+        set_k_num(state, keys, K_ENCODING, s.encoding);
+        set_k_num(state, keys, K_RELATIVE_TO, 2.0);
+        set_k_k(state, keys, K_CLASS, K_STYLE);
+    }
+}
+
+/// Constructs an Aegisub `[V4+ Styles]` Lua table from `scratch.style` in a single protected Lua call.
+pub fn push_style_table(lua: &Lua, scratch: &FastSubsScratch) -> Result<Table> {
+    let bytes = scratch.bytes.as_slice();
+    let style = scratch.style;
+    // SAFETY: Only Copy values live inside `exec_raw`; leaves 1 table on the Lua stack.
     unsafe {
         lua.exec_raw((), move |state| {
             ffi::lua_checkstack(state, 6);
             let keys = push_keys_table(state);
-            ffi::lua_createtable(state, 0, 27);
-            set_k_k(state, keys, K_SECTION, K_SEC_STYLES);
-            set_k_str(state, keys, K_RAW, s.raw);
-            set_k_str(state, keys, K_NAME, s.name);
-            set_k_str(state, keys, K_FONTNAME, s.fontname);
-            set_k_num(state, keys, K_FONTSIZE, s.fontsize);
-            set_k_str(state, keys, K_COLOR1, s.color1);
-            set_k_str(state, keys, K_COLOR2, s.color2);
-            set_k_str(state, keys, K_COLOR3, s.color3);
-            set_k_str(state, keys, K_COLOR4, s.color4);
-            set_k_bool(state, keys, K_BOLD, s.bold);
-            set_k_bool(state, keys, K_ITALIC, s.italic);
-            set_k_bool(state, keys, K_UNDERLINE, s.underline);
-            set_k_bool(state, keys, K_STRIKEOUT, s.strikeout);
-            set_k_num(state, keys, K_SCALE_X, s.scale_x);
-            set_k_num(state, keys, K_SCALE_Y, s.scale_y);
-            set_k_num(state, keys, K_SPACING, s.spacing);
-            set_k_num(state, keys, K_ANGLE, s.angle);
-            set_k_num(state, keys, K_BORDERSTYLE, s.borderstyle);
-            set_k_num(state, keys, K_OUTLINE, s.outline);
-            set_k_num(state, keys, K_SHADOW, s.shadow);
-            set_k_num(state, keys, K_ALIGN, s.align);
-            set_k_num(state, keys, K_MARGIN_L, s.margin_l);
-            set_k_num(state, keys, K_MARGIN_R, s.margin_r);
-            set_k_num(state, keys, K_MARGIN_T, s.margin_v);
-            set_k_num(state, keys, K_MARGIN_B, s.margin_v);
-            set_k_num(state, keys, K_ENCODING, s.encoding);
-            set_k_num(state, keys, K_RELATIVE_TO, 2.0);
-            set_k_k(state, keys, K_CLASS, K_STYLE);
+            push_style_fields(state, keys, bytes, style);
             ffi::lua_remove(state, keys);
         })
     }
 }
 
+unsafe fn push_dialogue_fields<'a, S>(
+    state: *mut lua_State,
+    keys: c_int,
+    d: DialogueFields<S>,
+    bytes: impl Fn(S) -> &'a [u8],
+    extra: impl ExactSizeIterator<Item = (&'a [u8], &'a [u8])>,
+) {
+    // SAFETY: Caller guarantees 6 free stack slots, that `keys` is the interned keys table, and that no argument needs `Drop`.
+    unsafe {
+        ffi::lua_createtable(state, 0, 18);
+        set_k_k(state, keys, K_SECTION, K_SEC_EVENTS);
+        set_k_str(state, keys, K_RAW, bytes(d.raw));
+        set_k_bool(state, keys, K_COMMENT, d.comment);
+        set_k_num(state, keys, K_LAYER, f64::from(d.layer));
+        set_k_num(state, keys, K_START_TIME, d.start_ms as f64);
+        set_k_num(state, keys, K_END_TIME, d.end_ms as f64);
+        set_k_str(state, keys, K_STYLE, bytes(d.style));
+        set_k_str(state, keys, K_ACTOR, bytes(d.actor));
+        set_k_num(state, keys, K_MARGIN_L, f64::from(d.margin_l));
+        set_k_num(state, keys, K_MARGIN_R, f64::from(d.margin_r));
+        set_k_num(state, keys, K_MARGIN_T, f64::from(d.margin_v));
+        set_k_num(state, keys, K_MARGIN_B, f64::from(d.margin_v));
+        set_k_str(state, keys, K_EFFECT, bytes(d.effect));
+        set_k_str(state, keys, K_TEXT, bytes(d.text));
+        let translation = bytes(d.translation);
+        if !translation.is_empty() {
+            set_k_str(state, keys, K_TEXT_TRANSLATION, translation);
+        }
+        ffi::lua_rawgeti(state, keys, K_EXTRA);
+        ffi::lua_createtable(state, 0, extra.len() as c_int);
+        for (k, v) in extra {
+            set_raw_str(state, k, v);
+        }
+        ffi::lua_rawset(state, -3);
+        set_k_k(state, keys, K_CLASS, K_CLS_DIALOGUE);
+    }
+}
+
 /// Constructs an Aegisub `[Events]` dialogue Lua table in a single protected Lua call.
-pub fn push_dialogue_table(lua: &Lua, d: DialogueLuaView<'_>) -> Result<Table> {
+pub fn push_dialogue_table(
+    lua: &Lua,
+    d: DialogueFields<&[u8]>,
+    extra: &[(String, String)],
+) -> Result<Table> {
     // SAFETY: Only Copy fields live inside `exec_raw`; leaves 1 table on the Lua stack.
     unsafe {
         lua.exec_raw((), move |state| {
             ffi::lua_checkstack(state, 8);
             let keys = push_keys_table(state);
-            ffi::lua_createtable(state, 0, 18);
-            set_k_k(state, keys, K_SECTION, K_SEC_EVENTS);
-            set_k_str(state, keys, K_RAW, d.raw);
-            set_k_bool(state, keys, K_COMMENT, d.comment);
-            set_k_num(state, keys, K_LAYER, f64::from(d.layer));
-            set_k_num(state, keys, K_START_TIME, d.start_ms as f64);
-            set_k_num(state, keys, K_END_TIME, d.end_ms as f64);
-            set_k_str(state, keys, K_STYLE, d.style);
-            set_k_str(state, keys, K_ACTOR, d.actor);
-            set_k_num(state, keys, K_MARGIN_L, f64::from(d.margin_l));
-            set_k_num(state, keys, K_MARGIN_R, f64::from(d.margin_r));
-            set_k_num(state, keys, K_MARGIN_T, f64::from(d.margin_v));
-            set_k_num(state, keys, K_MARGIN_B, f64::from(d.margin_v));
-            set_k_str(state, keys, K_EFFECT, d.effect);
-            set_k_str(state, keys, K_TEXT, d.text);
-            if !d.translation.is_empty() {
-                set_k_str(state, keys, K_TEXT_TRANSLATION, d.translation);
-            }
-            ffi::lua_rawgeti(state, keys, K_EXTRA);
-            ffi::lua_createtable(state, 0, d.extra.len() as c_int);
-            for (k, v) in d.extra {
-                set_raw_str(state, k.as_bytes(), v.as_bytes());
-            }
-            ffi::lua_rawset(state, -3);
-            set_k_k(state, keys, K_CLASS, K_CLS_DIALOGUE);
+            let extra = extra.iter().map(|(k, v)| (k.as_bytes(), v.as_bytes()));
+            push_dialogue_fields(state, keys, d, std::convert::identity, extra);
             ffi::lua_remove(state, keys);
         })
     }
@@ -371,23 +382,6 @@ pub struct FastStyleSlots {
     pub encoding: f64,
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct FastDialogueSlots {
-    pub raw: ByteRange,
-    pub comment: bool,
-    pub layer: i32,
-    pub start_ms: i64,
-    pub end_ms: i64,
-    pub style: ByteRange,
-    pub actor: ByteRange,
-    pub margin_l: i32,
-    pub margin_r: i32,
-    pub margin_v: i32,
-    pub effect: ByteRange,
-    pub text: ByteRange,
-    pub translation: ByteRange,
-}
-
 /// Reusable buffer owned by a fast subtitles userdata so `__index` pushes Lua tables with zero `mlua` registry churn.
 #[derive(Default)]
 pub struct FastSubsScratch {
@@ -396,7 +390,7 @@ pub struct FastSubsScratch {
     pub err: String,
     pub info: FastInfoSlots,
     pub style: FastStyleSlots,
-    pub dialogue: FastDialogueSlots,
+    pub dialogue: DialogueFields<ByteRange>,
 }
 
 impl FastSubsScratch {
@@ -460,10 +454,7 @@ unsafe extern "C-unwind" fn fast_subs_len(state: *mut lua_State) -> c_int {
             ffi::lua_pushnumber(state, len as f64);
             return 1;
         }
-        let ptr = ud.scratch.err.as_ptr();
-        let len = ud.scratch.err.len();
-        ffi::lua_pushlstring(state, ptr as *const c_char, len);
-        ffi::lua_error(state);
+        push_err_and_raise(state, ud.scratch.err.as_bytes());
     }
 }
 
@@ -485,88 +476,26 @@ unsafe extern "C-unwind" fn fast_subs_index(state: *mut lua_State) -> c_int {
                     ffi::lua_pushnil(state);
                     return 1;
                 }
-                FastSubsItem::Err => {
-                    let ptr = ud.scratch.err.as_ptr();
-                    let len = ud.scratch.err.len();
-                    ffi::lua_pushlstring(state, ptr as *const c_char, len);
-                    ffi::lua_error(state);
-                }
+                FastSubsItem::Err => push_err_and_raise(state, ud.scratch.err.as_bytes()),
                 FastSubsItem::Info => {
                     let b = ud.scratch.bytes.as_slice();
                     let info = ud.scratch.info;
+                    let (key, value) = (info.key.slice(b), info.value.slice(b));
                     ffi::lua_checkstack(state, 6);
-                    ffi::lua_createtable(state, 0, 5);
-                    set_k_k(state, keys, K_SECTION, K_SEC_INFO);
-                    set_k_str(state, keys, K_RAW, info.raw.slice(b));
-                    set_k_str(state, keys, K_KEY, info.key.slice(b));
-                    set_k_str(state, keys, K_VALUE, info.value.slice(b));
-                    set_k_k(state, keys, K_CLASS, K_CLS_INFO);
+                    push_info_fields(state, keys, key, value, info.raw.slice(b));
                     return 1;
                 }
                 FastSubsItem::Style => {
-                    let b = ud.scratch.bytes.as_slice();
-                    let s = ud.scratch.style;
                     ffi::lua_checkstack(state, 6);
-                    ffi::lua_createtable(state, 0, 27);
-                    set_k_k(state, keys, K_SECTION, K_SEC_STYLES);
-                    set_k_str(state, keys, K_RAW, s.raw.slice(b));
-                    set_k_str(state, keys, K_NAME, s.name.slice(b));
-                    set_k_str(state, keys, K_FONTNAME, s.fontname.slice(b));
-                    set_k_num(state, keys, K_FONTSIZE, s.fontsize);
-                    set_k_str(state, keys, K_COLOR1, s.color1.slice(b));
-                    set_k_str(state, keys, K_COLOR2, s.color2.slice(b));
-                    set_k_str(state, keys, K_COLOR3, s.color3.slice(b));
-                    set_k_str(state, keys, K_COLOR4, s.color4.slice(b));
-                    set_k_bool(state, keys, K_BOLD, s.bold);
-                    set_k_bool(state, keys, K_ITALIC, s.italic);
-                    set_k_bool(state, keys, K_UNDERLINE, s.underline);
-                    set_k_bool(state, keys, K_STRIKEOUT, s.strikeout);
-                    set_k_num(state, keys, K_SCALE_X, s.scale_x);
-                    set_k_num(state, keys, K_SCALE_Y, s.scale_y);
-                    set_k_num(state, keys, K_SPACING, s.spacing);
-                    set_k_num(state, keys, K_ANGLE, s.angle);
-                    set_k_num(state, keys, K_BORDERSTYLE, s.borderstyle);
-                    set_k_num(state, keys, K_OUTLINE, s.outline);
-                    set_k_num(state, keys, K_SHADOW, s.shadow);
-                    set_k_num(state, keys, K_ALIGN, s.align);
-                    set_k_num(state, keys, K_MARGIN_L, s.margin_l);
-                    set_k_num(state, keys, K_MARGIN_R, s.margin_r);
-                    set_k_num(state, keys, K_MARGIN_T, s.margin_v);
-                    set_k_num(state, keys, K_MARGIN_B, s.margin_v);
-                    set_k_num(state, keys, K_ENCODING, s.encoding);
-                    set_k_num(state, keys, K_RELATIVE_TO, 2.0);
-                    set_k_k(state, keys, K_CLASS, K_STYLE);
+                    push_style_fields(state, keys, &ud.scratch.bytes, ud.scratch.style);
                     return 1;
                 }
                 FastSubsItem::Dialogue => {
                     let b = ud.scratch.bytes.as_slice();
-                    let d = ud.scratch.dialogue;
+                    let extra = ud.scratch.extra.iter();
+                    let extra = extra.map(|&(k, v)| (k.slice(b), v.slice(b)));
                     ffi::lua_checkstack(state, 8);
-                    ffi::lua_createtable(state, 0, 18);
-                    set_k_k(state, keys, K_SECTION, K_SEC_EVENTS);
-                    set_k_str(state, keys, K_RAW, d.raw.slice(b));
-                    set_k_bool(state, keys, K_COMMENT, d.comment);
-                    set_k_num(state, keys, K_LAYER, f64::from(d.layer));
-                    set_k_num(state, keys, K_START_TIME, d.start_ms as f64);
-                    set_k_num(state, keys, K_END_TIME, d.end_ms as f64);
-                    set_k_str(state, keys, K_STYLE, d.style.slice(b));
-                    set_k_str(state, keys, K_ACTOR, d.actor.slice(b));
-                    set_k_num(state, keys, K_MARGIN_L, f64::from(d.margin_l));
-                    set_k_num(state, keys, K_MARGIN_R, f64::from(d.margin_r));
-                    set_k_num(state, keys, K_MARGIN_T, f64::from(d.margin_v));
-                    set_k_num(state, keys, K_MARGIN_B, f64::from(d.margin_v));
-                    set_k_str(state, keys, K_EFFECT, d.effect.slice(b));
-                    set_k_str(state, keys, K_TEXT, d.text.slice(b));
-                    if d.translation.len > 0 {
-                        set_k_str(state, keys, K_TEXT_TRANSLATION, d.translation.slice(b));
-                    }
-                    ffi::lua_rawgeti(state, keys, K_EXTRA);
-                    ffi::lua_createtable(state, 0, ud.scratch.extra.len() as c_int);
-                    for &(kr, vr) in &ud.scratch.extra {
-                        set_raw_str(state, kr.slice(b), vr.slice(b));
-                    }
-                    ffi::lua_rawset(state, -3);
-                    set_k_k(state, keys, K_CLASS, K_CLS_DIALOGUE);
+                    push_dialogue_fields(state, keys, ud.scratch.dialogue, |r| r.slice(b), extra);
                     return 1;
                 }
             }
@@ -574,10 +503,7 @@ unsafe extern "C-unwind" fn fast_subs_index(state: *mut lua_State) -> c_int {
 
         ud.scratch.err.clear();
         let Some(total) = ud.backend.len(&mut ud.scratch.err) else {
-            let ptr = ud.scratch.err.as_ptr();
-            let len = ud.scratch.err.len();
-            ffi::lua_pushlstring(state, ptr as *const c_char, len);
-            ffi::lua_error(state);
+            push_err_and_raise(state, ud.scratch.err.as_bytes());
         };
         if key_ty == ffi::LUA_TSTRING {
             let mut key_len = 0usize;
@@ -603,10 +529,7 @@ unsafe extern "C-unwind" fn fast_subs_index(state: *mut lua_State) -> c_int {
                 ud.scratch.err.push_str(&String::from_utf8_lossy(slice));
             }
             ud.scratch.err.push('\'');
-            let ptr = ud.scratch.err.as_ptr();
-            let len = ud.scratch.err.len();
-            ffi::lua_pushlstring(state, ptr as *const c_char, len);
-            ffi::lua_error(state);
+            push_err_and_raise(state, ud.scratch.err.as_bytes());
         }
 
         let tname = ffi::lua_typename(state, key_ty);
@@ -620,10 +543,7 @@ unsafe extern "C-unwind" fn fast_subs_index(state: *mut lua_State) -> c_int {
                 .push_str(&std::ffi::CStr::from_ptr(tname).to_string_lossy());
         }
         ud.scratch.err.push_str("'.");
-        let ptr = ud.scratch.err.as_ptr();
-        let len = ud.scratch.err.len();
-        ffi::lua_pushlstring(state, ptr as *const c_char, len);
-        ffi::lua_error(state);
+        push_err_and_raise(state, ud.scratch.err.as_bytes());
     }
 }
 

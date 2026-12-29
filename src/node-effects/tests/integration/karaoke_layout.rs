@@ -2,9 +2,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
+use hikari_document::script_resolution::written_script_resolution;
 use hikari_node_effects::karaoke_layout::{
     CharSplit, ExtentsCache, Layout, LineOptions, MacroDialogueLine, number_text,
-    parse_karaoke_syllables, written_script_resolution_doc,
+    parse_karaoke_syllables,
 };
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 
@@ -58,10 +59,16 @@ fn syllables_sit_where_karaskel_puts_them() {
     let port = CodePointMeasure::new();
     let mut extents = ExtentsCache::new(&port);
     let doc = sample_doc();
-    let mut layout = Layout::from_document(&doc, &mut extents, None);
+    let layout = Layout::from_document(&doc, None);
     let mut problems = Vec::new();
     let line0 = MacroDialogueLine::from_doc_line(doc.lines().next().unwrap());
-    let l = layout.line(&line0, 10.0, LineOptions::default(), &mut problems);
+    let l = layout.line(
+        &line0,
+        10.0,
+        LineOptions::default(),
+        &mut extents,
+        &mut problems,
+    );
 
     assert_eq!(l.syls.len(), 4);
     assert_eq!(l.syln, 3);
@@ -95,13 +102,13 @@ fn ass_escapes_are_single_blank_characters() {
     for split in [CharSplit::Graphemes, CharSplit::CodePoints] {
         let port = CodePointMeasure::new();
         let mut extents = ExtentsCache::new(&port);
-        let mut layout = Layout::from_document(&doc, &mut extents, None);
+        let layout = Layout::from_document(&doc, None);
         let options = LineOptions {
             chars: true,
             split,
             ..LineOptions::default()
         };
-        let laid = layout.line(&line, 10.0, options, &mut Vec::new());
+        let laid = layout.line(&line, 10.0, options, &mut extents, &mut Vec::new());
         let start = laid.syls[1].left;
         let chars: Vec<(&str, f64, bool)> = laid.chars[1]
             .iter()
@@ -130,7 +137,7 @@ fn oversized_script_numbers_clamp() {
         assert_eq!((syls[2].start, syls[2].end), (i32::MAX, i32::MAX));
         let script = SCRIPT.replace("PlayResX: 640", &format!("PlayResX: {written}"));
         let doc = SubtitleDocument::new(load_ass(script.as_bytes()).document);
-        assert_eq!(written_script_resolution_doc(&doc).width, i32::MAX);
+        assert_eq!(written_script_resolution(&doc).width, i32::MAX);
     }
 }
 
@@ -162,16 +169,10 @@ fn each_style_and_text_is_measured_once_per_run() {
         ..LineOptions::default()
     };
 
-    let first;
-    {
-        let mut layout = Layout::from_document(&doc, &mut extents, None);
-        layout.line(&line0, 10.0, opts, &mut problems);
-        first = port.calls();
-    }
+    let layout = Layout::from_document(&doc, None);
+    layout.line(&line0, 10.0, opts, &mut extents, &mut problems);
+    let first = port.calls();
     assert_eq!(first, extents.measured());
-    {
-        let mut layout = Layout::from_document(&doc, &mut extents, None);
-        layout.line(&line1, 10.0, opts, &mut problems);
-    }
+    layout.line(&line1, 10.0, opts, &mut extents, &mut problems);
     assert_eq!(port.calls(), first);
 }

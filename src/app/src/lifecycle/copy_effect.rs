@@ -7,8 +7,7 @@ use hikari_hss_generate::{CopiedEffect, Inputs, PastedEffect, copy_effect, paste
 use hikari_hss_session::GeneratedEditError;
 use hikari_panel_grid::context_menu::{COPY_EFFECT as COPY, PASTE_EFFECT as PASTE};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, LogNoticeRequest, LogSeverity, post_notice,
-    show_status_message,
+    CommandAvailability, CommandRegistry, LogNoticeRequest, LogSeverity, show_status_message,
 };
 use hikari_subtitle::LineId;
 use serde_json::json;
@@ -86,9 +85,8 @@ fn tell(open: &Open, pasted: &PastedEffect, cx: &mut App) {
         told.join(" ")
     };
     let title = tr(cx, "hss-effect-not-pasted");
-    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
-    notice.window = crate::document_commands::window_of(open.id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
+    crate::document_commands::post_document_notice(open.id, notice, cx);
 }
 
 fn can_copy(cx: &App) -> CommandAvailability {

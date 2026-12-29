@@ -1,17 +1,19 @@
 mod common;
 
-use common::{RunRecord, TempDir, helper_path, include_dir, repo_root};
+use common::{
+    FixtureVideo, RunRecord, TempDir, dialog_value, helper_path, include_dir, make_automation_dir,
+    record_events, repo_root,
+};
 use hikari_ass::load_ass;
 use hikari_automation::{
-    AegisubFrameTimes, AutomationPathContext, AutomationServiceRouter, ClipboardPort, DialogReply,
-    LuaScriptHost, MacroMediaPort, ProjectProperties, RunOutcome, ScriptHostEvent, ScriptHostState,
-    TextExtents, TextMeasurePort, VideoFrame, VideoSize, apply_macro_result, snapshot_for_macro,
+    AutomationPathContext, AutomationServiceRouter, ClipboardPort, DialogReply, LuaScriptHost,
+    RunOutcome, ScriptHostState, apply_macro_result, measure_service_handler, snapshot_for_macro,
 };
 use hikari_document::{DocumentSession, Selection};
 use hikari_lua_protocol::{
-    DialogRequest, DialogResult, DialogValue, DialogValueType, MacroSnapshot, dialog_value_type,
-    initial_dialog_result,
+    DialogRequest, DialogResult, HostService, MacroSnapshot, initial_dialog_result,
 };
+use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{Document, LineId};
 use serde_json::{Map, Value as JsonValue, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,11 +122,8 @@ impl ClipboardPort for MemoryClipboard {
 struct FixedMeasure;
 
 impl TextMeasurePort for FixedMeasure {
-    fn measure(&mut self, style: &[String], text: &str) -> Option<TextExtents> {
-        let size = style
-            .get(2)
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(20.0);
+    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
+        let size = style.font_size;
         let points = text.bytes().filter(|&b| (b & 0xC0) != 0x80).count() as f64;
         Some(TextExtents {
             width: points * size / 2.0,
@@ -135,60 +134,8 @@ impl TextMeasurePort for FixedMeasure {
     }
 }
 
-struct FixtureVideo {
-    starts: Vec<i64>,
-}
-
-impl FixtureVideo {
-    fn new() -> Self {
-        Self {
-            starts: (0..2398).map(|i| i * 1001 / 24).collect(),
-        }
-    }
-}
-
-impl MacroMediaPort for FixtureVideo {
-    fn frame_times(&self) -> Option<AegisubFrameTimes> {
-        AegisubFrameTimes::from_frame_starts(self.starts.clone())
-    }
-    fn video_size(&self) -> Option<VideoSize> {
-        Some(VideoSize {
-            width: 1920,
-            height: 1080,
-            ar_x: 16,
-            ar_y: 9,
-        })
-    }
-    fn keyframes(&self) -> Option<Vec<i64>> {
-        Some(vec![0, 96, 336])
-    }
-    fn frame(
-        &mut self,
-        _frame: i64,
-        _with_subtitles: bool,
-        reply: Box<dyn FnOnce(Option<VideoFrame>)>,
-    ) {
-        reply(None);
-    }
-    fn audio_selection(&self) -> Option<(i64, i64)> {
-        None
-    }
-    fn project(&self) -> Option<ProjectProperties> {
-        Some(ProjectProperties {
-            video_frame_shown: 96,
-            audio_file: String::new(),
-            video_file: String::new(),
-            ..ProjectProperties::default()
-        })
-    }
-    fn file_name(&self) -> Option<String> {
-        None
-    }
-}
-
 struct CorpusServices {
     clipboard: MemoryClipboard,
-    measure: FixedMeasure,
     video: FixtureVideo,
     paths: AutomationPathContext,
 }
@@ -202,15 +149,7 @@ struct CorpusEnv {
 impl CorpusEnv {
     fn new() -> Self {
         let work = TempDir::new("thirdparty-work");
-        let automation = work.join("Automation");
-        for sub in ["log", "autosave", "temp", "config"] {
-            std::fs::create_dir_all(automation.join(sub)).unwrap();
-        }
-        std::fs::write(
-            automation.join("config/l0.DependencyControl.json"),
-            r#"{"config": {"updaterEnabled": false}}"#,
-        )
-        .unwrap();
+        let automation = make_automation_dir(work.path());
 
         let paths = AutomationPathContext {
             automation_dir: automation.to_string_lossy().into_owned(),
@@ -220,8 +159,7 @@ impl CorpusEnv {
         };
         let services = Arc::new(Mutex::new(CorpusServices {
             clipboard: MemoryClipboard("fixture clipboard".to_owned()),
-            measure: FixedMeasure,
-            video: FixtureVideo::new(),
+            video: FixtureVideo::new(vec![0, 96, 336], 96),
             paths,
         }));
 
@@ -246,35 +184,26 @@ impl CorpusEnv {
         );
         host.set_extra_env(extra_env);
         let services = Arc::clone(&self.services);
+        let measure = measure_service_handler(Some(Arc::new(FixedMeasure)), None);
         host.set_service_handler(Some(Arc::new(move |req, reply| {
+            if matches!(
+                req.service,
+                HostService::TextExtents | HostService::TextExtentsMany
+            ) {
+                return measure(req, reply);
+            }
             let mut s = services.lock().unwrap();
             let paths = s.paths.clone();
             let CorpusServices {
-                clipboard,
-                measure,
-                video,
-                ..
+                clipboard, video, ..
             } = &mut *s;
             let mut router = AutomationServiceRouter::new();
             router.set_clipboard(Some(clipboard));
-            router.set_text_measure(Some(measure));
             router.set_media(Some(video));
             router.set_path_context(move || paths.clone());
             router.handle(&req, reply);
         })));
-        let rec = Arc::new(Mutex::new(RunRecord::default()));
-        let rec_cb = Arc::clone(&rec);
-        host.set_listener(Arc::new(move |ev| {
-            let mut r = rec_cb.lock().unwrap_or_else(|e| e.into_inner());
-            match ev {
-                ScriptHostEvent::Logged { text, .. } => r.log.push(text),
-                ScriptHostEvent::Finished { outcome, message } => {
-                    r.outcome = Some(outcome);
-                    r.message = message;
-                }
-                _ => {}
-            }
-        }));
+        let rec = record_events(&host);
         host.load();
         let _ = host.wait_loaded(Duration::from_secs(30));
         (host, rec)
@@ -593,20 +522,8 @@ fn answer_dialog(request: &DialogRequest, entry: &JsonValue) -> DialogResult {
         let Some(v) = values.and_then(|m| m.get(&ctrl.name)) else {
             continue;
         };
-        match dialog_value_type(&ctrl.kind) {
-            DialogValueType::Text => {
-                result.values[i] = DialogValue::Text(v.as_str().unwrap_or("").to_owned());
-            }
-            DialogValueType::Integer => {
-                result.values[i] = DialogValue::Integer(v.as_i64().unwrap_or(0) as i32);
-            }
-            DialogValueType::Number => {
-                result.values[i] = DialogValue::Number(v.as_f64().unwrap_or(0.0));
-            }
-            DialogValueType::Boolean => {
-                result.values[i] = DialogValue::Boolean(v.as_bool().unwrap_or(false));
-            }
-            DialogValueType::None => {}
+        if let Some(value) = dialog_value(&ctrl.kind, v) {
+            result.values[i] = value;
         }
     }
     result
@@ -626,7 +543,7 @@ fn outcome_name(o: RunOutcome) -> &'static str {
 #[test]
 fn scripts_load_as_autoload_does() {
     let staged = stage_corpus();
-    assert!(!staged.scripts.is_empty());
+    assert!(staged.scripts.iter().any(|s| s.available));
     let env = CorpusEnv::new();
     let all = expectations();
 
@@ -675,12 +592,6 @@ fn scripts_load_as_autoload_does() {
         }
         compare_record(&all, "load", &s.file, record);
     }
-}
-
-#[test]
-fn fetched_projects_are_available() {
-    let staged = stage_corpus();
-    assert!(staged.scripts.iter().any(|s| s.available));
 }
 
 #[test]

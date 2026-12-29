@@ -303,11 +303,7 @@ impl VisualToolsController {
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.targets_changed(&mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
+        self.options_changed(cx);
     }
 
     pub fn pick_selected(&mut self, cx: &mut Context<Self>) -> usize {
@@ -331,11 +327,7 @@ impl VisualToolsController {
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.targets_changed(&mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
+        self.options_changed(cx);
     }
 
     /// The named handle rows the active tool draws on the frame now, in row order.
@@ -726,31 +718,18 @@ impl VisualToolsController {
             return;
         }
         self.follow_document(cx);
-        if self.family == family {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            self.tool.selected(&mut bridge);
-            self.tool.reset(&mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
-            return;
-        }
-        if self.switch_tool(family, cx) {
+        if self.family != family {
+            if !self.switch_tool(family, cx) {
+                return;
+            }
             self.host.pointer_shape = PointerShape::Arrow;
             self.was_blocked = false;
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            self.tool.selected(&mut bridge);
-            self.tool.reset(&mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
         }
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        self.tool.selected(&mut bridge);
+        self.tool.reset(&mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.options_changed(cx);
     }
 
     /// Toggles `family`: clicking the active non-Crosshair tool returns to `Family::Crosshair`.
@@ -785,11 +764,7 @@ impl VisualToolsController {
             self.left_down = false;
             self.right_down = false;
             self.middle_down = false;
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
+            self.options_changed(cx);
         }
         handled
     }
@@ -847,18 +822,19 @@ impl VisualToolsController {
         if name == "variant" {
             self.save_placing(value, cx);
         }
-        let changed = {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            let ok = self.tool.set_option(name, value, &mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            ok
-        };
+        self.change_tool(cx, |tool, host| tool.set_option(name, value, host))
+    }
+
+    fn change_tool(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut dyn LogicVisualTool, &mut VisualHostBridge<'_>) -> bool,
+    ) -> bool {
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        let changed = change(self.tool.as_mut(), &mut bridge);
+        bridge.flush_preview(Some(self.tool.as_ref()));
         if changed {
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
+            self.options_changed(cx);
         }
         changed
     }
@@ -868,11 +844,7 @@ impl VisualToolsController {
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.preview_option(name, index, &mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
+        self.options_changed(cx);
     }
 
     pub fn values(&mut self, cx: &mut Context<Self>) -> Vec<ToolValue> {
@@ -889,38 +861,12 @@ impl VisualToolsController {
         cx: &mut Context<Self>,
     ) -> bool {
         self.sync_session(cx);
-        let changed = {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            let ok = self.tool.set_value(name, text, &mut bridge, edit);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            ok
-        };
-        if changed {
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
-        }
-        changed
+        self.change_tool(cx, |tool, host| tool.set_value(name, text, host, edit))
     }
 
     pub fn mark_value(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
         self.sync_session(cx);
-        let changed = {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            let ok = self.tool.mark_value(name, &mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            ok
-        };
-        if changed {
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
-        }
-        changed
+        self.change_tool(cx, |tool, host| tool.mark_value(name, host))
     }
 
     pub fn last_change(&mut self, cx: &mut Context<Self>) -> Option<LastChange> {
@@ -929,20 +875,7 @@ impl VisualToolsController {
     }
 
     pub fn edit_last_change(&mut self, name: &str, text: &str, cx: &mut Context<Self>) -> bool {
-        let changed = {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            let ok = self.tool.edit_last_change(name, text, &mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            ok
-        };
-        if changed {
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
-        }
-        changed
+        self.change_tool(cx, |tool, host| tool.edit_last_change(name, text, host))
     }
 
     pub fn dismiss_last_change(&mut self, cx: &mut Context<Self>) {
@@ -985,20 +918,7 @@ impl VisualToolsController {
             ((pos.x - viewport.stage_rect.x) * dpr) as f32,
             ((pos.y - viewport.stage_rect.y) * dpr) as f32,
         );
-        let changed = {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            let ok = self.tool.edit_segment(segment, edit, dev, &mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            ok
-        };
-        if changed {
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
-        }
-        changed
+        self.change_tool(cx, |tool, host| tool.edit_segment(segment, edit, dev, host))
     }
 
     pub fn takes_wheel(&self, mods: Modifiers) -> bool {
@@ -1037,11 +957,7 @@ impl VisualToolsController {
         }
         self.tool.pointer(&ptr, &mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
+        self.options_changed(cx);
         VideoOverlayOutcome::ConsumedAndNeedsRepaint
     }
 
@@ -1200,11 +1116,7 @@ impl VisualToolsController {
             ok
         };
         if used {
-            self.host.dirty_overlay = true;
-            cx.emit(VisualToolsChanged {
-                family: self.family,
-            });
-            cx.notify();
+            self.options_changed(cx);
         }
         used
     }
@@ -1254,21 +1166,7 @@ impl VisualToolsController {
     }
 
     pub fn paint(&mut self, viewport: &VideoViewport, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_viewport(viewport);
-        self.sync_session(cx);
-        if !self.has_editable_session(cx) {
-            return;
-        }
-        if self.host.dirty_overlay {
-            let bridge = VisualHostBridge::new(&mut self.host, cx);
-            if compute_warning(self.family, self.tool.as_ref(), &bridge) != LineWarning::None {
-                self.cached_overlay = Overlay::default();
-            } else {
-                self.cached_overlay = self.tool.overlay(&bridge);
-            }
-            self.host.dirty_overlay = false;
-        }
-        paint_overlay(&self.cached_overlay, viewport, window, cx);
+        paint_overlay(self.active_overlay(viewport, cx), viewport, window, cx);
     }
 }
 
@@ -1859,12 +1757,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
     fn drawing_tool_keeps_its_shape_while_another_tool_is_active() {
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
-                install_shell_globals(cx);
-                let workspace = cx.new(|_| WorkspaceEntity::new());
-                cx.set_global(WorkspaceHandle(workspace.clone()));
-                let media = cx.new(|_| MediaSessionEntity::new());
-                cx.set_global(MediaSessionHandle(media));
-                crate::register(cx);
+                let workspace = crate::open_test_shell(cx);
                 let document = SubtitleDocument::new(load_ass(TL_SCRIPT.as_bytes()).document);
                 workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
 
@@ -1903,12 +1796,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
-                install_shell_globals(cx);
-                let workspace = cx.new(|_| WorkspaceEntity::new());
-                cx.set_global(WorkspaceHandle(workspace.clone()));
-                let media = cx.new(|_| MediaSessionEntity::new());
-                cx.set_global(MediaSessionHandle(media));
-                crate::register(cx);
+                let workspace = crate::open_test_shell(cx);
                 let tools = visual_tools(WindowId(0), cx);
 
                 let open = |text: &str, cx: &mut App| {
@@ -1965,16 +1853,11 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
-                install_shell_globals(cx);
-                let workspace = cx.new(|_| WorkspaceEntity::new());
-                cx.set_global(WorkspaceHandle(workspace.clone()));
-                let media = cx.new(|_| MediaSessionEntity::new());
-                cx.set_global(MediaSessionHandle(media));
                 cx.set_global(GridFilterSource {
                     shown: lines_without_gate,
                     ignored_in_actions: |_| false,
                 });
-                crate::register(cx);
+                let workspace = crate::open_test_shell(cx);
                 let script = TL_SCRIPT.replace("TLMode: Yes\nTLMode Style: O\n", "");
                 let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
                 let lines: Vec<LineId> = document.lines().map(|l| l.id).collect();

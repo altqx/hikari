@@ -4,6 +4,7 @@ mod common;
 
 use std::path::PathBuf;
 
+use common::load;
 use hikari_ass::load_ass;
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
@@ -11,10 +12,6 @@ use hikari_grid_core::{
     parse_jump_target,
 };
 use hikari_subtitle::{GroupMarker, Line, LineVisibility};
-
-fn load(text: &str) -> SubtitleDocument {
-    common::load(text)
-}
 
 fn fixture(name: &str) -> SubtitleDocument {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

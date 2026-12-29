@@ -74,7 +74,7 @@ pub fn canonical_path(path: &str) -> String {
     }
 }
 
-fn complete_base_name(path: &str) -> &str {
+pub fn complete_base_name(path: &str) -> &str {
     let file = path.rsplit(['/', '\\']).next().unwrap_or("");
     match file.rfind('.') {
         Some(dot) => &file[..dot],
@@ -127,7 +127,7 @@ pub fn detect_shim_manager(path: &str) -> &'static str {
     shim_of_with_case(path, cfg!(windows)).as_str()
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
@@ -229,13 +229,9 @@ fn run_which_with_timeout(program: &str, agent: &str, timeout_ms: u32) -> Option
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = cmd.spawn().ok()?;
+    let mut child = hikari_tool_process::without_console(&mut cmd)
+        .spawn()
+        .ok()?;
     let stdout = child.stdout.take()?;
     let reader = thread::spawn(move || {
         let mut line = String::new();

@@ -7,9 +7,9 @@ use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, Hsla, KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollDelta, ScrollEvent, SharedString,
-    Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, VisualRun, Window, WrappedLine,
-    actions, div, fill, point, prelude::*, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollEvent, SharedString, Style,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, VisualRun, Window, WrappedLine, actions,
+    div, fill, point, prelude::*, px, relative, size,
 };
 use hikari_a11y::{ControlA11yExt as _, TextRunsA11y};
 use hikari_editor_core::{SyntaxRole, SyntaxRun};
@@ -24,7 +24,7 @@ use smallvec::SmallVec;
 use crate::field_history::FieldHistory;
 use crate::problem_marks::{MarkedRow, ProblemHover, ProblemMark};
 use crate::suggestions::ProvidedHover;
-use crate::tag_popup::LINES_PER_NOTCH;
+use crate::tag_popup::wheel_notches;
 use crate::text_steps::{
     backspace_start, next_grapheme, next_word, previous_grapheme, previous_word, word_at,
 };
@@ -80,7 +80,6 @@ actions!(
 
 pub fn bind_ass_input_keys(cx: &mut App) {
     let ctx = Some(ASS_TEXT_INPUT_CONTEXT);
-    #[cfg(target_os = "macos")]
     let (
         word_left,
         word_right,
@@ -97,57 +96,43 @@ pub fn bind_ass_input_keys(cx: &mut App) {
         sel_doc_end,
         delete_word_before,
         delete_word_after,
-    ) = (
-        "alt-left",
-        "alt-right",
-        "alt-shift-left",
-        "alt-shift-right",
-        "cmd-a",
-        "cmd-c",
-        "cmd-x",
-        "cmd-v",
-        "cmd-enter",
-        "cmd-up",
-        "cmd-down",
-        "cmd-shift-up",
-        "cmd-shift-down",
-        "alt-backspace",
-        "alt-delete",
-    );
-    #[cfg(not(target_os = "macos"))]
-    let (
-        word_left,
-        word_right,
-        sel_word_left,
-        sel_word_right,
-        sel_all,
-        copy,
-        cut,
-        paste,
-        commit_stay,
-        doc_start,
-        doc_end,
-        sel_doc_start,
-        sel_doc_end,
-        delete_word_before,
-        delete_word_after,
-    ) = (
-        "ctrl-left",
-        "ctrl-right",
-        "ctrl-shift-left",
-        "ctrl-shift-right",
-        "ctrl-a",
-        "ctrl-c",
-        "ctrl-x",
-        "ctrl-v",
-        "ctrl-enter",
-        "ctrl-home",
-        "ctrl-end",
-        "ctrl-shift-home",
-        "ctrl-shift-end",
-        "ctrl-backspace",
-        "ctrl-delete",
-    );
+    ) = if cfg!(target_os = "macos") {
+        (
+            "alt-left",
+            "alt-right",
+            "alt-shift-left",
+            "alt-shift-right",
+            "cmd-a",
+            "cmd-c",
+            "cmd-x",
+            "cmd-v",
+            "cmd-enter",
+            "cmd-up",
+            "cmd-down",
+            "cmd-shift-up",
+            "cmd-shift-down",
+            "alt-backspace",
+            "alt-delete",
+        )
+    } else {
+        (
+            "ctrl-left",
+            "ctrl-right",
+            "ctrl-shift-left",
+            "ctrl-shift-right",
+            "ctrl-a",
+            "ctrl-c",
+            "ctrl-x",
+            "ctrl-v",
+            "ctrl-enter",
+            "ctrl-home",
+            "ctrl-end",
+            "ctrl-shift-home",
+            "ctrl-shift-end",
+            "ctrl-backspace",
+            "ctrl-delete",
+        )
+    };
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
         KeyBinding::new("shift-backspace", Backspace, ctx),
@@ -715,7 +700,7 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
-        let offset = self.clamp_char_boundary(offset_utf8);
+        let offset = self.content.floor_char_boundary(offset_utf8);
         if click_count >= 2 && click_count.is_multiple_of(2) {
             let word = word_at(&self.content, offset);
             self.select_with_mouse(word.clone(), false, window, cx);
@@ -806,7 +791,7 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
-        let offset = self.clamp_char_boundary(offset_utf8);
+        let offset = self.content.floor_char_boundary(offset_utf8);
         let inside_selection = !self.selected_range.is_empty()
             && offset >= self.selected_range.start
             && offset <= self.selected_range.end;
@@ -944,8 +929,8 @@ impl AssTextInput {
         window: Option<&Window>,
         cx: &mut Context<Self>,
     ) {
-        let start = self.clamp_char_boundary(range.start.min(self.content.len()));
-        let end = self.clamp_char_boundary(range.end.min(self.content.len()));
+        let start = self.content.floor_char_boundary(range.start);
+        let end = self.content.floor_char_boundary(range.end);
         self.double_clicked = None;
         self.selected_range = start.min(end)..start.max(end);
         self.selection_reversed = false;
@@ -993,14 +978,6 @@ impl AssTextInput {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
     }
 
-    fn clamp_char_boundary(&self, offset: usize) -> usize {
-        let mut idx = offset.min(self.content.len());
-        while idx > 0 && !self.content.is_char_boundary(idx) {
-            idx -= 1;
-        }
-        idx
-    }
-
     fn move_to(
         &mut self,
         offset: usize,
@@ -1008,7 +985,7 @@ impl AssTextInput {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.clamp_char_boundary(offset);
+        let target = self.content.floor_char_boundary(offset);
         self.double_clicked = None;
         if keep_selection {
             let anchor = if self.selection_reversed {
@@ -1044,28 +1021,12 @@ impl AssTextInput {
     }
 
     fn position_for_utf8(&self, offset: usize) -> Option<Point<Pixels>> {
-        if self.last_paragraphs.is_empty() {
-            return Some(point(px(0.0), px(0.0)));
-        }
-        let clamped = offset.min(self.content.len());
-        for para in &self.last_paragraphs {
-            if clamped >= para.byte_start && clamped <= para.byte_end {
-                let local = clamped - para.byte_start;
-                let pos = para
-                    .line
-                    .position_for_index(local, self.last_line_height)
-                    .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                let x = para.row_offset(pos.y, self.last_line_height) + pos.x;
-                return Some(point(x, para.y_offset + pos.y));
-            }
-        }
-        let last = self.last_paragraphs.last()?;
-        let pos = last
-            .line
-            .position_for_index(last.byte_end - last.byte_start, self.last_line_height)
-            .unwrap_or_else(|| point(px(0.0), px(0.0)));
-        let x = last.row_offset(pos.y, self.last_line_height) + pos.x;
-        Some(point(x, last.y_offset + pos.y))
+        let offset = offset.min(self.content.len());
+        Some(position_in_paragraphs(
+            &self.last_paragraphs,
+            offset,
+            self.last_line_height,
+        ))
     }
 
     /// Answers like [`Self::position_for_utf8`], for asking about every character.
@@ -1257,13 +1218,7 @@ impl AssTextInput {
             return;
         }
         cx.stop_propagation();
-        self.wheel_rest += match event.delta {
-            ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH * 120.0,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) * 3.0,
-        };
-        let notches = (self.wheel_rest / 120.0).trunc();
-        self.wheel_rest -= notches * 120.0;
-        let steps = notches as i32;
+        let steps = wheel_notches(event.delta, &mut self.wheel_rest);
         if steps != 0 {
             cx.emit(AssTextInputEvent::ZoomFontSize { steps });
         }
@@ -1893,6 +1848,26 @@ impl EntityInputHandler for AssTextInput {
     }
 }
 
+fn position_in_paragraphs(
+    paragraphs: &[ShapedParagraph],
+    offset: usize,
+    line_height: Pixels,
+) -> Point<Pixels> {
+    let Some(last) = paragraphs.last() else {
+        return Point::default();
+    };
+    let (para, offset) = paragraphs
+        .iter()
+        .find(|para| (para.byte_start..=para.byte_end).contains(&offset))
+        .map_or((last, last.byte_end), |para| (para, offset));
+    let pos = para
+        .line
+        .position_for_index(offset - para.byte_start, line_height)
+        .unwrap_or_default();
+    let x = para.row_offset(pos.y, line_height) + pos.x;
+    point(x, para.y_offset + pos.y)
+}
+
 fn syntax_colour(theme: &ResolvedTheme, role: SyntaxRole) -> Hsla {
     let colour = theme.content.syntax[role as usize].unwrap_or(theme.roles.text());
     colour.to_hsla()
@@ -1915,26 +1890,12 @@ pub fn build_text_runs(
     cuts.push(0);
     cuts.push(len);
 
-    for run in syntax_runs {
-        let s = run.start.min(len);
-        let e = run.end.min(len);
-        if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
-            cuts.push(s);
-            cuts.push(e);
-        }
-    }
-    let spelled = spell_marks.iter().map(|mark| &mark.range);
-    for range in spelled.chain(grammar_marks) {
-        let s = range.start.min(len);
-        let e = range.end.min(len);
-        if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
-            cuts.push(s);
-            cuts.push(e);
-        }
-    }
-    if let Some(marked) = marked_range {
-        let s = marked.start.min(len);
-        let e = marked.end.min(len);
+    let marks = spell_marks.iter().map(|mark| &mark.range);
+    let marks = marks.chain(grammar_marks).chain(marked_range);
+    let syntax = syntax_runs.iter().map(|run| (run.start, run.end));
+    for (start, end) in syntax.chain(marks.map(|range| (range.start, range.end))) {
+        let s = start.min(len);
+        let e = end.min(len);
         if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
             cuts.push(s);
             cuts.push(e);
@@ -2184,27 +2145,10 @@ impl Element for AssTextElement {
         }
 
         let pos_for = |offset: usize| -> Point<Pixels> {
-            if is_placeholder || paragraphs.is_empty() {
-                return point(px(0.0), px(0.0));
+            if is_placeholder {
+                return Point::default();
             }
-            let clamped = offset.min(display.len());
-            for para in &paragraphs {
-                if clamped >= para.byte_start && clamped <= para.byte_end {
-                    let p = para
-                        .line
-                        .position_for_index(clamped - para.byte_start, line_height)
-                        .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                    return point(para.row_offset(p.y, line_height) + p.x, para.y_offset + p.y);
-                }
-            }
-            if let Some(last) = paragraphs.last() {
-                let p = last
-                    .line
-                    .position_for_index(last.byte_end - last.byte_start, line_height)
-                    .unwrap_or_else(|| point(px(0.0), px(0.0)));
-                return point(last.row_offset(p.y, line_height) + p.x, last.y_offset + p.y);
-            }
-            point(px(0.0), px(0.0))
+            position_in_paragraphs(&paragraphs, offset.min(display.len()), line_height)
         };
 
         let caret_local = pos_for(cursor_utf8);

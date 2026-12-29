@@ -44,7 +44,7 @@ struct TrustedProject {
 
 fn trusted_projects(projects: &ProjectsEntity) -> BTreeMap<String, TrustedProject> {
     projects
-        .open_projects()
+        .projects()
         .filter(|(_, project)| project.trusted)
         .map(|(window, project)| {
             let trusted = TrustedProject {

@@ -2,10 +2,10 @@ use gpui::{App, Entity};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_seams::{ProblemMarker, RowMark, RowMarkKind};
-use hikari_shell::{ProblemsEntity, ProblemsHandle, WorkspaceHandle};
+use hikari_shell::{ProblemsEntity, ProblemsHandle, WorkspaceHandle, active_document_id};
 use hikari_tools_ui::{external_sources, problem_markers, shared_problems};
 
-use super::{AppApi, active_document, with_i18n};
+use super::{AppApi, with_i18n};
 
 const SOURCE: &str = "api";
 
@@ -17,7 +17,7 @@ pub(super) struct ShownInGrid {
 }
 
 pub(super) fn follow(changed: &[DocumentId], cx: &mut App) {
-    let active = active_document(cx);
+    let active = active_document_id(cx);
     let shown = cx.global::<AppApi>().in_grid.document;
     if active == shown && !active.is_some_and(|active| changed.contains(&active)) {
         return;

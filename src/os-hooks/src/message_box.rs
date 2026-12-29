@@ -6,12 +6,12 @@ pub fn show_error_box(title: &str, text: &str) {
 
 #[cfg(windows)]
 mod platform {
+    use crate::wide::wide;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
     };
 
     pub fn show_error_box(title: &str, text: &str) {
-        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
         let (title, text) = (wide(title), wide(text));
         // SAFETY: both strings end with a zero and outlive the call; a null owner is allowed.
         unsafe {

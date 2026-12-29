@@ -6,12 +6,14 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use hikari_ai::features::{McpServerForm, McpServerRow, McpToolRow};
-use hikari_shell::controls::{Button, CheckBox, ControlColours, ToolButton, rgba};
+use hikari_shell::controls::{Button, CheckBox, ControlColours, rgba};
 use hikari_theme::UiFont;
 
 use super::AiSettingsPageView;
 use super::mcp_server_form::{McpServerFormEvent, McpServerFormView};
-use super::parts::{Tone, form_row, indented, row, status_dot, tr_arg, tr_count};
+use super::parts::{
+    Tone, delete_button, edit_button, form_row, indented, row, status_dot, tr_arg, tr_count,
+};
 use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::tr_cx;
 
@@ -247,22 +249,14 @@ impl AiSettingsPageView {
             return line.child(self.plugin_server_switch(index, server, cx));
         }
         let edited = server.clone();
-        let edit = ToolButton::new(
-            ("aiMcpServerEdit", index),
-            "edit",
-            tr_cx(cx, "options-edit-62ea6522"),
-        )
-        .disabled(self.mcp_server_form.is_some())
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.open_mcp_server_form(Some(edited.clone()), window, cx);
-        }));
+        let edit = edit_button(("aiMcpServerEdit", index), cx)
+            .disabled(self.mcp_server_form.is_some())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_mcp_server_form(Some(edited.clone()), window, cx);
+            }));
         let deleted = server.clone();
-        let delete = ToolButton::new(
-            ("aiMcpServerDelete", index),
-            "delete",
-            tr_cx(cx, "options-delete"),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.ask_delete_mcp_server(&deleted, cx)));
+        let delete = delete_button(("aiMcpServerDelete", index), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.ask_delete_mcp_server(&deleted, cx)));
         line.child(edit).child(delete)
     }
 

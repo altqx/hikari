@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, Focusable as _, SharedString,
-    Subscription, TextRun, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Focusable as _, FontWeight,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Escape, InputEvent, InputState};
-use hikari_shell::controls::{FieldAlign, TextField};
-use hikari_theme::UiFont;
+use hikari_shell::controls::{FieldAlign, TextField, text_width};
 
 use crate::dialog_kit::InputsHome;
 use crate::widgets::Palette;
@@ -125,32 +124,22 @@ fn on_input_event<V: HasValueFields>(
     cx.notify();
 }
 
-fn text_width(text: &str, window: &Window, cx: &App) -> f32 {
-    let font = UiFont::current(cx);
-    let run = TextRun {
-        len: text.len(),
-        font: gpui::font(font.family),
-        ..TextRun::default()
-    };
-    let text = SharedString::from(text.to_owned());
-    let line = window
-        .text_system()
-        .shape_line(text, font.size, &[run], None);
-    f32::from(line.width).ceil()
-}
-
 struct Room {
     end_padding: f32,
     width: f32,
 }
 
 fn room_of(value: &ShownValue, window: &Window, cx: &App) -> Room {
+    let width_of = |text: &str| {
+        let text = SharedString::from(text.to_owned());
+        f32::from(text_width(&text, FontWeight::NORMAL, window, cx)).ceil()
+    };
     let unit = match value.unit {
         "" => 0.0,
-        unit => text_width(unit, window, cx) + UNIT_SPACING,
+        unit => width_of(unit) + UNIT_SPACING,
     };
     let end_padding = END_PADDING + unit;
-    let number = || text_width("-00000.00", window, cx) + START_PADDING + end_padding;
+    let number = || width_of("-00000.00") + START_PADDING + end_padding;
     Room {
         end_padding,
         width: value.width.unwrap_or_else(number),

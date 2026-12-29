@@ -1,17 +1,12 @@
-use std::collections::{BTreeSet, HashMap};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use hikari_api::{
-    Api, ApiHost, AppPlaces, Caller, DocumentHost, FileHost, GrammarFinding, GrammarHost,
-    GrammarHostError, Problem, ProblemField, ProblemSeverity, Problems, ProjectHost, ProjectList,
-    ProjectState, Registry, SettingInfo, SettingRefusal, SettingsHost, SpellingHost,
-    SpellingHostError, WorkspaceDocument, errors, validate,
+    Api, ApiHost, Caller, DocumentHost, GrammarFinding, GrammarHost, GrammarHostError, Problem,
+    ProblemField, ProblemSeverity, Problems, ProjectList, SpellingHost, SpellingHostError, errors,
 };
-use hikari_ass::load_ass;
-use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession};
 use hikari_seams::{
     MorphAnalyzer, MorphToken, SpellCheckStatus, SpellChecker as SeamsSpellChecker, SpellMark,
     SpellMarkKind, SpellWordTier,
@@ -24,161 +19,10 @@ use hikari_spelling::{
 use hikari_subtitle::SubtitleFormat;
 use serde_json::{Value, json};
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hikari-qc-ops-{tag}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn write(&self, rel: &str, bytes: &[u8]) -> PathBuf {
-        let dst = self.path.join(rel);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(&dst, bytes).unwrap();
-        dst
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-struct TestDocs {
-    docs: Vec<WorkspaceDocument>,
-    sessions: HashMap<DocumentId, DocumentSession>,
-    active: Option<DocumentId>,
-}
-
-impl TestDocs {
-    fn from_ass(id: u64, title: &str, ass: &str) -> Self {
-        let mut this = Self {
-            docs: Vec::new(),
-            sessions: HashMap::new(),
-            active: Some(DocumentId(id)),
-        };
-        this.add_ass(id, title, ass);
-        this
-    }
-
-    fn add_ass(&mut self, id: u64, title: &str, ass: &str) {
-        let doc_id = DocumentId(id);
-        let loaded = load_ass(ass.as_bytes());
-        self.docs.push(WorkspaceDocument {
-            id: doc_id,
-            title: title.to_owned(),
-            path: None,
-            plugin_format: None,
-        });
-        self.sessions.insert(
-            doc_id,
-            DocumentSession::new(SubtitleDocument::new(loaded.document), false),
-        );
-    }
-}
-
-impl DocumentHost for TestDocs {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.docs.clone()
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        self.active
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.sessions.get(&document)
-    }
-
-    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        self.sessions.get_mut(&document)
-    }
-
-    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        let Some(session) = self.sessions.get_mut(&document) else {
-            return false;
-        };
-        session.set_selection(selection);
-        true
-    }
-
-    fn committed(&mut self, _document: DocumentId) {}
-}
-
-struct RealFiles;
-
-impl FileHost for RealFiles {
-    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-        use std::io::Read as _;
-        let file = fs::File::open(path).ok()?;
-        let mut buf = Vec::new();
-        file.take(at_most as u64).read_to_end(&mut buf).ok()?;
-        Some(buf)
-    }
-
-    fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-        false
-    }
-
-    fn app_places(&self) -> AppPlaces {
-        AppPlaces::default()
-    }
-}
-
-struct TestProject {
-    root: PathBuf,
-    kept: ProjectList,
-}
-
-impl ProjectHost for TestProject {
-    fn project(&self) -> Option<ProjectState> {
-        Some(ProjectState {
-            name: "test".to_owned(),
-            root: self.root.to_string_lossy().into_owned(),
-            trusted: true,
-        })
-    }
-
-    fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
-        self.project()
-    }
-
-    fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
-        self.kept.clone()
-    }
-
-    fn unreadable_settings(&self, settings_file: &Path) -> String {
-        format!("unreadable: {}", settings_file.display())
-    }
-}
-
-struct TestSettings {
-    entries: Vec<SettingInfo>,
-}
-
-impl SettingsHost for TestSettings {
-    fn list(&self) -> Vec<SettingInfo> {
-        self.entries.clone()
-    }
-
-    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-        Err(SettingRefusal::Refused)
-    }
-
-    fn open(&mut self, _setting: &str, _project: bool) {}
-}
+use crate::support::{
+    DEFAULT_STYLE, DiskFiles, ExcludeSetting, TempDir, TestDocs, TestProject, ass_script,
+    assert_result_matches_schema,
+};
 
 struct WrappedSpelling {
     checker: Mutex<CoreSpellChecker>,
@@ -389,16 +233,6 @@ impl MorphAnalyzer for FixtureMorphAnalyzer {
     }
 }
 
-fn assert_result_matches_schema(op_name: &str, result: &Value) {
-    let registry = Registry::global();
-    let spec = registry.find(op_name).expect("operation registered");
-    assert_eq!(
-        validate(&spec.result, result, registry.defs()),
-        None,
-        "result of {op_name} did not match schema: {result}"
-    );
-}
-
 fn caller_ai(project: Option<&Path>) -> Caller {
     Caller {
         id: "ai:test".to_owned(),
@@ -438,7 +272,7 @@ Dialogue: 0,0:00:29.00,0:00:31.00,Default,,0,0,0,,{\\pos(2100,500)}Off screen
 Dialogue: 0,0:00:32.00,0:00:34.00,Default,,0,0,0,,Repeated dialogue
 Dialogue: 0,0:00:35.00,0:00:37.00,Default,,0,0,0,,{\\i1}Repeated dialogue{\\i0}
 ";
-    let mut docs = TestDocs::from_ass(1, "ep01.ass", ass);
+    let mut docs = TestDocs::from_ass(ass);
     let first_line_id = docs
         .session(DocumentId(1))
         .unwrap()
@@ -542,22 +376,16 @@ Dialogue: 0,0:00:35.00,0:00:37.00,Default,,0,0,0,,{\\i1}Repeated dialogue{\\i0}
         .collect();
     assert_eq!(filtered_cats, vec!["missing_style", "out_of_frame"]);
 
-    let comment_and_clip_ass = "\
-[Script Info]
-ScriptType: v4.00+
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{TL: :) }Clean dialogue
-Dialogue: 0,0:00:04.00,0:00:07.00,Default,,0,0,0,,{\\clip(0,0}Broken clip
-Dialogue: 0,0:00:08.00,0:00:08.10,Default,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}Mixed drawing and text
-Dialogue: 0,0:00:09.00,0:00:09.10,Default,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100
-";
-    let mut edge_docs = TestDocs::from_ass(9, "edges.ass", comment_and_clip_ass);
+    let comment_and_clip_ass = ass_script(
+        &[DEFAULT_STYLE],
+        &[
+            "Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{TL: :) }Clean dialogue",
+            r"Dialogue: 0,0:00:04.00,0:00:07.00,Default,,0,0,0,,{\clip(0,0}Broken clip",
+            r"Dialogue: 0,0:00:08.00,0:00:08.10,Default,,0,0,0,,{\p1}m 0 0 l 10 10{\p0}Mixed drawing and text",
+            r"Dialogue: 0,0:00:09.00,0:00:09.10,Default,,0,0,0,,{\p1}m 0 0 l 100 0 100 100",
+        ],
+    );
+    let mut edge_docs = TestDocs::from_ass(comment_and_clip_ass);
     let mut edge_host = ApiHost {
         documents: Some(&mut edge_docs),
         ..ApiHost::default()
@@ -598,7 +426,7 @@ Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\i1}café{\\i0} {\\b1}helo{\
 Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,NASA hello world
 Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,he{\\b1}lo world
 ";
-    let mut docs = TestDocs::from_ass(1, "spell.ass", ass);
+    let mut docs = TestDocs::from_ass(ass);
     let spelling = FixtureSpellingHost::with_words("en_US", &["café", "hello", "world"]);
     let mut api = Api::new();
     let caller = caller_ai(None);
@@ -703,7 +531,7 @@ ScriptType: v4.00+
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\i1}🎵{\\i0} an apple
 ";
-    let mut docs = TestDocs::from_ass(1, "gram.ass", ass);
+    let mut docs = TestDocs::from_ass(ass);
     let mut grammar = FixtureGrammarHost {
         dialect: Some("en_US".to_owned()),
         outcome: Ok(vec![vec![
@@ -786,7 +614,7 @@ ScriptType: v4.00+
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\k20}永遠{\\k10}に続い
 ";
-    let mut docs = TestDocs::from_ass(1, "jp.ass", ass);
+    let mut docs = TestDocs::from_ass(ass);
     let line_id = docs
         .session(DocumentId(1))
         .unwrap()
@@ -926,17 +754,15 @@ Dialogue: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,,Line four added
     std::os::unix::fs::symlink(dir.path.join("excluded_dir"), dir.path.join("dirlink_excl"))
         .unwrap();
 
-    let mut docs = TestDocs::from_ass(1, "base.ass", base_ass);
-    docs.add_ass(2, "other_tab.ass", other_ass);
+    let mut docs = TestDocs::from_ass(base_ass);
+    docs.add_ass("other_tab.ass", None, other_ass);
 
-    let mut files = RealFiles;
+    let mut files = DiskFiles::default();
     let project = TestProject {
         root: dir.path.clone(),
         kept: ProjectList::Globs(vec!["secret.ass".to_owned(), "excluded_dir/".to_owned()]),
     };
-    let mut settings = TestSettings {
-        entries: Vec::new(),
-    };
+    let mut settings = ExcludeSetting(json!([]));
     let mut api = Api::new();
 
     let mut unattached_caller = caller_ai(Some(&dir.path));
@@ -1153,8 +979,8 @@ fn document_compare_keeps_unchanged_lines_apart_from_many_scattered_edits() {
         let edited = if i % 2 == 1 { " edited" } else { "" };
         other.push_str(&row(i + 1, format!("line {i}{edited}")));
     }
-    let mut docs = TestDocs::from_ass(1, "base.ass", &base);
-    docs.add_ass(2, "other.ass", &other);
+    let mut docs = TestDocs::from_ass(&base);
+    docs.add_ass("other.ass", None, &other);
     let mut host = ApiHost {
         documents: Some(&mut docs),
         ..ApiHost::default()
@@ -1193,7 +1019,7 @@ Dialogue: 0,0:00:09.00,0:00:12.00,Default,,0,0,0,,ค\u{0E4D}\u{0E32}ตอบ
 Dialogue: 0,0:00:12.00,0:00:15.00,Default,,0,0,0,,สวัสดี\\Nี่นาย
 Dialogue: 0,0:00:15.00,0:00:18.00,Default,,0,0,0,,{TL: เเ น้ัน}น้ำที่ผู้เชี่ยวชาญกั้นยักษ์
 ";
-    let mut docs = TestDocs::from_ass(42, "thai_qc.ass", ass);
+    let mut docs = TestDocs::from_ass(ass);
     let mut api = Api::new();
     let caller = caller_ai(None);
     let mut host = ApiHost {
@@ -1258,7 +1084,7 @@ Dialogue: 0,0:00:01.00,0:00:01.05,OP,,0,0,0,karaoke,{\\k5}ha{\\k5}shitte{\\k5}yu
 Dialogue: 0,0:00:02.00,0:00:02.20,Sign,,0,0,0,,{\\pos(100,100)}OPEN 24 HOURS SHOP SIGN BOARD
 Dialogue: 0,0:00:03.00,0:00:03.20,Default,,0,0,0,,This dialogue line is intentionally way too fast to read
 ";
-    let mut docs = TestDocs::from_ass(1, "filters.ass", ass);
+    let mut docs = TestDocs::from_ass(ass);
     let mut api = Api::new();
     let caller = caller_ai(None);
     let mut host = ApiHost {
@@ -1339,33 +1165,13 @@ style: Default
 group: g2p4m6qa
 > Same dialogue line
 ";
-    let ass_plain = "\
-[Script Info]
-ScriptType: v4.00+
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Same dialogue line
-";
+    let ass_plain = ass_script(
+        &[DEFAULT_STYLE],
+        &["Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Same dialogue line"],
+    );
     let hss_loaded = hikari_hss_session::open_hss(hss_with_group.as_bytes(), None);
-    let mut cmp_docs = TestDocs {
-        docs: vec![WorkspaceDocument {
-            id: DocumentId(1),
-            title: "grouped.hss".to_owned(),
-            path: None,
-            plugin_format: None,
-        }],
-        sessions: HashMap::from([(
-            DocumentId(1),
-            DocumentSession::new(SubtitleDocument::new(hss_loaded.document), false),
-        )]),
-        active: Some(DocumentId(1)),
-    };
-    cmp_docs.add_ass(2, "plain.ass", ass_plain);
+    let mut cmp_docs = TestDocs::single(DocumentSession::from_loaded(hss_loaded));
+    cmp_docs.add_ass("plain.ass", None, ass_plain);
     let mut cmp_host = ApiHost {
         documents: Some(&mut cmp_docs),
         ..ApiHost::default()
@@ -1482,13 +1288,7 @@ Dialogue: 0,0:00:02.00,0:00:02.10,Default,,0,0,0,,สวัสดีครับ
         root: dir.path.clone(),
         kept: ProjectList::NoProject,
     };
-    let mut settings = TestSettings {
-        entries: vec![SettingInfo {
-            key: "ai.exclude".to_owned(),
-            value: json!([".env"]),
-            ..Default::default()
-        }],
-    };
+    let mut settings = ExcludeSetting(json!([".env"]));
     let spelling = ThaiSpellingHost;
     let mut grammar = FixtureGrammarHost {
         dialect: Some("American".to_owned()),
@@ -1502,7 +1302,7 @@ Dialogue: 0,0:00:02.00,0:00:02.10,Default,,0,0,0,,สวัสดีครับ
         }]]),
         seen_texts: Vec::new(),
     };
-    let mut files = RealFiles;
+    let mut files = DiskFiles::default();
     let mut host = ApiHost {
         project: Some(&project),
         settings: Some(&mut settings),

@@ -1,16 +1,10 @@
 use std::path::Path;
 
 use gpui::App;
+use hikari_shell::file_name;
 
 use super::dialog_window::{tr, tr_args};
 use super::message_box::{DefaultButton, Message, Severity, ask};
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
 
 /// qt-final's question for a video with a subtitle file of the same name; closing it means "Video only".
 pub(crate) fn ask_open_both(

@@ -1,24 +1,12 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+use crate::temp_dir::TempDir;
 use hikari_os_hooks::{CrashGuard, discover_pending_dumps, run_crash_monitor_server};
-
-fn unique_temp_dir(tag: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
-        "hikari-os-hooks-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
 
 /// A process has one crash handler, so tests that attach it take turns.
 fn the_one_crash_handler() -> MutexGuard<'static, ()> {
@@ -40,7 +28,7 @@ fn attach_to_monitor(socket: &Path) -> CrashGuard {
 #[test]
 fn crash_monitor_ends_when_the_app_does_even_with_a_client_attached() {
     let _turn = the_one_crash_handler();
-    let dir = unique_temp_dir("crash-app-ends");
+    let dir = TempDir::new("crash-app-ends");
     let socket = dir.join("crash.sock");
     let (app_input, app) = std::io::pipe().expect("app pipe");
     let stop = Arc::new(AtomicBool::new(false));
@@ -58,13 +46,12 @@ fn crash_monitor_ends_when_the_app_does_even_with_a_client_attached() {
         .expect("monitor exits cleanly");
     assert!(stop.load(Ordering::Acquire));
     drop(guard);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn crash_monitor_round_trip_and_pending_dump_discovery() {
     let _turn = the_one_crash_handler();
-    let dir = unique_temp_dir("crash");
+    let dir = TempDir::new("crash");
     let socket = dir.join("crash.sock");
     let dumps = dir.join("dumps");
 
@@ -103,6 +90,4 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
     assert_eq!(found.len(), 2);
     assert!(found[0].ends_with("a.dmp"));
     assert!(found[1].ends_with("b.dmp"));
-
-    let _ = fs::remove_dir_all(&dir);
 }

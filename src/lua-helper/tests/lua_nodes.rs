@@ -1,22 +1,11 @@
 mod common;
 
-use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
+use common::{ONLY_THE_NODE_ENVIRONMENT, node_helper_options};
+use hikari_automation::LuaNodeHelper;
 use hikari_lua_protocol::{
     NodeCall, NodeColour, NodePoint, NodePortSpec, NodePortType, NodeRows, NodeTags, NodeValue,
 };
-use hikari_os_hooks::lua_node_sandbox;
 use hikari_seams::LuaNodeExecutor;
-use std::path::PathBuf;
-
-fn helper_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))
-}
-
-fn options() -> LuaNodeHelperOptions {
-    let helper = helper_path();
-    let sandbox = lua_node_sandbox(&helper);
-    LuaNodeHelperOptions::new(helper, sandbox)
-}
 
 fn call_of(
     code: &str,
@@ -51,16 +40,9 @@ fn numbers(vals: &[f64]) -> NodeRows {
     vals.iter().map(|&v| vec![NodeValue::Number(v)]).collect()
 }
 
-const ONLY_THE_NODE_ENVIRONMENT: &str = "io == nil and os == nil and require == nil and load == nil and loadstring == nil and \
-     dofile == nil and loadfile == nil and debug == nil and ffi == nil and jit == nil and aegisub == nil and \
-     getfenv == nil and setfenv == nil and collectgarbage == nil and package == nil and coroutine == nil and \
-     math.random == nil and math.randomseed == nil and string.dump == nil and getmetatable('') == false and \
-     leftover == nil and string.upper ~= nil and _G.i == i and bit.band(6, 3) == 2 and table.concat({'a', 'b'}) == 'ab' and \
-     ('x'):rep(2) == 'xx' and math.floor(2.5) == 2 and type(pairs) == 'function'";
-
 #[test]
 fn each_row_runs_in_fresh_globals_with_only_the_node_environment() {
-    let lua = LuaNodeHelper::new(options());
+    let lua = LuaNodeHelper::new(node_helper_options());
     let code = format!("out = {ONLY_THE_NODE_ENVIRONMENT}\nleftover = true\nstring.upper = nil");
     let result = lua
         .run(&call_of(
@@ -86,7 +68,7 @@ fn each_row_runs_in_fresh_globals_with_only_the_node_environment() {
 
 #[test]
 fn every_lua_type_reaches_the_code_and_comes_back() {
-    let lua = LuaNodeHelper::new(options());
+    let lua = LuaNodeHelper::new(node_helper_options());
     let inputs = vec![
         NodePortSpec {
             name: "n".to_owned(),
@@ -171,7 +153,7 @@ fn every_lua_type_reaches_the_code_and_comes_back() {
 #[cfg(target_os = "linux")]
 #[test]
 fn nodes_run_in_the_sandbox() {
-    let options = options();
+    let options = node_helper_options();
     let coverage = options.sandbox.launcher.system_coverage(false);
     if !coverage.complete() {
         eprintln!("SKIPPED: no complete sandbox here: {}", coverage.missing);
@@ -187,7 +169,7 @@ fn nodes_run_in_the_sandbox() {
 
 #[test]
 fn code_that_fails_says_why_and_keeps_the_helper() {
-    let lua = LuaNodeHelper::new(options());
+    let lua = LuaNodeHelper::new(node_helper_options());
 
     let raised = lua
         .run(&call_of(

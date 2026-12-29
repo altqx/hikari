@@ -2,22 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def load_module(name: str, rel_path: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / rel_path)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
+from packaging_fixtures import load_module
 
 ASSET = load_module("asset_source", "tools/sdk/asset-source.py")
 PROVISION = load_module("provision_vcpkg", "tools/sdk/provision-vcpkg.py")

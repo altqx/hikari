@@ -20,7 +20,8 @@ use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_pr
 use hikari_matroska::mux::{
     AddedFile, ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan,
     MuxSource, OutputTokens, VideoHashCache, deterministic_seed, expand_output_pattern,
-    find_mkvtoolnix, output_place, read_source, refuse_subtitles_as_output,
+    find_mkvtoolnix, not_writable, output_place, read_source, refuse_subtitles_as_output,
+    unreadable,
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -378,20 +379,6 @@ impl From<MuxError> for NotAdded {
     }
 }
 
-fn unreadable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |error| MuxError::Unreadable {
-        file: file.to_path_buf(),
-        reason: error.to_string(),
-    }
-}
-
-fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    move |error| MuxError::NotWritable {
-        file: file.to_path_buf(),
-        reason: error.to_string(),
-    }
-}
-
 pub(crate) fn open_saved_hss(bytes: &[u8], file: &Path) -> SubtitleDocument {
     let root = nearest_project_root(file);
     SubtitleDocument::new(open_hss_file(bytes, file, root.as_deref()).document)
@@ -421,7 +408,7 @@ fn stem_of(file: &Path) -> String {
     stem.to_string_lossy().into_owned()
 }
 
-fn on_own_thread<T: Send + 'static>(
+pub(crate) fn on_own_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> oneshot::Receiver<T> {
     let (done, result) = oneshot::channel();
@@ -705,10 +692,27 @@ mod tests {
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
     use hikari_matroska::mux::presets::NamePatterns;
     use hikari_matroska::mux::recipes::MuxPreset;
+    use hikari_mkv_panel::chapters::chapter_rows;
     use hikari_shell::{DocumentSessionEntity, OpenProject};
 
     use super::picks::{Choices, PickedVideo};
     use super::*;
+
+    fn video_from(file: PathBuf, source: &[u8]) -> Video {
+        Video {
+            file,
+            source: parse_mkvmerge_identify_json(source).unwrap(),
+            tokens: OutputTokens {
+                video: "ep04".into(),
+                ..OutputTokens::default()
+            },
+            hss_chapters: None,
+            added: Vec::new(),
+            added_fonts: Vec::new(),
+            not_added: Vec::new(),
+            attached: Vec::new(),
+        }
+    }
 
     #[test]
     fn the_script_is_apart_from_its_fonts_and_goes_away_with_the_window() {
@@ -768,14 +772,16 @@ mod tests {
             [edition eeeeeeee]\nname: Main\n\n[edition ffffffff]\nname: Empty\n\n\
             [chapter dddddddd] 3:00\nname: Part A\n\n[chapter gggggggg] 1:30\nname: Opening\n\
             name.ja: オープニング\n\n[chapter hhhhhhhh] 1:40\nname: Verse\nparent: gggggggg\n";
-        let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
-        let script = Script::of_hss(
-            &Document::new(open),
-            "ep04.hss".into(),
-            Some(file.clone()),
-            &LineGenerators::default(),
-        );
-        let script = script.ok().unwrap();
+        let script_of = |source: &str| {
+            let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
+            Script::of_hss(
+                &Document::new(open),
+                "ep04.hss".into(),
+                Some(file.clone()),
+                &LineGenerators::default(),
+            )
+        };
+        let script = script_of(source).ok().unwrap();
         let ass = String::from_utf8(fs::read(&script.ass).unwrap()).unwrap();
         assert!(ass.contains("0:00:01.00,0:00:02.00,Default") && ass.contains(",Own"));
         assert!(ass.contains("0:00:11.00,0:00:12.00,Sign") && ass.contains(",Shared"));
@@ -784,7 +790,7 @@ mod tests {
         assert_eq!((hss.language.as_str(), hss.episode.as_str()), ("pl", "4"));
         assert_eq!(hss.seed.as_deref(), Some("q4m7d2xa"));
         assert!(hss.included_chapters_left_out);
-        assert_eq!(hss::chapter_count(&hss.chapters), 3);
+        assert_eq!(chapter_rows(&hss.chapters).len(), 3);
 
         let written = script
             .write_chapters(MkvToolNixVersion::new(104, 0))
@@ -815,14 +821,7 @@ mod tests {
         };
         assert_eq!(script.refuse_wrong_plan(&plan, None), Ok(()));
         let ordered = source.replace("name: Main", "ordered");
-        let open = open_hss_file(ordered.as_bytes(), &file, Some(&folder)).document;
-        let endless = Script::of_hss(
-            &Document::new(open),
-            "ep04.hss".into(),
-            Some(file.clone()),
-            &LineGenerators::default(),
-        );
-        let endless = endless.ok().unwrap();
+        let endless = script_of(&ordered).ok().unwrap();
         let start_ns = 180_000_000_000;
         assert_eq!(
             endless.refuse_wrong_plan(&plan, None),
@@ -833,27 +832,15 @@ mod tests {
 
         let mistaken = source.replace("language: pl", "playres: 640x360");
         assert_ne!(mistaken, source);
-        let open = open_hss_file(mistaken.as_bytes(), &file, Some(&folder)).document;
-        let refused = Script::of_hss(
-            &Document::new(open),
-            "ep04.hss".into(),
-            Some(file.clone()),
-            &LineGenerators::default(),
-        );
         let problem_of = |refused: Result<Script, NotCopied>| match refused {
             Err(NotCopied::Hss(hss::NotCompiled::Refused(problem))) => (problem.line, problem.kind),
             _ => panic!("it isn't refused for a problem"),
         };
+        let refused = script_of(&mistaken);
         assert!(matches!(problem_of(refused), (5, ProblemKind::Source(_))));
 
         fs::remove_file(folder.join("signs.hss")).unwrap();
-        let open = open_hss_file(source.as_bytes(), &file, Some(&folder)).document;
-        let refused = Script::of_hss(
-            &Document::new(open),
-            "ep04.hss".into(),
-            Some(file.clone()),
-            &LineGenerators::default(),
-        );
+        let refused = script_of(source);
         assert!(matches!(problem_of(refused), (6, ProblemKind::File(_))));
         fs::remove_dir_all(folder).unwrap();
     }
@@ -867,19 +854,7 @@ mod tests {
             {"id": 1, "type": "audio", "codec": "AAC", "properties": {"language_ietf": "ja"}},
             {"id": 2, "type": "audio", "codec": "AAC",
              "properties": {"language_ietf": "en", "track_name": "Commentary "}}]}"#;
-        let video = Video {
-            file: folder.join("raws/ep04.mkv"),
-            source: parse_mkvmerge_identify_json(source).unwrap(),
-            tokens: OutputTokens {
-                video: "ep04".into(),
-                ..OutputTokens::default()
-            },
-            hss_chapters: None,
-            added: Vec::new(),
-            added_fonts: Vec::new(),
-            not_added: Vec::new(),
-            attached: Vec::new(),
-        };
+        let video = video_from(folder.join("raws/ep04.mkv"), source);
         let project = OpenProject {
             root: folder.clone(),
             name: "show".into(),
@@ -1027,19 +1002,7 @@ mod tests {
         fs::create_dir_all(folder.join("subs")).unwrap();
         let source = br#"{"container": {"type": "Matroska", "properties": {}},
             "tracks": [{"id": 0, "type": "video", "codec": "AVC", "properties": {}}]}"#;
-        let video = Video {
-            file: folder.join("ep04.mkv"),
-            source: parse_mkvmerge_identify_json(source).unwrap(),
-            tokens: OutputTokens {
-                video: "ep04".into(),
-                ..OutputTokens::default()
-            },
-            hss_chapters: None,
-            added: Vec::new(),
-            added_fonts: Vec::new(),
-            not_added: Vec::new(),
-            attached: Vec::new(),
-        };
+        let video = video_from(folder.join("ep04.mkv"), source);
         let document = Some(folder.join("subs/ep04.ass"));
         let script = Document::new(load_ass(b"").document);
         let script = Script::write(script, "ep04.ass".into(), document).unwrap();

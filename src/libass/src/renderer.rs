@@ -12,6 +12,7 @@ use hikari_video::subtitle_render::{
     SubtitleRendererPort, SubtitleSurface, dirty_rect_is_empty, dirty_rect_unite,
 };
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
+use std::hash::{DefaultHasher, Hasher};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -108,63 +109,9 @@ unsafe extern "C" fn dispatch_frame(
 }
 
 fn script_hash(data: &[u8]) -> u64 {
-    const P1: u64 = 0x9E37_79B1_85EB_CA87;
-    const P2: u64 = 0xC2B2_AE3D_27D4_EB4F;
-    const P3: u64 = 0x1656_67B1_9E37_79F9;
-    const P4: u64 = 0x85EB_CA77_C2B2_AE63;
-    const P5: u64 = 0x27D4_EB2F_1656_67C5;
-    let round = |acc: u64, input: u64| {
-        acc.wrapping_add(input.wrapping_mul(P2))
-            .rotate_left(31)
-            .wrapping_mul(P1)
-    };
-    let word = |slice: &[u8]| u64::from_le_bytes(slice[..8].try_into().expect("8 bytes"));
-
-    let mut p = 0usize;
-    let len = data.len();
-    let mut h = if len >= 32 {
-        let mut v1 = P1.wrapping_add(P2);
-        let mut v2 = P2;
-        let mut v3 = 0u64;
-        let mut v4 = 0u64.wrapping_sub(P1);
-        while len - p >= 32 {
-            v1 = round(v1, word(&data[p..]));
-            v2 = round(v2, word(&data[p + 8..]));
-            v3 = round(v3, word(&data[p + 16..]));
-            v4 = round(v4, word(&data[p + 24..]));
-            p += 32;
-        }
-        let mut h = v1
-            .rotate_left(1)
-            .wrapping_add(v2.rotate_left(7))
-            .wrapping_add(v3.rotate_left(12))
-            .wrapping_add(v4.rotate_left(18));
-        for v in [v1, v2, v3, v4] {
-            h = (h ^ round(0, v)).wrapping_mul(P1).wrapping_add(P4);
-        }
-        h
-    } else {
-        P5
-    };
-    h = h.wrapping_add(len as u64);
-    while len - p >= 8 {
-        h = (h ^ round(0, word(&data[p..])))
-            .rotate_left(27)
-            .wrapping_mul(P1)
-            .wrapping_add(P4);
-        p += 8;
-    }
-    while p < len {
-        h = (h ^ (data[p] as u64).wrapping_mul(P5))
-            .rotate_left(11)
-            .wrapping_mul(P1);
-        p += 1;
-    }
-    h ^= h >> 33;
-    h = h.wrapping_mul(P2);
-    h ^= h >> 29;
-    h = h.wrapping_mul(P3);
-    h ^ (h >> 32)
+    let mut hasher = DefaultHasher::new();
+    hasher.write(data);
+    hasher.finish()
 }
 
 #[derive(PartialEq, Eq)]
@@ -718,7 +665,6 @@ struct SharedState {
     prev_boxes: Vec<PixelRect>,
     surface_slots: Vec<SurfaceSlot>,
     clipped_images: Vec<ClippedBitmap>,
-    previous_images: Vec<ClippedBitmap>,
     atlas_dirty_bands: Vec<AtlasDirtyBand>,
     last_render_pooled: bool,
 }
@@ -752,7 +698,6 @@ impl LibassRenderer {
                 prev_boxes: Vec::new(),
                 surface_slots: Vec::new(),
                 clipped_images: Vec::new(),
-                previous_images: Vec::new(),
                 atlas_dirty_bands: Vec::new(),
                 last_render_pooled: false,
             }),
@@ -978,14 +923,12 @@ impl LibassRenderer {
             return Ok(frame);
         }
 
-        let previous_ptr = previous.map(|buf| buf.bytes.as_ptr());
         guard.redraw = false;
         guard.last_render_pooled = true;
         let stride = frame.stride;
         let (pixels_arc, bounds) = {
             let state = &mut *guard;
             let (buf, has_dirty) = state.buffers.acquire_raw();
-            std::mem::swap(&mut state.clipped_images, &mut state.previous_images);
             state.prev_boxes.clear();
             if has_dirty {
                 state.prev_boxes.extend_from_slice(buf.drawn.boxes());
@@ -997,16 +940,6 @@ impl LibassRenderer {
                 &mut state.clipped_images,
                 Some(&mut buf.drawn),
             );
-            let bitmaps = if previous_ptr == Some(buf.bytes.as_ptr())
-                && repaint_changes(
-                    &mut state.previous_images,
-                    &state.clipped_images,
-                    &mut state.prev_boxes,
-                ) {
-                &state.previous_images
-            } else {
-                &state.clipped_images
-            };
             let pixels = Arc::get_mut(&mut buf.bytes)
                 .expect("pooled overlay buffer must be uniquely owned when acquired")
                 .as_mut_slice();
@@ -1019,7 +952,7 @@ impl LibassRenderer {
                     drawn.width as usize,
                     drawn.height as usize,
                     &state.prev_boxes,
-                    bitmaps,
+                    &state.clipped_images,
                     PixelOrder::Bgra,
                     blend_path(),
                     allow_parallel,
@@ -1481,76 +1414,6 @@ impl SubtitleRendererPort for LibassRenderer {
     ) -> Result<OverlayFrame, RenderError> {
         self.render_window_shared(time_us, width, height, video_width, video_height, window)
     }
-}
-
-fn bitmap_rect(image: &ClippedBitmap) -> PixelRect {
-    PixelRect::new(
-        image.dst_x as i32,
-        image.dst_y as i32,
-        image.width as i32,
-        image.height as i32,
-    )
-}
-
-fn intersection(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
-    let x = a.x.max(b.x);
-    let y = a.y.max(b.y);
-    let right = (a.x + a.width).min(b.x + b.width);
-    let bottom = (a.y + a.height).min(b.y + b.height);
-    (x < right && y < bottom).then(|| PixelRect::new(x, y, right - x, bottom - y))
-}
-
-fn repaint_changes(
-    previous: &mut Vec<ClippedBitmap>,
-    current: &[ClippedBitmap],
-    clear: &mut Vec<PixelRect>,
-) -> bool {
-    if current.len() != previous.len() || current.len() > 512 {
-        return false;
-    }
-    let mut damage = [PixelRect::EMPTY; 32];
-    let mut count = 0;
-    for (old, new) in previous.iter().zip(current) {
-        // libass keeps the previous frame alive through rendering, so equal addresses still identify immutable pixels.
-        if old == new {
-            continue;
-        }
-        let mut rect = bitmap_rect(old).unite(bitmap_rect(new));
-        while let Some(i) = damage[..count]
-            .iter()
-            .position(|&r| intersection(r, rect).is_some())
-        {
-            rect = rect.unite(damage[i]);
-            count -= 1;
-            damage[i] = damage[count];
-        }
-        if count == damage.len() {
-            return false;
-        }
-        damage[count] = rect;
-        count += 1;
-    }
-    previous.clear();
-    clear.clear();
-    clear.extend_from_slice(&damage[..count]);
-    for &image in current {
-        for &rect in &damage[..count] {
-            if let Some(hit) = intersection(bitmap_rect(&image), rect) {
-                let x = hit.x as usize;
-                let y = hit.y as usize;
-                let offset = (y - image.dst_y) * image.src_stride + (x - image.dst_x);
-                previous.push(ClippedBitmap {
-                    dst_x: x,
-                    dst_y: y,
-                    width: hit.width as usize,
-                    height: hit.height as usize,
-                    src_ptr: image.src_ptr.wrapping_add(offset),
-                    ..image
-                });
-            }
-        }
-    }
-    true
 }
 
 fn collect_clipped_images(

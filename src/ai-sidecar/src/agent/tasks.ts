@@ -1,7 +1,7 @@
 import { ErrorCode, Method, type TaskState } from "../protocol";
-import { RpcError } from "../rpc";
+import { isObject, RpcError } from "../rpc";
 import type { Tool } from "../tools/catalogue";
-import type { CallToolResult, ToolSource } from "../tools/toolset";
+import { failure, text, type CallToolResult, type ToolSource } from "../tools/toolset";
 
 export type Request = (method: string, params: unknown) => Promise<unknown>;
 
@@ -76,19 +76,6 @@ export const kTaskTools: Tool[] = [
     tool("agent_task_cancel", "Stops a sub-agent. Its partial result comes back, and its edits stay in the review.", kTaskId,
         ["taskId"], { destructiveHint: true, idempotentHint: true }),
 ];
-
-function text(value: unknown): CallToolResult {
-    const content = [{ type: "text" as const, text: JSON.stringify(value) }];
-    return isObject(value) ? { content, structuredContent: value } : { content };
-}
-
-function failure(message: string): CallToolResult {
-    return { content: [{ type: "text", text: message }], isError: true };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function stated(state: TaskState): CallToolResult {
     return text(state.status === "running" || state.status === "needs_you" ? { ...state, next: kRunningNext } : state);

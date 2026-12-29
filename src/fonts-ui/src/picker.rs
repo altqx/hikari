@@ -28,9 +28,9 @@ use hikari_subtitle::{StyleValues, SubtitleFormat};
 use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent, moved_choice};
 use crate::style_font_values;
 use crate::widgets::{
-    SMALL_TEXT_PX, body_input, check_glyph, chip, font_preview_style, font_sample,
-    font_sample_preview, menu_row, menu_separator, popup_below, popup_frame, radio_mark,
-    resolution_note, small_label, tr_arg,
+    SMALL_TEXT_PX, add_to_catalogue_menu, body_input, chip, font_preview_style, font_sample,
+    font_sample_preview, menu_icon_row, menu_row, menu_separator, popup_below, popup_frame,
+    radio_mark, resolution_note, small_label, tr_arg,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -807,85 +807,51 @@ impl FontPickerView {
         let st = self.state.read(cx);
         let family = st.family();
         let catalogs = st.catalogs().clone();
-        let names = catalogs.read(cx).catalog_names();
-        let c = ControlColours::active(cx);
-        let mut menu = popup_frame("font-picker-add-menu", cx).min_w(px(200.0));
-        if names.is_empty() {
-            menu = menu.child(
-                menu_row("font-picker-no-catalogues", false, cx)
-                    .pl(px(32.0))
-                    .child(crate::collector_view::tr(cx, "fonts-no-catalogues-yet")),
-            );
-        }
-        for (index, name) in names.into_iter().enumerate() {
-            let checked = catalogs.read(cx).is_font_in_catalog(&name, &family);
-            let catalogs = catalogs.clone();
-            let family = family.clone();
-            let catalog = name.clone();
-            menu = menu.child(
-                menu_row(("font-picker-add-item", index), true, cx)
-                    .child(
-                        div()
-                            .w(px(14.0))
-                            .when(checked, |el| el.child(check_glyph(rgba(c.text)))),
-                    )
-                    .child(name)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        catalogs.update(cx, |cats, cx| {
-                            if checked {
-                                cats.remove_font_from_catalog(&catalog, &family, cx);
-                            } else {
-                                cats.add_font_to_catalog(&catalog, &family, cx);
-                            }
-                        });
-                        this.close_popup(cx);
-                    })),
-            );
-        }
-        let icon_row = |id: &'static str, icon: &str, text: String, window: &Window, cx: &App| {
-            menu_row(id, true, cx)
-                .pl(px(26.0))
-                .when_some(
-                    icon_element(icon, 16.0, c.text, false, window, cx),
-                    |el, i| el.child(i),
-                )
-                .child(text)
-        };
-        menu.child(menu_separator(cx))
-            .child(
-                icon_row(
-                    "font-picker-new-catalogue",
-                    "add",
-                    crate::collector_view::tr(cx, "fonts-new-catalogue-90b076cb"),
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_popup(cx);
-                    let family = this.state.read(cx).family();
-                    crate::catalog_window_view::start_new_font_catalog(family, cx);
-                })),
+        add_to_catalogue_menu(
+            [
+                "font-picker-add-menu",
+                "font-picker-no-catalogues",
+                "font-picker-add-item",
+            ],
+            &catalogs,
+            &family,
+            Self::close_popup,
+            cx,
+        )
+        .child(
+            menu_icon_row(
+                "font-picker-new-catalogue",
+                "add",
+                "fonts-new-catalogue-90b076cb",
+                window,
+                cx,
             )
-            .child(
-                icon_row(
-                    "font-picker-from-subtitles",
-                    "fonts-from-subtitles",
-                    crate::collector_view::tr(cx, "fonts-add-fonts-from-subtitles-4fbe3f2c"),
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_popup(cx);
-                    let st = this.state.read(cx);
-                    let chosen = st.catalog_choice();
-                    let catalogue = if chosen > 1 {
-                        st.choices(cx).get(chosen).cloned().unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    crate::from_subtitles_view::open_fonts_from_subtitles(catalogue, cx);
-                })),
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_popup(cx);
+                let family = this.state.read(cx).family();
+                crate::catalog_window_view::start_new_font_catalog(family, cx);
+            })),
+        )
+        .child(
+            menu_icon_row(
+                "font-picker-from-subtitles",
+                "fonts-from-subtitles",
+                "fonts-add-fonts-from-subtitles-4fbe3f2c",
+                window,
+                cx,
             )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_popup(cx);
+                let st = this.state.read(cx);
+                let chosen = st.catalog_choice();
+                let catalogue = if chosen > 1 {
+                    st.choices(cx).get(chosen).cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                crate::from_subtitles_view::open_fonts_from_subtitles(catalogue, cx);
+            })),
+        )
     }
 
     fn characters_popover(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {

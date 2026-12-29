@@ -140,57 +140,6 @@ impl FindReplaceHost for ReadOnlyFindHost<'_> {
     fn ask(&mut self, _question: FindQuestion, _expects_answer: bool) -> Option<FindAnswer> {
         None
     }
-
-    fn log_line(&mut self, _line: FindLog) {}
-
-    fn recent_added(&mut self, _settings: &FindReplaceSettings) {}
-
-    fn show_line(
-        &mut self,
-        _document: DocumentId,
-        _line: LineId,
-        _keep_selection: bool,
-        _role: i32,
-        _start: usize,
-        _end: usize,
-    ) {
-    }
-
-    fn changed(&mut self, _document: DocumentId) {}
-
-    fn list_files(
-        &mut self,
-        _folder: &[u8],
-        _filter: &[u8],
-        _subfolders: bool,
-        _hidden: bool,
-    ) -> Option<Vec<Vec<u8>>> {
-        None
-    }
-
-    fn read_file(&mut self, _path: &[u8]) -> Option<Vec<u16>> {
-        None
-    }
-
-    fn file_exists(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn backup_file(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
-        FileWrite::Failed
-    }
-
-    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
-        false
-    }
-
-    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
-        None
-    }
 }
 
 struct WorkspaceFindHost {

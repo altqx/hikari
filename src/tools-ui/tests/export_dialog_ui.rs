@@ -11,15 +11,15 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
+use common::{TestEnv, framed, open_ass_in_workspace, setup_env, temp_dir};
+use gpui::{App, AppContext as _, Context, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_document::{LineId, Selection, StagedOpen};
 use hikari_export::{ExportFormat, srv3_style_options};
 use hikari_hss_session::open_hss_file;
 use hikari_i18n::Pseudo;
 use hikari_settings::{MemoryStorage, SettingValue, SettingsStorage as _, WindowId, find_setting};
-use hikari_shell::{CommandRegistry, FramedView, UiFont, WorkspaceEntity, WorkspaceHandle};
+use hikari_shell::{CommandRegistry, UiFont, WorkspaceEntity, WorkspaceHandle};
 use hikari_tools_ui::dialog_window::is_dialog_open;
 use hikari_tools_ui::hss_export::HssVersion;
 use hikari_tools_ui::{
@@ -46,6 +46,15 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\clip(0,0,10,10)}second
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\fad(100,100)\\frz10}third
 ";
 
+fn export_dialog(env: &TestEnv, cx: &mut Context<ExportDialogView>) -> ExportDialogView {
+    ExportDialogView::new(
+        env.workspace.clone(),
+        env.settings.clone(),
+        env.editor_focus.clone(),
+        cx,
+    )
+}
+
 fn run(dialog: &Entity<ExportDialogView>, cx: &mut TestAppContext) {
     dialog.update(cx, |d, cx| d.run_export(cx));
     cx.run_until_parked();
@@ -68,14 +77,7 @@ fn an_export_to_a_link_replaces_the_linked_file_and_keeps_its_permissions(cx: &m
     let dialog = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srt", link.to_string_lossy(), cx);
@@ -114,14 +116,7 @@ fn the_first_windows_project_does_not_choose_the_format_of_a_file_outside_it(
             settings.open_window(WindowId(0), Some(project), false, cx);
             assert_eq!(settings.text("export.format", WindowId(0)), "srt");
         });
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |dialog, cx| {
             assert!(dialog.open_for_active_document(cx));
             dialog.format()
@@ -136,9 +131,7 @@ fn a_format_remembered_by_an_earlier_beta_opens_under_its_new_name(cx: &mut Test
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
     let dialog = cx.update(|cx| {
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
-        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
-        let focus = env.editor_focus.clone();
-        cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx))
+        cx.new(|cx| export_dialog(&env, cx))
     });
     for (id, format) in [
         ("txt", ExportFormat::PlainText),
@@ -177,12 +170,7 @@ fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
             env.i18n.update(cx, |i18n, cx| i18n.set_pseudo(pseudo, cx));
         });
         let (_, cx) = cx.add_window_view(|_, cx| {
-            let mut dialog = ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            );
+            let mut dialog = export_dialog(&env, cx);
             assert!(dialog.open_for_active_document(cx));
             dialog.choose("srv3", dir.join("out.ytt").to_string_lossy(), cx);
             dialog.toggle_srv3_karaoke(0, cx);
@@ -216,14 +204,7 @@ fn a_refused_srv3_export_leaves_the_file_there_alone(cx: &mut TestAppContext) {
     let dialog = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", without_styles, cx);
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srv3", target.to_string_lossy(), cx);
@@ -260,12 +241,7 @@ fn a_yes_to_replacing_a_file_counts_for_that_file_and_one_export(cx: &mut TestAp
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
     cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx));
     let (dialog, cx) = cx.add_window_view(|_, cx| {
-        let mut dialog = ExportDialogView::new(
-            env.workspace.clone(),
-            env.settings.clone(),
-            env.editor_focus.clone(),
-            cx,
-        );
+        let mut dialog = export_dialog(&env, cx);
         assert!(dialog.open_for_active_document(cx));
         dialog.choose("ttml", dir.join("new.ttml").to_string_lossy(), cx);
         dialog.set_language("not a language", cx);
@@ -316,14 +292,7 @@ fn an_export_holds_the_unfinished_line_and_saves_its_options_only_once_written(
             s.edit_draft_text(line, b"still typing".to_vec(), cx)
         });
         let before = session.read(cx).document().clone();
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srv3", target.to_string_lossy(), cx);
@@ -372,14 +341,7 @@ fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters
                 count.fetch_add(1, Ordering::Relaxed);
             }));
         });
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         (id, dialog, written)
     });
     let filters_in_save = |cx: &mut TestAppContext| {
@@ -440,14 +402,7 @@ fn export_shown_writes_the_lines_the_grid_showed_of_that_file(cx: &mut TestAppCo
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
         cx.set_global(ShownLines(only_the_third_line));
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srt", out.to_string_lossy(), cx);
@@ -471,11 +426,7 @@ fn escape_closes_the_report_after_the_focused_control_is_gone(cx: &mut TestAppCo
     cx.update(|cx| open_export_window(None, cx))
         .expect("open Export");
     cx.run_until_parked();
-    let window = cx
-        .windows()
-        .into_iter()
-        .find_map(|window| cx.update(|cx| FramedView::<ExportDialogView>::in_window(window, cx)))
-        .expect("the Export window");
+    let window = framed::<ExportDialogView>(cx);
     let mut cx = VisualTestContext::from_window(window.window(), cx);
     cx.simulate_keystrokes("tab");
     window
@@ -496,12 +447,7 @@ fn an_export_goes_on_without_its_window_and_a_stopped_one_writes_nothing(cx: &mu
         cx.update(|cx| open_export_window(None, cx))
             .expect("open Export");
         cx.run_until_parked();
-        cx.windows()
-            .into_iter()
-            .find_map(|window| {
-                cx.update(|cx| FramedView::<ExportDialogView>::in_window(window, cx))
-            })
-            .expect("the Export window")
+        framed::<ExportDialogView>(cx)
     };
     let out = dir.join("out.srt");
 
@@ -563,14 +509,7 @@ fn an_ass_export_opens_as_the_same_file_and_never_replaces_the_open_one(cx: &mut
             s.edit_draft_text(line, b"still typing".to_vec(), cx)
         });
         let revision = session.read(cx).session().revision();
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("ass", own.to_string_lossy(), cx);
@@ -625,14 +564,7 @@ fn only_an_ass_export_goes_on_to_the_mux_window(cx: &mut TestAppContext) {
         env
     });
     for (format, name) in [("srt", "out.srt"), ("ass", "out.ass")] {
-        let dialog = cx.new(|cx| {
-            ExportDialogView::new(
-                env.workspace.clone(),
-                env.settings.clone(),
-                env.editor_focus.clone(),
-                cx,
-            )
-        });
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.set_mux(true, cx);
@@ -665,11 +597,7 @@ fn a_hss_starts_with_ass_and_keeps_its_last_format_apart_from_other_files(cx: &m
     const PLAIN: &str = "HikariSub Source 1\n\n@aaaaaaaa 1 2\nstyle: Default\n> First\n";
     let dir = temp_dir("export-hss-format");
     let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
-    let dialog = cx.update(|cx| {
-        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
-        let focus = env.editor_focus.clone();
-        cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx))
-    });
+    let dialog = cx.new(|cx| export_dialog(&env, cx));
     let mut starts_with = |name: &str, then: Option<&str>| {
         let format = cx.update(|cx| {
             if name.ends_with(".hss") {
@@ -766,11 +694,7 @@ sound
     assert!(export("ep.hss", "srt", "all", cx).is_err());
     assert_eq!(fs::read_to_string(dir.join("ep.hss")).unwrap(), EPISODE);
 
-    let dialog = cx.update(|cx| {
-        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
-        let focus = env.editor_focus.clone();
-        cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx))
-    });
+    let dialog = cx.new(|cx| export_dialog(&env, cx));
     let saved = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
     fs::write(dir.join("v.no-sdh.srt"), "theirs").expect("write another file");
     dialog.update(cx, |d, cx| {
@@ -857,9 +781,7 @@ sound
     open("graph.hss", &graph, cx);
     let unmade = dir.join("unmade.srt");
     let dialog = cx.update(|cx| {
-        let (workspace, settings) = (env.workspace.clone(), env.settings.clone());
-        let focus = env.editor_focus.clone();
-        let dialog = cx.new(|cx| ExportDialogView::new(workspace, settings, focus, cx));
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srt", unmade.to_string_lossy(), cx);

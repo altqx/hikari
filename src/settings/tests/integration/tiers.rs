@@ -1,3 +1,4 @@
+use crate::TempDir;
 use hikari_settings::{
     ClashAction, ClashChoice, NamedPreset, PresetsFile, Tier, TieredName, TieredPresets,
     hide_by_name, landing_name, presets_of_rows, project_path_of, remember_save_tier,
@@ -5,21 +6,7 @@ use hikari_settings::{
 };
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "hikari-settings-tiers-{}-{tag}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).expect("create temp dir");
-    path
-}
+use std::path::Path;
 
 #[test]
 fn hide_by_name_lists_the_project_first_and_mutes_mine() {
@@ -153,7 +140,7 @@ fn preset_names(rows: &[String]) -> Vec<String> {
 
 #[test]
 fn the_presets_file_reads_the_settings_files_form() {
-    let dir = temp_dir("presets-file");
+    let dir = TempDir::new("presets-file");
     let project = dir.join("show");
     let presets_path = project.join(".hikari/presets.toml");
     fs::create_dir_all(presets_path.parent().unwrap()).unwrap();
@@ -205,7 +192,6 @@ fn the_presets_file_reads_the_settings_files_form() {
     assert!(!broken.set("export.recipes", &[preset_row("TV", json!({}))]));
     assert_eq!(fs::read_to_string(&presets_path).unwrap(), "not toml [");
     assert!(!PresetsFile::empty().set("shiftTimes.presets", &[preset_row("Late", json!({}))]));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -302,7 +288,7 @@ fn save_tier_rows_keep_one_row_per_bucket() {
 
 #[test]
 fn project_writes_replace_the_file_and_never_leave_the_project() {
-    let dir = temp_dir("write-in-project");
+    let dir = TempDir::new("write-in-project");
     let root = dir.join("project");
     let elsewhere = dir.join("elsewhere");
     fs::create_dir_all(&root).unwrap();
@@ -343,5 +329,4 @@ fn project_writes_replace_the_file_and_never_leave_the_project() {
     }
     assert!(!elsewhere.join("catalogs").exists());
     assert!(!elsewhere.join("fonts.toml").exists());
-    let _ = fs::remove_dir_all(&dir);
 }

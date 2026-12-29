@@ -126,20 +126,11 @@ impl LoadedPanelsLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-webview-ledger-{}-{tag}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::temp_dir;
 
     #[test]
     fn unclean_exit_promotes_loaded_to_held_and_clean_close_removes_file() {
-        let dir = temp_dir("crash-hold");
+        let dir = temp_dir("ledger-crash-hold");
         let file = dir.join("plugin-panels.json");
 
         std::fs::write(&file, r#"{"loaded":["com.example.board"]}"#).unwrap();
@@ -174,7 +165,7 @@ mod tests {
 
     #[test]
     fn unwritable_loaded_panels_file_returns_save_warning() {
-        let dir = temp_dir("unwritable");
+        let dir = temp_dir("ledger-unwritable");
         let locked = dir.join("locked");
         std::fs::create_dir_all(&locked).unwrap();
         let file = locked.join("plugin-panels.json");

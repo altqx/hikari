@@ -1,4 +1,4 @@
-use crate::{MemoryIncludes, encode, open};
+use crate::{MemoryIncludes, open, saved};
 use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::VideoCheck;
 use hikari_hss_session::{VideoDifference, note_first_video, set_video_check, video_difference};
@@ -13,10 +13,6 @@ video: ep04.mkv
 style: Default
 > Hello
 ";
-
-fn saved(session: &DocumentSession) -> String {
-    String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
-}
 
 fn check(frames: u64, fps: &str, ms: i64) -> VideoCheck {
     VideoCheck {

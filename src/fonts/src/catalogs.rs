@@ -213,12 +213,8 @@ impl FontCatalogs {
     pub fn load(&mut self, catalogs: &[Catalog]) {
         for catalog in catalogs {
             self.add_catalog(&catalog.name);
-            if let Some(target) = self.find_mut(&catalog.name) {
-                for font in &catalog.fonts {
-                    if !target.fonts.iter().any(|f| f == font) {
-                        target.fonts.push(font.clone());
-                    }
-                }
+            for font in &catalog.fonts {
+                self.add_font(&catalog.name, font);
             }
         }
     }
@@ -239,16 +235,15 @@ impl FontCatalogs {
                 name = existing.name.clone();
             }
             self.add_catalog(&name);
-            if let Some(target) = self.find_mut(&name) {
-                if choice.action == LoadAction::Replace && !replaced.iter().any(|r| r == &name) {
-                    target.fonts.clear();
-                    replaced.push(name.clone());
-                }
-                for font in &catalog.fonts {
-                    if !target.fonts.iter().any(|f| f == font) {
-                        target.fonts.push(font.clone());
-                    }
-                }
+            if choice.action == LoadAction::Replace
+                && !replaced.contains(&name)
+                && let Some(target) = self.find_mut(&name)
+            {
+                target.fonts.clear();
+                replaced.push(name.clone());
+            }
+            for font in &catalog.fonts {
+                self.add_font(&name, font);
             }
         }
     }
@@ -380,64 +375,4 @@ impl FontCatalogs {
 pub(crate) fn decode_trimmed_utf8(bytes: &[u8]) -> String {
     let s = String::from_utf8_lossy(bytes);
     s.trim().to_owned()
-}
-
-fn decode_utf16(bytes: &[u8], big_endian: bool) -> String {
-    let units = bytes.as_chunks::<2>().0.iter().map(|&pair| {
-        if big_endian {
-            u16::from_be_bytes(pair)
-        } else {
-            u16::from_le_bytes(pair)
-        }
-    });
-    char::decode_utf16(units)
-        .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
-}
-
-fn decode_utf32(bytes: &[u8], big_endian: bool) -> String {
-    let mut out = String::new();
-    for &chunk in bytes.as_chunks::<4>().0 {
-        let code = if big_endian {
-            u32::from_be_bytes(chunk)
-        } else {
-            u32::from_le_bytes(chunk)
-        };
-        if let Some(ch) = char::from_u32(code) {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-/// Decodes raw catalog bytes using legacy `wxConvAuto` BOM/UTF-8/Latin-1 rules.
-pub fn decode_catalog_bytes(bytes: &[u8]) -> Option<String> {
-    let text = if let Some(rest) = bytes.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
-        decode_utf32(rest, true)
-    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE, 0x00, 0x00]) {
-        decode_utf32(rest, false)
-    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        decode_utf16(rest, true)
-    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        decode_utf16(rest, false)
-    } else {
-        let mut folded = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                i += 1;
-                continue;
-            }
-            folded.push(bytes[i]);
-            i += 1;
-        }
-        if let Some(rest) = folded.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-            String::from_utf8_lossy(rest).into_owned()
-        } else if let Ok(valid) = String::from_utf8(folded.clone()) {
-            valid
-        } else {
-            folded.into_iter().map(|b| b as char).collect()
-        }
-    };
-    if text.is_empty() { None } else { Some(text) }
 }

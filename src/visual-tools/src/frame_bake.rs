@@ -1,8 +1,9 @@
 use hikari_cmath_sys::ExactMaths;
+use hikari_override_tags::format_fixed;
 use std::collections::BTreeMap;
 
 use crate::override_blocks::{
-    Item, Kind, Piece, Tag, Values, arguments, canonical, fixed, format_values, hex_value, kind_of,
+    Item, Kind, Piece, Tag, Values, arguments, canonical, format_values, hex_value, kind_of,
     number, parse, parse_tags, parse_value, serialize,
 };
 use crate::style::StyleValues;
@@ -166,8 +167,8 @@ fn bake_move(pieces: &mut [Piece], frame: BakeFrame) {
         name: b"pos".to_vec(),
         value: format!(
             "({},{})",
-            fixed(x1 + (x2 - x1) * k),
-            fixed(y1 + (y2 - y1) * k)
+            format_fixed(x1 + (x2 - x1) * k, 3),
+            format_fixed(y1 + (y2 - y1) * k, 3)
         )
         .into_bytes(),
     });

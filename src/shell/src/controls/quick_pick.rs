@@ -828,7 +828,7 @@ fn rule(c: &ControlColours) -> gpui::Div {
         .bg(rgba(c.line))
 }
 
-fn matched_text(text: &str, matched: &[usize]) -> StyledText {
+pub fn matched_text(text: &str, matched: &[usize]) -> StyledText {
     let bold = HighlightStyle {
         font_weight: Some(FontWeight::BOLD),
         ..HighlightStyle::default()

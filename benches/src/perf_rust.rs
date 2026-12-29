@@ -8,19 +8,20 @@ use std::time::Duration;
 
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_bench::{
-    base64_payload, core_perf_ass, mixed_ass, resample_ass, shift_times_ass, x264_stats,
+    base64_payload, core_perf_ass, keyframe_snap_settings, mixed_ass, resample_ass,
+    shift_times_session, style_shift_settings, timestamp, x264_stats,
 };
 use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument};
 use hikari_grid_core::{LineFilterModel, LineTableModel};
 use hikari_perf::bench::{
-    BenchSpec, BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, WARM_WARMUP,
-    run as run_bench, run_with_setup, wants_workload, write_report,
+    BenchSpec, BenchUnit, BenchmarkResult, run as run_bench, run_with_setup, wants_workload,
+    write_report,
 };
 use hikari_perf::host;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::{DocumentTime, FrameRate, FrameTimeline, LineId, LineVisibility, Provenance};
 use hikari_tools::resample::{Edges, resize_subtitles};
-use hikari_tools::{LegacyTimebase, ShiftContext, ShiftTimesSettings, plan_shift};
+use hikari_tools::{LegacyTimebase, ShiftContext, plan_shift};
 use hikari_visual_tools::{
     BatchPicker, Gesture, LegacyTimebase as VisualTimebase, Pointer, PointerButton, PointerKind,
     SourceGeometry, TextOnPathTool, VideoView, VisualHost, VisualTool,
@@ -199,15 +200,7 @@ fn spec_for(name: &str, quick: bool) -> BenchSpec {
             heap_pass_ops: 25,
         }
     } else {
-        BenchSpec {
-            name: name.to_owned(),
-            runs: MINIMUM_RUNS,
-            samples_per_run: MINIMUM_SAMPLES_PER_RUN,
-            warmup: WARM_WARMUP,
-            unit: BenchUnit::Us,
-            heap_pass: false,
-            heap_pass_ops: 1,
-        }
+        BenchSpec::standard(name, BenchUnit::Us)
     }
 }
 
@@ -224,20 +217,67 @@ fn make_api_bench_ass(lines: usize) -> Vec<u8> {
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
     );
     for i in 0..lines {
-        let ms = i * 1000;
-        let end = ms + 500;
+        let ms = i as u64 * 1_000;
         let _ = writeln!(
             &mut s,
-            "Dialogue: 0,{}:{:02}:{:02}.00,{}:{:02}:{:02}.50,Default,,0,0,0,,Line {i}",
-            ms / 3_600_000,
-            ms / 60_000 % 60,
-            ms / 1_000 % 60,
-            end / 3_600_000,
-            end / 60_000 % 60,
-            end / 1_000 % 60
+            "Dialogue: 0,{},{},Default,,0,0,0,,Line {i}",
+            timestamp(ms),
+            timestamp(ms + 500)
         );
     }
     s.into_bytes()
+}
+
+fn bench_problem(
+    line: LineId,
+    to: Option<usize>,
+    message: &str,
+    code: &str,
+    against: Vec<u8>,
+) -> hikari_api::Problem {
+    hikari_api::Problem {
+        line,
+        field: hikari_api::ProblemField::Text,
+        from: to.map(|_| 0),
+        to,
+        severity: hikari_api::ProblemSeverity::Warning,
+        message: message.to_owned(),
+        code: code.to_owned(),
+        fixes: Vec::new(),
+        against,
+    }
+}
+
+struct BenchDocHost {
+    id: hikari_document::DocumentId,
+    session: DocumentSession,
+}
+
+impl hikari_api::DocumentHost for BenchDocHost {
+    fn documents(&self) -> Vec<hikari_api::WorkspaceDocument> {
+        vec![hikari_api::WorkspaceDocument {
+            id: self.id,
+            title: "bench.ass".to_owned(),
+            path: None,
+            plugin_format: None,
+        }]
+    }
+    fn editing_target(&self) -> Option<hikari_document::DocumentId> {
+        Some(self.id)
+    }
+    fn session(&self, document: hikari_document::DocumentId) -> Option<&DocumentSession> {
+        (document == self.id).then_some(&self.session)
+    }
+    fn session_mut(
+        &mut self,
+        document: hikari_document::DocumentId,
+    ) -> Option<&mut DocumentSession> {
+        (document == self.id).then_some(&mut self.session)
+    }
+    fn select(&mut self, _document: hikari_document::DocumentId, _selection: Selection) -> bool {
+        false
+    }
+    fn committed(&mut self, _document: hikari_document::DocumentId) {}
 }
 
 fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::Error>> {
@@ -309,10 +349,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
     {
         const LINES: usize = 50_000;
         const KEYFRAMES: usize = 3_000;
-        let bytes = shift_times_ass(LINES);
-        let mut session = DocumentSession::from_loaded(load_ass(&bytes));
-        let first_id = session.document().lines().next().expect("non-empty").id;
-        session.set_selection(Selection::single(first_id));
+        let session = shift_times_session(LINES);
 
         if selected(opts, "application.shift_times.plan_keyframe_snap_50k_3k") {
             let tb = LegacyTimebase::new((0..2_600_000).map(|i| i * 40).collect(), 25.0);
@@ -322,18 +359,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
                 keyframes: &keyframes,
                 ..Default::default()
             };
-            let snap_settings = ShiftTimesSettings {
-                postprocessor: 16 | 1 | 2 | 4 | 8,
-                lead_in: 120,
-                lead_out: 160,
-                threshold_start: 200,
-                threshold_end: 300,
-                keyframe_before_start: 200,
-                keyframe_after_start: 200,
-                keyframe_before_end: 200,
-                keyframe_after_end: 200,
-                ..Default::default()
-            };
+            let snap_settings = keyframe_snap_settings();
             let res = run_bench(
                 &spec_for(
                     "application.shift_times.plan_keyframe_snap_50k_3k",
@@ -349,12 +375,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
         }
 
         if selected(opts, "application.shift_times.plan_styles_50k") {
-            let style_settings = ShiftTimesSettings {
-                time_ms: 500,
-                which_lines: 5,
-                styles: b"Sign,Title,Caption".to_vec(),
-                ..Default::default()
-            };
+            let style_settings = style_shift_settings();
             let ctx = ShiftContext::default();
             let res = run_bench(
                 &spec_for("application.shift_times.plan_styles_50k", opts.quick),
@@ -805,44 +826,6 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
     }
 
     if selected(opts, "api.events.document_changed.500_history") {
-        struct BenchDocHost {
-            id: hikari_document::DocumentId,
-            session: hikari_document::DocumentSession,
-        }
-        impl hikari_api::DocumentHost for BenchDocHost {
-            fn documents(&self) -> Vec<hikari_api::WorkspaceDocument> {
-                vec![hikari_api::WorkspaceDocument {
-                    id: self.id,
-                    title: "bench.ass".to_owned(),
-                    path: None,
-                    plugin_format: None,
-                }]
-            }
-            fn editing_target(&self) -> Option<hikari_document::DocumentId> {
-                Some(self.id)
-            }
-            fn session(
-                &self,
-                document: hikari_document::DocumentId,
-            ) -> Option<&hikari_document::DocumentSession> {
-                (document == self.id).then_some(&self.session)
-            }
-            fn session_mut(
-                &mut self,
-                document: hikari_document::DocumentId,
-            ) -> Option<&mut hikari_document::DocumentSession> {
-                (document == self.id).then_some(&mut self.session)
-            }
-            fn select(
-                &mut self,
-                _document: hikari_document::DocumentId,
-                _selection: hikari_document::Selection,
-            ) -> bool {
-                false
-            }
-            fn committed(&mut self, _document: hikari_document::DocumentId) {}
-        }
-
         let loaded = load_ass(&make_api_bench_ass(5_000));
         let mut session = hikari_document::DocumentSession::from_loaded(loaded);
         for i in 0..450 {
@@ -857,17 +840,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
         for i in 0..20 {
             let lid = hikari_subtitle::LineId(200 + i as u64);
             let text = session.document().line(lid).unwrap().text.clone();
-            held.push(hikari_api::Problem {
-                line: lid,
-                field: hikari_api::ProblemField::Text,
-                from: None,
-                to: None,
-                severity: hikari_api::ProblemSeverity::Warning,
-                message: "note".to_owned(),
-                code: "W1".to_owned(),
-                fixes: Vec::new(),
-                against: text,
-            });
+            held.push(bench_problem(lid, None, "note", "W1", text));
         }
         problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", held);
         problems.refresh(doc_id.0, session.document());
@@ -917,17 +890,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
         for i in 0..100 {
             let lid = hikari_subtitle::LineId(1 + (i as u64) * 499);
             let text = doc.line(lid).unwrap().text.clone();
-            held.push(hikari_api::Problem {
-                line: lid,
-                field: hikari_api::ProblemField::Text,
-                from: None,
-                to: None,
-                severity: hikari_api::ProblemSeverity::Warning,
-                message: "note".to_owned(),
-                code: "W1".to_owned(),
-                fixes: Vec::new(),
-                against: text,
-            });
+            held.push(bench_problem(lid, None, "note", "W1", text));
         }
         problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", held);
         problems.refresh(doc_id.0, &doc);
@@ -946,44 +909,6 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
     if selected(opts, "api.problems.list.5k_filtered")
         || selected(opts, "api.problems.list.50k_small")
     {
-        struct SingleDoc {
-            id: hikari_document::DocumentId,
-            session: hikari_document::DocumentSession,
-        }
-        impl hikari_api::DocumentHost for SingleDoc {
-            fn documents(&self) -> Vec<hikari_api::WorkspaceDocument> {
-                vec![hikari_api::WorkspaceDocument {
-                    id: self.id,
-                    title: "bench.ass".to_owned(),
-                    path: None,
-                    plugin_format: None,
-                }]
-            }
-            fn editing_target(&self) -> Option<hikari_document::DocumentId> {
-                Some(self.id)
-            }
-            fn session(
-                &self,
-                document: hikari_document::DocumentId,
-            ) -> Option<&hikari_document::DocumentSession> {
-                (document == self.id).then_some(&self.session)
-            }
-            fn session_mut(
-                &mut self,
-                document: hikari_document::DocumentId,
-            ) -> Option<&mut hikari_document::DocumentSession> {
-                (document == self.id).then_some(&mut self.session)
-            }
-            fn select(
-                &mut self,
-                _document: hikari_document::DocumentId,
-                _selection: hikari_document::Selection,
-            ) -> bool {
-                false
-            }
-            fn committed(&mut self, _document: hikari_document::DocumentId) {}
-        }
-
         let loaded = load_ass(&make_api_bench_ass(50_000));
         let subtitle_doc = hikari_document::SubtitleDocument::new(loaded.document);
         let line_ids: Vec<(hikari_subtitle::LineId, Vec<u8>)> = subtitle_doc
@@ -999,7 +924,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
 
         if selected(opts, "api.problems.list.5k_filtered") {
             let doc_id = hikari_document::DocumentId(1);
-            let mut docs = SingleDoc {
+            let mut docs = BenchDocHost {
                 id: doc_id,
                 session: hikari_document::DocumentSession::new(subtitle_doc.clone(), false),
             };
@@ -1008,17 +933,13 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
             let mut filter_lines = Vec::with_capacity(5_000);
             for i in 0..5_000 {
                 let (lid, ref text) = line_ids[i * 10];
-                batch.push(hikari_api::Problem {
-                    line: lid,
-                    field: hikari_api::ProblemField::Text,
-                    from: Some(0),
-                    to: Some(4),
-                    severity: hikari_api::ProblemSeverity::Warning,
-                    message: "Check wording on line".to_owned(),
-                    code: "W001".to_owned(),
-                    fixes: Vec::new(),
-                    against: text.clone(),
-                });
+                batch.push(bench_problem(
+                    lid,
+                    Some(4),
+                    "Check wording on line",
+                    "W001",
+                    text.clone(),
+                ));
                 filter_lines.push(serde_json::Value::from(lid.0));
             }
             problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", batch);
@@ -1044,7 +965,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
 
         if selected(opts, "api.problems.list.50k_small") {
             let doc_id = hikari_document::DocumentId(1);
-            let mut docs = SingleDoc {
+            let mut docs = BenchDocHost {
                 id: doc_id,
                 session: hikari_document::DocumentSession::new(subtitle_doc.clone(), false),
             };
@@ -1052,17 +973,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, Box<dyn std::error::E
             let mut batch = Vec::with_capacity(10);
             for i in 0..10 {
                 let (lid, ref text) = line_ids[i * 100];
-                batch.push(hikari_api::Problem {
-                    line: lid,
-                    field: hikari_api::ProblemField::Text,
-                    from: Some(0),
-                    to: Some(4),
-                    severity: hikari_api::ProblemSeverity::Warning,
-                    message: "Check".to_owned(),
-                    code: "W001".to_owned(),
-                    fixes: Vec::new(),
-                    against: text.clone(),
-                });
+                batch.push(bench_problem(lid, Some(4), "Check", "W001", text.clone()));
             }
             problems.set("plugin:bench", "bench", "Bench", doc_id.0, "default", batch);
             let mut api = hikari_api::Api::new();

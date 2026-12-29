@@ -13,8 +13,8 @@ use hikari_shell::{
     WorkspaceHandle,
 };
 use hikari_subtitle::LineId;
-use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::timing_helpers::snap_to_scene;
+use hikari_tools_ui::build_shift_timebase;
 use hikari_visual_overlay::{GridFilterSource, open_align_to_video};
 use serde_json::json;
 
@@ -29,24 +29,6 @@ fn has_editing_target(cx: &App) -> bool {
 
 fn has_video(cx: &App) -> bool {
     window_session(cx).is_some_and(|media| media.read(cx).timeline().video().is_some())
-}
-
-fn exact_timebase(cx: &App) -> Option<LegacyTimebase> {
-    let media = window_session(cx)?.read(cx);
-    let timeline = media.timeline();
-    if timeline.video().is_none() || !timeline.has_exact_timebase() {
-        return None;
-    }
-    let timecodes = timeline.timecodes();
-    let count = timecodes.frame_count();
-    let (start, end) = timecodes.frame_bounds_ms(0)?;
-    if count <= 0 || end <= start {
-        return None;
-    }
-    let starts = (0..count)
-        .map(|f| timecodes.ms_at_frame(f).unwrap_or(0) as i32)
-        .collect();
-    Some(LegacyTimebase::new(starts, 1000.0 / (end - start) as f64))
 }
 
 fn shown_frame(cx: &App) -> Option<i64> {
@@ -78,10 +60,10 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
     else {
         return false;
     };
-    let Some(timebase) = exact_timebase(cx) else {
+    let Some(media) = window_session(cx) else {
         return false;
     };
-    let Some(media) = window_session(cx) else {
+    let Some(timebase) = build_shift_timebase(Some(media.read(cx))) else {
         return false;
     };
     let keyframes = media.read(cx).timeline().keyframes().to_vec();

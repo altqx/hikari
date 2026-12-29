@@ -7,12 +7,9 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::App;
-use hikari_i18n::FluentArgs;
-use hikari_settings::{FileProblem, WindowId, project_path_of};
-use hikari_shell::{
-    I18nHandle, LogNoticeRequest, LogSeverity, ProjectChanged, ProjectsHandle, SettingsHandle,
-    log_line, post_notice,
-};
+use hikari_fonts_ui::{FileNews, NotSaved, post_file_news};
+use hikari_settings::{WindowId, project_path_of};
+use hikari_shell::{ProjectChanged, ProjectsHandle, SettingsHandle};
 use hikari_visual_overlay::{
     VisualToolsController, flush_list_files, set_project_list_files, set_user_list_files,
     windows_with_tools,
@@ -22,98 +19,24 @@ use hikari_workspace::list_files::{
     read_legacy_tags, shapes_to_toml, tags_to_toml,
 };
 
-enum FileEvent {
-    Converted { legacy: PathBuf, file: PathBuf },
-    AtDefaults(FileProblem),
-    Replaced(FileProblem),
-    Unsaved(PathBuf),
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn message(id: &'static str, args: &[String], cx: &App) -> String {
-    const NAMES: [&str; 3] = ["arg1", "arg2", "arg3"];
-    let mut named = FluentArgs::new();
-    for (name, value) in NAMES.into_iter().zip(args) {
-        named.set(name, value.clone());
-    }
-    cx.global::<I18nHandle>().0.read(cx).format(id, &named)
-}
-
-fn details(problem: &FileProblem, cx: &App) -> String {
-    let failure = &problem.failure;
-    let mut place = problem.file.display().to_string();
-    if failure.line > 0 {
-        let args = [place, failure.line.to_string(), failure.column.to_string()];
-        place = message("main-window-line-column", &args, cx);
-    }
-    format!("{place}: {}", failure.message)
-}
-
-fn warn(id: &'static str, problem: &FileProblem, cx: &mut App) {
-    let mut args = vec![file_name(&problem.file)];
-    args.extend(problem.kept_as.as_deref().map(file_name));
-    let title = message("main-window-settings", &[], cx);
-    let request = LogNoticeRequest::new(LogSeverity::Warning, title, message(id, &args, cx))
-        .details(details(problem, cx));
-    post_notice(cx, request);
-}
-
-fn log_event(event: FileEvent, cx: &mut App) {
-    match event {
-        FileEvent::Converted { legacy, file } => {
-            let old = file_name(&legacy);
-            let args = [old.clone(), file_name(&file), format!("{old}.old")];
-            let title = message("main-window-settings", &[], cx);
-            let text = message("main-window-moved-to-the-old-file", &args, cx);
-            log_line(cx, LogSeverity::Info, title, text);
-        }
-        FileEvent::AtDefaults(problem) if problem.kept_as.is_none() => {
-            warn("main-window-could-not-be-read-so-c40a5a0d", &problem, cx);
-        }
-        FileEvent::AtDefaults(problem) => {
-            warn("main-window-could-not-be-read-so-a8394731", &problem, cx);
-        }
-        FileEvent::Replaced(problem) => {
-            warn("main-window-could-not-be-read-so-fb9e1bb3", &problem, cx);
-        }
-        FileEvent::Unsaved(path) => {
-            let title = message("main-window-settings", &[], cx);
-            let text = message(
-                "documents-could-not-be-saved-d32f0e79",
-                &[file_name(&path)],
-                cx,
-            );
-            let request = LogNoticeRequest::new(LogSeverity::Warning, title, text)
-                .details(path.display().to_string());
-            post_notice(cx, request);
-        }
-    }
-}
-
-fn report_to(events: &UnboundedSender<FileEvent>) -> ListReport {
+fn report_to(events: &UnboundedSender<FileNews>) -> ListReport {
     let (converted, problem) = (events.clone(), events.clone());
     let (replaced, unsaved) = (events.clone(), events.clone());
     ListReport {
         converted: Some(Arc::new(move |legacy, file| {
-            let _ = converted.unbounded_send(FileEvent::Converted {
+            let _ = converted.unbounded_send(FileNews::Converted {
                 legacy: legacy.to_path_buf(),
                 file: file.to_path_buf(),
             });
         })),
         problem: Some(Arc::new(move |p| {
-            let _ = problem.unbounded_send(FileEvent::AtDefaults(p.clone()));
+            let _ = problem.unbounded_send(FileNews::Damaged(p.clone()));
         })),
         replaced: Some(Arc::new(move |p| {
-            let _ = replaced.unbounded_send(FileEvent::Replaced(p.clone()));
+            let _ = replaced.unbounded_send(FileNews::Replaced(p.clone()));
         })),
         unsaved: Some(Arc::new(move |path| {
-            let _ = unsaved.unbounded_send(FileEvent::Unsaved(path.to_path_buf()));
+            let _ = unsaved.unbounded_send(FileNews::NotSaved(NotSaved(path.to_path_buf())));
         })),
     }
 }
@@ -128,7 +51,7 @@ struct FollowedProject {
 #[derive(Clone)]
 struct ProjectLists {
     followed: Rc<RefCell<BTreeMap<WindowId, FollowedProject>>>,
-    events: UnboundedSender<FileEvent>,
+    events: UnboundedSender<FileNews>,
 }
 
 impl ProjectLists {
@@ -243,7 +166,7 @@ pub(super) fn install(cx: &mut App) {
     .install(cx);
     cx.spawn(async move |cx| {
         while let Some(event) = events.next().await {
-            cx.update(|cx| log_event(event, cx));
+            cx.update(|cx| post_file_news(vec![event], cx));
         }
     })
     .detach();
@@ -259,7 +182,7 @@ mod tests {
     use gpui::AppContext as _;
     use hikari_settings::Defaults;
     use hikari_shell::{
-        I18nEntity, OpenProject, SettingsEntity, WorkspaceEntity, WorkspaceHandle,
+        I18nEntity, I18nHandle, OpenProject, SettingsEntity, WorkspaceEntity, WorkspaceHandle,
         install_shell_globals,
     };
     use hikari_visual_overlay::visual_tools;

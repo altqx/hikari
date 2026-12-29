@@ -86,7 +86,7 @@ pub(crate) enum MixOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ImageChannel {
+pub enum ImageChannel {
     Luma,
     Alpha,
     Red,
@@ -538,7 +538,7 @@ fn image_at(
     let h = f64::from(image.height);
     let ix = qx / s;
     let iy = qy / s;
-    match repeat {
+    let (x0, x1, y0, y1, tx, ty) = match repeat {
         ImageRepeat::None => {
             if ix < 0.0 || ix >= w || iy < 0.0 || iy >= h {
                 return 0.0;
@@ -549,19 +549,7 @@ fn image_at(
             let y0 = fy.floor() as u32;
             let x1 = (x0 + 1).min(image.width - 1);
             let y1 = (y0 + 1).min(image.height - 1);
-            let tx = fx - f64::from(x0);
-            let ty = fy - f64::from(y0);
-            let top = lerp(
-                tx,
-                image_pixel(image, x0, y0, channel),
-                image_pixel(image, x1, y0, channel),
-            );
-            let bot = lerp(
-                tx,
-                image_pixel(image, x0, y1, channel),
-                image_pixel(image, x1, y1, channel),
-            );
-            lerp(ty, top, bot)
+            (x0, x1, y0, y1, fx - f64::from(x0), fy - f64::from(y0))
         }
         ImageRepeat::Tile => {
             let fx = (ix - 0.5).rem_euclid(w);
@@ -570,21 +558,20 @@ fn image_at(
             let y0 = (fy.floor() as u32) % image.height;
             let x1 = (x0 + 1) % image.width;
             let y1 = (y0 + 1) % image.height;
-            let tx = fx - fx.floor();
-            let ty = fy - fy.floor();
-            let top = lerp(
-                tx,
-                image_pixel(image, x0, y0, channel),
-                image_pixel(image, x1, y0, channel),
-            );
-            let bot = lerp(
-                tx,
-                image_pixel(image, x0, y1, channel),
-                image_pixel(image, x1, y1, channel),
-            );
-            lerp(ty, top, bot)
+            (x0, x1, y0, y1, fx - fx.floor(), fy - fy.floor())
         }
-    }
+    };
+    let top = lerp(
+        tx,
+        image_pixel(image, x0, y0, channel),
+        image_pixel(image, x1, y0, channel),
+    );
+    let bot = lerp(
+        tx,
+        image_pixel(image, x0, y1, channel),
+        image_pixel(image, x1, y1, channel),
+    );
+    lerp(ty, top, bot)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1366,15 +1353,6 @@ fn drawing_of(loops: &[Vec<Pt>], scale: i32) -> Option<String> {
     (area > 0).then_some(out)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageTraceChannel {
-    Luma,
-    Alpha,
-    Red,
-    Green,
-    Blue,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ImageTraceMode {
     Threshold(f64),
@@ -1383,7 +1361,7 @@ pub enum ImageTraceMode {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageTraceConfig {
-    pub channel: ImageTraceChannel,
+    pub channel: ImageChannel,
     pub mode: ImageTraceMode,
     pub scale_percent: f64,
     pub cell: f64,
@@ -1425,13 +1403,6 @@ pub fn trace_decoded_image(
     image: Arc<DecodedImage>,
     config: &ImageTraceConfig,
 ) -> Result<ImageTraceOutput, ImageTraceError> {
-    let channel = match config.channel {
-        ImageTraceChannel::Luma => ImageChannel::Luma,
-        ImageTraceChannel::Alpha => ImageChannel::Alpha,
-        ImageTraceChannel::Red => ImageChannel::Red,
-        ImageTraceChannel::Green => ImageChannel::Green,
-        ImageTraceChannel::Blue => ImageChannel::Blue,
-    };
     let scale_percent = config.scale_percent.clamp(1.0, 1000.0);
     let scale_factor = scale_percent / 100.0;
     let scaled_width = f64::from(image.width) * scale_factor;
@@ -1444,7 +1415,7 @@ pub fn trace_decoded_image(
         fields: TextureFields::Image {
             image,
             scale: scale_percent,
-            channel,
+            channel: config.channel,
             repeat: ImageRepeat::None,
             unit_space: false,
         },
@@ -1477,70 +1448,52 @@ pub fn trace_decoded_image(
         TraceRefusal::TooManyPieces => ImageTraceError::TooManyPieces,
     };
 
-    let mut layers = Vec::new();
-    match config.mode {
+    let options = |levels, banded| TraceOptions {
+        levels,
+        cell,
+        tolerance,
+        blocky: config.blocky,
+        banded,
+        scale: drawing_scale,
+    };
+    let traced: Vec<(f64, Option<String>)> = match config.mode {
         ImageTraceMode::Threshold(thr) => {
             let thr = thr.clamp(0.0, 1.0);
-            let options = TraceOptions {
-                levels: 1,
-                cell,
-                tolerance,
-                blocky: config.blocky,
-                banded: false,
-                scale: drawing_scale,
-            };
-            if let Some(drawing) =
-                trace_above(&texture, region, thr, &options).map_err(map_refusal)?
-            {
-                let drawing_bytes = drawing.len();
-                if drawing_bytes > MAX_GENERATED_LINE_BYTES {
-                    return Err(ImageTraceError::LineTooLarge {
-                        bytes: drawing_bytes,
-                        limit: MAX_GENERATED_LINE_BYTES,
-                    });
-                }
-                let contours = drawing.bytes().filter(|&b| b == b'm').count();
-                layers.push(ImageTraceLayer {
-                    level: 1,
-                    threshold: thr,
-                    drawing,
-                    drawing_bytes,
-                    contours,
-                });
-            }
+            let drawing =
+                trace_above(&texture, region, thr, &options(1, false)).map_err(map_refusal)?;
+            vec![(thr, drawing)]
         }
         ImageTraceMode::Levels { levels, banded } => {
             let count = levels.clamp(1, 16);
-            let options = TraceOptions {
-                levels: count,
-                cell,
-                tolerance,
-                blocky: config.blocky,
-                banded,
-                scale: drawing_scale,
-            };
-            let traced = trace_levels(&texture, region, &options).map_err(map_refusal)?;
-            for (idx, maybe_drawing) in traced.into_iter().enumerate() {
-                let Some(drawing) = maybe_drawing else {
-                    continue;
-                };
-                let drawing_bytes = drawing.len();
-                if drawing_bytes > MAX_GENERATED_LINE_BYTES {
-                    return Err(ImageTraceError::LineTooLarge {
-                        bytes: drawing_bytes,
-                        limit: MAX_GENERATED_LINE_BYTES,
-                    });
-                }
-                let contours = drawing.bytes().filter(|&b| b == b'm').count();
-                layers.push(ImageTraceLayer {
-                    level: idx + 1,
-                    threshold: threshold(idx + 1, count),
-                    drawing,
-                    drawing_bytes,
-                    contours,
-                });
-            }
+            trace_levels(&texture, region, &options(count, banded))
+                .map_err(map_refusal)?
+                .into_iter()
+                .enumerate()
+                .map(|(idx, drawing)| (threshold(idx + 1, count), drawing))
+                .collect()
         }
+    };
+
+    let mut layers = Vec::new();
+    for (idx, (threshold, drawing)) in traced.into_iter().enumerate() {
+        let Some(drawing) = drawing else {
+            continue;
+        };
+        let drawing_bytes = drawing.len();
+        if drawing_bytes > MAX_GENERATED_LINE_BYTES {
+            return Err(ImageTraceError::LineTooLarge {
+                bytes: drawing_bytes,
+                limit: MAX_GENERATED_LINE_BYTES,
+            });
+        }
+        let contours = drawing.bytes().filter(|&b| b == b'm').count();
+        layers.push(ImageTraceLayer {
+            level: idx + 1,
+            threshold,
+            drawing,
+            drawing_bytes,
+            contours,
+        });
     }
 
     Ok(ImageTraceOutput {

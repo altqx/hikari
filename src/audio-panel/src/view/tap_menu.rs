@@ -1,6 +1,6 @@
 use gpui::{App, BorrowAppContext as _, Context, Window};
 use hikari_settings::{SettingValue, ids};
-use hikari_shell::{CommandError, CommandRegistry, HotkeyWindow, MenuItem, SettingsHandle};
+use hikari_shell::{CommandError, CommandRegistry, HotkeyWindow, MenuItem};
 use serde_json::{Value, json};
 
 use super::AudioPanelView;
@@ -141,10 +141,6 @@ impl AudioPanelView {
 
     pub(super) fn set_speed_percent(&mut self, percent: i64, cx: &mut Context<Self>) {
         let percent = percent.clamp(25, 100);
-        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            settings.update(cx, |settings, cx| {
-                let _ = settings.set(ids::AUDIO_SPEED_PERCENT, SettingValue::Int(percent), cx);
-            });
-        }
+        self.store_setting(ids::AUDIO_SPEED_PERCENT, SettingValue::Int(percent), cx);
     }
 }

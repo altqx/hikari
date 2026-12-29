@@ -1,8 +1,8 @@
 use gpui::{App, AsyncApp};
 use hikari_os_hooks::portal_look::{PreferredLook, follow_preferred_look};
-use hikari_settings::UserFolder;
+use hikari_settings::{UserFolder, write_file_atomically};
 use hikari_settings_ui::SystemColorScheme as SystemLook;
-use hikari_theme::{SystemColorScheme, ThemeType, read_cached_scheme, write_cached_scheme};
+use hikari_theme::{SystemColorScheme, ThemeType, read_cached_scheme};
 
 use super::{publish, shows_saved_theme};
 
@@ -34,7 +34,11 @@ pub fn install(user_session: bool, cx: &mut App) {
                 return;
             }
             shown = scheme;
-            write_cached_scheme(&cache_file, scheme);
+            let _ = match scheme {
+                SystemColorScheme::Dark => write_file_atomically(&cache_file, b"dark\n", None),
+                SystemColorScheme::Light => write_file_atomically(&cache_file, b"light\n", None),
+                SystemColorScheme::Unknown => std::fs::remove_file(&cache_file),
+            };
             cx.update(|cx| {
                 if shows_saved_theme(cx) {
                     publish(theme_type(scheme), cx);

@@ -1,6 +1,5 @@
 use crate::encoding::{
-    Codec, decode_encoding_rs_strict, decode_iso_8859_1, decode_iso_8859_16, decode_utf16_strict,
-    decode_utf32_strict, resolve_codec,
+    decode_iso_8859_1, decode_strict, decode_utf16_strict, decode_utf32_strict, resolve_codec,
 };
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use std::borrow::Cow;
@@ -168,16 +167,7 @@ fn decode_named(name: &str, bytes: &[u8]) -> Option<String> {
     if name == "ISO-2022-JP" && !iso_2022_jp_ends_in_ascii(bytes) {
         return None;
     }
-    match resolve_codec(name)? {
-        Codec::Utf8 => std::str::from_utf8(bytes).ok().map(str::to_owned),
-        Codec::Iso8859_1 => Some(decode_iso_8859_1(bytes)),
-        Codec::Iso8859_16 => Some(decode_iso_8859_16(bytes)),
-        Codec::EncodingRs(enc) => decode_encoding_rs_strict(enc, bytes),
-        Codec::Utf16Le => decode_utf16_strict(bytes, true),
-        Codec::Utf16Be => decode_utf16_strict(bytes, false),
-        Codec::Utf32Le => decode_utf32_strict(bytes, true),
-        Codec::Utf32Be => decode_utf32_strict(bytes, false),
-    }
+    decode_strict(resolve_codec(name)?, bytes)
 }
 
 /// Decodes a legacy subtitle or text file buffer using BOM, UTF-8, or detected charset.
@@ -214,6 +204,42 @@ pub fn decode_legacy_text(bytes: &[u8], platform: LegacyTextPlatform) -> Option<
         return None;
     }
     Some(decoded)
+}
+
+fn decode_utf16_lossy(bytes: &[u8], unit_of: fn([u8; 2]) -> u16) -> String {
+    let units = bytes.as_chunks::<2>().0.iter().map(|&pair| unit_of(pair));
+    char::decode_utf16(units)
+        .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
+}
+
+fn decode_utf32_lossy(bytes: &[u8], code_of: fn([u8; 4]) -> u32) -> String {
+    let quads = bytes.as_chunks::<4>().0.iter();
+    quads
+        .filter_map(|&quad| char::from_u32(code_of(quad)))
+        .collect()
+}
+
+pub fn decode_wx_conv_auto(bytes: &[u8]) -> Option<String> {
+    let text = if let Some(rest) = bytes.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
+        decode_utf32_lossy(rest, u32::from_be_bytes)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE, 0x00, 0x00]) {
+        decode_utf32_lossy(rest, u32::from_le_bytes)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        decode_utf16_lossy(rest, u16::from_be_bytes)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        decode_utf16_lossy(rest, u16::from_le_bytes)
+    } else {
+        let folded = fold_crlf(bytes);
+        if let Some(rest) = folded.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+            String::from_utf8_lossy(rest).into_owned()
+        } else if let Ok(valid) = std::str::from_utf8(&folded) {
+            valid.to_owned()
+        } else {
+            decode_iso_8859_1(&folded)
+        }
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 /// Reads and decodes a legacy text file using the current platform's line-ending convention.

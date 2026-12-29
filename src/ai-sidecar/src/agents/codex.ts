@@ -6,6 +6,7 @@ import { type AgentModelInfo, ErrorCode, promptEffort, type SessionNewParams, ty
 import type { ErrorData, ErrorKind, Part, ReasoningEffort, Usage } from "../providers/types";
 import { RpcError } from "../rpc";
 import { withSkills, type Skills } from "../skills/skills";
+import { blocksText } from "./claude";
 
 export const kCodexServer = "hikari";
 
@@ -188,13 +189,6 @@ function usage(now: Breakdown, before: Breakdown): Usage {
         cacheWriteTokens: now.cacheWriteInputTokens - before.cacheWriteInputTokens,
         cacheWriteHourTokens: 0,
     };
-}
-
-function resultText(result: unknown): string {
-    const blocks = (result as { content?: unknown } | null)?.content;
-    if (!Array.isArray(blocks))
-        return "";
-    return blocks.flatMap((b) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n");
 }
 
 /** A thread on the user's own Codex, through `codex app-server`, with Hikari's tools as its only MCP server. */
@@ -399,7 +393,7 @@ export class CodexSession {
             return;
         const failed = item.status !== "completed";
         const text = item.type === "mcpToolCall"
-            ? (item.error as { message?: string } | null)?.message ?? resultText(item.result)
+            ? (item.error as { message?: string } | null)?.message ?? blocksText(item.result)
             : "";
         this.deps.send({ sessionUpdate: "tool_call_update", toolCallId: item.id, status: failed ? "failed" : "completed",
             content: [{ type: "content", content: { type: "text", text } }] });

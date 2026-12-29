@@ -1,4 +1,4 @@
-use crate::{MemoryIncludes, encode, line_of, open};
+use crate::{MemoryIncludes, encode, line_of, open, outline, saved};
 use hikari_automation::{
     document_scripts_value, script_info_script_paths, script_info_with_script,
     set_document_scripts_value,
@@ -549,23 +549,6 @@ fn add_group(doc: &mut SubtitleDocument, after: LineId, name: &str, outer: &[Gro
     );
 }
 
-fn outline(doc: &SubtitleDocument) -> Vec<String> {
-    doc.lines()
-        .map(|line| {
-            let name = if line.group == GroupMarker::Description {
-                "+"
-            } else {
-                ""
-            };
-            format!(
-                "{}{name}{}",
-                "-".repeat(line.group_depth()),
-                text(&line.text)
-            )
-        })
-        .collect()
-}
-
 const OPENED: GroupMarker = GroupMarker::Opened;
 
 #[test]
@@ -721,7 +704,7 @@ fn the_parts_of_a_split_group_become_one_as_the_saved_file_reads_back() {
         assert_eq!(outline(session.document()), together);
         assert!(split_groups(session.document()).is_empty());
 
-        let written = String::from_utf8(encode(session.document()).unwrap().bytes).unwrap();
+        let written = saved(&session);
         assert_eq!(outline(&open(&written, &includes)), together, "{written}");
         assert!(session.undo());
         let undone = encode(session.document()).unwrap().bytes;

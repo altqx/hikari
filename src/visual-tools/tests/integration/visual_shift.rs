@@ -25,7 +25,7 @@ fn ids(s: &DocumentSession) -> Vec<LineId> {
     s.document().lines().map(|l| l.id).collect()
 }
 
-fn line_of(s: &DocumentSession, id: LineId) -> &Line {
+pub(super) fn line_of(s: &DocumentSession, id: LineId) -> &Line {
     s.document().line(id).unwrap()
 }
 
@@ -33,7 +33,7 @@ fn text_of(s: &DocumentSession, id: LineId) -> String {
     String::from_utf8_lossy(&line_of(s, id).text).into_owned()
 }
 
-struct FixedMeasure;
+pub(super) struct FixedMeasure;
 
 impl TextMeasurePort for FixedMeasure {
     fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
@@ -172,15 +172,15 @@ impl VisualHost for TestHost {
 }
 
 #[derive(Clone, Default)]
-struct Case {
+pub(super) struct Case {
     client_w: i32,
     client_h: i32,
     panel: i32,
     frame: SourceGeometry,
     script_w: i32,
     script_h: i32,
-    time: i64,
-    fps: f64,
+    pub(super) time: i64,
+    pub(super) fps: f64,
     tl: bool,
     styles: Vec<String>,
     lines: Vec<String>,
@@ -188,10 +188,10 @@ struct Case {
     select: Vec<usize>,
 }
 
-fn set_up(host: &mut TestHost, c: &Case) {
-    host.v.set_client(c.client_w, c.client_h, c.panel);
-    host.v.set_script(c.script_w, c.script_h);
-    host.v.open(c.frame);
+pub(super) fn open_case(view: &mut VideoView, c: &Case) -> DocumentSession {
+    view.set_client(c.client_w, c.client_h, c.panel);
+    view.set_script(c.script_w, c.script_h);
+    view.open(c.frame);
     let mut script = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
         c.script_w, c.script_h
@@ -214,14 +214,14 @@ fn set_up(host: &mut TestHost, c: &Case) {
     let tl = c.tl;
     let translations = c.translations.clone();
     let touches: BTreeSet<LineId> = all.iter().copied().collect();
-    let all_clone = all.clone();
+    let active = all[0];
     assert!(
         session
             .run(Command::new("set up", rev, touches, false, move |d| {
                 if tl {
                     d.set_script_info(b"TLMode", b"Yes".to_vec());
                 }
-                for (i, id) in all_clone.iter().enumerate() {
+                for (i, id) in all.iter().enumerate() {
                     let Some(existing) = d.line(*id) else {
                         return false;
                     };
@@ -235,17 +235,22 @@ fn set_up(host: &mut TestHost, c: &Case) {
             }))
             .is_ok()
     );
-    let active = all[0];
     session.set_selection(Selection {
         active: Some(active),
         selected: BTreeSet::from([active]),
         anchor: Some(active),
         extent: None,
     });
+    session
+}
+
+fn set_up(host: &mut TestHost, c: &Case) {
+    let session = open_case(&mut host.v, c);
+    let all = ids(&session);
     host.s = Some(Box::new(session));
     host.targets.clear();
     if c.select.is_empty() {
-        host.targets.push(active);
+        host.targets.push(all[0]);
     } else {
         for &i in &c.select {
             host.targets.push(all[i]);
@@ -255,7 +260,7 @@ fn set_up(host: &mut TestHost, c: &Case) {
     host.base = LegacyTimebase::new(Vec::new(), c.fps);
 }
 
-fn departure_case(texts: &[&str]) -> Case {
+pub(super) fn departure_case(texts: &[&str]) -> Case {
     let mut c = Case {
         client_w: 640,
         client_h: 400,

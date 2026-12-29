@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::hint::black_box;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,36 @@ pub struct BenchmarkResult {
     pub observations: BTreeMap<String, f64>,
 }
 
+impl BenchmarkResult {
+    pub fn from_runs(
+        name: impl Into<String>,
+        unit: BenchUnit,
+        runs: Vec<RunSummary>,
+        observations: BTreeMap<String, f64>,
+    ) -> Self {
+        let p50s: Vec<f64> = runs.iter().map(|r| r.p50).collect();
+        let p95s: Vec<f64> = runs.iter().map(|r| r.p95).collect();
+        let maxs: Vec<f64> = runs.iter().map(|r| r.max).collect();
+        let min_p95 = p95s.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_p95 = p95s.iter().copied().fold(0.0_f64, f64::max);
+        let p95_spread_percent = if min_p95 > 0.0 {
+            (max_p95 - min_p95) / min_p95 * 100.0
+        } else {
+            0.0
+        };
+        Self {
+            name: name.into(),
+            unit,
+            p50: distribution_of(p50s).p50,
+            p95: distribution_of(p95s).p50,
+            max: distribution_of(maxs).max,
+            p95_spread_percent,
+            runs,
+            observations,
+        }
+    }
+}
+
 fn validate(spec: &BenchSpec) -> Result<(), BenchError> {
     if spec.heap_pass {
         if spec.heap_pass_ops == 0 {
@@ -209,31 +239,12 @@ pub fn run_with_setup<S, T>(
         run_summaries.push(RunSummary::from(distribution_of(samples)));
     }
 
-    let p50s: Vec<f64> = run_summaries.iter().map(|r| r.p50).collect();
-    let p95s: Vec<f64> = run_summaries.iter().map(|r| r.p95).collect();
-    let maxs: Vec<f64> = run_summaries.iter().map(|r| r.max).collect();
-    let p50_dist = distribution_of(p50s);
-    let p95_dist = distribution_of(p95s.clone());
-    let max_dist = distribution_of(maxs);
-
-    let min_p95 = p95s.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_p95 = p95s.iter().copied().fold(0.0_f64, f64::max);
-    let spread = if min_p95 > 0.0 {
-        (max_p95 - min_p95) / min_p95 * 100.0
-    } else {
-        0.0
-    };
-
-    Ok(BenchmarkResult {
-        name: spec.name.clone(),
-        unit: spec.unit,
-        p50: p50_dist.p50,
-        p95: p95_dist.p50,
-        max: max_dist.max,
-        p95_spread_percent: spread,
-        runs: run_summaries,
-        observations: BTreeMap::new(),
-    })
+    Ok(BenchmarkResult::from_runs(
+        spec.name.clone(),
+        spec.unit,
+        run_summaries,
+        BTreeMap::new(),
+    ))
 }
 
 pub fn memory_result(
@@ -308,6 +319,27 @@ pub fn write_report(
     let json = serde_json::to_string_pretty(&report)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     std::fs::write(path, json + "\n")
+}
+
+#[derive(Debug, Default)]
+pub struct BenchArgs {
+    pub out: Option<PathBuf>,
+    pub only: Option<String>,
+}
+
+impl BenchArgs {
+    pub fn parse() -> Self {
+        let mut parsed = Self::default();
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--out" => parsed.out = args.next().map(PathBuf::from),
+                "--only" => parsed.only = args.next(),
+                _ => {}
+            }
+        }
+        parsed
+    }
 }
 
 pub fn wants_workload(only: Option<&str>, workload: &str) -> bool {

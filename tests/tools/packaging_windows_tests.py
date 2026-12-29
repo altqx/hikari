@@ -6,10 +6,8 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import re
-import struct
 import subprocess
 import sys
 import tarfile
@@ -19,70 +17,15 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-TREE = Path(__file__).resolve().parents[2]
+from packaging_fixtures import TREE, fake_language_data, fake_rust_notices, load_module
+
 sys.path.insert(0, str(TREE / "tools" / "crash"))
 import posthog_symbols  # noqa: E402
-
-sys.path.insert(0, str(TREE / "packaging"))
-import language_data  # noqa: E402
-import notices  # noqa: E402
-
-
-def load_module(name: str, rel_path: str):
-    spec = importlib.util.spec_from_file_location(name, TREE / rel_path)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
+from test_crash_tools import pe_with_codeview  # noqa: E402
 
 STAGE_WIN = load_module("stage_windows_payload", "packaging/windows/stage-payload.py")
 FETCH_MKVTOOLNIX = load_module("fetch_mkvtoolnix", "packaging/windows/fetch-mkvtoolnix.py")
 CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
-
-
-def fake_language_data(platform: str, root: Path, vcpkg: Path) -> Path:
-    sources = [root / "language" / path for path, _, _ in language_data.read_lock(platform)]
-    sources += [vcpkg / "share" / src for src, _ in language_data.VCPKG_FILES]
-    for src in sources:
-        src.parent.mkdir(parents=True, exist_ok=True)
-        src.write_text(src.name, encoding="utf-8")
-    return root / "language"
-
-
-def fake_rust_notices(root: Path) -> Path:
-    folder = root / "rust-notices"
-    folder.mkdir()
-    for name in (notices.THIRD_PARTY, notices.STANDARD_LIBRARY):
-        (folder / name).write_text(name, encoding="utf-8")
-    return folder
-
-
-def synthetic_pe(guid: bytes, age: int, pdb: bytes) -> bytes:
-    pe = 0x40
-    optional = pe + 24
-    optional_size = 112 + 16 * 8
-    table = optional + optional_size
-    raw = 0x200
-    debug_rva = 0x1000
-    codeview_rva = debug_rva + 28
-    image = bytearray(raw + 0x200)
-    image[0:2] = b"MZ"
-    struct.pack_into("<I", image, 0x3C, pe)
-    image[pe : pe + 4] = b"PE\0\0"
-    struct.pack_into("<HH", image, pe + 4, 0x8664, 1)
-    struct.pack_into("<H", image, pe + 20, optional_size)
-    struct.pack_into("<H", image, optional, 0x20B)
-    struct.pack_into("<I", image, optional + 108, 16)
-    struct.pack_into("<II", image, optional + 112 + 6 * 8, debug_rva, 28)
-    image[table : table + 8] = b".rdata\0\0"
-    struct.pack_into("<IIII", image, table + 8, 0x200, 0x1000, 0x200, raw)
-    struct.pack_into("<IIHHIIII", image, raw, 0, 0, 0, 0, 2, 24 + len(pdb) + 1, codeview_rva, raw + 28)
-    image[raw + 28 : raw + 32] = b"RSDS"
-    image[raw + 32 : raw + 48] = guid
-    struct.pack_into("<I", image, raw + 48, age)
-    image[raw + 52 : raw + 52 + len(pdb)] = pdb
-    return bytes(image)
 
 
 class WindowsPackagingTests(unittest.TestCase):
@@ -97,22 +40,22 @@ class WindowsPackagingTests(unittest.TestCase):
             root = Path(td)
             bin_dir = root / "target"
             bin_dir.mkdir()
-            (bin_dir / "hikarisub.exe").write_bytes(synthetic_pe(app_guid, 1, b"C:\\work\\hikarisub.pdb"))
+            (bin_dir / "hikarisub.exe").write_bytes(pe_with_codeview(app_guid, 1, b"C:\\work\\hikarisub.pdb"))
             (bin_dir / "hikarisub.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
             (bin_dir / "hikari-media-helper.exe").write_bytes(
-                synthetic_pe(helper_guid, 2, b"C:\\work\\hikari_media_helper.pdb")
+                pe_with_codeview(helper_guid, 2, b"C:\\work\\hikari_media_helper.pdb")
             )
             (bin_dir / "hikari_media_helper.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
             (bin_dir / "hikari-plugin-host.exe").write_bytes(
-                synthetic_pe(plugin_guid, 3, b"C:\\work\\hikari_plugin_host.pdb")
+                pe_with_codeview(plugin_guid, 3, b"C:\\work\\hikari_plugin_host.pdb")
             )
             (bin_dir / "hikari_plugin_host.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
             (bin_dir / "hikari-lua-helper.exe").write_bytes(
-                synthetic_pe(lua_guid, 4, b"C:\\work\\hikari_lua_helper.pdb")
+                pe_with_codeview(lua_guid, 4, b"C:\\work\\hikari_lua_helper.pdb")
             )
             (bin_dir / "hikari_lua_helper.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
             (bin_dir / "hikarisub-confine.exe").write_bytes(
-                synthetic_pe(confine_guid, 5, b"C:\\work\\hikarisub_confine.pdb")
+                pe_with_codeview(confine_guid, 5, b"C:\\work\\hikarisub_confine.pdb")
             )
             (bin_dir / "hikarisub_confine.pdb").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n")
             native_dll = bin_dir / "automation-native" / "BM" / "BadMutex" / "BadMutex.dll"

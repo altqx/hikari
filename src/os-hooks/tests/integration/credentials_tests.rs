@@ -1,38 +1,14 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::temp_dir::TempDir;
 #[cfg(target_os = "linux")]
 use hikari_os_hooks::OsCredentialStore;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, is_for_user_alone,
 };
 use hikari_seams::{CredentialStore, ServiceError};
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static SEQ: AtomicUsize = AtomicUsize::new(0);
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hikari-os-hooks-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[derive(Default)]
 struct MemoryCredentialStore {

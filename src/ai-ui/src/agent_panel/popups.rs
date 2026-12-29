@@ -9,10 +9,10 @@ use gpui::{
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState};
 use hikari_ai::thread::WorkflowMode;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, CheckBox, FooterRole, TextField, footer_order, theme_icon};
+use hikari_shell::controls::{Button, CheckBox, FooterRole, TextField, footer_buttons, theme_icon};
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, active_theme, colour_to_rgba,
-    dialog_body, open_dialog_window,
+    DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, active_theme,
+    colour_to_rgba, dialog_body, open_dialog_window,
 };
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 
@@ -23,8 +23,6 @@ use crate::{tr_cx, tr_fmt_cx};
 const DIALOG_WIDTH: f32 = 360.0;
 const FULL_ACCESS_DIALOG_ID: &str = "agentFullAccess";
 const DELETE_THREAD_DIALOG_ID: &str = "agentDeleteThread";
-const RENAME_THREAD_DIALOG_ID: &str = "agentRenameThread";
-const CREATE_GROUP_DIALOG_ID: &str = "agentCreateGroup";
 
 #[derive(Default)]
 pub(super) struct PopupAnchors {
@@ -146,24 +144,21 @@ impl Render for FullAccessDialogView {
 
 impl DialogContent for FullAccessDialogView {
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let buttons = [
-            Button::new("agentFullAccessCancel", tr_cx(cx, "agent-cancel"))
-                .track_focus(&self.cancel_focus)
-                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-                .into_any_element(),
-            Button::new(
-                "agentFullAccessConfirm",
-                tr_cx(cx, "agent-turn-on-full-access-119ee9f7"),
-            )
-            .primary()
-            .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
-            .into_any_element(),
-        ];
-        let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-        footer_order(&[FooterRole::Reject, FooterRole::Accept])
-            .into_iter()
-            .filter_map(|i| slots[i].take())
-            .collect()
+        let cancel = Button::new("agentFullAccessCancel", tr_cx(cx, "agent-cancel"))
+            .track_focus(&self.cancel_focus)
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            .into_any_element();
+        let confirm = Button::new(
+            "agentFullAccessConfirm",
+            tr_cx(cx, "agent-turn-on-full-access-119ee9f7"),
+        )
+        .primary()
+        .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
+        .into_any_element();
+        footer_buttons(vec![
+            (FooterRole::Reject, cancel),
+            (FooterRole::Accept, confirm),
+        ])
     }
 }
 
@@ -225,26 +220,68 @@ impl Render for DeleteThreadDialogView {
 
 impl DialogContent for DeleteThreadDialogView {
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let buttons = [
-            Button::new("agentDeleteConfirm", tr_cx(cx, "agent-delete-12243ae1"))
-                .danger()
-                .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
-                .into_any_element(),
-            Button::new("agentDeleteCancel", tr_cx(cx, "agent-cancel"))
-                .primary()
-                .track_focus(&self.cancel_focus)
-                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-                .into_any_element(),
-        ];
-        let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-        footer_order(&[FooterRole::Destructive, FooterRole::Reject])
-            .into_iter()
-            .filter_map(|i| slots[i].take())
-            .collect()
+        let delete = Button::new("agentDeleteConfirm", tr_cx(cx, "agent-delete-12243ae1"))
+            .danger()
+            .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
+            .into_any_element();
+        let cancel = Button::new("agentDeleteCancel", tr_cx(cx, "agent-cancel"))
+            .primary()
+            .track_focus(&self.cancel_focus)
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            .into_any_element();
+        footer_buttons(vec![
+            (FooterRole::Destructive, delete),
+            (FooterRole::Reject, cancel),
+        ])
     }
 }
 
-pub(super) struct RenameThreadDialogView {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamePrompt {
+    RenameThread,
+    CreateGroup,
+}
+
+struct NamePromptTexts {
+    dialog_id: &'static str,
+    title_ftl: &'static str,
+    label_ftl: &'static str,
+    confirm_ftl: &'static str,
+    body_id: &'static str,
+    field_id: &'static str,
+    cancel_id: &'static str,
+    confirm_id: &'static str,
+}
+
+impl NamePrompt {
+    fn texts(self) -> NamePromptTexts {
+        match self {
+            Self::RenameThread => NamePromptTexts {
+                dialog_id: "agentRenameThread",
+                title_ftl: "agent-rename-thread-08e33439",
+                label_ftl: "agent-thread-name",
+                confirm_ftl: "main-window-rename",
+                body_id: "agentRenameThreadInput",
+                field_id: "agentRenameField",
+                cancel_id: "agentRenameCancel",
+                confirm_id: "agentRenameConfirm",
+            },
+            Self::CreateGroup => NamePromptTexts {
+                dialog_id: "agentCreateGroup",
+                title_ftl: "agent-create-group",
+                label_ftl: "agent-group-name",
+                confirm_ftl: "agent-create-group",
+                body_id: "agentCreateGroupInput",
+                field_id: "agentGroupNameField",
+                cancel_id: "agentCreateGroupCancel",
+                confirm_id: "agentCreateGroupConfirm",
+            },
+        }
+    }
+}
+
+pub(super) struct NamePromptDialogView {
+    prompt: NamePrompt,
     panel: WeakEntity<AgentPanelView>,
     thread_id: String,
     opener_window: WindowId,
@@ -256,7 +293,7 @@ pub(super) struct RenameThreadDialogView {
     dialog: Option<DialogWindowHandle>,
 }
 
-impl RenameThreadDialogView {
+impl NamePromptDialogView {
     #[cfg(test)]
     pub(super) fn set_draft(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
         self.draft = value.clone();
@@ -281,7 +318,7 @@ impl RenameThreadDialogView {
             return input.clone();
         }
         let value = self.current_value(cx);
-        let placeholder = tr_cx(cx, "agent-thread-name").to_string();
+        let placeholder = tr_cx(cx, self.prompt.texts().label_ftl).to_string();
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         input.update(cx, |i, cx| i.set_value(value, window, cx));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
@@ -299,141 +336,14 @@ impl RenameThreadDialogView {
         self._input_sub = Some(sub);
         if here != self.opener_window {
             let focus_input = input.clone();
+            let selects_all = self.prompt == NamePrompt::RenameThread;
             window.defer(cx, move |window, cx| {
                 focus_input.update(cx, |i, cx| {
-                    i.select_all(window, cx);
+                    if selects_all {
+                        i.select_all(window, cx);
+                    }
                     i.focus(window, cx);
                 });
-            });
-        }
-        input
-    }
-
-    pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
-        if self.committed {
-            return;
-        }
-        let title = self.current_value(cx).trim().to_owned();
-        if title.is_empty() {
-            return;
-        }
-        self.committed = true;
-        let id = self.thread_id.clone();
-        let _ = self.panel.update(cx, |panel, cx| {
-            panel.apply_rename_thread(&id, &title, cx);
-        });
-        if let Some(dialog) = self.dialog.take() {
-            cx.defer(move |cx| dialog.accept(cx));
-        }
-    }
-
-    fn cancel(&mut self, cx: &mut Context<Self>) {
-        if self.committed {
-            return;
-        }
-        self.committed = true;
-        if let Some(dialog) = self.dialog.take() {
-            cx.defer(move |cx| dialog.reject(cx));
-        }
-    }
-}
-
-impl Render for RenameThreadDialogView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let input = self.ensure_input(window, cx);
-        let body = div()
-            .id("agentRenameThreadInput")
-            .on_action(|_: &InputEnter, _, _| {})
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                TextField::new("agentRenameField", &input)
-                    .height(28.0)
-                    .aria_label(tr_cx(cx, "agent-thread-name")),
-            );
-        dialog_body(DIALOG_WIDTH, body)
-    }
-}
-
-impl DialogContent for RenameThreadDialogView {
-    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let empty = self.current_value(cx).trim().is_empty();
-        let buttons = [
-            Button::new("agentRenameCancel", tr_cx(cx, "agent-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-                .into_any_element(),
-            Button::new("agentRenameConfirm", tr_cx(cx, "main-window-rename"))
-                .primary()
-                .disabled(empty)
-                .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
-                .into_any_element(),
-        ];
-        let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-        footer_order(&[FooterRole::Reject, FooterRole::Accept])
-            .into_iter()
-            .filter_map(|i| slots[i].take())
-            .collect()
-    }
-}
-
-pub(super) struct CreateGroupDialogView {
-    panel: WeakEntity<AgentPanelView>,
-    thread_id: String,
-    opener_window: WindowId,
-    fields_window: Option<WindowId>,
-    draft: String,
-    input: Option<Entity<InputState>>,
-    _input_sub: Option<Subscription>,
-    committed: bool,
-    dialog: Option<DialogWindowHandle>,
-}
-
-impl CreateGroupDialogView {
-    #[cfg(test)]
-    pub(super) fn set_draft(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.draft = value.clone();
-        if let Some(input) = &self.input {
-            input.update(cx, |i, cx| i.set_value(value, window, cx));
-        }
-        cx.notify();
-    }
-
-    fn current_value(&self, cx: &App) -> String {
-        self.input
-            .as_ref()
-            .map(|i| i.read(cx).value().to_string())
-            .unwrap_or_else(|| self.draft.clone())
-    }
-
-    fn ensure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        let here = window.window_handle().window_id();
-        if self.fields_window == Some(here)
-            && let Some(input) = &self.input
-        {
-            return input.clone();
-        }
-        let value = self.current_value(cx);
-        let placeholder = tr_cx(cx, "agent-group-name").to_string();
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        input.update(cx, |i, cx| i.set_value(value, window, cx));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::Change => {
-                if let Some(input) = &this.input {
-                    this.draft = input.read(cx).value().to_string();
-                }
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => this.commit(cx),
-            _ => {}
-        });
-        self.fields_window = Some(here);
-        self.input = Some(input.clone());
-        self._input_sub = Some(sub);
-        if here != self.opener_window {
-            let focus_input = input.clone();
-            window.defer(cx, move |window, cx| {
-                focus_input.update(cx, |i, cx| i.focus(window, cx));
             });
         }
         input
@@ -448,9 +358,10 @@ impl CreateGroupDialogView {
             return;
         }
         self.committed = true;
-        let thread_id = self.thread_id.clone();
-        let _ = self.panel.update(cx, |panel, cx| {
-            panel.apply_create_group(&thread_id, &name, cx);
+        let (prompt, id) = (self.prompt, self.thread_id.clone());
+        let _ = self.panel.update(cx, |panel, cx| match prompt {
+            NamePrompt::RenameThread => panel.apply_rename_thread(&id, &name, cx),
+            NamePrompt::CreateGroup => panel.apply_create_group(&id, &name, cx),
         });
         if let Some(dialog) = self.dialog.take() {
             cx.defer(move |cx| dialog.accept(cx));
@@ -468,42 +379,41 @@ impl CreateGroupDialogView {
     }
 }
 
-impl Render for CreateGroupDialogView {
+impl Render for NamePromptDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = self.ensure_input(window, cx);
+        let texts = self.prompt.texts();
         let body = div()
-            .id("agentCreateGroupInput")
+            .id(texts.body_id)
             .on_action(|_: &InputEnter, _, _| {})
             .flex()
             .flex_col()
             .gap(px(8.0))
             .child(
-                TextField::new("agentGroupNameField", &input)
+                TextField::new(texts.field_id, &input)
                     .height(28.0)
-                    .aria_label(tr_cx(cx, "agent-group-name")),
+                    .aria_label(tr_cx(cx, texts.label_ftl)),
             );
         dialog_body(DIALOG_WIDTH, body)
     }
 }
 
-impl DialogContent for CreateGroupDialogView {
+impl DialogContent for NamePromptDialogView {
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let empty = self.current_value(cx).trim().is_empty();
-        let buttons = [
-            Button::new("agentCreateGroupCancel", tr_cx(cx, "agent-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
-                .into_any_element(),
-            Button::new("agentCreateGroupConfirm", tr_cx(cx, "agent-create-group"))
-                .primary()
-                .disabled(empty)
-                .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
-                .into_any_element(),
-        ];
-        let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-        footer_order(&[FooterRole::Reject, FooterRole::Accept])
-            .into_iter()
-            .filter_map(|i| slots[i].take())
-            .collect()
+        let texts = self.prompt.texts();
+        let cancel = Button::new(texts.cancel_id, tr_cx(cx, "agent-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            .into_any_element();
+        let confirm = Button::new(texts.confirm_id, tr_cx(cx, texts.confirm_ftl))
+            .primary()
+            .disabled(empty)
+            .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
+            .into_any_element();
+        footer_buttons(vec![
+            (FooterRole::Reject, cancel),
+            (FooterRole::Accept, confirm),
+        ])
     }
 }
 
@@ -627,60 +537,13 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((existing, handle)) = self.rename_thread_dialog.take()
-            && handle.is_open(cx)
-        {
-            if existing.read(cx).thread_id == thread_id {
-                handle.raise(cx);
-                self.rename_thread_dialog = Some((existing, handle));
-                return;
-            }
-            handle.reject(cx);
-        }
-
-        let panel = cx.entity().downgrade();
-        let opener_window = window.window_handle().window_id();
-        let view = cx.new(|_| RenameThreadDialogView {
-            panel: panel.clone(),
-            thread_id: thread_id.to_owned(),
-            opener_window,
-            fields_window: None,
-            draft: current_title.to_owned(),
-            input: None,
-            _input_sub: None,
-            committed: false,
-            dialog: None,
-        });
-        let mut spec =
-            DialogWindowSpec::titled(RENAME_THREAD_DIALOG_ID, "agent-rename-thread-08e33439");
-        spec.modality = Modality::Window;
-        let enter_view = view.downgrade();
-        spec.on_enter = Some(Rc::new(move |_, cx| {
-            let _ = enter_view.update(cx, |this, cx| this.commit(cx));
-        }));
-        let on_done = |panel: WeakEntity<AgentPanelView>,
-                       view: WeakEntity<RenameThreadDialogView>| {
-            Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = panel.update(cx, |this, cx| {
-                    if this
-                        .rename_thread_dialog
-                        .as_ref()
-                        .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
-                    {
-                        this.rename_thread_dialog = None;
-                        this.focus_panel(window, cx);
-                        cx.notify();
-                    }
-                });
-            })
-        };
-        spec.on_accept = Some(on_done(panel.clone(), view.downgrade()));
-        spec.on_reject = Some(on_done(panel, view.downgrade()));
-        if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
-            view.update(cx, |this, _| this.dialog = Some(handle.clone()));
-            self.rename_thread_dialog = Some((view, handle));
-        }
-        cx.notify();
+        self.open_name_prompt(
+            NamePrompt::RenameThread,
+            thread_id,
+            current_title,
+            window,
+            cx,
+        );
     }
 
     pub(super) fn open_create_group_dialog(
@@ -689,12 +552,33 @@ impl AgentPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((existing, handle)) = self.create_group_dialog.take()
+        self.open_name_prompt(NamePrompt::CreateGroup, thread_id, "", window, cx);
+    }
+
+    fn name_prompt_slot(
+        &mut self,
+        prompt: NamePrompt,
+    ) -> &mut Option<(Entity<NamePromptDialogView>, DialogWindowHandle)> {
+        match prompt {
+            NamePrompt::RenameThread => &mut self.rename_thread_dialog,
+            NamePrompt::CreateGroup => &mut self.create_group_dialog,
+        }
+    }
+
+    fn open_name_prompt(
+        &mut self,
+        prompt: NamePrompt,
+        thread_id: &str,
+        draft: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((existing, handle)) = self.name_prompt_slot(prompt).take()
             && handle.is_open(cx)
         {
             if existing.read(cx).thread_id == thread_id {
                 handle.raise(cx);
-                self.create_group_dialog = Some((existing, handle));
+                *self.name_prompt_slot(prompt) = Some((existing, handle));
                 return;
             }
             handle.reject(cx);
@@ -702,44 +586,44 @@ impl AgentPanelView {
 
         let panel = cx.entity().downgrade();
         let opener_window = window.window_handle().window_id();
-        let view = cx.new(|_| CreateGroupDialogView {
+        let view = cx.new(|_| NamePromptDialogView {
+            prompt,
             panel: panel.clone(),
             thread_id: thread_id.to_owned(),
             opener_window,
             fields_window: None,
-            draft: String::new(),
+            draft: draft.to_owned(),
             input: None,
             _input_sub: None,
             committed: false,
             dialog: None,
         });
-        let mut spec = DialogWindowSpec::titled(CREATE_GROUP_DIALOG_ID, "agent-create-group");
+        let texts = prompt.texts();
+        let mut spec = DialogWindowSpec::titled(texts.dialog_id, texts.title_ftl);
         spec.modality = Modality::Window;
         let enter_view = view.downgrade();
         spec.on_enter = Some(Rc::new(move |_, cx| {
             let _ = enter_view.update(cx, |this, cx| this.commit(cx));
         }));
-        let on_done = |panel: WeakEntity<AgentPanelView>,
-                       view: WeakEntity<CreateGroupDialogView>| {
-            Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = panel.update(cx, |this, cx| {
-                    if this
-                        .create_group_dialog
-                        .as_ref()
-                        .is_some_and(|(v, _)| Some(v) == view.upgrade().as_ref())
-                    {
-                        this.create_group_dialog = None;
-                        this.focus_panel(window, cx);
-                        cx.notify();
-                    }
-                });
-            })
-        };
-        spec.on_accept = Some(on_done(panel.clone(), view.downgrade()));
-        spec.on_reject = Some(on_done(panel, view.downgrade()));
+        let done_view = view.downgrade();
+        let on_done: DialogAction = Rc::new(move |window, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                let slot = this.name_prompt_slot(prompt);
+                if slot
+                    .as_ref()
+                    .is_some_and(|(v, _)| Some(v) == done_view.upgrade().as_ref())
+                {
+                    *slot = None;
+                    this.focus_panel(window, cx);
+                    cx.notify();
+                }
+            });
+        });
+        spec.on_accept = Some(on_done.clone());
+        spec.on_reject = Some(on_done);
         if let Some(handle) = open_dialog_window(window, cx, view.clone(), spec) {
             view.update(cx, |this, _| this.dialog = Some(handle.clone()));
-            self.create_group_dialog = Some((view, handle));
+            *self.name_prompt_slot(prompt) = Some((view, handle));
         }
         cx.notify();
     }

@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { kProtocolVersion } from "../src/protocol";
+import { initialize } from "./initialize";
 
 const { values } = parseArgs({
     options: {
@@ -16,28 +16,12 @@ if (!runtime || !bundle || !single) {
     process.exit(64);
 }
 const runs = Number(values.runs);
-const initialize = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
-    params: { protocolVersion: kProtocolVersion, hikariApiVersion: 1, buildId: "startup" } }) + "\n";
 
 async function msToInitialize(command: string[]): Promise<number> {
-    const began = performance.now();
-    const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "inherit", env: { PATH: process.env.PATH ?? "" } });
-    child.stdin.write(initialize);
-    child.stdin.flush();
-    const reader = child.stdout.getReader();
-    let text = "";
-    while (!text.includes("\n")) {
-        const { value, done } = await reader.read();
-        if (done)
-            break;
-        text += new TextDecoder().decode(value);
-    }
-    const elapsed = performance.now() - began;
-    child.stdin.end();
-    await child.exited;
+    const { text, elapsedMs } = await initialize(command, { hikariApiVersion: 1, buildId: "startup" });
     if (JSON.parse(text).id !== 1)
         throw new Error(`${command.join(" ")} didn't answer initialize: ${text}`);
-    return elapsed;
+    return elapsedMs;
 }
 
 async function median(command: string[]): Promise<number> {

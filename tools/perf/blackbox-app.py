@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
-import platform
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from blackbox_common import current_host, percentile
 
 DEFAULT_WORKLOADS: tuple[str, ...] = (
     "app.startup.new_user_folder",
@@ -50,6 +51,21 @@ OPEN_WORKLOAD_LINES: dict[str, int] = {
 
 MIB = 1024.0 * 1024.0
 
+ASS_HEADER = (
+    "[Script Info]\n"
+    "ScriptType: v4.00+\n"
+    "PlayResX: 1920\n"
+    "PlayResY: 1080\n\n"
+    "[V4+ Styles]\n"
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+    "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+    "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+    "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,"
+    "100,100,0,0,1,2,2,2,10,10,10,1\n\n"
+    "[Events]\n"
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+)
+
 
 @dataclass(frozen=True)
 class TraceEvent:
@@ -58,56 +74,46 @@ class TraceEvent:
     fields: dict[str, str]
 
 
-def nearest_rank(values: list[float], pct: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    if pct <= 0.0:
-        return ordered[0]
-    if pct >= 100.0:
-        return ordered[-1]
-    idx = max(0, min(len(ordered) - 1, math.ceil((pct / 100.0) * len(ordered)) - 1))
-    return ordered[idx]
-
-
 def median(values: list[float]) -> float:
     if not values:
         return 0.0
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    if len(ordered) % 2 == 1:
-        return ordered[mid]
-    return 0.5 * (ordered[mid - 1] + ordered[mid])
+    return statistics.median(values)
 
 
 def summarize(samples: list[float]) -> dict[str, Any]:
     return {
         "samples": len(samples),
         "p50": median(samples),
-        "p95": nearest_rank(samples, 95.0),
+        "p95": percentile(samples, 95.0) if samples else 0.0,
         "max": max(samples) if samples else 0.0,
     }
 
 
-def current_host() -> dict[str, Any]:
-    cpu = platform.processor() or platform.machine() or "unknown"
-    cpuinfo = Path("/proc/cpuinfo")
-    if cpuinfo.is_file():
-        for line in cpuinfo.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.lower().startswith("model name"):
-                _, _, rhs = line.partition(":")
-                if rhs.strip():
-                    cpu = rhs.strip()
-                    break
-    os_desc = f"{platform.system()} {platform.release()}".strip()
-    logical = os.cpu_count() or 1
-    compiler = f"python {platform.python_version()}"
+def single_run_benchmark(name: str, unit: str, samples: list[float]) -> dict[str, Any]:
+    summary = summarize(samples)
     return {
-        "cpu": cpu,
-        "logicalCores": logical,
-        "os": os_desc,
-        "compiler": compiler,
-        "fingerprint": f"{cpu}|{logical}|{os_desc}|{compiler}",
+        "name": name,
+        "unit": unit,
+        "p50": summary["p50"],
+        "p95": summary["p95"],
+        "max": summary["max"],
+        "p95SpreadPercent": 0.0,
+        "runs": [summary],
+    }
+
+
+def multi_run_benchmark(name: str, run_summaries: list[dict[str, Any]]) -> dict[str, Any]:
+    p95s = [r["p95"] for r in run_summaries]
+    min_p95 = min(p95s)
+    spread = ((max(p95s) - min_p95) / min_p95 * 100.0) if min_p95 > 0.0 else 0.0
+    return {
+        "name": name,
+        "unit": "ms",
+        "p50": median([r["p50"] for r in run_summaries]),
+        "p95": median(p95s),
+        "max": max(r["max"] for r in run_summaries),
+        "p95SpreadPercent": spread,
+        "runs": run_summaries,
     }
 
 
@@ -152,21 +158,7 @@ def parse_command_responses(path: Path) -> list[dict[str, Any]]:
 
 
 def write_ass_script(path: Path, line_count: int, mixed: bool = False) -> Path:
-    header = (
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        "PlayResX: 1920\n"
-        "PlayResY: 1080\n\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,"
-        "100,100,0,0,1,2,2,2,10,10,10,1\n\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
-    chunks = [header]
+    chunks = [ASS_HEADER]
     for i in range(line_count):
         start_s = i % 3600
         end_s = start_s + 1
@@ -187,21 +179,7 @@ def write_ass_script(path: Path, line_count: int, mixed: bool = False) -> Path:
 
 
 def write_karaoke_script(path: Path, line_count: int) -> Path:
-    header = (
-        "[Script Info]\n"
-        "ScriptType: v4.00+\n"
-        "PlayResX: 1920\n"
-        "PlayResY: 1080\n\n"
-        "[V4+ Styles]\n"
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,"
-        "100,100,0,0,1,2,2,2,10,10,10,1\n\n"
-        "[Events]\n"
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    )
-    chunks = [header]
+    chunks = [ASS_HEADER]
     for i in range(line_count):
         start_s = i % 3600
         end_s = start_s + 2
@@ -406,16 +384,7 @@ def run_quit_clean(app: Path, samples: int, timeout_s: float) -> dict[str, Any]:
                     if proc.poll() is None:
                         proc.kill()
                         proc.wait(timeout=5)
-    summary = summarize(quit_ms)
-    return {
-        "name": "blackbox.app.quit.clean",
-        "unit": "ms",
-        "p50": summary["p50"],
-        "p95": summary["p95"],
-        "max": summary["max"],
-        "p95SpreadPercent": 0.0,
-        "runs": [summary],
-    }
+    return single_run_benchmark("blackbox.app.quit.clean", "ms", quit_ms)
 
 
 def run_memory_trace(
@@ -455,18 +424,12 @@ def run_memory_trace(
             pss_samples.append(pss if pss > 0.0 else rss)
             rss_samples.append(rss)
             peak_samples.append(peak)
-    summary = summarize(pss_samples)
+    benchmark = single_run_benchmark(name, "MiB", pss_samples)
     return {
-        "name": name,
-        "unit": "MiB",
-        "p50": summary["p50"],
-        "p95": summary["p95"],
-        "max": summary["max"],
-        "p95SpreadPercent": 0.0,
-        "runs": [summary],
+        **benchmark,
         "observations": {
-            "pssMiBP50": summary["p50"],
-            "pssMiBP95": summary["p95"],
+            "pssMiBP50": benchmark["p50"],
+            "pssMiBP95": benchmark["p95"],
             "rssMiBP50": median(rss_samples),
             "peakRssMiBP50": median(peak_samples),
         },
@@ -543,15 +506,8 @@ def run_open_workload(
         durations_ms = all_ms[priming:]
         if not durations_ms:
             raise RuntimeError(f"{name}: no measured document.open_sync samples emitted")
-    summary = summarize(durations_ms)
     return {
-        "name": name,
-        "unit": "ms",
-        "p50": summary["p50"],
-        "p95": summary["p95"],
-        "max": summary["max"],
-        "p95SpreadPercent": 0.0,
-        "runs": [summary],
+        **single_run_benchmark(name, "ms", durations_ms),
         "observations": {"scriptLines": float(line_count)},
     }
 
@@ -589,20 +545,7 @@ def run_command_workload(
             if not samples_ms:
                 raise RuntimeError(f"{name}: no measured command responses emitted")
             run_summaries.append(summarize(samples_ms))
-    p50s = [r["p50"] for r in run_summaries]
-    p95s = [r["p95"] for r in run_summaries]
-    maxs = [r["max"] for r in run_summaries]
-    min_p95 = min(p95s)
-    spread = ((max(p95s) - min_p95) / min_p95 * 100.0) if min_p95 > 0.0 else 0.0
-    return {
-        "name": name,
-        "unit": "ms",
-        "p50": median(p50s),
-        "p95": median(p95s),
-        "max": max(maxs),
-        "p95SpreadPercent": spread,
-        "runs": run_summaries,
-    }
+    return multi_run_benchmark(name, run_summaries)
 
 
 def run_quit_unreachable_runtime(
@@ -677,19 +620,8 @@ def run_live_edit_keystroke(
             if not samples_ms:
                 raise RuntimeError("app.live_edit.keystroke.20k: no measured keystrokes emitted")
             run_summaries.append(summarize(samples_ms))
-    p50s = [r["p50"] for r in run_summaries]
-    p95s = [r["p95"] for r in run_summaries]
-    maxs = [r["max"] for r in run_summaries]
-    min_p95 = min(p95s)
-    spread = ((max(p95s) - min_p95) / min_p95 * 100.0) if min_p95 > 0.0 else 0.0
     return {
-        "name": "app.live_edit.keystroke.20k",
-        "unit": "ms",
-        "p50": median(p50s),
-        "p95": median(p95s),
-        "max": max(maxs),
-        "p95SpreadPercent": spread,
-        "runs": run_summaries,
+        **multi_run_benchmark("app.live_edit.keystroke.20k", run_summaries),
         "observations": {"scriptLines": 20_000.0, "videoAttached": 1.0 if video else 0.0},
     }
 

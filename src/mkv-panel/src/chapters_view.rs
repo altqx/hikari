@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontFeatures, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, Subscription, Window, accesskit, canvas, div, prelude::*,
-    px,
+    FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
+    ScrollHandle, SharedString, Subscription, Window, accesskit, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
@@ -18,6 +17,7 @@ use hikari_i18n::FluentArgs;
 use hikari_matroska::mux::chapters::ChapterSet;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, ScrollBar, TextField, scroll_area, theme_icon};
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
     DocumentSessionEntity, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
@@ -41,10 +41,6 @@ pub const EDIT_CHAPTERS_COMMAND: &str = "chapters.edit";
 const ROW_HEIGHT: f32 = 26.0;
 const NESTED_INDENT: f32 = 16.0;
 const TIME_WIDTH: f32 = 88.0;
-
-fn tnum() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
-}
 
 pub type SeekVideo = Arc<dyn Fn(WindowId, i64, &mut App) + Send + Sync>;
 
@@ -466,7 +462,7 @@ impl ChaptersPanelView {
                 div()
                     .w(px(TIME_WIDTH))
                     .flex_none()
-                    .font_features(tnum())
+                    .font_features(tabular_figures())
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(time),
             )

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{Context, Entity, EventEmitter, Global, SharedString};
+use gpui::{App, Context, Entity, EventEmitter, Global, SharedString};
 use hikari_document::{DocumentId, LineId};
 use hikari_seams::{
     ChapterMarker, EditorField, EditorFocusChannel, EditorFocusRequest, FontEnvironment,
@@ -13,12 +13,15 @@ use hikari_seams::{
     ProblemSeverity, RowMark, RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace,
     Timecodes, VideoMetadata,
 };
+use hikari_settings::SettingValue;
 use hikari_task_pool::TaskPool;
 
-use crate::adapters::{I18nEntity, SettingsEntity, SharedSessionEntity, WorkspaceEntity};
+use crate::adapters::{
+    DocumentSessionEntity, I18nEntity, SettingsEntity, SharedSessionEntity, WorkspaceEntity,
+};
 use crate::inline_overlay::InlineOverlayHost;
 use crate::occlusion::OverlayOcclusion;
-use crate::overlays::ToastHost;
+use crate::overlays::{ToastButton, ToastHost, ToastLevel};
 use crate::video_preview::{PreviewSource, VideoChange, VideoPreviews};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -517,3 +520,35 @@ global_entity_handle!(ProblemsHandle, ProblemsEntity);
 global_entity_handle!(ToastHandle, ToastHost);
 global_entity_handle!(InlineOverlayHandle, InlineOverlayHost);
 global_entity_handle!(OverlayOcclusionHandle, OverlayOcclusion);
+
+pub fn active_document_id(cx: &App) -> Option<DocumentId> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?;
+    workspace.0.read(cx).active_document()
+}
+
+pub fn active_session_entity(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?;
+    workspace.0.read(cx).active_session_entity()
+}
+
+pub fn post_toast(
+    level: ToastLevel,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    actions: Vec<ToastButton>,
+    cx: &mut App,
+) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        toasts.update(cx, |toasts, cx| {
+            toasts.push_notice_with_actions(level, title, text, actions, cx);
+        });
+    }
+}
+
+pub fn set_setting(id: &str, value: impl Into<SettingValue>, cx: &mut App) {
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        settings.update(cx, |settings, cx| {
+            let _ = settings.set(id, value, cx);
+        });
+    }
+}

@@ -372,6 +372,33 @@ fn stroke(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, width: f3
     }
 }
 
+pub fn add_circle(path: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
+    const CIRCLE_KAPPA: f32 = 0.552_284_8;
+    let k = r * CIRCLE_KAPPA;
+    path.move_to(point(px(cx + r), px(cy)));
+    path.cubic_bezier_to(
+        point(px(cx), px(cy + r)),
+        point(px(cx + r), px(cy + k)),
+        point(px(cx + k), px(cy + r)),
+    );
+    path.cubic_bezier_to(
+        point(px(cx - r), px(cy)),
+        point(px(cx - k), px(cy + r)),
+        point(px(cx - r), px(cy + k)),
+    );
+    path.cubic_bezier_to(
+        point(px(cx), px(cy - r)),
+        point(px(cx - r), px(cy - k)),
+        point(px(cx - k), px(cy - r)),
+    );
+    path.cubic_bezier_to(
+        point(px(cx + r), px(cy)),
+        point(px(cx + k), px(cy - r)),
+        point(px(cx + r), px(cy - k)),
+    );
+    path.close();
+}
+
 /// qt-final's `Chevron`: two 1.5 px strokes meeting in the middle, pointing down unless `up`.
 pub fn paint_chevron(window: &mut Window, bounds: Bounds<Pixels>, up: bool, colour: Rgba) {
     let w = f32::from(bounds.size.width);

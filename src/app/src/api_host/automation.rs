@@ -5,8 +5,7 @@ use std::rc::Rc;
 use futures::channel::oneshot;
 use gpui::{App, AsyncApp, Entity};
 use hikari_api::{
-    AutomationHost, DialogAnswer, DialogControlInfo, LuaRun, LuaScript, LuaStart, MacroInfo,
-    MacroRequest, MacroStart,
+    AutomationHost, DialogAnswer, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest, MacroStart,
 };
 use hikari_automation::script_file_name;
 use hikari_automation_ui::{
@@ -245,20 +244,7 @@ fn given_answer(answer: DialogAnswer) -> GivenAnswer {
             .map(|(name, value)| (name, dialog_value(&value)))
             .collect(),
         button: answer.button,
-        controls: answer
-            .controls
-            .into_iter()
-            .map(|control| hikari_automation_ui::DialogControlInfo {
-                name: control.name,
-                kind: control.kind,
-                label: control.label,
-                hint: control.hint,
-                items: control.items,
-                min: control.min,
-                max: control.max,
-                step: control.step,
-            })
-            .collect(),
+        controls: answer.controls,
     }
 }
 
@@ -275,21 +261,11 @@ fn dialog_value(value: &Value) -> DialogValue {
 }
 
 fn dialog_answer(answered: &RecordedDialogAnswer) -> DialogAnswer {
-    let controls = answered.controls.iter().map(|control| DialogControlInfo {
-        name: control.name.clone(),
-        kind: control.kind.clone(),
-        label: control.label.clone(),
-        hint: control.hint.clone(),
-        items: control.items.clone(),
-        min: control.min,
-        max: control.max,
-        step: control.step,
-    });
     DialogAnswer {
         key: answered.key.clone(),
         values: answered.json_values(),
         button: answered.button_label.clone(),
-        controls: controls.collect(),
+        controls: answered.controls.clone(),
     }
 }
 
@@ -317,10 +293,7 @@ pub(super) fn watch_macros(cx: &mut App) {
 }
 
 fn follow_macros(cx: &mut App) {
-    let Some(runtime) = cx
-        .try_global::<AutomationRuntimeHandle>()
-        .map(|handle| handle.0.clone())
-    else {
+    let Some(runtime) = runtime(cx) else {
         return;
     };
     let sub = cx.subscribe(&runtime, |_, event: &AutomationRuntimeEvent, cx| {

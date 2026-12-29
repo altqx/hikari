@@ -1,3 +1,5 @@
+use hikari_override_tags::format_fixed;
+
 use crate::format::parse_c_double;
 use crate::style::decode_colour;
 
@@ -248,17 +250,6 @@ pub fn parse_value(kind: Kind, value: &[u8]) -> Option<Values> {
     }
 }
 
-pub fn fixed(v: f64) -> String {
-    let mut s = format!("{v:.3}");
-    while s.ends_with('0') {
-        s.pop();
-    }
-    if s.ends_with('.') {
-        s.pop();
-    }
-    if s == "-0" { "0".to_owned() } else { s }
-}
-
 pub fn channel(v: f64) -> i32 {
     (v.round() as i64).clamp(0, 255) as i32
 }
@@ -284,6 +275,6 @@ pub fn format_values(kind: Kind, v: &[f64]) -> Vec<u8> {
             s.push(')');
             s.into_bytes()
         }
-        Kind::Number | Kind::Other => fixed(v[0]).into_bytes(),
+        Kind::Number | Kind::Other => format_fixed(v[0], 3).into_bytes(),
     }
 }

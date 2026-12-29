@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::effects_ops::{check_writable, refusal_error};
 use crate::host::ApiHost;
+use crate::operations::finish_edit;
 use crate::registry::{Api, ApiResult, Caller, errors, fail, fail_with};
 
 fn sources(params: &Value) -> Option<Vec<LineId>> {
@@ -134,24 +135,8 @@ fn change(
     let Some(mut answer) = answer else {
         return Ok(json!({ "revision": revision, "changed": false }));
     };
-    if caller.reviewed
-        && let (Some(review), Some(docs)) = (host.review.as_deref_mut(), host.documents.as_deref())
-        && let Some(session) = docs.session(id)
-    {
-        review.record_document_edit(
-            id,
-            &caller.id,
-            &caller.label,
-            name,
-            &before,
-            previous,
-            session,
-        );
-    }
-    if let Some(docs) = host.documents.as_deref_mut() {
-        docs.committed(id);
-    }
-    api.document_changed(host, id);
+    let before = caller.reviewed.then_some(before);
+    finish_edit(api, host, caller, id, name, before, previous);
     answer.insert("revision".to_owned(), json!(revision));
     Ok(Value::Object(answer))
 }

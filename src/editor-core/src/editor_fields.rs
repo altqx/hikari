@@ -1,188 +1,33 @@
-use hikari_ass::ass_time_text;
 use hikari_ass::legacy::{ass_time_milliseconds, is_canonical_ass_time};
-use hikari_seams::Timecodes;
-use hikari_subtitle::{DocumentTime, FrameRate, Line, SubtitleFormat};
+use hikari_ass::{ass_time_text, srt_time_text, tmp_time_text};
+use hikari_seams::{LegacyTimebase, Timecodes};
+use hikari_subtitle::{DocumentTime, FrameRate, Line, SubtitleFormat, micro_dvd_frame_time};
 
 use crate::text_projection::to_utf16;
 
-const CENTISECOND_MARGIN_MS: i32 = 5;
-
-/// Frame-start table in whole milliseconds matching legacy `LegacyTimebase`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LegacyTimebase {
-    timecodes: Vec<i32>,
-    fps: f32,
-}
-
-impl LegacyTimebase {
-    pub fn new(timecodes_ms: Vec<i32>, fps: f64) -> Self {
-        Self {
-            timecodes: timecodes_ms,
-            fps: fps as f32,
-        }
-    }
-
-    /// Adapts `hikari-seams` [`Timecodes`] into a [`LegacyTimebase`].
-    pub fn from_timecodes(timecodes: &Timecodes) -> Self {
-        match timecodes {
-            Timecodes::None => Self::default(),
-            Timecodes::Cfr {
-                fps_num,
-                fps_den,
-                frame_count,
-            } => {
-                let fps = if *fps_den > 0 {
-                    *fps_num as f64 / *fps_den as f64
-                } else {
-                    0.0
-                };
-                let count = (*frame_count).clamp(0, i64::from(i32::MAX)) as usize;
-                let mut pts = Vec::with_capacity(count);
-                for f in 0..count {
-                    pts.push(
-                        timecodes
-                            .ms_at_frame(f as i64)
-                            .unwrap_or(0)
-                            .clamp(0, i64::from(i32::MAX)) as i32,
-                    );
-                }
-                Self::new(pts, fps)
-            }
-            Timecodes::Vfr {
-                pts_ms,
-                default_frame_ms,
-            } => {
-                let fps = if *default_frame_ms > 0.0 {
-                    1000.0 / *default_frame_ms
-                } else {
-                    0.0
-                };
-                let pts = pts_ms
-                    .iter()
-                    .map(|&m| m.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
-                    .collect();
-                Self::new(pts, fps)
-            }
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.timecodes.is_empty() && self.fps <= 0.0
-    }
-
-    pub fn exact(&self) -> bool {
-        !self.timecodes.is_empty()
-    }
-
-    pub fn frame_count(&self) -> i32 {
-        self.timecodes.len() as i32
-    }
-
-    pub fn frame_duration(&self) -> f32 {
-        if self.fps > 0.0 {
-            1000.0 / self.fps
-        } else {
-            0.0
-        }
-    }
-
-    pub(crate) fn timecodes(&self) -> &[i32] {
-        &self.timecodes
-    }
-
-    pub(crate) fn fps(&self) -> f32 {
-        self.fps
-    }
-
-    pub fn ms_at(&self, frame: i32) -> i32 {
-        if frame < 0 || self.is_empty() {
-            return 0;
-        }
-        if self.timecodes.is_empty() {
-            return saturate_i32(f64::from(frame) * f64::from(self.frame_duration()));
-        }
-        let last = self.timecodes.len() as i32 - 1;
-        if frame <= last {
-            return self.timecodes[frame as usize];
-        }
-        saturate_i32(
-            f64::from(self.timecodes[last as usize])
-                + f64::from(frame - last) * f64::from(self.frame_duration()),
-        )
-    }
-
-    /// Returns the first frame whose start timestamp is at or after `ms`.
-    pub fn frame_at(&self, ms: i32) -> i32 {
-        if ms <= 0 || self.is_empty() {
-            return 0;
-        }
-        let estimate = if !self.timecodes.is_empty() {
-            let idx = self.timecodes.partition_point(|&t| t < ms);
-            if idx < self.timecodes.len() {
-                return idx as i32;
-            }
-            let last = self.timecodes.len() as i32 - 1;
-            f64::from(last)
-                + (f64::from(ms - self.timecodes[last as usize]) / f64::from(self.frame_duration()))
-                    .ceil()
-        } else {
-            (f64::from(ms) / f64::from(self.frame_duration())).ceil()
-        };
-        let mut frame = saturate_i32(estimate);
-        while frame < i32::MAX && self.ms_at(frame) < ms {
-            frame += 1;
-        }
-        while frame > 0 && self.ms_at(frame - 1) >= ms {
-            frame -= 1;
-        }
-        frame
-    }
-
-    pub fn frame_shown_at(&self, ms: i32) -> i32 {
-        if ms < 0 {
-            return 0;
-        }
-        let next = if ms < i32::MAX { ms + 1 } else { ms };
-        (self.frame_at(next) - 1).max(0)
-    }
-
-    pub fn clamp_frame(&self, frame: i32) -> i32 {
-        if frame < 0 {
-            return 0;
-        }
-        if self.frame_count() > 0 && frame >= self.frame_count() {
-            return self.frame_count() - 1;
-        }
-        frame
-    }
-
-    pub fn start_time_for(&self, frame: i32) -> i32 {
-        if frame <= 0 {
-            return 0;
-        }
-        let frame_time = self.ms_at(frame);
-        let prev_time = self.ms_at(frame - 1);
-        (prev_time + (frame_time - prev_time) / 2 + CENTISECOND_MARGIN_MS).min(frame_time)
-    }
-
-    pub fn end_time_for(&self, frame: i32) -> i32 {
-        if frame < 0 {
-            return 0;
-        }
-        let frame_time = self.ms_at(frame);
-        let next_time = self.ms_at(frame + 1);
-        (frame_time + (next_time - frame_time) / 2 + CENTISECOND_MARGIN_MS).min(next_time)
-    }
-}
-
-fn saturate_i32(v: f64) -> i32 {
-    if v >= f64::from(i32::MAX) {
-        i32::MAX
-    } else if v <= f64::from(i32::MIN) {
-        i32::MIN
+pub fn exact_timebase(timecodes: &Timecodes) -> LegacyTimebase {
+    let Timecodes::Cfr {
+        fps_num,
+        fps_den,
+        frame_count,
+    } = timecodes
+    else {
+        return LegacyTimebase::from_timecodes(timecodes);
+    };
+    let fps = if *fps_den > 0 {
+        *fps_num as f64 / *fps_den as f64
     } else {
-        v as i32
-    }
+        0.0
+    };
+    let starts = (0..(*frame_count).min(i64::from(i32::MAX)))
+        .map(|frame| {
+            timecodes
+                .ms_at_frame(frame)
+                .unwrap_or(0)
+                .clamp(0, i64::from(i32::MAX)) as i32
+        })
+        .collect();
+    LegacyTimebase::new(starts, fps)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,13 +49,6 @@ pub struct TypedTime {
     pub ms: i64,
     pub frame: Option<i64>,
     pub time_resolved: bool,
-}
-
-/// MicroDVD frame and resolved start timestamp in milliseconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MicroDvdTime {
-    pub frame: i64,
-    pub ms: i64,
 }
 
 /// Masked input grammar for a time field.
@@ -308,30 +146,12 @@ fn zero_it(ms: i64) -> i64 {
     (ms / 10) * 10
 }
 
-fn srt_time_text(ms: i64) -> String {
-    format!(
-        "{:02}:{:02}:{:02},{:03}",
-        ms / 3_600_000,
-        (ms / 60_000) % 60,
-        (ms / 1000) % 60,
-        ms % 1000
-    )
-}
-
-fn tmp_time_text(ms: i64) -> String {
-    format!(
-        "{:02}:{:02}:{:02}",
-        ms / 3_600_000,
-        (ms / 60_000) % 60,
-        (ms / 1000) % 60
-    )
-}
-
 fn raw_time_text(format: SubtitleFormat, ms: i64, frame: i64) -> String {
     let shown = ms.min(TIME_FIELD_MAX_MS);
+    let utf8 = |text: Vec<u8>| String::from_utf8_lossy(&text).into_owned();
     match format {
-        SubtitleFormat::Srt => srt_time_text(shown),
-        SubtitleFormat::TmPlayer => tmp_time_text(shown),
+        SubtitleFormat::Srt => utf8(srt_time_text(shown)),
+        SubtitleFormat::TmPlayer => utf8(tmp_time_text(shown)),
         SubtitleFormat::MicroDvd => frame.to_string(),
         SubtitleFormat::Mpl2 => (((ms as f32) * (10.0_f32 / 1000.0_f32)).ceil() as i64).to_string(),
         SubtitleFormat::Ass | SubtitleFormat::PlainText => ass_time_text(shown),
@@ -392,46 +212,6 @@ fn clock_time(text: &str, separator: u8, tail: usize, scale: i64) -> Option<i64>
         return None;
     };
     Some(hours * 3_600_000 + minutes * 60_000 + seconds * 1000 + rest * scale)
-}
-
-/// Converts a MicroDVD frame number to a [`DocumentTime`] using `rate` (round-half-away-from-zero).
-pub fn micro_dvd_frame_time(frame: i64, rate: Option<FrameRate>) -> Option<DocumentTime> {
-    let rate = rate?;
-    if rate.numerator <= 0 || rate.denominator <= 0 {
-        return None;
-    }
-    let num = i128::from(frame)
-        .checked_mul(i128::from(rate.denominator))?
-        .checked_mul(1_000_000)?;
-    let den = i128::from(rate.numerator);
-    let q = num / den;
-    let r = num % den;
-    let rounded = if r.abs() * 2 >= den {
-        if num >= 0 { q + 1 } else { q - 1 }
-    } else {
-        q
-    };
-    let us = i64::try_from(rounded).ok()?;
-    Some(DocumentTime::from_microseconds(us))
-}
-
-/// Rounds `ms` up to the next MicroDVD frame and returns both the frame and its start timestamp.
-pub fn micro_dvd_field_time(ms: i64, rate: Option<FrameRate>) -> Option<MicroDvdTime> {
-    let rate = rate?;
-    if rate.numerator <= 0 || rate.denominator <= 0 {
-        return None;
-    }
-    let ms = ms.max(0);
-    let num = i128::from(ms)
-        .checked_mul(1000)?
-        .checked_mul(i128::from(rate.numerator))?;
-    let den = i128::from(rate.denominator).checked_mul(1_000_000)?;
-    let frame = i64::try_from((num + den - 1) / den).ok()?;
-    let time = micro_dvd_frame_time(frame, Some(rate))?;
-    Some(MicroDvdTime {
-        frame,
-        ms: ms_of(time),
-    })
 }
 
 /// Formats a line's start, end, and duration for the editor's time controls.
@@ -767,9 +547,9 @@ fn clock_text(form: TimeFieldForm, ms: i64) -> Vec<u16> {
     let t = match form {
         TimeFieldForm::Srt => srt_time_text(ms),
         TimeFieldForm::TmPlayer => tmp_time_text(ms),
-        TimeFieldForm::Ass | TimeFieldForm::Number => ass_time_text(ms),
+        TimeFieldForm::Ass | TimeFieldForm::Number => ass_time_text(ms).into_bytes(),
     };
-    to_utf16(&t)
+    t.into_iter().map(u16::from).collect()
 }
 
 /// Returns the millisecond (or 1-unit) mouse step for `column` in `text`.

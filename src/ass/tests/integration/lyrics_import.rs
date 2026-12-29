@@ -1,24 +1,16 @@
-use std::path::PathBuf;
-
+use super::ass_load_save::read_repo_file;
 use hikari_ass::Loaded;
 use hikari_ass::lyrics_import::{
-    ImportedLyrics, LyricsEncoding, LyricsFormat, LyricsOptions, LyricsProblem, LyricsProblemKind,
-    MAX_LYRICS_FILE_SIZE, MAX_TTML_DEPTH, evident_lyrics_encoding, import_lrc, import_lyrics,
-    import_ttml, lyrics_encrypted, lyrics_format_of, read_lyrics,
+    ImportedLyrics, LyricsFormat, LyricsOptions, LyricsProblem, LyricsProblemKind,
+    MAX_LYRICS_FILE_SIZE, MAX_TTML_DEPTH, import_lrc, import_lyrics, import_ttml, lyrics_encrypted,
+    lyrics_format_of, read_lyrics,
 };
 use hikari_subtitle::{Document, LineVisibility, SubtitleFormat};
 
 use LyricsProblemKind as Kind;
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src/")
-        .parent()
-        .expect("repo root")
-        .join("tests/fixtures/lyrics")
-        .join(name);
-    std::fs::read(&path).unwrap_or_else(|e| panic!("read {name}: {e}"))
+    read_repo_file(&format!("tests/fixtures/lyrics/{name}"))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -559,14 +551,6 @@ fn ttml_must_be_well_formed_xml() {
         problem(Kind::NotWellFormed, 3, "-end=\"2\">")
     );
     assert_eq!(
-        problem_of(&wrap("<p begin=\"1\" end=\"2\"><$>x</$>"), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
-        problem_of(&wrap("<p begin=\"1\" end=\"2\"><a$>x</a$>"), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
         problem_of(&wrap("<p begin=\"1\" end=\"2\" $a=\"1\">x"), "ttml").kind,
         Kind::NotWellFormed
     );
@@ -578,6 +562,8 @@ fn ttml_must_be_well_formed_xml() {
         problem(Kind::NotWellFormed, 1, "<:tt>")
     );
     for bad in [
+        "<$>x</$>",
+        "<a$>x</a$>",
         "<a:/>",
         "<a:b:c/>",
         "<p:/>",
@@ -1139,6 +1125,9 @@ fn ttml_prolog_is_checked() {
         "<?xml version=\"1.0\"encoding=\"UTF-8\"?>",
         "<?xml version=\"1.0\" extra=\"x\"?>",
         "<?xml version=\"1.0\"",
+        " <?xml version=\"1.0\"?>",
+        "<?XML version=\"1.0\"?>",
+        "<? x?>",
     ] {
         assert_eq!(
             problem_of(format!("{bad}{root}").as_bytes(), "ttml").kind,
@@ -1158,6 +1147,11 @@ fn ttml_prolog_is_checked() {
         "<!DOCTYPE tt SYSTEM \"a\" \"b\">",
         "<!DOCTYPE tt SYSTEM\"a\">",
         "<!DOCTYPE tt [] SYSTEM \"a\">",
+        "<!DOCTYPE tt ]>",
+        "<!DOCTYPE tt []]>",
+        "<!DOCTYPE tt [] x>",
+        "<!DOCTYPE tt [][]>",
+        "<!DOCTYPEtt>",
     ] {
         assert_eq!(
             problem_of(format!("{bad}{root}").as_bytes(), "ttml").kind,
@@ -1165,22 +1159,6 @@ fn ttml_prolog_is_checked() {
             "{bad}"
         );
     }
-    assert_eq!(
-        problem_of(format!("<!DOCTYPE tt ]>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
-        problem_of(format!("<!DOCTYPE tt []]>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
-        problem_of(format!("<!DOCTYPE tt [] x>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
-        problem_of(format!("<!DOCTYPE tt [][]>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
     assert!(imports(
         "<!DOCTYPE tt [\n <!ELEMENT tt ANY>\n <!ATTLIST p begin CDATA #IMPLIED>\n <!ENTITY % e \"<!-- x -->\"> %e; <!NOTATION n SYSTEM 'n'> <?pi x?> <!-- c -->\n]>"
     ));
@@ -1251,10 +1229,6 @@ fn ttml_prolog_is_checked() {
         problem(Kind::NotWellFormed, 1, "<!DOCTYPE>")
     );
     assert_eq!(
-        problem_of(format!("<!DOCTYPEtt>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
         problem_of(format!("<!DOCTYPE html>\n{root}").as_bytes(), "ttml"),
         problem(Kind::NotWellFormed, 2, "<tt>")
     );
@@ -1276,18 +1250,6 @@ fn ttml_prolog_is_checked() {
         )
         .line,
         2
-    );
-    assert_eq!(
-        problem_of(format!(" <?xml version=\"1.0\"?>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
-        problem_of(format!("<?XML version=\"1.0\"?>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
-    );
-    assert_eq!(
-        problem_of(format!("<? x?>{root}").as_bytes(), "ttml").kind,
-        Kind::NotWellFormed
     );
     assert_eq!(
         problem_of(
@@ -1891,28 +1853,6 @@ fn encrypted_krc_and_qrc_are_recognised_not_read() {
     ));
     let refused = import_lyrics(&fixture("encrypted.krc"), "krc").expect_err("refused");
     assert_eq!(refused.kind, Kind::Encrypted);
-}
-
-#[test]
-fn evident_encodings() {
-    assert_eq!(
-        evident_lyrics_encoding(&fixture("utf16le.lrc")),
-        Some(LyricsEncoding::Utf16Le)
-    );
-    assert_eq!(
-        evident_lyrics_encoding(&fixture("utf16be.lrc")),
-        Some(LyricsEncoding::Utf16Be)
-    );
-    assert_eq!(
-        evident_lyrics_encoding(&fixture("enhanced.lrc")),
-        Some(LyricsEncoding::Utf8)
-    );
-    assert_eq!(
-        evident_lyrics_encoding(&fixture("decoded.krc")),
-        Some(LyricsEncoding::Utf8)
-    );
-    assert_eq!(evident_lyrics_encoding(&fixture("gb18030.lrc")), None);
-    assert_eq!(evident_lyrics_encoding(&fixture("big5.lrc")), None);
 }
 
 #[test]

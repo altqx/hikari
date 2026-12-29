@@ -70,6 +70,35 @@ impl fmt::Display for FfmpegError {
 
 impl std::error::Error for FfmpegError {}
 
+fn io_error(path: &Path) -> impl Fn(io::Error) -> FfmpegError + '_ {
+    move |e| FfmpegError::Io {
+        path: path.to_path_buf(),
+        reason: e.to_string(),
+    }
+}
+
+fn not_started(tool: &str) -> impl Fn(io::Error) -> FfmpegError + '_ {
+    move |e| FfmpegError::ToolNotStarted {
+        tool: tool.to_owned(),
+        reason: e.to_string(),
+    }
+}
+
+fn check_finished(tool: &str, end: ToolEnd, stderr: &[u8]) -> Result<(), FfmpegError> {
+    match end {
+        ToolEnd::Exited(status) if status.success() => Ok(()),
+        ToolEnd::Exited(status) => Err(FfmpegError::ToolFailed {
+            tool: tool.to_owned(),
+            code: status.code().unwrap_or(1),
+            detail: String::from_utf8_lossy(stderr).trim().to_owned(),
+        }),
+        ToolEnd::Cancelled => Err(FfmpegError::Cancelled),
+        ToolEnd::TimedOut | ToolEnd::Stopped => Err(FfmpegError::ToolTimedOut {
+            tool: tool.to_owned(),
+        }),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FfmpegTools {
     pub ffmpeg: PathBuf,
@@ -213,10 +242,7 @@ pub fn safe_path_arg(file: &Path) -> Result<String, FfmpegError> {
             "Path cannot be empty.".to_owned(),
         ));
     }
-    let abs = path::absolute(file).map_err(|e| FfmpegError::Io {
-        path: file.to_path_buf(),
-        reason: e.to_string(),
-    })?;
+    let abs = path::absolute(file).map_err(io_error(file))?;
     let text = abs.to_string_lossy().into_owned();
     if text.bytes().any(|b| b == 0) {
         return Err(FfmpegError::InvalidInput(
@@ -359,33 +385,18 @@ pub fn ffmpeg_version(ffmpeg: &Path) -> Result<String, FfmpegError> {
         }
         ControlFlow::Continue(())
     })
-    .map_err(|e| FfmpegError::ToolNotStarted {
-        tool: "ffmpeg".to_owned(),
-        reason: e.to_string(),
-    })?;
-    match end {
-        ToolEnd::Exited(status) if status.success() => {
-            let text = String::from_utf8_lossy(&stdout);
-            let first = text.lines().next().unwrap_or("").trim().to_owned();
-            if first.is_empty() {
-                return Err(FfmpegError::ToolFailed {
-                    tool: "ffmpeg".to_owned(),
-                    code: 0,
-                    detail: "empty version output".to_owned(),
-                });
-            }
-            Ok(first)
-        }
-        ToolEnd::Exited(status) => Err(FfmpegError::ToolFailed {
+    .map_err(not_started("ffmpeg"))?;
+    check_finished("ffmpeg", end, b"")?;
+    let text = String::from_utf8_lossy(&stdout);
+    let first = text.lines().next().unwrap_or("").trim().to_owned();
+    if first.is_empty() {
+        return Err(FfmpegError::ToolFailed {
             tool: "ffmpeg".to_owned(),
-            code: status.code().unwrap_or(1),
-            detail: String::new(),
-        }),
-        ToolEnd::Cancelled => Err(FfmpegError::Cancelled),
-        ToolEnd::TimedOut | ToolEnd::Stopped => Err(FfmpegError::ToolTimedOut {
-            tool: "ffmpeg".to_owned(),
-        }),
+            code: 0,
+            detail: "empty version output".to_owned(),
+        });
     }
+    Ok(first)
 }
 
 /// Probes streams, format metadata, and chapters via `ffprobe` (argv-only).
@@ -429,22 +440,9 @@ pub fn probe_media(
         target.extend_from_slice(&bytes[..room.min(bytes.len())]);
         ControlFlow::Continue(())
     })
-    .map_err(|e| FfmpegError::ToolNotStarted {
-        tool: "ffprobe".to_owned(),
-        reason: e.to_string(),
-    })?;
-    match end {
-        ToolEnd::Exited(status) if status.success() => parse_ffprobe_json(&stdout),
-        ToolEnd::Exited(status) => Err(FfmpegError::ToolFailed {
-            tool: "ffprobe".to_owned(),
-            code: status.code().unwrap_or(1),
-            detail: String::from_utf8_lossy(&stderr).trim().to_owned(),
-        }),
-        ToolEnd::Cancelled => Err(FfmpegError::Cancelled),
-        ToolEnd::TimedOut | ToolEnd::Stopped => Err(FfmpegError::ToolTimedOut {
-            tool: "ffprobe".to_owned(),
-        }),
-    }
+    .map_err(not_started("ffprobe"))?;
+    check_finished("ffprobe", end, &stderr)?;
+    parse_ffprobe_json(&stdout)
 }
 
 pub fn parse_ffprobe_json(bytes: &[u8]) -> Result<MediaProbe, FfmpegError> {
@@ -906,24 +904,15 @@ pub fn burn_clip_fast_ffmpeg(
     cancel: Option<&AtomicBool>,
     mut on_progress: impl FnMut(u8),
 ) -> Result<BurnClipOutcome, FfmpegError> {
-    let stage_dir = TempDir::create("hikarisub-burn")?;
+    let stage_dir = TempDir::create("hikarisub-burn").map_err(io_error(&env::temp_dir()))?;
     let fonts_dir = stage_dir.path.join("fonts");
-    fs::create_dir_all(&fonts_dir).map_err(|e| FfmpegError::Io {
-        path: fonts_dir.clone(),
-        reason: e.to_string(),
-    })?;
+    fs::create_dir_all(&fonts_dir).map_err(io_error(&fonts_dir))?;
     let sub_path = stage_dir.path.join("sub.ass");
-    fs::write(&sub_path, &params.ass_bytes).map_err(|e| FfmpegError::Io {
-        path: sub_path,
-        reason: e.to_string(),
-    })?;
+    fs::write(&sub_path, &params.ass_bytes).map_err(io_error(&sub_path))?;
     for (idx, font) in params.fonts.iter().enumerate() {
         let safe_name = sanitize_ascii_filename(&font.name, idx);
         let dest = fonts_dir.join(safe_name);
-        fs::write(&dest, &font.bytes).map_err(|e| FfmpegError::Io {
-            path: dest,
-            reason: e.to_string(),
-        })?;
+        fs::write(&dest, &font.bytes).map_err(io_error(&dest))?;
     }
 
     let staged = StagedOutput::for_target(&params.output, params.format.extension())?;
@@ -1075,10 +1064,7 @@ pub fn burn_clip_piped_bgra(
                     if err.kind() == io::ErrorKind::BrokenPipe {
                         break;
                     }
-                    return Err(FfmpegError::Io {
-                        path: PathBuf::from("pipe:0"),
-                        reason: err.to_string(),
-                    });
+                    return Err(io_error(Path::new("pipe:0"))(err));
                 }
                 idx += 1;
             }
@@ -1098,29 +1084,12 @@ pub fn burn_clip_piped_bgra(
             ControlFlow::Continue(())
         },
     )
-    .map_err(|e| FfmpegError::ToolNotStarted {
-        tool: "ffmpeg".to_owned(),
-        reason: e.to_string(),
-    })?;
+    .map_err(not_started("ffmpeg"))?;
 
-    match end {
-        ToolEnd::Cancelled => return Err(FfmpegError::Cancelled),
-        ToolEnd::TimedOut | ToolEnd::Stopped => {
-            return Err(FfmpegError::ToolTimedOut {
-                tool: "ffmpeg".to_owned(),
-            });
-        }
-        ToolEnd::Exited(status) => {
-            feed_result?;
-            if !status.success() {
-                return Err(FfmpegError::ToolFailed {
-                    tool: "ffmpeg".to_owned(),
-                    code: status.code().unwrap_or(1),
-                    detail: String::from_utf8_lossy(&stderr_tail).trim().to_owned(),
-                });
-            }
-        }
+    if matches!(end, ToolEnd::Exited(_)) {
+        feed_result?;
     }
+    check_finished("ffmpeg", end, &stderr_tail)?;
 
     let bytes = staged.commit(&params.output)?;
     Ok(BurnClipOutcome {
@@ -1175,23 +1144,9 @@ fn run_ffmpeg_progress_with_offset(
         );
         ControlFlow::Continue(())
     })
-    .map_err(|e| FfmpegError::ToolNotStarted {
-        tool: "ffmpeg".to_owned(),
-        reason: e.to_string(),
-    })?;
+    .map_err(not_started("ffmpeg"))?;
 
-    match end {
-        ToolEnd::Exited(status) if status.success() => Ok(()),
-        ToolEnd::Exited(status) => Err(FfmpegError::ToolFailed {
-            tool: "ffmpeg".to_owned(),
-            code: status.code().unwrap_or(1),
-            detail: String::from_utf8_lossy(&stderr_tail).trim().to_owned(),
-        }),
-        ToolEnd::Cancelled => Err(FfmpegError::Cancelled),
-        ToolEnd::TimedOut | ToolEnd::Stopped => Err(FfmpegError::ToolTimedOut {
-            tool: "ffmpeg".to_owned(),
-        }),
-    }
+    check_finished("ffmpeg", end, &stderr_tail)
 }
 
 fn handle_progress_chunk_with_offset(
@@ -1262,12 +1217,12 @@ fn sanitize_ascii_filename(raw: &str, idx: usize) -> String {
     }
 }
 
-struct TempDir {
-    path: PathBuf,
+pub struct TempDir {
+    pub path: PathBuf,
 }
 
 impl TempDir {
-    fn create(prefix: &str) -> Result<Self, FfmpegError> {
+    pub fn create(prefix: &str) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..1000 {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -1281,18 +1236,13 @@ impl TempDir {
             match builder.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => {
-                    return Err(FfmpegError::Io {
-                        path,
-                        reason: e.to_string(),
-                    });
-                }
+                Err(e) => return Err(e),
             }
         }
-        Err(FfmpegError::Io {
-            path: env::temp_dir(),
-            reason: "Could not allocate temporary staging directory.".to_owned(),
-        })
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "Could not allocate temporary staging directory.",
+        ))
     }
 }
 
@@ -1312,10 +1262,7 @@ impl StagedOutput {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let parent = target.parent().unwrap_or_else(|| Path::new("."));
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| FfmpegError::Io {
-                path: parent.to_path_buf(),
-                reason: e.to_string(),
-            })?;
+            fs::create_dir_all(parent).map_err(io_error(parent))?;
         }
         let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = parent.join(format!(".hikari-tmp-{}-{seq}.{ext}", std::process::id()));
@@ -1327,15 +1274,9 @@ impl StagedOutput {
 
     fn commit(mut self, target: &Path) -> Result<u64, FfmpegError> {
         let bytes = fs::metadata(&self.path)
-            .map_err(|e| FfmpegError::Io {
-                path: self.path.clone(),
-                reason: e.to_string(),
-            })?
+            .map_err(io_error(&self.path))?
             .len();
-        fs::rename(&self.path, target).map_err(|e| FfmpegError::Io {
-            path: target.to_path_buf(),
-            reason: e.to_string(),
-        })?;
+        fs::rename(&self.path, target).map_err(io_error(target))?;
         self.committed = true;
         Ok(bytes)
     }

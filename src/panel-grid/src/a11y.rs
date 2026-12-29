@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use gpui::{Bounds, Pixels, SharedString};
@@ -8,15 +7,8 @@ use hikari_a11y::core::{
 use hikari_grid_core::{FoldState as GridFoldState, GridColumn, ShownRow};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 
+use crate::context_menu::counted;
 use crate::view::GridView;
-
-thread_local! {
-    static BUNDLED_I18N: OnceCell<I18n> = const { OnceCell::new() };
-}
-
-pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
-    BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
-}
 
 const MARK_NOTE: &str = "\u{FFFC}";
 
@@ -65,7 +57,7 @@ impl GridA11yStrings {
         for count in counts {
             self.qc_notes
                 .entry(count)
-                .or_insert_with(|| counted(i18n, "grid-qc-note-s", count));
+                .or_insert_with(|| counted(i18n, "grid-qc-note-s", count).into());
         }
     }
 
@@ -73,7 +65,7 @@ impl GridA11yStrings {
         for count in counts {
             self.notes
                 .entry(count)
-                .or_insert_with(|| counted(i18n, "grid-note-s", count));
+                .or_insert_with(|| counted(i18n, "grid-note-s", count).into());
         }
     }
 
@@ -88,12 +80,6 @@ impl GridA11yStrings {
     pub(crate) fn marked_by(&self, note: &str) -> String {
         self.marked_by.replace(MARK_NOTE, note)
     }
-}
-
-fn counted(i18n: &I18n, id: &str, count: usize) -> SharedString {
-    let mut args = FluentArgs::new();
-    args.set("count", FluentValue::from(count as i64));
-    i18n.format(id, &args).into()
 }
 
 fn shown_count(words: &HashMap<usize, SharedString>, count: usize) -> String {

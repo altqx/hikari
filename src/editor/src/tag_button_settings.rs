@@ -13,7 +13,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     I18nEntity, I18nHandle, LocaleDirectionExt as _, SettingsHandle, SettingsPageRegistry,
-    program_direction,
+    measured, program_direction,
 };
 
 use crate::tag_buttons::{TagButtonSettingsList, tag_button_accessible_name};
@@ -307,18 +307,11 @@ impl TagButtonSettingsView {
             .flex()
             .flex_row_for(program_direction(cx))
             .gap(px(2.0))
-            .child(measured(&self.add_at, add))
-            .child(measured(&self.edit_at, edit))
+            .child(measured(&self.add_at, div().child(add)))
+            .child(measured(&self.edit_at, div().child(edit)))
             .children([up, down, remove])
             .into_any_element()
     }
-}
-
-fn measured(at: &ButtonBounds, button: ToolButton) -> impl IntoElement + use<> {
-    let at = Rc::clone(at);
-    div()
-        .on_children_prepainted(move |children, _, _| at.set(children.first().copied()))
-        .child(button)
 }
 
 impl Render for TagButtonSettingsView {

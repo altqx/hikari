@@ -289,6 +289,10 @@ fn trimmed(s: &str) -> &str {
 }
 
 pub(crate) fn parse_f64_prefix(s: &str) -> Option<(f64, usize)> {
+    scan_f64_prefix(s).filter(|(value, _)| value.is_finite())
+}
+
+pub(crate) fn scan_f64_prefix(s: &str) -> Option<(f64, usize)> {
     let bytes = s.as_bytes();
     let mut i = 0;
     if i < bytes.len() && bytes[i] == b'-' {
@@ -325,8 +329,7 @@ pub(crate) fn parse_f64_prefix(s: &str) -> Option<(f64, usize)> {
             i = save;
         }
     }
-    let value: f64 = s[..i].parse().ok()?;
-    value.is_finite().then_some((value, i))
+    Some((s[..i].parse().ok()?, i))
 }
 
 fn number(s: &str) -> Option<f64> {

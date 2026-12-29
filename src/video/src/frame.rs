@@ -548,6 +548,25 @@ pub trait VideoDecoder: Send {
     }
 }
 
+pub fn packed_bgra(mut rows: Vec<u8>, width: u32, height: u32, stride: usize) -> Option<Vec<u8>> {
+    let row = usize::try_from(width).ok()?.checked_mul(4)?;
+    let height = usize::try_from(height).ok()?;
+    let total = row.checked_mul(height)?;
+    if stride == row {
+        if rows.len() < total {
+            return None;
+        }
+        rows.truncate(total);
+        return Some(rows);
+    }
+    let mut out = Vec::with_capacity(total);
+    for y in 0..height {
+        let start = y.checked_mul(stride)?;
+        out.extend_from_slice(rows.get(start..start.checked_add(row)?)?);
+    }
+    Some(out)
+}
+
 /// Reads the tracks of a video before it is opened, so that the user can choose one.
 pub trait VideoProber: Send + Sync + 'static {
     /// `go_on` returns false to cancel.
@@ -588,5 +607,19 @@ pub trait VideoDecoderFactory: Send + Sync + 'static {
     /// `None` if this opens videos without telling their tracks first.
     fn prober(&self) -> Option<Arc<dyn VideoProber>> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packed_bgra;
+
+    #[test]
+    fn packed_bgra_truncates_slack_bytes_when_stride_matches_row() {
+        let mut raw = vec![0xAAu8; 4 * 2 * 4 + 16];
+        raw[0] = 0x11;
+        let out = packed_bgra(raw, 4, 2, 16).unwrap();
+        assert_eq!(out.len(), 32);
+        assert_eq!(out[0], 0x11);
     }
 }

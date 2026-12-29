@@ -432,7 +432,7 @@ impl McpResponseReader {
 
     pub fn push(&mut self, bytes: &[u8]) {
         self.buffer.extend_from_slice(bytes);
-        let trimmed = trim_ascii(&self.buffer);
+        let trimmed = self.buffer.trim_ascii();
         if trimmed.starts_with(b"{") || trimmed.starts_with(b"[") {
             let Ok(parsed) = serde_json::from_slice::<Value>(trimmed) else {
                 return;
@@ -450,32 +450,14 @@ impl McpResponseReader {
         while let Some(pos) = self.buffer.iter().position(|&b| b == b'\n') {
             let line = self.buffer[..pos].to_vec();
             self.buffer.drain(..=pos);
-            let trimmed = trim_ascii(&line);
+            let trimmed = line.trim_ascii();
             if let Some(rest) = trimmed.strip_prefix(b"data:")
-                && let Ok(parsed) = serde_json::from_slice::<Value>(trim_ascii(rest))
+                && let Ok(parsed) = serde_json::from_slice::<Value>(rest.trim_ascii())
             {
                 (self.on_message)(parsed);
             }
         }
     }
-}
-
-fn trim_ascii(mut s: &[u8]) -> &[u8] {
-    while let Some(&first) = s.first() {
-        if first.is_ascii_whitespace() {
-            s = &s[1..];
-        } else {
-            break;
-        }
-    }
-    while let Some(&last) = s.last() {
-        if last.is_ascii_whitespace() {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
-        }
-    }
-    s
 }
 
 pub fn mcp_call_params(
@@ -896,7 +878,7 @@ impl<K: KeyStore + Send + 'static> McpClients<K> {
                     MCP_CALL_OPERATION,
                     &gate_params,
                     req,
-                    Box::new(move |admitted| {
+                    Box::new(move |admitted, _| {
                         traffic.lock().expect("traffic mutex").admit(tool_c, args_c);
                         admitted.respond(json!({}));
                     }),

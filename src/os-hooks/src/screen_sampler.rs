@@ -4,23 +4,11 @@ use hikari_editor_core::{
     PointerSample, PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, ScreenSamplerBackend, TagColour,
 };
 
-/// Result delivered asynchronously by a user-initiated xdg-desktop-portal `PickColor` call.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PortalPickOutcome {
-    Response {
-        code: u32,
-        red: f64,
-        green: f64,
-        blue: f64,
-    },
-    TransportError(String),
-}
-
 /// Native L1 implementation of [`ScreenSamplerBackend`] for X11 (`x11rb`), Wayland (`ashpd` portal), and Windows (GDI).
 pub struct NativeScreenSampler {
     platform: String,
     wayland_session: bool,
-    portal_rx: Option<Receiver<PortalPickOutcome>>,
+    portal_rx: Option<Receiver<PortalPickResult>>,
     #[cfg(target_os = "linux")]
     x11: Option<linux::X11Connection>,
 }
@@ -41,24 +29,6 @@ impl NativeScreenSampler {
     pub fn from_env() -> Self {
         let (platform, wayland_session) = detect_platform_from_env();
         Self::new(platform, wayland_session)
-    }
-
-    /// Polls for a completed user-initiated portal colour pick without blocking.
-    pub fn try_take_portal_outcome(&mut self) -> Option<PortalPickOutcome> {
-        let rx = self.portal_rx.as_ref()?;
-        match rx.try_recv() {
-            Ok(outcome) => {
-                self.portal_rx = None;
-                Some(outcome)
-            }
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                self.portal_rx = None;
-                Some(PortalPickOutcome::TransportError(
-                    "portal pick worker exited without a response".to_owned(),
-                ))
-            }
-        }
     }
 
     #[cfg(target_os = "linux")]
@@ -159,26 +129,26 @@ impl ScreenSamplerBackend for NativeScreenSampler {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = &mut self.portal_rx;
-            let _ = mpsc::channel::<PortalPickOutcome>;
+            let _ = mpsc::channel::<PortalPickResult>;
             Err("xdg-desktop-portal PickColor is Linux-only".to_owned())
         }
     }
 
     fn poll_portal_pick(&mut self) -> Option<PortalPickResult> {
-        self.try_take_portal_outcome().map(|outcome| match outcome {
-            PortalPickOutcome::Response {
-                code,
-                red,
-                green,
-                blue,
-            } => PortalPickResult::Response {
-                code,
-                red,
-                green,
-                blue,
-            },
-            PortalPickOutcome::TransportError(msg) => PortalPickResult::TransportError(msg),
-        })
+        let rx = self.portal_rx.as_ref()?;
+        match rx.try_recv() {
+            Ok(result) => {
+                self.portal_rx = None;
+                Some(result)
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.portal_rx = None;
+                Some(PortalPickResult::TransportError(
+                    "portal pick worker exited without a response".to_owned(),
+                ))
+            }
+        }
     }
 
     fn poll_pointer(&mut self) -> Vec<PointerSample> {
@@ -364,7 +334,9 @@ mod linux {
 
     use ashpd::desktop::screenshot::ScreenshotProxy;
     use ashpd::desktop::{Color, ResponseError};
-    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, TagColour};
+    use hikari_editor_core::{
+        PointerSample, PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, TagColour,
+    };
     use x11rb::connection::Connection as _;
     use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
@@ -373,9 +345,7 @@ mod linux {
     };
     use x11rb::rust_connection::RustConnection;
 
-    use super::{
-        PixelLayout, PortalPickOutcome, clamp_patch_rect, decode_masked_patch, empty_patch,
-    };
+    use super::{PixelLayout, clamp_patch_rect, decode_masked_patch, empty_patch};
 
     #[derive(Clone)]
     pub struct X11Connection {
@@ -539,34 +509,34 @@ mod linux {
         })
     }
 
-    pub fn run_user_initiated_portal_pick() -> PortalPickOutcome {
+    pub fn run_user_initiated_portal_pick() -> PortalPickResult {
         futures_lite::future::block_on(async {
             let request = match Color::pick().send().await {
                 Ok(request) => request,
-                Err(err) => return PortalPickOutcome::TransportError(err.to_string()),
+                Err(err) => return PortalPickResult::TransportError(err.to_string()),
             };
             match request.response() {
-                Ok(color) => PortalPickOutcome::Response {
+                Ok(color) => PortalPickResult::Response {
                     code: 0,
                     red: color.red(),
                     green: color.green(),
                     blue: color.blue(),
                 },
                 Err(ashpd::Error::Response(ResponseError::Cancelled)) => {
-                    PortalPickOutcome::Response {
+                    PortalPickResult::Response {
                         code: 1,
                         red: 0.0,
                         green: 0.0,
                         blue: 0.0,
                     }
                 }
-                Err(ashpd::Error::Response(ResponseError::Other)) => PortalPickOutcome::Response {
+                Err(ashpd::Error::Response(ResponseError::Other)) => PortalPickResult::Response {
                     code: 2,
                     red: 0.0,
                     green: 0.0,
                     blue: 0.0,
                 },
-                Err(err) => PortalPickOutcome::TransportError(err.to_string()),
+                Err(err) => PortalPickResult::TransportError(err.to_string()),
             }
         })
     }

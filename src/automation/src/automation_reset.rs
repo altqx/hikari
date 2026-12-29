@@ -1,10 +1,11 @@
+use hikari_document::atomic_write;
 use hikari_package_info::{compare_semver, parse_semver};
+use hikari_settings::user_folder::{is_safe_relative_path, remove_empty_dirs, sha256_hex_file};
 use serde_json::Value as JsonValue;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 pub const AUTOMATION_RESET_VERSION: &str = "0.1.0-beta.4";
 
@@ -217,21 +218,6 @@ pub fn automation_reset_due(enabled: bool, version: &str) -> bool {
     compare_semver(&running, &gate).is_ge()
 }
 
-fn sha256_hex_bytes(data: &[u8]) -> String {
-    let digest = Sha256::digest(data);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
-}
-
-fn sha256_hex_file(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    Some(sha256_hex_bytes(&bytes))
-}
-
 fn entries_of(folder: &Path) -> Vec<String> {
     let Ok(rd) = fs::read_dir(folder) else {
         return Vec::new();
@@ -242,31 +228,6 @@ fn entries_of(folder: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-fn is_safe_relative_path(rel: &str) -> bool {
-    if rel.is_empty()
-        || rel.contains('\\')
-        || rel.contains('\0')
-        || rel.starts_with('/')
-        || rel.ends_with('/')
-    {
-        return false;
-    }
-    if rel
-        .split('/')
-        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
-    {
-        return false;
-    }
-    let mut saw_normal = false;
-    for comp in Path::new(rel).components() {
-        match comp {
-            Component::Normal(seg) if !seg.is_empty() => saw_normal = true,
-            _ => return false,
-        }
-    }
-    saw_normal
 }
 
 fn seeded_versions(root: &Path) -> BTreeMap<String, String> {
@@ -347,46 +308,9 @@ fn only_seeded_files(root: &Path) -> Vec<String> {
     }
 }
 
-fn remove_empty_folders(folder: &Path) {
-    let Ok(rd) = fs::read_dir(folder) else {
-        return;
-    };
-    for entry in rd.filter_map(Result::ok) {
-        let path = entry.path();
-        if let Ok(meta) = fs::symlink_metadata(&path)
-            && !meta.file_type().is_symlink()
-            && meta.is_dir()
-        {
-            remove_empty_folders(&path);
-        }
-    }
-    let _ = fs::remove_dir(folder);
-}
-
-fn write_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut tmp_os = path.as_os_str().to_os_string();
-    tmp_os.push(".tmp");
-    let tmp = PathBuf::from(tmp_os);
-    let result = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(content)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
-}
-
 fn record_reset(root: &Path) -> bool {
     let body = format!("{AUTOMATION_RESET_VERSION}\n");
-    write_atomic(&root.join(RECORD_FILE), body.as_bytes()).is_ok()
+    atomic_write(&root.join(RECORD_FILE), body.as_bytes(), None).is_ok()
 }
 
 fn path_exists_or_symlink(path: &Path) -> bool {
@@ -433,7 +357,7 @@ pub fn reset_automation_folder(root: &Path, today: ResetDate) -> AutomationReset
         for rel in &seeded {
             let _ = fs::remove_file(root.join(rel));
         }
-        remove_empty_folders(&automation);
+        remove_empty_dirs(&automation);
         let _ = fs::create_dir_all(&automation);
         record_reset(root);
         report.outcome = AutomationResetOutcome::Cleared;
@@ -548,7 +472,7 @@ mod tests {
     #[test]
     fn path_traversal_is_rejected_in_the_record() {
         let dir = temp_dir("traversal");
-        let good_digest = sha256_hex_bytes(b"ok");
+        let good_digest = hikari_settings::user_folder::sha256_hex_bytes(b"ok");
         let record = format!(
             "0 *\n\
              {good_digest} ../escape.lua\n\

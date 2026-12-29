@@ -650,7 +650,7 @@ impl HarperClient {
             .spawn(move || {
                 let mut reader = BufReader::new(stdout);
                 loop {
-                    match read_lsp_frame(&mut reader) {
+                    let msg = match read_lsp_frame(&mut reader) {
                         Ok(Some(value)) => {
                             if !value.is_object() {
                                 continue;
@@ -673,46 +673,25 @@ impl HarperClient {
                                 cb(msg);
                                 break;
                             }
+                            continue;
                         }
-                        Ok(None) => {
-                            let failed_event = {
-                                let Some(shared) = weak.upgrade() else {
-                                    break;
-                                };
-                                let mut guard = shared.lock();
-                                if guard.process.as_ref().map(|p| p.generation) != Some(generation)
-                                {
-                                    None
-                                } else {
-                                    let cb = guard.fail_internal();
-                                    Some(("harper-ls ended unexpectedly".to_owned(), cb))
-                                }
-                            };
-                            if let Some((msg, Some(cb))) = failed_event {
-                                cb(msg);
-                            }
+                        Ok(None) => "harper-ls ended unexpectedly".to_owned(),
+                        Err(err) => err,
+                    };
+                    let on_failed = {
+                        let Some(shared) = weak.upgrade() else {
+                            break;
+                        };
+                        let mut guard = shared.lock();
+                        if guard.process.as_ref().map(|p| p.generation) != Some(generation) {
                             break;
                         }
-                        Err(err) => {
-                            let failed_event = {
-                                let Some(shared) = weak.upgrade() else {
-                                    break;
-                                };
-                                let mut guard = shared.lock();
-                                if guard.process.as_ref().map(|p| p.generation) != Some(generation)
-                                {
-                                    None
-                                } else {
-                                    let cb = guard.fail_internal();
-                                    Some((err, cb))
-                                }
-                            };
-                            if let Some((msg, Some(cb))) = failed_event {
-                                cb(msg);
-                            }
-                            break;
-                        }
+                        guard.fail_internal()
+                    };
+                    if let Some(cb) = on_failed {
+                        cb(msg);
                     }
+                    break;
                 }
             })
             .ok();

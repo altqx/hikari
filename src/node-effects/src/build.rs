@@ -12,7 +12,10 @@ use crate::karaoke_layout::{
     ExtentsCache, Highlight, KaraSyllable, LaidLine, StyleColour, StyleInfo, Unit, is_blank_text,
 };
 use crate::random::{self, RandomScope};
-use crate::tags::{TagPrecision, format_tag_int, format_tag_value};
+use crate::source_tags::to_node_colour;
+use crate::tags::{
+    TagPrecision, format_tag_alpha, format_tag_colour, format_tag_int, format_tag_value,
+};
 
 /// Sentinel byte inserted where `tags.move` shadow-move tags will be spliced once piece widths are known.
 pub const MOVE_SENTINEL: char = '\x1f';
@@ -481,11 +484,15 @@ pub fn shadow_move_tags(
     if piece_move.points.len() < 2 {
         return String::new();
     }
-    let mut out = format!(
-        "\\1a&HFF&\\3a&HFF&\\bord0\\4c{}\\4a{}",
-        extract_colour(other_tags, style_primary),
-        extract_alpha(other_tags, style_primary_alpha)
+    let colour = last_tag_value(other_tags, ["1c", "c"]).map_or_else(
+        || format_tag_colour(to_node_colour(style_primary)),
+        str::to_owned,
     );
+    let alpha = last_tag_value(other_tags, ["1a", "alpha"]).map_or_else(
+        || format_tag_alpha(f64::from(style_primary_alpha)),
+        str::to_owned,
+    );
+    let mut out = format!("\\1a&HFF&\\3a&HFF&\\bord0\\4c{colour}\\4a{alpha}");
     let precision = piece_move.precision;
     let offset_tag = |p: NodePoint| {
         format!(
@@ -823,19 +830,6 @@ fn build_lua_wrapper(expr: &str) -> String {
     code
 }
 
-fn hex_byte(v: i32) -> String {
-    let c = v.clamp(0, 255) as u8;
-    format!("{c:02X}")
-}
-
-fn format_ass_colour(c: StyleColour) -> String {
-    format!("&H{}{}{}&", hex_byte(c.b), hex_byte(c.g), hex_byte(c.r))
-}
-
-fn format_ass_alpha(a: i32) -> String {
-    format!("&H{}&", hex_byte(a))
-}
-
 fn parse_leading_number(s: &str) -> Option<f64> {
     let trimmed = s.trim_start_matches([' ', '\t']);
     if trimmed.is_empty() {
@@ -884,8 +878,8 @@ fn strip_sentinel(tags: &str) -> String {
     tags.chars().filter(|&c| c != MOVE_SENTINEL).collect()
 }
 
-fn extract_colour(tags: &str, fallback: StyleColour) -> String {
-    let mut result = format_ass_colour(fallback);
+fn last_tag_value<'a>(tags: &'a str, names: [&str; 2]) -> Option<&'a str> {
+    let mut result = None;
     let bytes = tags.as_bytes();
     let mut depth = 0i32;
     for i in 0..bytes.len() {
@@ -900,53 +894,16 @@ fn extract_colour(tags: &str, fallback: StyleColour) -> String {
         if depth > 0 || bytes[i] != b'\\' {
             continue;
         }
-        let after = if starts_tag(tags, i, "1c") {
-            i + 3
-        } else if starts_tag(tags, i, "c") {
-            i + 2
-        } else {
+        let Some(name) = names.into_iter().find(|name| starts_tag(tags, i, name)) else {
             continue;
         };
+        let after = i + 1 + name.len();
         if after + 2 <= bytes.len()
             && bytes[after] == b'&'
             && (bytes[after + 1] == b'H' || bytes[after + 1] == b'h')
             && let Some(end_rel) = tags[after + 2..].find('&')
         {
-            result = tags[after..=after + 2 + end_rel].to_owned();
-        }
-    }
-    result
-}
-
-fn extract_alpha(tags: &str, fallback_alpha: i32) -> String {
-    let mut result = format_ass_alpha(fallback_alpha);
-    let bytes = tags.as_bytes();
-    let mut depth = 0i32;
-    for i in 0..bytes.len() {
-        if bytes[i] == b'(' {
-            depth += 1;
-            continue;
-        }
-        if bytes[i] == b')' && depth > 0 {
-            depth -= 1;
-            continue;
-        }
-        if depth > 0 || bytes[i] != b'\\' {
-            continue;
-        }
-        let after = if starts_tag(tags, i, "1a") {
-            i + 3
-        } else if starts_tag(tags, i, "alpha") {
-            i + 6
-        } else {
-            continue;
-        };
-        if after + 2 <= bytes.len()
-            && bytes[after] == b'&'
-            && (bytes[after + 1] == b'H' || bytes[after + 1] == b'h')
-            && let Some(end_rel) = tags[after + 2..].find('&')
-        {
-            result = tags[after..=after + 2 + end_rel].to_owned();
+            result = Some(&tags[after..=after + 2 + end_rel]);
         }
     }
     result

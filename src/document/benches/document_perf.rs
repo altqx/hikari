@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::path::PathBuf;
 
-use hikari_ass::{Loaded, SaveOptions, encode_ass, load_ass};
+use hikari_ass::{Loaded, load_ass};
 use hikari_document::{DocumentSession, LineId};
 use hikari_perf::bench::{
     BenchSpec, BenchUnit, BenchmarkResult, memory_result, run, run_with_setup, wants_workload,
@@ -19,13 +19,9 @@ const FONT_COMMITS_BEFORE_NEW_HISTORY: usize = 10;
 const HISTORY_COMMITS: usize = 100;
 const FONT_HISTORY_COMMITS: usize = 20;
 
-fn generate_core_script(lines: usize, tl_mode: bool, font_bytes: usize) -> Vec<u8> {
-    let mut s = String::from("[Script Info]\nScriptType: v4.00+\n");
-    if tl_mode {
-        s.push_str("TLMode: Yes\nTLMode Style: TLMode Original\n");
-    }
-    s.push_str(
-        "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+fn generate_core_script(lines: usize, font_bytes: usize) -> Vec<u8> {
+    let mut s = String::from(
+        "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
     );
     for i in 0..lines {
         let ms = i * 1_000;
@@ -36,11 +32,6 @@ fn generate_core_script(lines: usize, tl_mode: bool, font_bytes: usize) -> Vec<u
             end_ms / 60_000 % 60,
             end_ms / 1_000 % 60,
         );
-        if tl_mode {
-            s.push_str(&format!(
-                "Comment: 0,{sh}:{sm:02}:{ss:02}.00,{eh}:{em:02}:{es:02}.90,TLMode Original,,0,0,0,,Original {i}\n"
-            ));
-        }
         s.push_str(&format!(
             "Dialogue: 0,{sh}:{sm:02}:{ss:02}.00,{eh}:{em:02}:{es:02}.90,Default,,0,0,0,,{{\\i1}}Line {i}{{\\i0}} with some text\n"
         ));
@@ -58,24 +49,6 @@ fn generate_core_script(lines: usize, tl_mode: bool, font_bytes: usize) -> Vec<u
     s.into_bytes()
 }
 
-fn resident_mib() -> Option<f64> {
-    #[cfg(target_os = "linux")]
-    {
-        let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("VmRSS:") {
-                let kb: f64 = rest.split_whitespace().next()?.parse().ok()?;
-                return Some(kb / 1024.0);
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
-}
-
 fn commit_one(session: &mut DocumentSession, ids: &[LineId], edit_idx: &mut usize) {
     let id = ids[*edit_idx * 7_919 % ids.len()];
     let text = format!("Edit {}", *edit_idx).into_bytes();
@@ -85,7 +58,7 @@ fn commit_one(session: &mut DocumentSession, ids: &[LineId], edit_idx: &mut usiz
 }
 
 fn measure_history(name: &str, base: &Loaded, ids: &[LineId], commits: usize) -> BenchmarkResult {
-    let rss_before = resident_mib();
+    let rss_before = host::resident_mib();
     let mut session = DocumentSession::from_loaded(base.clone());
     let mut edit_idx = 0usize;
     let mut observations = BTreeMap::new();
@@ -95,7 +68,7 @@ fn measure_history(name: &str, base: &Loaded, ids: &[LineId], commits: usize) ->
     for step in 1..=commits {
         commit_one(&mut session, ids, &mut edit_idx);
         if step == 20 || step == 100 || step == commits {
-            let rss_delta = match (rss_before, resident_mib()) {
+            let rss_delta = match (rss_before, host::resident_mib()) {
                 (Some(before), Some(after)) => (after - before).max(0.0),
                 _ => 0.0,
             };
@@ -159,78 +132,18 @@ fn main() {
         wants_workload(only_ref, name)
     };
 
-    let needs_plain_script = [
-        "core.ass_load.50k_lines",
-        "core.ass_save.50k_lines",
-        "core.edit_session.commit.50k",
-        "core.edit_session.history.50k",
-        "undo.step.50k",
-    ]
-    .iter()
-    .any(|w| wants(w));
-
-    let script = needs_plain_script.then(|| generate_core_script(50_000, false, 0));
-
-    if wants("core.ass_load.50k_lines") {
-        let script = script.as_ref().expect("plain script generated");
-        let spec = BenchSpec::standard("core.ass_load.50k_lines", BenchUnit::Us);
-        let res = run(&spec, || {
-            let loaded = load_ass(black_box(script));
-            assert_eq!(loaded.document.lines().count(), 50_000);
-            drop(black_box(loaded));
-        })
-        .expect("core.ass_load.50k_lines");
-        print_timed(&res);
-        results.push(res);
-    }
-
     let needs_plain_loaded = [
-        "core.ass_save.50k_lines",
         "core.edit_session.commit.50k",
         "core.edit_session.history.50k",
         "undo.step.50k",
     ]
     .iter()
     .any(|w| wants(w));
-    let loaded = needs_plain_loaded.then(|| load_ass(script.as_ref().expect("plain script")));
+    let loaded = needs_plain_loaded.then(|| load_ass(&generate_core_script(50_000, 0)));
     let ids: Vec<LineId> = loaded
         .as_ref()
         .map(|l| l.document.lines().map(|line| line.id).collect())
         .unwrap_or_default();
-
-    if wants("core.ass_save.50k_lines") {
-        let script = script.as_ref().expect("plain script");
-        let loaded = loaded.as_ref().expect("plain loaded");
-        let spec = BenchSpec::standard("core.ass_save.50k_lines", BenchUnit::Us);
-        let res = run(&spec, || {
-            let out = encode_ass(black_box(&loaded.document), SaveOptions::default());
-            assert_eq!(out.len(), script.len());
-            drop(black_box(out));
-        })
-        .expect("core.ass_save.50k_lines");
-        print_timed(&res);
-        results.push(res);
-    }
-
-    if wants("core.ass_save.renderer.tlmode.50k_lines") {
-        let tl_script = generate_core_script(50_000, true, 0);
-        let tl_loaded = load_ass(&tl_script);
-        let spec = BenchSpec::standard("core.ass_save.renderer.tlmode.50k_lines", BenchUnit::Us);
-        let res = run(&spec, || {
-            let out = encode_ass(
-                black_box(&tl_loaded.document),
-                SaveOptions {
-                    renderer: true,
-                    hide_original_on_video: false,
-                },
-            );
-            assert!(!out.is_empty());
-            drop(black_box(out));
-        })
-        .expect("core.ass_save.renderer.tlmode.50k_lines");
-        print_timed(&res);
-        results.push(res);
-    }
 
     if wants("core.edit_session.commit.50k") {
         let loaded = loaded.as_ref().expect("plain loaded");
@@ -274,7 +187,7 @@ fn main() {
     .iter()
     .any(|w| wants(w));
     if needs_fonts {
-        let font_script = generate_core_script(50_000, false, 5 * 1024 * 1024);
+        let font_script = generate_core_script(50_000, 5 * 1024 * 1024);
         let font_loaded = load_ass(&font_script);
         let font_ids: Vec<LineId> = font_loaded.document.lines().map(|l| l.id).collect();
 

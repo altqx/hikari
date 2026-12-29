@@ -1,6 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hikari_os_hooks::{UserLocaleFormats, user_locale_formats};
+use hikari_shell::CalendarDate;
 use hikari_workspace::{LocalTime, local_day_start, system_local_time};
 use icu_calendar::{Date, Gregorian};
 use icu_datetime::fieldsets::{T, YMD};
@@ -48,6 +49,14 @@ pub(crate) fn local(ms: i64) -> LocalTime {
     system_local_time(time_of(ms))
 }
 
+pub(crate) fn date_of(t: &LocalTime) -> CalendarDate {
+    CalendarDate {
+        year: t.year,
+        month: t.month,
+        day: t.day,
+    }
+}
+
 pub(crate) fn day_start_ms(days_back: i64, now: i64) -> i64 {
     local_day_start(time_of(now), days_back)
         .and_then(|start| start.duration_since(UNIX_EPOCH).ok())
@@ -82,13 +91,7 @@ pub(crate) fn short_date(t: &LocalTime) -> String {
 
 /// Monday = 0, the order of Windows' `LOCALE_SDAYNAME1..7`.
 fn weekday(t: &LocalTime) -> usize {
-    let y = i64::from(t.year) - i64::from(t.month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (i64::from(t.month) + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + i64::from(t.day) - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    (days + 3).rem_euclid(7) as usize
+    usize::from(date_of(t).weekday() + 6) % 7
 }
 
 /// Formats `t` with a Windows date/time picture (`GetDateFormatEx` / `GetTimeFormatEx` syntax).

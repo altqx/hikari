@@ -18,35 +18,18 @@ fn linux_context() -> AutomationPathContext {
 #[test]
 fn decode_path_prefixes_become_the_legacy_directories() {
     let c = linux_context();
-    assert_eq!(
-        decode_automation_path("?audio/x.wav", &c),
-        "/media/show/x.wav"
-    );
-    assert_eq!(
-        decode_automation_path("?data/a.lua", &c),
-        "/opt/hikari/Automation/a.lua"
-    );
-    assert_eq!(
-        decode_automation_path("?dictionary/en.dic", &c),
-        "/opt/hikari/Dictionary/en.dic"
-    );
-    assert_eq!(
-        decode_automation_path("?local/cfg", &c),
-        "/opt/hikari/Automation/cfg"
-    );
-    assert_eq!(
-        decode_automation_path("?script/out.ass", &c),
-        "/subs/show/out.ass"
-    );
-    assert_eq!(
-        decode_automation_path("?temp/t", &c),
-        "/opt/hikari/Automation/temp/t"
-    );
-    assert_eq!(
-        decode_automation_path("?user/config", &c),
-        "/opt/hikari/Automation/config"
-    );
-    assert_eq!(decode_automation_path("?video", &c), "/media/show");
+    for (path, decoded) in [
+        ("?audio/x.wav", "/media/show/x.wav"),
+        ("?data/a.lua", "/opt/hikari/Automation/a.lua"),
+        ("?dictionary/en.dic", "/opt/hikari/Dictionary/en.dic"),
+        ("?local/cfg", "/opt/hikari/Automation/cfg"),
+        ("?script/out.ass", "/subs/show/out.ass"),
+        ("?temp/t", "/opt/hikari/Automation/temp/t"),
+        ("?user/config", "/opt/hikari/Automation/config"),
+        ("?video", "/media/show"),
+    ] {
+        assert_eq!(decode_automation_path(path, &c), decoded, "{path}");
+    }
 }
 
 #[test]
@@ -197,90 +180,38 @@ fn a_trusted_share_holds_its_scripts_with_either_slash_and_no_others() {
 
 #[test]
 fn automation_folders_a_script_is_in_a_folder_or_below_it() {
-    assert!(script_in_folder(
-        "/home/a/subs/fx.lua",
-        "/home/a/subs",
-        false
-    ));
-    assert!(script_in_folder(
-        "/home/a/subs/fx.lua",
-        "/home/a/subs/",
-        false
-    ));
-    assert!(script_in_folder(
-        "/home/a/subs/kfx/deep/fx.moon",
-        "/home/a/subs",
-        false
-    ));
-    assert!(!script_in_folder("/home/a/subs", "/home/a/subs", false));
-    assert!(!script_in_folder("/home/a/subs/", "/home/a/subs", false));
-    assert!(!script_in_folder(
-        "/home/a/subsidiary/fx.lua",
-        "/home/a/subs",
-        false
-    ));
-    assert!(!script_in_folder(
-        "/home/a/Subs/fx.lua",
-        "/home/a/subs",
-        false
-    ));
-    assert!(!script_in_folder(
-        "/home/a/subs/../evil/fx.lua",
-        "/home/a/subs",
-        false
-    ));
-    assert!(!script_in_folder(
-        "/home/a/subs/./fx.lua",
-        "/home/a/subs",
-        false
-    ));
-    assert!(!script_in_folder("/home/a/subs/fx.lua", "", false));
-    assert!(!script_in_folder(
-        "/home/a/subs\\fx.lua",
-        "/home/a/subs",
-        false
-    ));
-
-    assert!(script_in_folder(
-        "C:\\Users\\A\\Subs\\fx.lua",
-        "c:\\users\\a\\subs",
-        true
-    ));
-    assert!(script_in_folder(
-        "C:\\Users\\A\\Subs/kfx\\fx.lua",
-        "c:\\users\\a\\subs\\",
-        true
-    ));
-    assert!(!script_in_folder(
-        "C:\\Users\\A\\Subs2\\fx.lua",
-        "C:\\Users\\A\\Subs",
-        true
-    ));
-    assert!(!script_in_folder(
-        "C:\\Users\\A\\Subs\\..\\fx.lua",
-        "C:\\Users\\A\\Subs",
-        true
-    ));
-    assert!(script_in_folder(
-        "\\\\Server\\Share\\kfx\\fx.lua",
-        "\\\\server\\share",
-        true
-    ));
-    assert!(!script_in_folder(
-        "\\\\server\\share2\\fx.lua",
-        "\\\\server\\share",
-        true
-    ));
-    assert!(!script_in_folder(
-        "\\\\other\\share\\fx.lua",
-        "\\\\server\\share",
-        true
-    ));
-    assert!(!script_in_folder(
-        "\\\\server\\share\\fx.lua",
-        "C:\\server\\share",
-        true
-    ));
+    let unix = [
+        ("/home/a/subs/fx.lua", "/home/a/subs", true),
+        ("/home/a/subs/fx.lua", "/home/a/subs/", true),
+        ("/home/a/subs/kfx/deep/fx.moon", "/home/a/subs", true),
+        ("/home/a/subs", "/home/a/subs", false),
+        ("/home/a/subs/", "/home/a/subs", false),
+        ("/home/a/subsidiary/fx.lua", "/home/a/subs", false),
+        ("/home/a/Subs/fx.lua", "/home/a/subs", false),
+        ("/home/a/subs/../evil/fx.lua", "/home/a/subs", false),
+        ("/home/a/subs/./fx.lua", "/home/a/subs", false),
+        ("/home/a/subs/fx.lua", "", false),
+        (r"/home/a/subs\fx.lua", "/home/a/subs", false),
+    ];
+    let windows = [
+        (r"C:\Users\A\Subs\fx.lua", r"c:\users\a\subs", true),
+        (r"C:\Users\A\Subs/kfx\fx.lua", r"c:\users\a\subs\", true),
+        (r"C:\Users\A\Subs2\fx.lua", r"C:\Users\A\Subs", false),
+        (r"C:\Users\A\Subs\..\fx.lua", r"C:\Users\A\Subs", false),
+        (r"\\Server\Share\kfx\fx.lua", r"\\server\share", true),
+        (r"\\server\share2\fx.lua", r"\\server\share", false),
+        (r"\\other\share\fx.lua", r"\\server\share", false),
+        (r"\\server\share\fx.lua", r"C:\server\share", false),
+    ];
+    for (cases, on_windows) in [(&unix[..], false), (&windows[..], true)] {
+        for &(script, folder, inside) in cases {
+            assert_eq!(
+                script_in_folder(script, folder, on_windows),
+                inside,
+                "{script} in {folder}"
+            );
+        }
+    }
 }
 
 #[test]

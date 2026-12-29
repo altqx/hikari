@@ -256,12 +256,6 @@ pub trait AgentWorkspaceHost: Send + Sync {
     fn script_needs(&self, _script: &str) -> Value {
         Value::Array(Vec::new())
     }
-    fn now_ms(&self) -> Option<i64> {
-        None
-    }
-    fn today_iso(&self) -> Option<String> {
-        None
-    }
 }
 
 #[derive(Default)]
@@ -478,94 +472,48 @@ impl AgentController {
         }
     }
 
+    fn subscribe(&self, cb: VoidCb, list: impl FnOnce(&mut Callbacks) -> &mut Vec<VoidCb>) {
+        list(&mut self.state.lock().expect("agent ctrl").callbacks).push(cb);
+    }
+
     pub fn on_switched(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_switched
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_switched);
     }
 
     pub fn on_threads_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_threads_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_threads_changed);
     }
 
     pub fn on_current_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_current_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_current_changed);
     }
 
     pub fn on_thread_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_thread_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_thread_changed);
     }
 
     pub fn on_stream_chunk(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_stream_chunk
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_stream_chunk);
     }
 
     pub fn on_swarm_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_swarm_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_swarm_changed);
     }
 
     pub fn on_models_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_models_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_models_changed);
     }
 
     pub fn on_agent_models_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_agent_models_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_agent_models_changed);
     }
 
     pub fn on_settings_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_settings_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_settings_changed);
     }
 
     pub fn on_workflows_changed(&self, cb: VoidCb) {
-        self.state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_workflows_changed
-            .push(cb);
+        self.subscribe(cb, |c| &mut c.on_workflows_changed);
     }
 
     pub fn on_asked(&self, cb: AskedCb) {
@@ -672,12 +620,8 @@ impl AgentController {
     }
 
     fn is_current_family_running(&self) -> bool {
-        let current = self.current();
-        if current.is_empty() {
-            return false;
-        }
-        self.engine()
-            .is_some_and(|threads| threads.family_running(&current))
+        self.current_thread()
+            .is_some_and(|(threads, current)| threads.family_running(&current))
     }
 
     fn submit_session_ui_focus_hint(&self, session: &str, hint: UiFocusHint) {
@@ -776,6 +720,23 @@ impl AgentController {
 
     pub fn engine(&self) -> Option<AgentThreads> {
         self.state.lock().expect("agent ctrl").threads.clone()
+    }
+
+    fn current_thread(&self) -> Option<(AgentThreads, String)> {
+        let threads = self.engine()?;
+        let current = self.current();
+        (!current.is_empty()).then_some((threads, current))
+    }
+
+    fn current_or_new_thread(&self) -> Option<(AgentThreads, String)> {
+        let threads = self.engine()?;
+        let current = self.current();
+        let id = if current.is_empty() || threads.thread(&current).is_none() {
+            self.new_thread()?
+        } else {
+            current
+        };
+        Some((threads, id))
     }
 
     /// A change the agent proposed for an older revision of `document` can't be applied any more.
@@ -1026,11 +987,7 @@ impl AgentController {
     }
 
     pub fn thread(&self) -> Option<OpenThreadView> {
-        let threads = self.engine()?;
-        let current = self.current();
-        if current.is_empty() {
-            return None;
-        }
+        let (threads, current) = self.current_thread()?;
         let t = threads.thread(&current)?;
         let model_ref = threads.model_of(&t);
         let model = model_ref.as_ref().map(model_value).unwrap_or_default();
@@ -1157,11 +1114,7 @@ impl AgentController {
                 for m in &p.models {
                     out.push(AgentModelOption {
                         value: model_value(&ModelRef::new(&p.id, &m.id)),
-                        text: if m.name.is_empty() {
-                            m.id.clone()
-                        } else {
-                            m.name.clone()
-                        },
+                        text: m.name_or_id().to_owned(),
                         provider: p.name.clone(),
                         agent: String::new(),
                     });
@@ -1222,11 +1175,7 @@ impl AgentController {
                         entry.models = models
                             .into_iter()
                             .map(|m| {
-                                let name = if m.name.is_empty() {
-                                    m.id.clone()
-                                } else {
-                                    m.name
-                                };
+                                let name = m.name_or_id().to_owned();
                                 (m.id, name)
                             })
                             .collect();
@@ -1282,15 +1231,7 @@ impl AgentController {
         let st = self.state.lock().expect("agent ctrl");
         let push_agent_group =
             |groups: &mut Vec<ModelPickerGroup>, key: &str, name: &str, r: ModelRef| {
-                let default_caps = infer_capabilities_for_model(
-                    key,
-                    Capabilities {
-                        tools: true,
-                        vision: matches!(key, "claude" | "codex"),
-                        reasoning: matches!(key, "claude" | "codex"),
-                        ..Capabilities::default()
-                    },
-                );
+                let default_caps = self.capabilities_for_ref(&r);
                 let default_effort = supports_reasoning_effort(&r, default_caps);
                 let mut group = ModelPickerGroup {
                     name: name.to_owned(),
@@ -1317,14 +1258,7 @@ impl AgentController {
                 if let Some(list) = st.agent_models.get(key) {
                     for (id, text) in &list.models {
                         let mref = ModelRef::new(&r.provider_id, id);
-                        let caps = infer_capabilities_for_model(
-                            id,
-                            Capabilities {
-                                tools: true,
-                                vision: default_caps.vision,
-                                ..Capabilities::default()
-                            },
-                        );
+                        let caps = self.capabilities_for_ref(&mref);
                         let effort = supports_reasoning_effort(&mref, caps);
                         group.models.push(ModelPickerModel {
                             value: model_value(&mref),
@@ -1369,17 +1303,12 @@ impl AgentController {
                         .models
                         .iter()
                         .map(|m| {
-                            let label = if m.name.is_empty() {
-                                m.id.clone()
-                            } else {
-                                m.name.clone()
-                            };
                             let mref = ModelRef::new(&p.id, &m.id);
                             let capabilities = effective_capabilities_of(p, &m.id);
                             let supports_effort = supports_reasoning_effort(&mref, capabilities);
                             ModelPickerModel {
                                 value: model_value(&mref),
-                                name: label,
+                                name: m.name_or_id().to_owned(),
                                 id: m.id.clone(),
                                 source: p.name.clone(),
                                 capabilities,
@@ -1779,28 +1708,8 @@ impl AgentController {
         let mut line_ids = req.selected_line_ids.clone();
         let mut serialized = String::new();
         if !line_ids.is_empty() {
-            if let (Some(api), Some(doc_id)) = (self.host.api(), active_doc)
-                && let Ok(val) = api.call(
-                    &self.mention_caller(),
-                    "lines.get",
-                    json!({
-                        "document": doc_id,
-                        "ids": line_ids,
-                        "fields": ["start", "end", "style", "actor", "text"],
-                    }),
-                )
-                && let Some(arr) = val.get("lines").and_then(Value::as_array)
-                && !arr.is_empty()
-            {
-                let lines: Vec<String> = arr
-                    .iter()
-                    .map(|l| {
-                        let lid = l.get("id").and_then(Value::as_i64).unwrap_or(0);
-                        let text = l.get("text").and_then(Value::as_str).unwrap_or("");
-                        format!("#{lid}: {text}")
-                    })
-                    .collect();
-                serialized = clipped_text(&lines.join("\n"));
+            if let Some(doc_id) = active_doc {
+                serialized = self.selected_lines_text(doc_id, &line_ids);
             }
             if serialized.is_empty() && !req.selected_lines_preview.is_empty() {
                 let lines: Vec<String> = req
@@ -1922,17 +1831,9 @@ impl AgentController {
         if trimmed.is_empty() && attachments.is_empty() {
             return;
         }
-        let Some(threads) = self.engine() else {
+        let Some((threads, current)) = self.current_or_new_thread() else {
             return;
         };
-        let mut current = self.current();
-        if current.is_empty() || threads.thread(&current).is_none() {
-            if let Some(id) = self.new_thread() {
-                current = id;
-            } else {
-                return;
-            }
-        }
         self.fall_back_to_an_agent(&current);
         for att in &attachments {
             if let ContextPayload::Tab { document_id, .. } = &att.payload {
@@ -1956,10 +1857,7 @@ impl AgentController {
     }
 
     pub fn stop(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.stop(&current);
         }
     }
@@ -1971,10 +1869,7 @@ impl AgentController {
     }
 
     pub fn stop_children(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.stop_children(&current);
         }
     }
@@ -1990,32 +1885,21 @@ impl AgentController {
     }
 
     pub fn steer(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.steer(&current);
         }
     }
 
     pub fn steer_queued(&self, message_id: u64) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.steer_queued(&current, Some(message_id));
         }
     }
 
     pub fn queued_messages(&self) -> Vec<QueuedMessage> {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
-            threads.queued_messages(&current)
-        } else {
-            Vec::new()
-        }
+        self.current_thread()
+            .map(|(threads, current)| threads.queued_messages(&current))
+            .unwrap_or_default()
     }
 
     pub fn push_queued(
@@ -2024,30 +1908,23 @@ impl AgentController {
         attachments: Vec<QueuedAttachment>,
         mode: QueuedMessageMode,
     ) -> Option<QueuedMessage> {
-        let current = self.current();
-        let threads = self.engine()?;
-        (!current.is_empty()).then(|| threads.push_queued(&current, text, attachments, mode))?
+        let (threads, current) = self.current_thread()?;
+        threads.push_queued(&current, text, attachments, mode)
     }
 
     pub fn remove_queued(&self, message_id: u64) -> Option<QueuedMessage> {
-        let current = self.current();
-        let threads = self.engine()?;
-        (!current.is_empty()).then(|| threads.remove_queued(&current, message_id))?
+        let (threads, current) = self.current_thread()?;
+        threads.remove_queued(&current, message_id)
     }
 
     pub fn reorder_queued(&self, message_id: u64, to_index: usize) -> bool {
-        let current = self.current();
-        let Some(threads) = self.engine() else {
-            return false;
-        };
-        !current.is_empty() && threads.reorder_queued(&current, message_id, to_index)
+        self.current_thread().is_some_and(|(threads, current)| {
+            threads.reorder_queued(&current, message_id, to_index)
+        })
     }
 
     pub fn clear_queued(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.clear_queued(&current);
         }
     }
@@ -2096,31 +1973,13 @@ impl AgentController {
     }
 
     pub fn set_current_workflow_mode(&self, workflow_mode: WorkflowMode) -> bool {
-        let Some(threads) = self.engine() else {
-            return false;
-        };
-        let mut current = self.current();
-        if current.is_empty() || threads.thread(&current).is_none() {
-            let Some(id) = self.new_thread() else {
-                return false;
-            };
-            current = id;
-        }
-        threads.set_workflow_mode(&current, workflow_mode)
+        self.current_or_new_thread()
+            .is_some_and(|(threads, id)| threads.set_workflow_mode(&id, workflow_mode))
     }
 
     pub fn set_reasoning_effort(&self, effort: ReasoningEffort) -> bool {
-        let Some(threads) = self.engine() else {
-            return false;
-        };
-        let mut current = self.current();
-        if current.is_empty() || threads.thread(&current).is_none() {
-            let Some(id) = self.new_thread() else {
-                return false;
-            };
-            current = id;
-        }
-        threads.set_reasoning_effort(&current, effort)
+        self.current_or_new_thread()
+            .is_some_and(|(threads, id)| threads.set_reasoning_effort(&id, effort))
     }
 
     pub fn capabilities_for_ref(&self, model_ref: &ModelRef) -> Capabilities {
@@ -2175,6 +2034,29 @@ impl AgentController {
             caller.project = Some(project);
         }
         caller
+    }
+
+    fn selected_lines_text(&self, document: u64, line_ids: &[i64]) -> String {
+        let listed = self.host.api().and_then(|api| {
+            api.call(
+                &self.mention_caller(),
+                "lines.get",
+                json!({ "document": document, "ids": line_ids, "fields": ["text"] }),
+            )
+            .ok()
+        });
+        let lines: Vec<String> = listed
+            .as_ref()
+            .and_then(|val| val.get("lines").and_then(Value::as_array))
+            .into_iter()
+            .flatten()
+            .map(|l| {
+                let lid = l.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let text = l.get("text").and_then(Value::as_str).unwrap_or("");
+                format!("#{lid}: {text}")
+            })
+            .collect();
+        clipped_text(&lines.join("\n"))
     }
 
     fn honya_user_caller(&self) -> ApiCaller {
@@ -2426,27 +2308,8 @@ impl AgentController {
                     && let Some(ids) = sel.get("selected").and_then(Value::as_array)
                 {
                     line_ids = ids.iter().filter_map(Value::as_i64).collect();
-                    if !line_ids.is_empty()
-                        && let Ok(val) = api.call(
-                            &caller,
-                            "lines.get",
-                            json!({
-                                "document": doc_id,
-                                "ids": line_ids,
-                                "fields": ["style", "actor", "text"],
-                            }),
-                        )
-                        && let Some(arr) = val.get("lines").and_then(Value::as_array)
-                    {
-                        let lines: Vec<String> = arr
-                            .iter()
-                            .map(|l| {
-                                let lid = l.get("id").and_then(Value::as_i64).unwrap_or(0);
-                                let text = l.get("text").and_then(Value::as_str).unwrap_or("");
-                                format!("#{lid}: {text}")
-                            })
-                            .collect();
-                        serialized = clipped_text(&lines.join("\n"));
+                    if !line_ids.is_empty() {
+                        serialized = self.selected_lines_text(doc_id, &line_ids);
                     }
                 }
                 let label = if line_ids.is_empty() {
@@ -2677,21 +2540,12 @@ impl AgentController {
                 let project = self.active_project();
                 let mut serialized = String::new();
                 let mut locked_terms = 0;
-                if !project.is_empty() {
-                    let excludes = self.ai_exclude_globs();
-                    let policy = PathAccessPolicy {
-                        project_root: Some(Path::new(&project)),
-                        extra_excludes: &excludes,
-                        confine_to_project: true,
-                    };
-                    let path = Path::new(&project).join("GLOSSARY.md");
-                    if let Some((_, bytes)) =
-                        read_safe_regular_file(&path, &policy, MAX_DROPPED_FILE_BYTES)
-                        && let Some(content) = decoded_text(bytes)
-                    {
-                        serialized = clipped_text(&content);
-                        locked_terms = count_locked_terms(&content);
-                    }
+                if let Some(content) = self
+                    .read_project_file(&project, "GLOSSARY.md")
+                    .and_then(decoded_text)
+                {
+                    serialized = clipped_text(&content);
+                    locked_terms = count_locked_terms(&content);
                 }
                 let estimated_tokens = estimate_text_tokens(&serialized)
                     .max(MentionKind::Glossary.default_estimated_tokens());
@@ -2858,46 +2712,32 @@ impl AgentController {
     }
 
     pub fn retry(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.retry(&current);
         }
     }
 
     pub fn raise_cap(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.raise_cap(&current);
         }
     }
 
     pub fn compact(&self, instruction: &str) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.compact(&current, instruction.trim());
         }
     }
 
     pub fn new_thread_from_summary(&self) {
-        let current = self.current();
-        if let Some(threads) = self.engine()
-            && !current.is_empty()
-        {
+        if let Some((threads, current)) = self.current_thread() {
             threads.new_thread_from_summary(&current);
         }
     }
 
     pub fn set_mode(&self, mode: &str) {
-        let current = self.current();
         if let Some(m) = agent_mode_from_id(mode)
-            && let Some(threads) = self.engine()
-            && !current.is_empty()
+            && let Some((threads, current)) = self.current_thread()
         {
             threads.set_mode(&current, m);
         }
@@ -2907,13 +2747,9 @@ impl AgentController {
         let Some((provider, model)) = value.split_once('\t') else {
             return;
         };
-        let current = self.current();
-        let Some(threads) = self.engine() else {
+        let Some((threads, current)) = self.current_thread() else {
             return;
         };
-        if current.is_empty() {
-            return;
-        }
         threads.set_model(&current, ModelRef::new(provider, model));
         let mut settings = self.settings.lock().expect("settings");
         let mut recent = settings.list(setting_ids::AI_MODELS_RECENT);
@@ -3108,8 +2944,6 @@ impl AgentController {
         let host_safe = Arc::clone(&self.host);
         let host_scope = Arc::clone(&self.host);
         let host_needs = Arc::clone(&self.host);
-        let host_now = Arc::clone(&self.host);
-        let host_today = Arc::clone(&self.host);
         let user_folder = self.user_folder.clone();
         let instructions_folder = self.user_folder.clone();
 
@@ -3228,12 +3062,8 @@ impl AgentController {
                     })
                     .unwrap_or(0)
             })),
-            now_ms: Some(Arc::new(move || {
-                host_now.now_ms().unwrap_or_else(system_now_ms)
-            })),
-            today_iso: Some(Arc::new(move || {
-                host_today.today_iso().unwrap_or_else(system_today_iso)
-            })),
+            now_ms: None,
+            today_iso: None,
         }
     }
 
@@ -3292,11 +3122,7 @@ impl AgentController {
         if let Some(providers) = self.ai.providers() {
             let guard = providers.lock().expect("providers");
             if let Some(m) = model_in(guard.config(), model_ref) {
-                return if m.name.is_empty() {
-                    m.id.clone()
-                } else {
-                    m.name.clone()
-                };
+                return m.name_or_id().to_owned();
             }
         }
         let acp_agents = self.ai.acp_agents();
@@ -3484,95 +3310,39 @@ impl AgentController {
             .set(setting_ids::AI_AGENT_MODELS, SettingValue::List(rows));
     }
 
-    fn emit_switched(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_switched
-            .clone();
+    fn emit(&self, list: impl FnOnce(&Callbacks) -> &Vec<VoidCb>) {
+        let cbs = list(&self.state.lock().expect("agent ctrl").callbacks).clone();
         for cb in cbs {
             cb();
         }
+    }
+
+    fn emit_switched(&self) {
+        self.emit(|c| &c.on_switched);
     }
 
     fn emit_threads_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_threads_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_threads_changed);
     }
 
     fn emit_current_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_current_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_current_changed);
     }
 
     fn emit_thread_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_thread_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_thread_changed);
     }
 
     fn emit_stream_chunk(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_stream_chunk
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_stream_chunk);
     }
 
     fn emit_models_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_models_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_models_changed);
     }
 
     fn emit_agent_models_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_agent_models_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_agent_models_changed);
     }
 
     pub fn swarm_snapshot(&self, swarm_id: &str) -> Option<SwarmSnapshot> {
@@ -3668,32 +3438,28 @@ impl AgentController {
 
     pub fn read_project_honya_bible(&self) -> (Vec<HonyaBibleEntry>, Vec<HonyaCharacterEntry>) {
         let project = self.active_project();
+        let read_utf8 = |name| String::from_utf8(self.read_project_file(&project, name)?).ok();
+        let terms = read_utf8("GLOSSARY.md")
+            .map(|content| parse_honya_glossary_markdown(&content))
+            .unwrap_or_default();
+        let characters = read_utf8("CHARACTERS.md")
+            .map(|content| parse_honya_characters_markdown(&content))
+            .unwrap_or_default();
+        (terms, characters)
+    }
+
+    fn read_project_file(&self, project: &str, name: &str) -> Option<Vec<u8>> {
         if project.is_empty() {
-            return (Vec::new(), Vec::new());
+            return None;
         }
-        let excludes = self.ai_exclude_globs();
+        let root = Path::new(project);
         let policy = PathAccessPolicy {
-            project_root: Some(Path::new(&project)),
-            extra_excludes: &excludes,
+            project_root: Some(root),
+            extra_excludes: &self.ai_exclude_globs(),
             confine_to_project: true,
         };
-        let mut terms = Vec::new();
-        let glossary_path = Path::new(&project).join("GLOSSARY.md");
-        if let Some((_, bytes)) =
-            read_safe_regular_file(&glossary_path, &policy, MAX_DROPPED_FILE_BYTES)
-            && let Ok(content) = String::from_utf8(bytes)
-        {
-            terms = parse_honya_glossary_markdown(&content);
-        }
-        let mut characters = Vec::new();
-        let chars_path = Path::new(&project).join("CHARACTERS.md");
-        if let Some((_, bytes)) =
-            read_safe_regular_file(&chars_path, &policy, MAX_DROPPED_FILE_BYTES)
-            && let Ok(content) = String::from_utf8(bytes)
-        {
-            characters = parse_honya_characters_markdown(&content);
-        }
-        (terms, characters)
+        read_safe_regular_file(&root.join(name), &policy, MAX_DROPPED_FILE_BYTES)
+            .map(|(_, bytes)| bytes)
     }
 
     pub fn persist_honya_locked_term(&self, entry: &HonyaBibleEntry) -> Result<(), String> {
@@ -3728,42 +3494,15 @@ impl AgentController {
     }
 
     fn emit_swarm_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_swarm_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_swarm_changed);
     }
 
     fn emit_settings_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_settings_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_settings_changed);
     }
 
     fn emit_workflows_changed(&self) {
-        let cbs = self
-            .state
-            .lock()
-            .expect("agent ctrl")
-            .callbacks
-            .on_workflows_changed
-            .clone();
-        for cb in cbs {
-            cb();
-        }
+        self.emit(|c| &c.on_workflows_changed);
     }
 }
 
@@ -4135,30 +3874,6 @@ fn cents_setting(settings: &Arc<Mutex<AiSettingsStore>>, id: &str) -> f64 {
         SettingValue::Int(c) => (c as f64) / 100.0,
         _ => 0.0,
     }
-}
-
-fn system_now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
-}
-
-fn system_today_iso() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let days = secs.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 #[cfg(test)]

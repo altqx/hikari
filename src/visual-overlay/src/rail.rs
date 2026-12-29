@@ -16,6 +16,7 @@ use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, family_info, rail_order};
 
 use crate::controller::VisualToolsController;
+use crate::fullscreen_typesetting::tip_with_key;
 use crate::views::{VisualToolRailLayout, family_tooltip_ftl, translate};
 use crate::widgets::{
     BoundsCell, MenuButton, Palette, beside, bounds_probe, click_menu_button, tip_builder,
@@ -125,12 +126,7 @@ impl VisualToolRail {
 
     fn tip_of(&self, family: Family, active: Family, cx: &App) -> String {
         let name = family_name(family, cx);
-        let key = bound_keys(family_info(family).hotkey, cx);
-        let tip = if key.is_empty() {
-            name.to_string()
-        } else {
-            format!("{name} ({key})")
-        };
+        let tip = tip_with_key(&name, family_info(family).hotkey, "", cx);
         let hint = self.hint.borrow();
         if family == active && !hint.is_empty() {
             format!("{tip}\n{hint}")

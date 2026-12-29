@@ -9,6 +9,7 @@ use hikari_dock::{
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_plugin_runtime::program_downloads::verify_regular_file_no_symlinks;
+use hikari_settings::owned_file::with_suffix;
 use hikari_settings::{
     ClashAction, ClashChoice, Tier, landing_name_by, numbered_name, other_tier, project_path_of,
     write_file_atomically,
@@ -595,12 +596,6 @@ fn renamed(mut record: Map<String, Value>, to: &str) -> Map<String, Value> {
     }
     record.insert("name".into(), Value::String(to.to_owned()));
     record
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut os = path.as_os_str().to_os_string();
-    os.push(suffix);
-    PathBuf::from(os)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

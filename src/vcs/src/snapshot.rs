@@ -156,20 +156,13 @@ impl GitEngine {
         Ok(out.stdout)
     }
 
-    pub(crate) fn merge_head(&self, repo: &Path) -> Result<Option<String>, VcsFailure> {
-        let args = svec(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
-        let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
-        let commit = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        Ok((!commit.is_empty()).then_some(commit))
-    }
-
     fn merged_branch(
         &self,
         repo: &Path,
         branches: &[LocalBranch],
         remote_branches: &[VcsRef],
     ) -> Result<Option<String>, VcsFailure> {
-        let Some(commit) = self.merge_head(repo)? else {
+        let Some(commit) = self.commit_named(repo, "MERGE_HEAD")? else {
             return Ok(None);
         };
         let local = branches.iter().map(|b| (&b.name, &b.commit));

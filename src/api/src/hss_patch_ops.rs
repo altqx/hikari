@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use hikari_document::{Command, DocumentId, SubtitleDocument};
 use hikari_hss::{
     HssBlock, IncludeError, IncludeResolver, MAX_INCLUDED_FILES, MAX_TOTAL_INCLUDED_BYTES,
-    ReadOnlyReason, is_absolute_path, parse_hss,
+    ReadOnlyReason, is_absolute_path, parse_hss, resolve_include_path,
 };
 use hikari_hss_compile::{CheckDiagnostic, CheckReport, CheckSeverity, check_source_with_resolver};
 use hikari_hss_session::{
@@ -16,9 +16,9 @@ use hikari_subtitle::SourceSpan;
 use serde_json::{Map, Value, json};
 
 use crate::effects_ops::refusal_error;
-use crate::file_ops::{may_read, read_confined_file};
+use crate::file_ops::{may_read, path_instead_of_document, read_confined_file};
 use crate::host::{ApiHost, HssTemplateEvalOutcome, HssTemplateEvalRequest};
-use crate::operations::{resolve_document, target};
+use crate::operations::{finish_edit, resolve_document, target};
 use crate::registry::{Api, ApiError, ApiResult, Caller, err, err_with, errors, fail, fail_with};
 
 const MAX_HSS_SOURCE_BYTES: usize = 16 * 1024 * 1024;
@@ -64,27 +64,6 @@ impl IncludeResolver for DenyIncludeResolver {
     fn load(&self, rel_path: &str) -> Result<Vec<u8>, IncludeError> {
         Err(IncludeError::OutsideProject(rel_path.to_owned()))
     }
-}
-
-fn resolve_relative_include(base_file: &str, rel: &str) -> String {
-    let mut parts: Vec<&str> = match base_file.rsplit_once(['/', '\\']) {
-        Some((dir, _)) if !dir.is_empty() => dir.split(['/', '\\']).collect(),
-        _ => Vec::new(),
-    };
-    for seg in rel.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|p| *p != "..") {
-                    parts.pop();
-                } else {
-                    parts.push("..");
-                }
-            }
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
 }
 
 fn has_symlink_component(base: &Path, rel: &str) -> bool {
@@ -160,7 +139,7 @@ impl ConfinedIncludeResolver {
             if raw_rel.contains('\0') || is_absolute_path(&raw_rel) {
                 continue;
             }
-            let target = resolve_relative_include(&current_path, &raw_rel);
+            let target = resolve_include_path(&current_path, &raw_rel);
             if files.contains_key(&target) {
                 continue;
             }
@@ -336,6 +315,23 @@ fn edit_error(
     ))
 }
 
+fn require_block_span(
+    source: &str,
+    edit_idx: usize,
+    id: &str,
+) -> Result<SourceSpan, Box<ApiError>> {
+    find_block_span(source, id).ok_or_else(|| {
+        let mut data = Map::new();
+        data.insert("block".to_owned(), Value::String(id.to_owned()));
+        edit_error(
+            edit_idx,
+            errors::NOT_FOUND,
+            format!("no block has id `{id}`."),
+            data,
+        )
+    })
+}
+
 fn replace_span(source: &str, span: SourceSpan, replacement: &str) -> String {
     let trimmed = replacement.trim_end_matches(['\r', '\n']);
     let mut out = String::with_capacity(source.len() + trimmed.len());
@@ -405,16 +401,7 @@ fn apply_edit(source: &str, edit_idx: usize, edit: &Value) -> Result<String, Box
         "replace_block" => {
             let id = edit.get("id").and_then(Value::as_str).unwrap_or("");
             let block_source = edit.get("source").and_then(Value::as_str).unwrap_or("");
-            let Some(span) = find_block_span(source, id) else {
-                let mut data = Map::new();
-                data.insert("block".to_owned(), Value::String(id.to_owned()));
-                return Err(edit_error(
-                    edit_idx,
-                    errors::NOT_FOUND,
-                    format!("no block has id `{id}`."),
-                    data,
-                ));
-            };
+            let span = require_block_span(source, edit_idx, id)?;
             replace_span(source, span, block_source)
         }
         "upsert_block" => {
@@ -428,16 +415,7 @@ fn apply_edit(source: &str, edit_idx: usize, edit: &Value) -> Result<String, Box
             {
                 replace_span(source, span, block_source)
             } else if let Some(after_id) = edit.get("afterId").and_then(Value::as_str) {
-                let Some(span) = find_block_span(source, after_id) else {
-                    let mut data = Map::new();
-                    data.insert("block".to_owned(), Value::String(after_id.to_owned()));
-                    return Err(edit_error(
-                        edit_idx,
-                        errors::NOT_FOUND,
-                        format!("no block has id `{after_id}`."),
-                        data,
-                    ));
-                };
+                let span = require_block_span(source, edit_idx, after_id)?;
                 insert_after_span(source, span, block_source)
             } else {
                 append_block(source, block_source)
@@ -445,16 +423,7 @@ fn apply_edit(source: &str, edit_idx: usize, edit: &Value) -> Result<String, Box
         }
         "delete_block" => {
             let id = edit.get("id").and_then(Value::as_str).unwrap_or("");
-            let Some(span) = find_block_span(source, id) else {
-                let mut data = Map::new();
-                data.insert("block".to_owned(), Value::String(id.to_owned()));
-                return Err(edit_error(
-                    edit_idx,
-                    errors::NOT_FOUND,
-                    format!("no block has id `{id}`."),
-                    data,
-                ));
-            };
+            let span = require_block_span(source, edit_idx, id)?;
             delete_span(source, span)
         }
         "replace_lines" => {
@@ -1237,27 +1206,10 @@ pub(crate) fn op_hss_patch(
     let modified = candidate != original;
 
     let build_result = |revision: u64, applied: bool, changed: bool| {
-        let mut obj = Map::new();
-        obj.insert("revision".to_owned(), Value::from(revision));
-        obj.insert("applied".to_owned(), Value::Bool(applied));
-        obj.insert("changed".to_owned(), Value::Bool(changed));
-        obj.insert("valid".to_owned(), Value::Bool(report.valid));
-        obj.insert("diagnostics".to_owned(), diagnostics_to_json(&report));
-        obj.insert(
-            "blockCount".to_owned(),
-            Value::from(report.block_count as u64),
-        );
-        if let Some(lines) = report.compiled_lines {
-            obj.insert("compiledLines".to_owned(), Value::from(lines as u64));
-        }
-        obj.insert("luaEvaluated".to_owned(), Value::Bool(false));
-        if let Some(skipped) = templates_skipped {
-            obj.insert(
-                "templatesSkipped".to_owned(),
-                Value::String(skipped.to_owned()),
-            );
-        }
-        Value::Object(obj)
+        let mut response = check_response(&report, Some(revision), false, templates_skipped, None);
+        response["applied"] = Value::Bool(applied);
+        response["changed"] = Value::Bool(changed);
+        response
     };
 
     if dry_run {
@@ -1291,7 +1243,7 @@ pub(crate) fn op_hss_patch(
         _ => open_hss(candidate.as_bytes(), None),
     };
 
-    let new_revision = {
+    let (new_revision, before, previous) = {
         let Some(docs) = host.documents.as_deref_mut() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
@@ -1319,25 +1271,10 @@ pub(crate) fn op_hss_patch(
         if let Err(refusal) = run_result {
             return refusal_error(refusal, session);
         }
-        if caller.reviewed
-            && let (Some(review), Some(before_doc)) = (host.review.as_deref_mut(), before.as_ref())
-        {
-            review.record_document_edit(
-                id,
-                &caller.id,
-                &caller.label,
-                raw_name,
-                before_doc,
-                previous,
-                session,
-            );
-        }
-        let rev = session.revision();
-        docs.committed(id);
-        rev
+        (session.revision(), before, previous)
     };
 
-    api.document_changed(host, id);
+    finish_edit(api, host, caller, id, raw_name, before, previous);
     Ok(build_result(new_revision, true, true))
 }
 
@@ -1465,23 +1402,7 @@ pub(crate) fn op_hss_convert(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let has_doc = params.get("document").is_some();
-    let path_param = params.get("path").and_then(Value::as_str);
-    let folder_param = params.get("folder").and_then(Value::as_str);
-    if has_doc && path_param.is_some() {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Provide either document or path, not both.",
-            json!({ "pointer": "" }),
-        );
-    }
-    if folder_param.is_some() && path_param.is_none() {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Parameter /folder: folder is only used with path.",
-            json!({ "pointer": "/folder" }),
-        );
-    }
+    let path_spec = path_instead_of_document(params)?;
     let strip_fx = params
         .get("stripFx")
         .and_then(Value::as_bool)
@@ -1500,8 +1421,8 @@ pub(crate) fn op_hss_convert(
         extract_styles_include: extract_styles_path.clone(),
     };
 
-    if let Some(raw_path) = path_param {
-        let file = read_confined_file(api, host, caller, raw_path, folder_param, "/path")?;
+    if let Some((path, folder)) = path_spec {
+        let file = read_confined_file(api, host, caller, path, folder, "/path")?;
         let target_path = file.real.with_extension("hss");
         let conversion =
             convert_ass_bytes_headless(&file.bytes, &file.real, &target_path, &options)
@@ -1531,21 +1452,17 @@ pub(crate) fn op_hss_convert(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    use hikari_ass::load_ass;
-    use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
-    use hikari_hss_session::{open_hss, open_hss_file};
-    use serde_json::{Value, json};
+    use hikari_document::{ContentId, DocumentId, DocumentSession, SubtitleDocument};
+    use serde_json::json;
 
     use crate::host::{
-        AiReviewHost, ApiHost, DocumentHost, HssTemplateEvalOutcome, HssTemplateEvalRequest,
-        HssTemplateHost, ProjectHost, ProjectState, SettingInfo, SettingRefusal, SettingsHost,
-        StagedFile, WorkspaceDocument,
+        AiReviewHost, ApiHost, HssTemplateEvalOutcome, HssTemplateEvalRequest, HssTemplateHost,
+        StagedFile,
     };
-    use crate::kept_files::ProjectList;
     use crate::registry::{Api, Caller, errors};
+    use crate::test_dir::TempDir;
+    use crate::test_hosts::{DiskFiles, SingleDocHost, StaticExcludeSettings, StaticProjectHost};
 
     const SAMPLE_HSS: &str = "\
 HikariSub Source 1
@@ -1563,145 +1480,6 @@ style: Default
 style: Default
 > Second line
 ";
-
-    struct SingleDocHost {
-        id: DocumentId,
-        path: Option<String>,
-        session: DocumentSession,
-    }
-
-    impl SingleDocHost {
-        fn hss(source: &str) -> Self {
-            let loaded = open_hss(source.as_bytes(), None);
-            Self {
-                id: DocumentId(1),
-                path: None,
-                session: DocumentSession::new(SubtitleDocument::new(loaded.document), false),
-            }
-        }
-
-        fn hss_at(source: &str, path: &Path, project: Option<&Path>) -> Self {
-            let loaded = open_hss_file(source.as_bytes(), path, project);
-            Self {
-                id: DocumentId(1),
-                path: Some(path.to_string_lossy().into_owned()),
-                session: DocumentSession::new(SubtitleDocument::new(loaded.document), false),
-            }
-        }
-
-        fn ass() -> Self {
-            Self::ass_from("[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hi\n")
-        }
-
-        fn ass_from(source: &str) -> Self {
-            let loaded = load_ass(source.as_bytes());
-            Self {
-                id: DocumentId(1),
-                path: None,
-                session: DocumentSession::new(SubtitleDocument::new(loaded.document), false),
-            }
-        }
-    }
-
-    impl DocumentHost for SingleDocHost {
-        fn documents(&self) -> Vec<WorkspaceDocument> {
-            vec![WorkspaceDocument {
-                id: self.id,
-                title: "ep01.hss".to_owned(),
-                path: self.path.clone(),
-                plugin_format: None,
-            }]
-        }
-
-        fn editing_target(&self) -> Option<DocumentId> {
-            Some(self.id)
-        }
-
-        fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-            (document == self.id).then_some(&self.session)
-        }
-
-        fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-            (document == self.id).then_some(&mut self.session)
-        }
-
-        fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-            document == self.id && self.session.set_selection(selection)
-        }
-
-        fn committed(&mut self, _document: DocumentId) {}
-    }
-
-    struct StaticProjectHost {
-        root: PathBuf,
-    }
-
-    impl ProjectHost for StaticProjectHost {
-        fn project(&self) -> Option<ProjectState> {
-            Some(ProjectState {
-                name: "test".to_owned(),
-                root: self.root.to_string_lossy().into_owned(),
-                trusted: true,
-            })
-        }
-
-        fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
-            self.project()
-        }
-
-        fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
-            ProjectList::NoProject
-        }
-
-        fn unreadable_settings(&self, _settings_file: &Path) -> String {
-            "unreadable".to_owned()
-        }
-    }
-
-    struct StaticExcludeSettings {
-        patterns: Vec<String>,
-    }
-
-    impl SettingsHost for StaticExcludeSettings {
-        fn list(&self) -> Vec<SettingInfo> {
-            vec![SettingInfo {
-                key: "ai.exclude".to_owned(),
-                value: Value::Array(
-                    self.patterns
-                        .iter()
-                        .map(|p| Value::String(p.clone()))
-                        .collect(),
-                ),
-                ..SettingInfo::default()
-            }]
-        }
-
-        fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-            Err(SettingRefusal::Refused)
-        }
-
-        fn open(&mut self, _setting: &str, _project: bool) {}
-    }
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(tag: &str) -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir()
-                .join(format!("hikari-hss-patch-{tag}-{}-{n}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[derive(Default)]
     struct RecordingReview {
@@ -2411,19 +2189,6 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,fx,Generated fx line
 ";
         fs::write(project.join("ep01.ass"), sample_ass).unwrap();
 
-        struct DiskFiles;
-        impl crate::host::FileHost for DiskFiles {
-            fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-                Some(fs::read(path).ok()?.into_iter().take(at_most).collect())
-            }
-            fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-                false
-            }
-            fn app_places(&self) -> crate::AppPlaces {
-                crate::AppPlaces::default()
-            }
-        }
-
         let mut api = Api::new();
         api.grant_folder("ai:test", &project.to_string_lossy(), false);
         let mut caller = reviewed_caller();
@@ -2614,19 +2379,6 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,fx,Generated fx line
                 _session: &DocumentSession,
             ) -> bool {
                 self.pending_doc
-            }
-        }
-
-        struct DiskFiles;
-        impl crate::host::FileHost for DiskFiles {
-            fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-                Some(fs::read(path).ok()?.into_iter().take(at_most).collect())
-            }
-            fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-                false
-            }
-            fn app_places(&self) -> crate::AppPlaces {
-                crate::AppPlaces::default()
             }
         }
 

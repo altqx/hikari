@@ -330,6 +330,14 @@ mod ffi_impl {
         }
     }
 
+    unsafe fn subject_bytes<'a>(ptr: *const c_char, len: usize) -> &'a [u8] {
+        if len == 0 {
+            return &[];
+        }
+        // SAFETY: Caller guarantees `ptr` points to `len` readable bytes.
+        unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) }
+    }
+
     pub(crate) unsafe extern "C" fn regex_search_buf(
         re: *mut AgiRegex,
         str_ptr: *const c_char,
@@ -341,16 +349,7 @@ mod ffi_impl {
             return 0;
         }
         // SAFETY: `re` is live and `str_ptr` points to `len` readable bytes.
-        let (re_ref, subject) = unsafe {
-            (
-                &*re,
-                if len == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(str_ptr.cast::<u8>(), len)
-                },
-            )
-        };
+        let (re_ref, subject) = unsafe { (&*re, subject_bytes(str_ptr, len)) };
         RE_GROUPS.with(|g_cell| {
             let mut groups = g_cell.borrow_mut();
             if !re_ref.compiled.search_into(subject, start, &mut groups) {
@@ -378,16 +377,7 @@ mod ffi_impl {
             return ptr::null_mut();
         }
         // SAFETY: `re` is live and `str_ptr` points to `len` readable bytes.
-        let (re_ref, subject) = unsafe {
-            (
-                &*re,
-                if len == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(str_ptr.cast::<u8>(), len)
-                },
-            )
-        };
+        let (re_ref, subject) = unsafe { (&*re, subject_bytes(str_ptr, len)) };
         let start_usize = start as usize;
         let mut groups = Vec::new();
         if !re_ref
@@ -491,11 +481,7 @@ mod ffi_impl {
             (
                 &*re,
                 CStr::from_ptr(replacement).to_bytes(),
-                if len == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(str_ptr.cast::<u8>(), len)
-                },
+                subject_bytes(str_ptr, len),
             )
         };
         RE_GROUPS.with(|g_cell| {

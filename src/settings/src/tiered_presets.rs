@@ -26,15 +26,7 @@ impl NamedPreset {
     pub fn from_fields(name: impl Into<String>, fields: &[(&str, SettingValue)]) -> Self {
         let mut values = JsonMap::new();
         for (key, val) in fields {
-            let json = match val {
-                SettingValue::Bool(b) => JsonValue::Bool(*b),
-                SettingValue::Int(n) => JsonValue::from(*n),
-                SettingValue::Text(s) => JsonValue::String(s.clone()),
-                SettingValue::List(list) => {
-                    JsonValue::Array(list.iter().cloned().map(JsonValue::String).collect())
-                }
-            };
-            values.insert((*key).to_owned(), json);
+            values.insert((*key).to_owned(), val.to_json());
         }
         Self {
             name: name.into(),

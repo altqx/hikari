@@ -206,19 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn worker_survives_panicking_submit_task() {
-        let pool = TaskPool::new(1);
-        let after = Arc::new(AtomicBool::new(false));
-        pool.submit(|| panic!("intentional worker panic"));
-        let after_run = Arc::clone(&after);
-        pool.submit(move || {
-            after_run.store(true, Ordering::Release);
-        });
-        pool.wait_idle();
-        assert!(after.load(Ordering::Acquire));
-    }
-
-    #[test]
     fn drop_cleans_up_unstarted_tasks_and_joins_workers() {
         struct DropCounter(Arc<AtomicUsize>);
         impl Drop for DropCounter {

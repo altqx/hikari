@@ -5,7 +5,7 @@ use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::{
     LogSeverity, MediaSessionHandle, ProjectChanged, ProjectsHandle, SettingsChanged,
-    SettingsEntity, SettingsHandle, WorkspaceHandle, log_notice, shown_lines,
+    SettingsEntity, SettingsHandle, active_session_entity, log_notice, shown_lines,
 };
 use hikari_tools::shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftProblem, ShiftTimesSettings, plan_shift,
@@ -274,7 +274,7 @@ pub fn preview_shift(
     window: WindowId,
     cx: &mut App,
 ) -> Result<ShiftPreview, SharedString> {
-    let Some(session) = active_session(cx) else {
+    let Some(session) = active_session_entity(cx) else {
         return Err(text("time-shift-no-document-open", cx));
     };
     let settings = run_settings(tool, window, cx);
@@ -293,7 +293,7 @@ pub fn run_shift(
     window: WindowId,
     cx: &mut App,
 ) -> Result<ShiftOutcome, SharedString> {
-    let Some(session) = active_session(cx) else {
+    let Some(session) = active_session_entity(cx) else {
         return Err(text("time-shift-no-document-open", cx));
     };
     let settings = run_settings(tool, window, cx);
@@ -345,11 +345,4 @@ fn run_settings(tool: ShiftTool, window: WindowId, cx: &mut App) -> ShiftTimesSe
     shift_times_state(window, cx)
         .map(|state| state.read(cx).run_settings(tool, cx))
         .unwrap_or_default()
-}
-
-fn active_session(cx: &App) -> Option<Entity<hikari_shell::DocumentSessionEntity>> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_session_entity()
 }

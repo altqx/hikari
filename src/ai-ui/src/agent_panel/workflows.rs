@@ -2,10 +2,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, WindowId,
-    accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    WindowId, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputState, Textarea, TextareaState};
 use hikari_ai::agent_controller::AgentController;
@@ -16,7 +16,7 @@ use hikari_ai::workflows::{
     slugify_workflow_id,
 };
 use hikari_shell::controls::{
-    Button, FooterRole, ScrollBar, TextField, footer_order, scroll_area, theme_icon,
+    Button, FooterRole, ScrollBar, TextField, footer_buttons, scroll_area, theme_icon,
 };
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, ToastHandle, ToastLevel,
@@ -142,7 +142,6 @@ impl WorkflowManagerDialogView {
     fn new(
         panel: Entity<AgentPanelView>,
         controller: AgentController,
-        default_scope: WorkflowScope,
         opener_window: WindowId,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -158,7 +157,7 @@ impl WorkflowManagerDialogView {
             editing_id: None,
             editing_scope: None,
             editing_form_open: false,
-            scope: default_scope,
+            scope: WorkflowScope::User,
             mode: WorkflowMode::Edit,
             name_draft: String::new(),
             desc_draft: String::new(),
@@ -693,28 +692,8 @@ impl Render for WorkflowManagerDialogView {
                                 flow_row(cx)
                                     .items_center()
                                     .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded(px(ThemeMetrics::RADIUS))
-                                            .border_1()
-                                            .border_color(accent)
-                                            .type_role(TypeRole::SMALL, cx)
-                                            .text_color(accent)
-                                            .child(mode_label),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded(px(ThemeMetrics::RADIUS))
-                                            .border_1()
-                                            .border_color(line_color)
-                                            .type_role(TypeRole::SMALL, cx)
-                                            .text_color(muted)
-                                            .child(scope_label),
-                                    ),
+                                    .child(badge(mode_label, accent, accent, cx))
+                                    .child(badge(scope_label, line_color, muted, cx)),
                             ),
                     )
                     .when(!detail.is_empty(), |d| {
@@ -844,26 +823,23 @@ impl DialogContent for WorkflowManagerDialogView {
 
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.editing_form_open {
-            let buttons = [
-                Button::new("wfCancelEdit", tr_cx(cx, "agent-cancel"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.editing_form_open = false;
-                        this.error = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                Button::new("wfSaveEdit", tr_cx(cx, "agent-workflows-save"))
-                    .primary()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let _ = this.save_form(cx);
-                    }))
-                    .into_any_element(),
-            ];
-            let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-            return footer_order(&[FooterRole::Reject, FooterRole::Accept])
-                .into_iter()
-                .filter_map(|i| slots[i].take())
-                .collect();
+            let cancel = Button::new("wfCancelEdit", tr_cx(cx, "agent-cancel"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.editing_form_open = false;
+                    this.error = None;
+                    cx.notify();
+                }))
+                .into_any_element();
+            let save = Button::new("wfSaveEdit", tr_cx(cx, "agent-workflows-save"))
+                .primary()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    let _ = this.save_form(cx);
+                }))
+                .into_any_element();
+            return footer_buttons(vec![
+                (FooterRole::Reject, cancel),
+                (FooterRole::Accept, save),
+            ]);
         }
         vec![
             Button::new("agentWorkflowsClose", tr_cx(cx, "agent-workflows-close"))
@@ -872,6 +848,18 @@ impl DialogContent for WorkflowManagerDialogView {
                 .into_any_element(),
         ]
     }
+}
+
+fn badge(text: SharedString, border: Rgba, ink: Rgba, cx: &App) -> Div {
+    div()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(ThemeMetrics::RADIUS))
+        .border_1()
+        .border_color(border)
+        .type_role(TypeRole::SMALL, cx)
+        .text_color(ink)
+        .child(text)
 }
 
 fn push_toast(ftl_id: &str, cx: &mut App) {
@@ -884,14 +872,6 @@ fn push_toast(ftl_id: &str, cx: &mut App) {
 }
 
 impl AgentPanelView {
-    pub(super) fn default_custom_workflow_scope(&self) -> WorkflowScope {
-        if self.controller.has_user_workflow_scope() {
-            WorkflowScope::User
-        } else {
-            WorkflowScope::Project
-        }
-    }
-
     pub fn open_workflow_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((_, handle)) = &self.workflow_manager_dialog
             && handle.is_open(cx)
@@ -904,10 +884,9 @@ impl AgentPanelView {
         let panel = cx.entity();
         let panel_weak = panel.downgrade();
         let controller = self.controller.clone();
-        let scope = self.default_custom_workflow_scope();
         let opener_window = window.window_handle().window_id();
-        let view = cx
-            .new(|cx| WorkflowManagerDialogView::new(panel, controller, scope, opener_window, cx));
+        let view =
+            cx.new(|cx| WorkflowManagerDialogView::new(panel, controller, opener_window, cx));
         let mut spec = DialogWindowSpec::titled(WORKFLOW_DIALOG_ID, "agent-workflows-title");
         spec.modality = Modality::None;
         spec.resizable = true;
@@ -962,9 +941,7 @@ impl AgentPanelView {
     }
 
     pub fn is_workflow_manager_open(&self, cx: &App) -> bool {
-        self.workflow_manager_dialog
-            .as_ref()
-            .is_some_and(|(_, handle)| handle.is_open(cx))
+        super::dialog_is_open(&self.workflow_manager_dialog, cx)
     }
 
     pub(super) fn launch_workflow_template_only(
@@ -1084,18 +1061,7 @@ pub(super) fn render_empty_state_workflows(
                                             .whitespace_nowrap()
                                             .child(title),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded(px(ThemeMetrics::RADIUS))
-                                            .border_1()
-                                            .border_color(accent)
-                                            .type_role(TypeRole::SMALL, cx)
-                                            .text_color(accent)
-                                            .child(mode_label),
-                                    ),
+                                    .child(badge(mode_label, accent, accent, cx).flex_none()),
                             )
                             .when(!detail.is_empty(), |d| {
                                 d.child(

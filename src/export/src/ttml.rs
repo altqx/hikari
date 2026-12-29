@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use hikari_subtitle::{Colour, StyleValues};
+use hikari_subtitle::{Colour, StyleValues, gcd_u64};
 
 use crate::export::{ExportLoss, ExportOptions, TtmlProfile};
 use crate::flat::{
@@ -128,17 +128,6 @@ impl Rate {
     }
 }
 
-fn gcd(mut a: i64, mut b: i64) -> i64 {
-    a = a.abs();
-    b = b.abs();
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a.max(1)
-}
-
 fn rate_of(mut fps: f64) -> Rate {
     if !fps.is_finite() || fps < 1.0 {
         fps = 24_000.0 / 1_001.0;
@@ -154,7 +143,7 @@ fn rate_of(mut fps: f64) -> Rate {
     let whole = (fps.round() as i64).max(1);
     let numerator = (fps * 1000.0).round() as i64;
     let denominator = whole * 1000;
-    let g = gcd(numerator, denominator);
+    let g = gcd_u64(numerator as u64, denominator as u64) as i64;
     Rate {
         frame_rate: whole,
         numerator: numerator / g,

@@ -101,57 +101,44 @@ pub fn build_sidebar_entries(
         external_by_id.insert(ext.id.as_str(), ext);
     }
 
+    let external_name = |ext: &SettingsPageMeta| i18n.get(ext.title_ftl.as_ref()).into_owned();
+    let external_sections = |ext: &SettingsPageMeta| -> Vec<MergedSection> {
+        ext.sections
+            .iter()
+            .map(|s| MergedSection {
+                id: s.id.as_ref().to_owned(),
+                title: s.title(i18n),
+                project: s.project,
+                yours: true,
+            })
+            .collect()
+    };
+
     let builtin = catalogue_pages(&tr);
     let mut seen_ids = BTreeSet::new();
     for page in builtin {
         seen_ids.insert(page.id.to_owned());
-        if let Some(ext) = external_by_id.get(page.id) {
-            let sections = if ext.sections.is_empty() {
-                page.sections
-                    .into_iter()
-                    .map(|s| MergedSection {
-                        id: s.id.to_owned(),
-                        title: s.title,
-                        project: s.project,
-                        yours: s.yours,
-                    })
-                    .collect()
-            } else {
-                ext.sections
-                    .iter()
-                    .map(|s| MergedSection {
-                        id: s.id.as_ref().to_owned(),
-                        title: s.title(i18n),
-                        project: s.project,
-                        yours: true,
-                    })
-                    .collect()
-            };
-            merged.push(MergedPage {
-                id: ext.id.as_str().to_owned(),
-                name: i18n.get(ext.title_ftl.as_ref()).into_owned(),
-                icon: Some(page.icon.to_owned()),
-                order: builtin_page_order(page.id),
-                sections,
-            });
-        } else {
-            merged.push(MergedPage {
-                id: page.id.to_owned(),
-                name: page.name,
-                icon: Some(page.icon.to_owned()),
-                order: builtin_page_order(page.id),
-                sections: page
-                    .sections
-                    .into_iter()
-                    .map(|s| MergedSection {
-                        id: s.id.to_owned(),
-                        title: s.title,
-                        project: s.project,
-                        yours: s.yours,
-                    })
-                    .collect(),
-            });
-        }
+        let ext = external_by_id.get(page.id).copied();
+        let sections = match ext {
+            Some(ext) if !ext.sections.is_empty() => external_sections(ext),
+            _ => page
+                .sections
+                .into_iter()
+                .map(|s| MergedSection {
+                    id: s.id.to_owned(),
+                    title: s.title,
+                    project: s.project,
+                    yours: s.yours,
+                })
+                .collect(),
+        };
+        merged.push(MergedPage {
+            id: page.id.to_owned(),
+            name: ext.map_or(page.name, external_name),
+            icon: Some(page.icon.to_owned()),
+            order: builtin_page_order(page.id),
+            sections,
+        });
     }
 
     for ext in external_pages {
@@ -160,19 +147,10 @@ pub fn build_sidebar_entries(
         }
         merged.push(MergedPage {
             id: ext.id.as_str().to_owned(),
-            name: i18n.get(ext.title_ftl.as_ref()).into_owned(),
+            name: external_name(ext),
             icon: ext.icon.as_ref().map(|s| s.as_ref().to_owned()),
             order: EXTERNAL_PAGE_ORDER.saturating_add(ext.order),
-            sections: ext
-                .sections
-                .iter()
-                .map(|s| MergedSection {
-                    id: s.id.as_ref().to_owned(),
-                    title: s.title(i18n),
-                    project: s.project,
-                    yours: true,
-                })
-                .collect(),
+            sections: external_sections(ext),
         });
     }
 

@@ -7,7 +7,7 @@ use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
     VisualTestContext, Window, div, point, px,
 };
-use hikari_a11y::{capture_tree_from_window, core::A11yTreeSnapshot};
+use hikari_a11y::test_support::{activate_a11y, capture_tree};
 use hikari_i18n::I18n;
 use hikari_shell::controls::{ComboBox, Slider, SpinBox};
 use hikari_shell::{
@@ -17,20 +17,6 @@ use hikari_shell::{
     ensure_theme_initialized, set_active_theme,
 };
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
-
-fn activate_a11y(cx: &mut VisualTestContext) {
-    cx.simulate_accessibility_activation();
-    let _ = cx.refresh();
-    cx.run_until_parked();
-}
-
-fn capture_tree(cx: &mut VisualTestContext) -> A11yTreeSnapshot {
-    let _ = cx.refresh();
-    cx.run_until_parked();
-    cx.update(|window, _| capture_tree_from_window(window))
-        .expect("accessibility must be active")
-        .expect("valid GPUI accessibility JSON")
-}
 
 struct ShellA11yRoot {
     menu_bar: Entity<MenuBarHost>,

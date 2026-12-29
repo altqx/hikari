@@ -35,6 +35,14 @@ pub fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
     });
 }
 
+pub fn texts(session: &DocumentSession) -> Vec<String> {
+    session
+        .document()
+        .lines()
+        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+        .collect()
+}
+
 pub fn set_unconfirmed(doc: &mut SubtitleDocument, id: LineId, value: bool) -> bool {
     let Some(existing) = doc.line(id) else {
         return false;

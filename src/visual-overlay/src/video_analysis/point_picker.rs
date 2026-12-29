@@ -7,6 +7,7 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
+use hikari_ass::ass_time_text;
 use hikari_shell::controls::{
     Button, CheckBox, ControlColours, FieldError, SpinBox, SpinBoxEvent, TextField, busy_ring,
 };
@@ -177,6 +178,7 @@ pub(super) struct SharedParts {
     x: Entity<SpinBox>,
     y: Entity<SpinBox>,
     result: Entity<InputState>,
+    accept: Accept,
     _changed: [Subscription; 2],
 }
 
@@ -208,10 +210,11 @@ impl SharedParts {
             })
         });
         Self {
-            picker: cx.new(|cx| PointPicker::new(analysis.clone(), accept, cx)),
+            picker: cx.new(|cx| PointPicker::new(analysis.clone(), accept.clone(), cx)),
             result: cx.new(|cx| InputState::new(window, cx)),
             x,
             y,
+            accept,
             analysis,
             _changed: changed,
         }
@@ -272,8 +275,8 @@ impl SharedParts {
     fn summary(&self, cx: &App) -> String {
         let analysis = self.analysis.read(cx);
         let lines = &analysis.lines;
-        let start = time_text(lines.iter().map(|l| l.start_ms).min().unwrap_or(0));
-        let end = time_text(lines.iter().map(|l| l.end_ms).max().unwrap_or(0));
+        let start = ass_time_text(lines.iter().map(|l| l.start_ms).min().unwrap_or(0));
+        let end = ass_time_text(lines.iter().map(|l| l.end_ms).max().unwrap_or(0));
         match analysis.mode {
             Mode::TrackColour => tr(
                 cx,
@@ -351,14 +354,15 @@ impl SharedParts {
             .into_any_element()
     }
 
-    pub fn buttons(&self, apply: Accept, cx: &App) -> Vec<AnyElement> {
+    pub fn buttons(&self, cx: &App) -> Vec<AnyElement> {
         let analysis = self.analysis.read(cx);
+        let accept = self.accept.clone();
         let id = analysis.mode.dialog_id();
         vec![
             Button::new("video-analysis-apply", translate(cx, "video-apply"))
                 .primary()
                 .disabled(!analysis.can_apply())
-                .on_click(move |_, window, cx| apply(window, cx))
+                .on_click(move |_, window, cx| accept(window, cx))
                 .into_any_element(),
             Button::new("video-analysis-cancel", translate(cx, "video-cancel"))
                 .on_click(move |_, _, cx| {
@@ -383,12 +387,4 @@ pub(super) fn swatch(colour: Option<KeyColour>, p: &Palette) -> Div {
 
 pub(super) fn bold(text: SharedString) -> Div {
     div().font_weight(gpui::FontWeight::BOLD).child(text)
-}
-
-fn time_text(ms: i64) -> String {
-    let cs = (ms / 10) % 100;
-    let s = (ms / 1000) % 60;
-    let m = (ms / 60_000) % 60;
-    let h = ms / 3_600_000;
-    format!("{h}:{m:02}:{s:02}.{cs:02}")
 }

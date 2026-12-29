@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -188,13 +187,6 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 
     fn project_folder(&self) -> Option<String> {
         self.snapshot.read().ok()?.project.clone()
-    }
-
-    fn now_ms(&self) -> Option<i64> {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
     }
 }
 

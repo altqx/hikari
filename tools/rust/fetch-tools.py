@@ -34,14 +34,6 @@ SPECS = {
             f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-pc-windows-msvc/cargo-deny.exe",
             "5a13d3ac867264578357be5faf8f2ec83993bd31394456083500705ca8a49f16",
         ),
-        "sccache": (
-            f"https://github.com/mozilla/sccache/releases/download/v{SCCACHE_VERSION}/"
-            f"sccache-v{SCCACHE_VERSION}-x86_64-pc-windows-msvc.zip",
-            f"sccache-v{SCCACHE_VERSION}-x86_64-pc-windows-msvc.zip",
-            "7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e",
-            f"sccache-v{SCCACHE_VERSION}-x86_64-pc-windows-msvc/sccache.exe",
-            "efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199",
-        ),
     },
     "linux": {
         "nextest": (
@@ -60,24 +52,40 @@ SPECS = {
             f"cargo-deny-{CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny",
             "da62dad53fba572b3757248afee158e1d9e235f87d4e4956bf6d197ee9d6abc2",
         ),
-        "sccache": (
-            f"https://github.com/mozilla/sccache/releases/download/v{SCCACHE_VERSION}/"
-            f"sccache-v{SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz",
-            f"sccache-v{SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz",
-            "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb",
-            f"sccache-v{SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache",
-            "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28",
-        ),
     },
 }
 
+SCCACHE_SHA256 = {
+    "x86_64-pc-windows-msvc": (
+        "7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e",
+        "efc8bad318b14a0febcc7f37ee7f3885bf12a38e3f79cf73ea1f8469c1da7199",
+    ),
+    "aarch64-pc-windows-msvc": (
+        "5164ab83df4848a9654d41f68aaedfcbbe9791a13332fcd7379f784ceeace4fc",
+        "a4865b1931a7704f5f244a0ed9e0c6cc9185e21071504bc7d8b3f3dee4f8dd7a",
+    ),
+    "x86_64-unknown-linux-musl": (
+        "14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb",
+        "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28",
+    ),
+    "aarch64-unknown-linux-musl": (
+        "1fbb6f1e11cd2ffff123b448c45d4b436f79f308a7134a9f1bfb3f1138109007",
+        "3d1332a811c82c7ec5a9007e511332e75a49b5c14094557631f7db161e76ba0a",
+    ),
+}
+
+
+def sccache_spec(target: str) -> tuple[str, str, str, str, str]:
+    archive_sha, bin_sha = SCCACHE_SHA256[target]
+    archive_suffix, exe_suffix = (".zip", ".exe") if "windows" in target else (".tar.gz", "")
+    stem = f"sccache-v{SCCACHE_VERSION}-{target}"
+    archive = stem + archive_suffix
+    url = f"https://github.com/mozilla/sccache/releases/download/v{SCCACHE_VERSION}/{archive}"
+    return url, archive, archive_sha, f"{stem}/sccache{exe_suffix}", bin_sha
+
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def download(url: str, archive: Path) -> None:
@@ -127,17 +135,21 @@ def fetch_one(downloads: Path, spec: tuple[str, str, str, str, str], is_win: boo
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        sys.exit("usage: fetch-tools.py <downloads-dir>")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: fetch-tools.py <downloads-dir> [<sccache-target>]")
     is_win = os.name == "nt"
+    downloads = Path(sys.argv[1])
+    if len(sys.argv) == 3:
+        print(fetch_one(downloads, sccache_spec(sys.argv[2]), is_win))
+        return
     arch = platform.machine().lower()
     if arch not in ("x86_64", "amd64"):
         sys.exit(f"pinned cargo-nextest, cargo-deny and sccache are x86_64 only, not {arch}")
     os_key = "windows" if is_win else "linux"
-    downloads = Path(sys.argv[1])
     nextest = fetch_one(downloads, SPECS[os_key]["nextest"], is_win)
     deny = fetch_one(downloads, SPECS[os_key]["cargo-deny"], is_win)
-    sccache = fetch_one(downloads, SPECS[os_key]["sccache"], is_win)
+    sccache_target = "x86_64-pc-windows-msvc" if is_win else "x86_64-unknown-linux-musl"
+    sccache = fetch_one(downloads, sccache_spec(sccache_target), is_win)
     print(nextest)
     print(deny)
     print(sccache)

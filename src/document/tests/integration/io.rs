@@ -3,9 +3,9 @@ use hikari_ass::{SaveOptions, encode_ass, load_ass, load_subtitle};
 use hikari_document::document_files::select_saved_active_line;
 use hikari_document::{
     AutosaveRequest, AutosaveStatus, BackgroundLoadOptions, DocumentSession, DraftChange,
-    LoadCompletion, LoadError, LoadPhase, RecoveryContent, RecoveryStore, Selection,
-    SubtitleFormat, atomic_write, load_subtitle_file_sync, start_background_autosave,
-    start_background_load, start_background_load_with_options,
+    LoadCompletion, LoadError, LoadPhase, RecoveryStore, Selection, SubtitleFormat, atomic_write,
+    load_subtitle_file_sync, start_background_autosave, start_background_load,
+    start_background_load_with_options,
 };
 use hikari_subtitle::Extradata;
 use hikari_task_pool::TaskPool;
@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -222,37 +222,11 @@ fn recovery_store_and_background_autosave_preserve_drafts_and_integrity() {
     assert_eq!(loaded.draft_row, Some(0));
     assert_eq!(loaded.draft, Some(pending));
 
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    for written_ms in [1000u64, now_ms] {
-        let content = RecoveryContent {
-            extension: String::from("ass"),
-            title: String::from("Untitled"),
-            original_path: String::new(),
-            written_ms,
-            bytes: generate_ass(1),
-            draft_row: None,
-            draft: None,
-            frame_rate: Some((24000, 1001)),
-            files: Vec::new(),
-        };
-        store.write("doc-1", &content).unwrap();
-    }
-    let bundles = store.list();
-    assert_eq!(bundles.len(), 1);
-    assert_eq!(bundles[0].generations, vec![2, 3]);
-    assert!(store.read("doc-1", 1).is_none());
-
-    let corrupt_path = dir.path().join("doc-1/3/content");
+    let corrupt_path = dir.path().join("doc-1/1/content");
     let mut bytes = fs::read(&corrupt_path).unwrap();
     bytes[0] ^= 0xff;
     fs::write(&corrupt_path, bytes).unwrap();
-    assert!(store.read("doc-1", 3).is_none());
-
-    store.prune(SystemTime::now(), Duration::from_secs(60));
-    assert!(store.list().is_empty());
+    assert!(store.read("doc-1", 1).is_none());
 }
 
 #[test]

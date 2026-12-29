@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use crate::io::TempDir;
 use hikari_ass::{SaveOptions, encode_ass, load_ass, load_srt};
 use hikari_document::{
     AttachmentKind, AttachmentWarning, AttachmentWindowModel, Document, DocumentSession,
@@ -10,32 +11,6 @@ use hikari_document::{
 use hikari_subtitle::encode_ass_attachment;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("hikari-doc-att-{}-{n}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

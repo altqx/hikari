@@ -6,6 +6,7 @@ import { catalogueModels, isAstraVideoModel } from "./catalogue";
 import { type Client, type ClientOptions, messageInside } from "./client";
 import { type Collector, type Placement, schemaObject } from "./collector";
 import { ProviderError, streamError, wrapsProviderError } from "./errors";
+import { formatDurationSeconds, formatTimestampMs } from "./fallback";
 import { kKeyPlaceholder } from "./relay";
 import { sdk as loadSdk } from "./sdks";
 import { nativeSearch } from "./search";
@@ -49,28 +50,15 @@ function fileExtensionOf(mimeType: string, fallback: string): string {
     return fallback;
 }
 
-function formatDurationLabel(ms: number | undefined): string {
-    if (ms === undefined || !Number.isFinite(ms))
-        return "unknown duration";
-    return `${(ms / 1000).toFixed(2)}s`;
-}
-
-function formatTimestamp(ms: number): string {
-    const clamped = Math.max(0, Math.round(ms));
-    const minutes = Math.floor(clamped / 60_000);
-    const seconds = ((clamped % 60_000) / 1000).toFixed(3).padStart(6, "0");
-    return `${String(minutes).padStart(2, "0")}:${seconds}`;
-}
-
 function fallbackBlocksForVideo(part: VideoPart, imageBlock: (mediaType: string, base64: string) => Json,
     textBlock: (text: string) => Json): Json[] {
     const blocks: Json[] = [];
-    const header = `[Video attachment (${part.mimeType}, ${formatDurationLabel(part.durationMs)}) — represented as filmstrip frames]`;
+    const header = `[Video attachment (${part.mimeType}, ${formatDurationSeconds(part.durationMs)}) — represented as filmstrip frames]`;
     blocks.push(textBlock(header));
     if (part.fallbackFrames?.length) {
         for (let i = 0; i < part.fallbackFrames.length; ++i) {
             const frame = part.fallbackFrames[i]!;
-            blocks.push(textBlock(`[Frame ${i + 1}/${part.fallbackFrames.length} @ ${formatTimestamp(frame.timestampMs)}]`));
+            blocks.push(textBlock(`[Frame ${i + 1}/${part.fallbackFrames.length} @ ${formatTimestampMs(frame.timestampMs)}]`));
             blocks.push(imageBlock(frame.mediaType, frame.base64));
         }
     }
@@ -148,7 +136,7 @@ function chatMessages(request: Request, markCache: boolean): Json[] {
                 if (p.data)
                     return [{ type: "input_audio", input_audio: { data: p.data, format: audioFormatOf(p.mimeType) } }];
                 const summary = p.audioPeaksSummary
-                    ?? `[Audio attachment (${p.mimeType}, ${formatDurationLabel(p.durationMs)}) — inline data unavailable]`;
+                    ?? `[Audio attachment (${p.mimeType}, ${formatDurationSeconds(p.durationMs)}) — inline data unavailable]`;
                 return [{ type: "text", text: summary }];
             }
             if (p.type === "video") {
@@ -414,7 +402,7 @@ async function responsesInput(
                     content.push({
                         type: "input_text",
                         text: p.audioPeaksSummary
-                            ?? `[Audio attachment (${p.mimeType}, ${formatDurationLabel(p.durationMs)})]`,
+                            ?? `[Audio attachment (${p.mimeType}, ${formatDurationSeconds(p.durationMs)})]`,
                     });
                 }
             } else if (p.type === "video") {

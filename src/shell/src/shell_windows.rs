@@ -7,6 +7,7 @@ use gpui::{
 use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
+use crate::commands::CommandError;
 use crate::overlays::forget_notices;
 use crate::seams_adapters::{MediaSessionEntity, MediaSessionHandle, WorkspaceHandle};
 use crate::status_bar::forget_status_bar;
@@ -116,6 +117,14 @@ pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId>
         eprintln!("a command came from {id:?}, which belongs to no shell window");
     }
     shell
+}
+
+pub fn require_command_window(
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
 }
 
 /// The shell window whose dock holds a panel that is being built in `window`.

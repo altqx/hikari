@@ -306,9 +306,10 @@ mod sys {
 #[cfg(windows)]
 mod sys {
     use super::{COOLDOWN, MemoryPressureError, MemoryPressureLevel, PressureCallback};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::ptr;
     use std::thread::{self, JoinHandle};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Memory::{
         CreateMemoryResourceNotification, LowMemoryResourceNotification,
         QueryMemoryResourceNotification,
@@ -317,30 +318,10 @@ mod sys {
         CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
     };
 
-    struct OwnedHandle(HANDLE);
-
-    // SAFETY: Win32 memory resource notification and event handles are safe to share/close across threads.
-    unsafe impl Send for OwnedHandle {}
-
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: `self.0` is a valid Win32 handle owned exclusively by this wrapper.
-                unsafe {
-                    let _ = CloseHandle(self.0);
-                }
-            }
-        }
-    }
-
     pub(super) struct PlatformWatcher {
-        stop_event: HANDLE,
+        stop_event: OwnedHandle,
         thread: Option<JoinHandle<()>>,
-        _stop_guard: OwnedHandle,
     }
-
-    // SAFETY: `stop_event` is an immutable Win32 event handle signaled only via `SetEvent` before join.
-    unsafe impl Send for PlatformWatcher {}
 
     impl PlatformWatcher {
         pub(super) fn start(
@@ -352,22 +333,23 @@ mod sys {
             if mem_raw.is_null() {
                 return Err(MemoryPressureError::Unavailable);
             }
-            let mem_handle = OwnedHandle(mem_raw);
+            // SAFETY: `mem_raw` is a valid handle that nothing else owns.
+            let mem_handle = unsafe { OwnedHandle::from_raw_handle(mem_raw) };
 
             // SAFETY: `CreateEventW` with null security/name creates an anonymous manual-reset event.
             let stop_raw = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
             if stop_raw.is_null() {
                 return Err(MemoryPressureError::Unavailable);
             }
-            let stop_guard = OwnedHandle(stop_raw);
+            // SAFETY: `stop_raw` is a valid handle that nothing else owns.
+            let stop_event = unsafe { OwnedHandle::from_raw_handle(stop_raw) };
             let stop_for_thread = stop_raw as usize;
             let cooldown_ms = COOLDOWN.as_millis() as u32;
 
             let thread = thread::Builder::new()
                 .name("hikari-mem-pressure".to_owned())
                 .spawn(move || {
-                    let _keep_mem = mem_handle;
-                    let handles = [stop_for_thread as HANDLE, _keep_mem.0];
+                    let handles = [stop_for_thread as HANDLE, mem_handle.as_raw_handle()];
                     loop {
                         // SAFETY: Both handles remain live until after this thread exits and joins.
                         let waited =
@@ -377,10 +359,9 @@ mod sys {
                         }
                         if waited == WAIT_OBJECT_0 + 1 {
                             let mut is_low: i32 = 0;
-                            // SAFETY: `_keep_mem.0` is a valid memory notification handle and `&mut is_low` is writable.
-                            let ok = unsafe {
-                                QueryMemoryResourceNotification(_keep_mem.0, &mut is_low)
-                            };
+                            // SAFETY: `handles[1]` is a valid memory notification handle and `&mut is_low` is writable.
+                            let ok =
+                                unsafe { QueryMemoryResourceNotification(handles[1], &mut is_low) };
                             if ok != 0 && is_low != 0 {
                                 on_pressure(MemoryPressureLevel::Warning);
                             }
@@ -397,19 +378,16 @@ mod sys {
                 .map_err(|_| MemoryPressureError::Unavailable)?;
 
             Ok(Self {
-                stop_event: stop_raw,
+                stop_event,
                 thread: Some(thread),
-                _stop_guard: stop_guard,
             })
         }
 
         pub(super) fn stop(&mut self) {
             if let Some(handle) = self.thread.take() {
-                if !self.stop_event.is_null() {
-                    // SAFETY: `stop_event` remains valid while `_stop_guard` is alive.
-                    unsafe {
-                        let _ = SetEvent(self.stop_event);
-                    }
+                // SAFETY: `stop_event` is a valid event handle while `self` lives.
+                unsafe {
+                    let _ = SetEvent(self.stop_event.as_raw_handle());
                 }
                 let _ = handle.join();
             }

@@ -4,11 +4,9 @@ licences) and PDB symbols."""
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -17,12 +15,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
 import language_data  # noqa: E402
 import notices  # noqa: E402
+import staging  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "tools" / "crash"))
+import posthog_symbols  # noqa: E402
 
 REQUIRED_VCPKG_LICENSES = (
     *("hikari-ffms2", "ffmpeg", "zlib", "luajit", "hikari-cmath", "pcre2", "clipper2", "curl"),
     *("hunspell", "libass", "freetype", "fribidi", "harfbuzz", "libpng", "bzip2", "brotli"),
 )
-OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 BINARIES = (
     ("hikarisub.exe", "HikariSub.exe"),
     ("hikari-media-helper.exe", "hikari-media-helper.exe"),
@@ -44,48 +45,11 @@ GIT_FOLDER = "git"
 MKVTOOLNIX_FOLDER = "mkvtoolnix"
 
 
-def pe_pdb_name(data: bytes) -> str | None:
-    if data[:2] != b"MZ" or len(data) < 0x40:
-        return None
-    (pe,) = struct.unpack_from("<I", data, 0x3C)
-    if pe + 24 > len(data) or data[pe : pe + 4] != b"PE\0\0":
-        return None
-    (sections,) = struct.unpack_from("<H", data, pe + 6)
-    (optional_size,) = struct.unpack_from("<H", data, pe + 20)
-    optional = pe + 24
-    (magic,) = struct.unpack_from("<H", data, optional)
-    directories = optional + (112 if magic == 0x20B else 96)
-    (count,) = struct.unpack_from("<I", data, directories - 4)
-    if count <= 6:
-        return None
-    rva, size = struct.unpack_from("<II", data, directories + 6 * 8)
-    if not rva or size < 28:
-        return None
-    table = optional + optional_size
-
-    def file_offset(address: int) -> int | None:
-        for i in range(sections):
-            vsize, vaddr, rsize, rat = struct.unpack_from("<IIII", data, table + i * 40 + 8)
-            if vaddr <= address < vaddr + max(vsize, rsize):
-                return address - vaddr + rat
-        return None
-
-    at = file_offset(rva)
-    if at is None:
-        return None
-    for entry in range(size // 28):
-        kind, data_size, _, raw_at = struct.unpack_from("<IIII", data, at + entry * 28 + 12)
-        if kind == 2 and data_size >= 24 and data[raw_at : raw_at + 4] == b"RSDS":
-            raw_path = data[raw_at + 24 : raw_at + data_size].split(b"\0")[0]
-            return raw_path.decode("utf-8", errors="replace").replace("\\", "/").rsplit("/", 1)[-1]
-    return None
-
-
 def find_pdb_for_binary(bin_dir: Path, src_exe: Path) -> Path:
     candidates: list[Path] = []
-    rsds_name = pe_pdb_name(src_exe.read_bytes())
-    if rsds_name:
-        candidates.append(bin_dir / rsds_name)
+    codeview = posthog_symbols.pe_codeview(src_exe.read_bytes())
+    if codeview and codeview[2]:
+        candidates.append(bin_dir / codeview[2])
     stem = src_exe.stem
     candidates.append(bin_dir / f"{stem}.pdb")
     candidates.append(bin_dir / f"{stem.replace('-', '_')}.pdb")
@@ -191,45 +155,7 @@ def stage_windows_payload(
             shutil.copy2(dst, symbols_out / dst_name)
             shutil.copy2(pdb, symbols_out / Path(dst_name).with_suffix(".pdb").name)
 
-    native_dir = bin_dir / "automation-native"
-    if not native_dir.is_dir():
-        raise RuntimeError(f"missing automation-native directory: {native_dir}")
-    native_dll_count = 0
-    for src in sorted(native_dir.rglob("*")):
-        if src.is_symlink():
-            raise RuntimeError(f"automation-native must not contain symlinks: {src}")
-        if src.is_file():
-            rel = src.relative_to(native_dir)
-            dst = out_dir / "automation-native" / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            if src.suffix.lower() == ".dll":
-                native_dll_count += 1
-    if native_dll_count == 0:
-        raise RuntimeError(f"automation-native contains no .dll modules: {native_dir}")
-
-    automation_dir = repo_root / "Automation" / "automation"
-    if not automation_dir.is_dir():
-        raise RuntimeError(f"missing bundled automation directory: {automation_dir}")
-    automation_entries: list[tuple[str, str]] = []
-    for src in sorted(automation_dir.rglob("*")):
-        if src.is_symlink():
-            raise RuntimeError(f"bundled automation must not contain symlinks: {src}")
-        if src.is_file():
-            rel = src.relative_to(repo_root)
-            dst = out_dir / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            digest = hashlib.sha256(src.read_bytes()).hexdigest()
-            automation_entries.append((rel.as_posix(), digest))
-    if not automation_entries:
-        raise RuntimeError(f"bundled automation directory is empty: {automation_dir}")
-    automation_entries.sort(key=lambda item: item[0])
-    (out_dir / "bundled-files.sha256").write_text(
-        "".join(f"{digest} {rel}\n" for rel, digest in automation_entries),
-        encoding="utf-8",
-        newline="\n",
-    )
+    staging.stage_automation(bin_dir, repo_root, out_dir, ".dll")
 
     for dll in find_crt_dlls(crt_dir, arch=arch):
         shutil.copy2(dll, out_dir / dll.name.lower())
@@ -242,8 +168,7 @@ def stage_windows_payload(
         ):
             if not src.is_file():
                 raise RuntimeError(f"missing VSFilterMod file: {src}")
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            staging.copy_file(src, dst)
 
     if git is not None:
         if not (git / "cmd/git.exe").is_file():
@@ -257,46 +182,13 @@ def stage_windows_payload(
         shutil.copytree(mkvtoolnix / "programs", out_dir / MKVTOOLNIX_FOLDER)
         shutil.copytree(mkvtoolnix / "licenses", out_dir / "licenses" / MKVTOOLNIX_FOLDER)
 
-    license_file = repo_root / "LICENSE"
-    if not license_file.is_file():
-        raise RuntimeError(f"missing repo LICENSE: {license_file}")
-    shutil.copy2(license_file, out_dir / "LICENSE")
-
-    pkg_licenses = repo_root / "packaging" / "licenses"
-    if pkg_licenses.is_dir():
-        for src in sorted(pkg_licenses.rglob("*")):
-            if src.is_file():
-                rel = src.relative_to(pkg_licenses)
-                dst = out_dir / "licenses" / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-
-    if vcpkg_prefix is None:
-        env_prefix = os.environ.get("HIKARI_VCPKG_INSTALLED", "").strip()
-        if env_prefix:
-            vcpkg_prefix = Path(env_prefix)
-    if vcpkg_prefix is None or not vcpkg_prefix.is_dir():
-        raise RuntimeError("vcpkg installed prefix is required (--vcpkg-prefix or HIKARI_VCPKG_INSTALLED)")
+    vcpkg_prefix = staging.find_vcpkg_prefix(vcpkg_prefix)
+    staging.stage_licenses(repo_root, vcpkg_prefix, REQUIRED_VCPKG_LICENSES, out_dir)
 
     language_platform = "windows-arm64" if arch == "arm64" else "windows-x86_64"
     language_data.stage(language_platform, language_data_dir, vcpkg_prefix, out_dir)
     language_data.list_dictionaries(out_dir)
     notices.stage(rust_notices_dir, out_dir)
-
-    for pkg in REQUIRED_VCPKG_LICENSES:
-        src = vcpkg_prefix / "share" / pkg / "copyright"
-        if not src.is_file():
-            raise RuntimeError(f"missing required vcpkg copyright: {src}")
-        dst = out_dir / "licenses" / pkg / "LICENSE"
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-
-    for pkg in OPTIONAL_VCPKG_LICENSES:
-        src = vcpkg_prefix / "share" / pkg / "copyright"
-        if src.is_file():
-            dst = out_dir / "licenses" / pkg / "LICENSE"
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
 
     for forbidden in RESERVED_PAYLOAD_NAMES:
         if (out_dir / forbidden).exists():
@@ -308,12 +200,7 @@ def stage_windows_payload(
     if run_dumpbin:
         check_dumpbin_imports(out_dir)
 
-    bundled = sorted(
-        p.relative_to(out_dir).as_posix()
-        for p in out_dir.rglob("*")
-        if p.is_file() and p.name != "bundled-files.txt"
-    )
-    (out_dir / "bundled-files.txt").write_text("\n".join(bundled) + "\n", encoding="utf-8")
+    staging.write_file_list(out_dir)
     everything = sorted(p.relative_to(out_dir).as_posix() for p in out_dir.rglob("*") if p.is_file())
     (out_dir.parent / "payload-manifest.txt").write_text("\n".join(everything) + "\n", encoding="utf-8")
     return everything

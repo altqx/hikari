@@ -14,6 +14,7 @@
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 use crate::aegisub_frame_times::AegisubFrameTimes;
+use hikari_subtitle::is_space;
 
 pub const TIMECODES_DENOMINATOR: i64 = 1_000_000_000;
 const MAX_TIMECODES: i64 = 10_000_000;
@@ -87,10 +88,6 @@ fn lines_of(mut text: &str) -> Vec<Line<'_>> {
         at = end + 1;
     }
     lines
-}
-
-fn is_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0c | 0x0b)
 }
 
 fn trimmed(s: &str) -> &str {

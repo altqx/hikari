@@ -4,10 +4,11 @@ use gpui::{
     AnyWindowHandle, App, Bounds, Entity, Pixels, Render, Task, Window, WindowBounds,
     WindowDecorations, WindowHandle, WindowKind, WindowOptions,
 };
+use hikari_dock::ScreenRect;
 use hikari_panel_video::{VideoPanelView, install_video_fullscreen_opener, video_fullscreen_root};
 use hikari_video::fullscreen::{MonitorRect, fullscreen_monitor};
 
-use super::{APP_ID, DEFAULT_SIZE, is_wayland, monitors, screen_rect};
+use super::{APP_ID, DEFAULT_SIZE, is_wayland, monitors};
 
 pub(super) fn install(cx: &mut App) {
     let opener = |monitor, panel: Entity<VideoPanelView>, main: &mut Window, cx: &mut App| {
@@ -46,7 +47,7 @@ pub(crate) fn monitor_for(monitor: i32, main: &Window, cx: &App) -> Option<usize
         );
     }
     let rect = |bounds: Bounds<Pixels>| {
-        let rect = screen_rect(bounds);
+        let rect = ScreenRect::from_gpui(bounds);
         MonitorRect {
             x: rect.x,
             y: rect.y,

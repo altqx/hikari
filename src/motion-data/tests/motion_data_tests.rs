@@ -1,16 +1,19 @@
 #![forbid(unsafe_code)]
 
+mod golden_text;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use golden_text::{canonical_tags, sorted_json};
 use hikari_ass::{SaveOptions, encode_ass, extradata_value, load_ass};
 use hikari_document::{Command, DocumentSession, Selection};
 use hikari_motion_data::{
     DeriveProblem, ExtendAt, ExtendProblem, FitConfidence, FrameTimes, MotionFollow, MotionOptions,
     PolynomialFit, Track, apply_motion, check_extend, check_motion, derive_motion, extend_track,
     extend_tracked_lines, extend_values, extrapolate_move, extrapolate_moves, fit_polynomial,
-    parse, revert_motion, worst_confidence, write,
+    parse, revert_motion, worst_confidence,
 };
 use hikari_subtitle::{Line, LineId, SharedLine};
 use serde_json::{Map, Value, json};
@@ -25,69 +28,6 @@ fn corpus_dir() -> PathBuf {
 
 fn read_file(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
-}
-
-fn canonical_tags(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        let rest = &text[i..];
-        if !rest.starts_with('{') {
-            if let Some(ch) = rest.chars().next() {
-                out.push(ch);
-                i += ch.len_utf8();
-            }
-            continue;
-        }
-        let Some(rel_close) = rest.find('}') else {
-            out.push_str(rest);
-            break;
-        };
-        let close = i + rel_close;
-        let block = &text[i + 1..close];
-        let mut tags: Vec<String> = Vec::new();
-        let mut depth = 0i32;
-        for c in block.chars() {
-            if c == '\\' && depth == 0 {
-                tags.push(String::new());
-            }
-            if tags.is_empty() {
-                tags.push(String::new());
-            }
-            if let Some(last) = tags.last_mut() {
-                last.push(c);
-            }
-            if c == '(' {
-                depth += 1;
-            } else if c == ')' && depth > 0 {
-                depth -= 1;
-            }
-        }
-        tags.sort();
-        out.push('{');
-        for t in tags {
-            out.push_str(&t);
-        }
-        out.push('}');
-        i = close + 1;
-    }
-    out
-}
-
-fn sorted_json(value: &Value) -> Value {
-    match value {
-        Value::Array(arr) => Value::Array(arr.iter().map(sorted_json).collect()),
-        Value::Object(obj) => {
-            let mut keys: Vec<&String> = obj.keys().collect();
-            keys.sort();
-            let mut out = Map::new();
-            for k in keys {
-                out.insert(k.clone(), sorted_json(&obj[k]));
-            }
-            Value::Object(out)
-        }
-        other => other.clone(),
-    }
 }
 
 fn corpus_times() -> FrameTimes {
@@ -466,42 +406,6 @@ fn native_matches_aegisub_motion_or_its_ledger() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn written_data_parses_back_frame_for_frame() {
-    let track = track_of(3, 12.5, 25.0, 7.25);
-    let text = write(&track);
-    let text_str = String::from_utf8(text.clone()).expect("utf8");
-    assert!(text_str.starts_with("Adobe After Effects 6.0 Keyframe Data"));
-    assert!(text_str.ends_with("End of Keyframe Data\n"));
-    let parsed = parse(&text).expect("parse written motion data");
-    assert_eq!(parsed.x, track.x);
-    assert_eq!(parsed.y, track.y);
-    assert_eq!(parsed.scale_x, track.scale_x);
-    assert_eq!(parsed.scale_y, track.scale_y);
-    assert_eq!(parsed.rotation, track.rotation);
-    assert_near(parsed.fps, 23.976, 1e-12);
-    assert_eq!(parsed.width, 1280);
-    assert_eq!(parsed.height, 720);
-}
-
-#[test]
-fn parse_refuses_data_without_every_equal_section() {
-    let text = String::from_utf8(write(&track_of(3, 1.0, 0.0, 0.0))).expect("utf8");
-    assert!(parse(text.as_bytes()).is_some());
-    let nl = text.find('\n').unwrap();
-    assert!(parse(&text.as_bytes()[nl..]).is_none());
-    let rot = text.find("Rotation").unwrap();
-    let no_rot = format!("{}End of Keyframe Data\n", &text[..rot]);
-    assert!(parse(no_rot.as_bytes()).is_none());
-    let mut uneven = text.clone();
-    let row = uneven.find("\n\t2\t").unwrap();
-    let row_end = uneven[row + 1..].find('\n').unwrap() + row + 1;
-    uneven.replace_range(row..row_end, "");
-    assert!(parse(uneven.as_bytes()).is_none());
-    assert!(parse(b"").is_none());
-    assert!(parse(read_file(&corpus_dir().join("static.txt")).as_bytes()).is_some());
 }
 
 #[test]

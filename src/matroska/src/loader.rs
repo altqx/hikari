@@ -42,6 +42,18 @@ pub struct MatroskaLoadHooks {
     pub ended: Option<Box<dyn FnMut(MatroskaFailure)>>,
 }
 
+fn call_hook<F: ?Sized>(
+    hooks: &RefCell<MatroskaLoadHooks>,
+    slot: fn(&mut MatroskaLoadHooks) -> &mut Option<Box<F>>,
+    call: impl FnOnce(&mut F),
+) {
+    let hook = slot(&mut hooks.borrow_mut()).take();
+    if let Some(mut hook) = hook {
+        call(&mut hook);
+        *slot(&mut hooks.borrow_mut()) = Some(hook);
+    }
+}
+
 struct Inner<P: MatroskaPort + 'static> {
     port: Rc<P>,
     hooks: Rc<RefCell<MatroskaLoadHooks>>,
@@ -155,36 +167,19 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
                 match next {
                     Next::Ignore => {}
                     Next::CannotOpen { text, failure } => {
-                        if let Some(cb) = hooks.borrow_mut().cannot_open.as_mut() {
-                            cb(&text);
-                        }
-                        if let Some(cb) = hooks.borrow_mut().ended.as_mut() {
-                            cb(failure);
-                        }
+                        call_hook(&hooks, |h| &mut h.cannot_open, |cb| cb(&text));
+                        call_hook(&hooks, |h| &mut h.ended, |cb| cb(failure));
                     }
                     Next::Failure(failure) => {
-                        if let Some(cb) = hooks.borrow_mut().ended.as_mut() {
-                            cb(failure);
-                        }
+                        call_hook(&hooks, |h| &mut h.ended, |cb| cb(failure));
                     }
                     Next::NoTracks => {
-                        if let Some(cb) = hooks.borrow_mut().no_tracks.as_mut() {
-                            cb();
-                        }
-                        if let Some(cb) = hooks.borrow_mut().ended.as_mut() {
-                            cb(MatroskaFailure::Failed);
-                        }
+                        call_hook(&hooks, |h| &mut h.no_tracks, |cb| cb());
+                        call_hook(&hooks, |h| &mut h.ended, |cb| cb(MatroskaFailure::Failed));
                     }
                     Next::ReadSingle { track, label } => me.read(track, label),
                     Next::Choose(labels) => {
-                        let cb = hooks.borrow_mut().choose_track.take();
-                        if let Some(mut cb) = cb {
-                            cb(&labels);
-                            let mut h = hooks.borrow_mut();
-                            if h.choose_track.is_none() {
-                                h.choose_track = Some(cb);
-                            }
-                        }
+                        call_hook(&hooks, |h| &mut h.choose_track, |cb| cb(&labels));
                     }
                 }
             }),
@@ -218,14 +213,11 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
         if was_running {
             port.cancel();
         }
-        let cb = hooks.borrow_mut().ended.take();
-        if let Some(mut cb) = cb {
-            cb(MatroskaFailure::Cancelled);
-            let mut h = hooks.borrow_mut();
-            if h.ended.is_none() {
-                h.ended = Some(cb);
-            }
-        }
+        call_hook(
+            &hooks,
+            |h| &mut h.ended,
+            |cb| cb(MatroskaFailure::Cancelled),
+        );
     }
 
     fn read(&self, track: i32, label: Vec<u8>) {
@@ -249,16 +241,7 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
             )
         };
 
-        {
-            let cb = hooks.borrow_mut().reading.take();
-            if let Some(mut cb) = cb {
-                cb();
-                let mut h = hooks.borrow_mut();
-                if h.reading.is_none() {
-                    h.reading = Some(cb);
-                }
-            }
-        }
+        call_hook(&hooks, |h| &mut h.reading, |cb| cb());
 
         let me_prog = self.clone();
         let me_done = self.clone();
@@ -279,14 +262,7 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
                 } else {
                     0
                 };
-                let cb = hooks.borrow_mut().progress.take();
-                if let Some(mut cb) = cb {
-                    cb(pct);
-                    let mut h = hooks.borrow_mut();
-                    if h.progress.is_none() {
-                        h.progress = Some(cb);
-                    }
-                }
+                call_hook(&hooks, |h| &mut h.progress, |cb| cb(pct));
             }),
             Box::new(move |result| {
                 let (mkv_path, hooks) = {
@@ -300,18 +276,9 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
                 match result {
                     Err(err) => {
                         if err.failure != MatroskaFailure::Cancelled && !err.text.is_empty() {
-                            let cb = hooks.borrow_mut().cannot_open.take();
-                            if let Some(mut cb) = cb {
-                                cb(&err.text);
-                                let mut h = hooks.borrow_mut();
-                                if h.cannot_open.is_none() {
-                                    h.cannot_open = Some(cb);
-                                }
-                            }
+                            call_hook(&hooks, |h| &mut h.cannot_open, |cb| cb(&err.text));
                         }
-                        if let Some(cb) = hooks.borrow_mut().ended.as_mut() {
-                            cb(err.failure);
-                        }
+                        call_hook(&hooks, |h| &mut h.ended, |cb| cb(err.failure));
                     }
                     Ok(read) => {
                         let lines: Vec<Vec<u8>> = read
@@ -329,9 +296,7 @@ impl<P: MatroskaPort + 'static> MatroskaSubtitleLoad<P> {
                             subtitle_path,
                             document,
                         };
-                        if let Some(cb) = hooks.borrow_mut().loaded.as_mut() {
-                            cb(loaded);
-                        }
+                        call_hook(&hooks, |h| &mut h.loaded, |cb| cb(loaded));
                     }
                 }
             }),

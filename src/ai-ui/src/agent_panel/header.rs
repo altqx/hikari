@@ -8,11 +8,11 @@ use gpui::{
 };
 use hikari_ai::agent_controller::AgentController;
 use hikari_ai::follow::FollowMode;
-use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Segment, SegmentedButtons, ToolButton, theme_icon, with_tooltip};
 use hikari_shell::{active_theme, colour_to_rgba, panel_padding_px, program_direction};
 use hikari_theme::{Roles, TypeRole, UiFontStyled as _};
 
+use super::items::{args1, count};
 use super::popups::{PopupAnchors, track_bounds};
 use super::swarm::SwarmTab;
 use super::threads::chip;
@@ -124,11 +124,7 @@ impl PanelHeaderView {
             .into_any_element(),
             FollowMode::Following { worker_filter } => {
                 let label = match worker_filter {
-                    Some(worker) => {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", worker);
-                        tr_fmt_cx(cx, "agent-following-worker", &args)
-                    }
+                    Some(worker) => tr_fmt_cx(cx, "agent-following-worker", &args1(worker)),
                     None => tr_cx(cx, "agent-following-ai"),
                 };
                 let tip = tr_cx(cx, "agent-stop-following-ai");
@@ -172,9 +168,7 @@ impl PanelHeaderView {
             FollowMode::PausedByUser { worker_filter, .. } => {
                 let label = match worker_filter {
                     Some(worker) => {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", worker);
-                        tr_fmt_cx(cx, "agent-follow-paused-resume-worker", &args)
+                        tr_fmt_cx(cx, "agent-follow-paused-resume-worker", &args1(worker))
                     }
                     None => tr_cx(cx, "agent-follow-paused-resume"),
                 };
@@ -237,8 +231,7 @@ impl PanelHeaderView {
 
     fn build_swarm_switcher(&self, fills_row: bool, cx: &App) -> SegmentedButtons {
         let board_label = if self.swarm_board_count > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", self.swarm_board_count as i64);
+            let args = count(self.swarm_board_count);
             tr_fmt_cx(cx, "agent-swarm-tab-board-count", &args)
         } else {
             tr_cx(cx, "agent-swarm-tab-board")

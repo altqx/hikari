@@ -1,3 +1,4 @@
+use crate::support::{MemConfig, MemKeys, string_at, temp_dir, wait_for};
 use hikari_ai::agent_threads::{
     AgentAnswer, AgentDefaults, AgentModelsFailureKind, AgentRequestsPort, AgentThreads,
     AgentWiring,
@@ -6,102 +7,37 @@ use hikari_ai::instructions::agent_instructions;
 use hikari_ai::mentions::{ContextAttachment, ContextPayload, MentionKind};
 use hikari_ai::policy::{AgentMode, Decision};
 use hikari_ai::providers::{
-    Config, ConfigStore, KeyError, KeyStore, Model, ModelRef, Preset, Price, Providers, Role,
-    preset_provider,
+    Config, Model, ModelRef, Preset, Price, Providers, Role, preset_provider,
 };
-use hikari_ai::requests::AiRequests;
-use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions, WeakSidecarHost};
+use hikari_ai::requests::{AiRequests, HostFor};
+use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::thread::{QueuedMessageMode, ThreadRepository};
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, SettledCall, StillWaiting, api_errors};
 use hikari_document::DocumentId;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
 
-fn string_at<'a>(object: &'a Value, key: &str) -> &'a str {
-    object.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!(
-        "hikari-ai-threads-{label}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&p);
-    fs::create_dir_all(&p).expect("temp dir");
-    p
-}
-
-fn wait_for(mut pred: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if pred() {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    pred()
-}
-
-struct MemConfig {
-    stored: Config,
-}
-
-impl ConfigStore for MemConfig {
-    fn load(&self) -> Config {
-        self.stored.clone()
-    }
-    fn save(&mut self, config: &Config) -> bool {
-        self.stored = config.clone();
-        true
-    }
-}
-
-#[derive(Default)]
-struct MemKeys {
-    keys: BTreeMap<String, String>,
-}
-
-impl KeyStore for MemKeys {
-    fn read(&mut self, provider_id: &str) -> Result<String, KeyError> {
-        self.keys
-            .get(provider_id)
-            .cloned()
-            .ok_or(KeyError::NotFound)
-    }
-    fn write(&mut self, provider_id: &str, secret: &str) -> Result<(), KeyError> {
-        self.keys.insert(provider_id.to_owned(), secret.to_owned());
-        Ok(())
-    }
-    fn remove(&mut self, provider_id: &str) -> Result<(), KeyError> {
-        self.keys
-            .remove(provider_id)
-            .map(|_| ())
-            .ok_or(KeyError::NotFound)
-    }
-}
-
-struct ReviewTurn {
+pub(crate) struct ReviewTurn {
+    pub(crate) id: u64,
     caller: String,
+    pub(crate) parent_turn: u64,
 }
 
-struct ReviewChange {
-    caller: String,
+pub(crate) struct ReviewChange {
+    pub(crate) caller: String,
+    pub(crate) name: String,
+    pub(crate) turn_id: u64,
 }
 
-struct FakeApiState {
-    revision: i64,
+pub(crate) struct FakeApiState {
+    pub(crate) revision: i64,
     lines: BTreeMap<i64, String>,
-    review_turns: Vec<ReviewTurn>,
-    review_changes: Vec<ReviewChange>,
+    pub(crate) review_turns: Vec<ReviewTurn>,
+    pub(crate) review_changes: Vec<ReviewChange>,
     settings_written: BTreeMap<String, Value>,
     pushed_to: Vec<Value>,
 }
@@ -149,6 +85,15 @@ impl AiApiHost for FakeApi {
                 }
                 Ok(json!({ "revision": st.revision, "lines": out }))
             }
+            "lines.list" => {
+                let out: Vec<Value> = st
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .map(|(row, (id, text))| json!({ "id": id, "row": row as i64, "text": text }))
+                    .collect();
+                Ok(json!({ "revision": st.revision, "lines": out }))
+            }
             "document.apply" => {
                 if let Some(rev) = params.get("revision").and_then(Value::as_i64)
                     && rev != st.revision
@@ -175,11 +120,42 @@ impl AiApiHost for FakeApi {
                 }
                 if changed {
                     st.revision += 1;
+                    let turn_id = st
+                        .review_turns
+                        .iter()
+                        .rev()
+                        .find(|t| t.caller == caller.id)
+                        .map_or(0, |t| t.id);
                     st.review_changes.push(ReviewChange {
                         caller: caller.label.clone(),
+                        name: string_at(&params, "name").to_owned(),
+                        turn_id,
                     });
                 }
                 Ok(json!({ "changed": changed, "revision": st.revision }))
+            }
+            "skills.list" => {
+                if !caller.skills {
+                    return Err(ApiError::new(
+                        api_errors::NOT_GRANTED,
+                        "caller may not list skills",
+                    ));
+                }
+                let mut skills = Vec::new();
+                if let Some(ref project) = caller.project {
+                    let root = Path::new(project).join(".hikari").join("skills");
+                    if let Ok(entries) = fs::read_dir(&root) {
+                        for entry in entries.flatten() {
+                            let skill_md = entry.path().join("SKILL.md");
+                            if skill_md.is_file()
+                                && let Some(name) = entry.file_name().to_str()
+                            {
+                                skills.push(json!({ "name": name, "origin": "project" }));
+                            }
+                        }
+                    }
+                }
+                Ok(json!({ "skills": skills }))
             }
             "commands.run" => Ok(json!({ "ran": string_at(&params, "command") })),
             "settings.set" => {
@@ -253,23 +229,23 @@ impl AiApiHost for FakeApi {
     }
 }
 
-struct Harness {
-    dir: PathBuf,
-    api_state: Arc<Mutex<FakeApiState>>,
+pub(crate) struct Harness {
+    pub(crate) dir: PathBuf,
+    pub(crate) api_state: Arc<Mutex<FakeApiState>>,
     api: Arc<FakeApi>,
-    providers: Arc<Mutex<Providers<MemConfig, MemKeys>>>,
+    pub(crate) providers: Arc<Mutex<Providers<MemConfig, MemKeys>>>,
     requests: Arc<AiRequests<MemConfig, MemKeys>>,
     host: Arc<Mutex<Option<AiSidecarHost>>>,
-    sidecar_mode: Arc<Mutex<String>>,
-    defaults: Arc<Mutex<AgentDefaults>>,
-    project: Arc<Mutex<String>>,
+    host_for: HostFor,
+    pub(crate) defaults: Arc<Mutex<AgentDefaults>>,
+    pub(crate) project: Arc<Mutex<String>>,
     refused_agent: Arc<Mutex<String>>,
     clock: Arc<AtomicI64>,
-    threads: AgentThreads,
+    pub(crate) threads: AgentThreads,
 }
 
 impl Harness {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let dir = temp_dir(label);
         let mut p = preset_provider(Preset::OpenRouter, "or", "OpenRouter");
         p.models = vec![
@@ -300,8 +276,8 @@ impl Harness {
         cfg.roles
             .insert(Role::Judge, ModelRef::new("or", "approve"));
         let mut keys = MemKeys::default();
-        keys.keys.insert("or".to_owned(), "sk-test".to_owned());
-        let providers = Arc::new(Mutex::new(Providers::new(MemConfig { stored: cfg }, keys)));
+        keys.0.insert("or".to_owned(), "sk-test".to_owned());
+        let providers = Arc::new(Mutex::new(Providers::new(MemConfig(cfg), keys)));
 
         let api_state = Arc::new(Mutex::new(FakeApiState::new()));
         let api = Arc::new(FakeApi {
@@ -310,25 +286,16 @@ impl Harness {
             slow_git: Mutex::default(),
         });
         let host: Arc<Mutex<Option<AiSidecarHost>>> = Arc::new(Mutex::new(None));
-        let sidecar_mode = Arc::new(Mutex::new("ok".to_owned()));
-
-        let host_for = {
+        let host_for: HostFor = {
             let host_arc = Arc::clone(&host);
-            let mode_arc = Arc::clone(&sidecar_mode);
             let dir_c = dir.clone();
             let api_c: Arc<dyn AiApiHost> = api.clone();
-            Arc::new(move || -> Option<WeakSidecarHost> {
+            Arc::new(move || {
                 let mut guard = host_arc.lock().expect("host lock");
                 if guard.is_none() {
-                    let mode = mode_arc.lock().expect("mode").clone();
                     let opts = SidecarOptions {
                         program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-                        arguments: vec![
-                            "--build-id".to_owned(),
-                            "test-build".to_owned(),
-                            "--mode".to_owned(),
-                            mode,
-                        ],
+                        arguments: vec!["--build-id".to_owned(), "test-build".to_owned()],
                         working_directory: Some(dir_c.join("ai/work")),
                         build_id: "test-build".to_owned(),
                         hikari_api_version: 1,
@@ -358,7 +325,7 @@ impl Harness {
             providers,
             requests,
             host,
-            sidecar_mode,
+            host_for,
             defaults,
             project,
             refused_agent,
@@ -379,10 +346,6 @@ impl Harness {
         api: Option<Arc<dyn AiApiHost>>,
     ) -> AgentThreads {
         let req = Arc::clone(&self.requests);
-        let host_arc = Arc::clone(&self.host);
-        let mode_arc = Arc::clone(&self.sidecar_mode);
-        let dir_host = self.dir.clone();
-        let api_host: Arc<dyn AiApiHost> = self.api.clone();
         let providers = Arc::clone(&self.providers);
         let defaults = Arc::clone(&self.defaults);
         let api_state = Arc::clone(&self.api_state);
@@ -400,43 +363,21 @@ impl Harness {
                     Some(req.clone() as Arc<dyn AgentRequestsPort>)
                 }
             })),
-            agent_host: Some(Arc::new(move || {
-                let mut guard = host_arc.lock().expect("host lock");
-                if guard.is_none() {
-                    let mode = mode_arc.lock().expect("mode").clone();
-                    let opts = SidecarOptions {
-                        program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-                        arguments: vec![
-                            "--build-id".to_owned(),
-                            "test-build".to_owned(),
-                            "--mode".to_owned(),
-                            mode,
-                        ],
-                        working_directory: Some(dir_host.join("ai/work")),
-                        build_id: "test-build".to_owned(),
-                        hikari_api_version: 1,
-                        shutdown_ms: 600,
-                        ..SidecarOptions::default()
-                    };
-                    *guard = Some(AiSidecarHost::new(
-                        opts,
-                        Some(api_host.clone()),
-                        ApiCaller::new("ai", "AI", false),
-                    ));
-                }
-                guard.as_ref().map(AiSidecarHost::weak)
-            })),
+            agent_host: Some(self.host_for.clone()),
             config: Some(Arc::new(move || {
                 Some(providers.lock().expect("prov").config().clone())
             })),
             api,
             defaults: Some(Arc::new(move || defaults.lock().expect("def").clone())),
-            begin_turn: Some(Arc::new(move |caller, _, _| {
+            begin_turn: Some(Arc::new(move |caller, _, parent_turn| {
                 let mut st = api_state.lock().expect("api");
+                let id = st.review_turns.len() as u64 + 1;
                 st.review_turns.push(ReviewTurn {
+                    id,
                     caller: caller.to_owned(),
+                    parent_turn,
                 });
-                st.review_turns.len() as u64
+                id
             })),
             review_change: Some(Arc::new(move |_, _| {
                 let changes = reviewed.lock().expect("api").review_changes.len() as u64;
@@ -464,35 +405,8 @@ impl Harness {
         AgentThreads::new(wiring, Some(repo))
     }
 
-    fn sidecar_weak(&self) -> WeakSidecarHost {
-        let mut guard = self.host.lock().expect("host lock");
-        if guard.is_none() {
-            let mode = self.sidecar_mode.lock().expect("mode").clone();
-            let opts = SidecarOptions {
-                program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
-                arguments: vec![
-                    "--build-id".to_owned(),
-                    "test-build".to_owned(),
-                    "--mode".to_owned(),
-                    mode,
-                ],
-                working_directory: Some(self.dir.join("ai/work")),
-                build_id: "test-build".to_owned(),
-                hikari_api_version: 1,
-                shutdown_ms: 600,
-                ..SidecarOptions::default()
-            };
-            *guard = Some(AiSidecarHost::new(
-                opts,
-                Some(self.api.clone()),
-                ApiCaller::new("ai", "AI", false),
-            ));
-        }
-        guard.as_ref().expect("host").weak()
-    }
-
     fn received(&self) -> Vec<Value> {
-        let h = self.sidecar_weak();
+        let h = (self.host_for)().expect("host");
         let slot: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
         let slot_c = Arc::clone(&slot);
         h.request(
@@ -510,7 +424,7 @@ impl Harness {
             .unwrap_or_default()
     }
 
-    fn received_as(&self, method: &str) -> Vec<Value> {
+    pub(crate) fn received_as(&self, method: &str) -> Vec<Value> {
         self.received()
             .into_iter()
             .filter(|m| string_at(m, "method") == method)
@@ -518,11 +432,11 @@ impl Harness {
             .collect()
     }
 
-    fn idle(&self, id: &str) -> bool {
+    pub(crate) fn idle(&self, id: &str) -> bool {
         wait_for(|| !self.threads.running(id))
     }
 
-    fn items(&self, id: &str, kind: &str) -> Vec<Value> {
+    pub(crate) fn items(&self, id: &str, kind: &str) -> Vec<Value> {
         self.threads
             .thread(id)
             .map(|t| {
@@ -534,7 +448,7 @@ impl Harness {
             .unwrap_or_default()
     }
 
-    fn notice(&self, id: &str) -> String {
+    pub(crate) fn notice(&self, id: &str) -> String {
         self.items(id, "notice")
             .last()
             .map(|n| string_at(n, "notice").to_owned())
@@ -546,7 +460,7 @@ impl Harness {
         *self.threads.asks().keys().next().expect("ask")
     }
 
-    fn with_mode(&self, mode: AgentMode) -> String {
+    pub(crate) fn with_mode(&self, mode: AgentMode) -> String {
         let id = self.threads.create();
         self.threads.set_mode(&id, mode);
         id
@@ -568,7 +482,7 @@ impl Harness {
         })
     }
 
-    fn line_text(&self, id: i64) -> String {
+    pub(crate) fn line_text(&self, id: i64) -> String {
         self.api_state
             .lock()
             .expect("api")
@@ -588,11 +502,11 @@ impl Drop for Harness {
     }
 }
 
-fn op_call(op: &str, params: Value) -> Value {
+pub(crate) fn op_call(op: &str, params: Value) -> Value {
     json!({ "operation": op, "params": params })
 }
 
-fn script(calls: Vec<Value>, extra: Value) -> String {
+pub(crate) fn script(calls: Vec<Value>, extra: Value) -> String {
     let mut obj = match extra {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),

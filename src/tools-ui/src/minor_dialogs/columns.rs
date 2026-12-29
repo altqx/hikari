@@ -9,7 +9,7 @@ use hikari_grid_core::{PasteConversion, column, copy_columns, paste_columns, tra
 use hikari_i18n::FluentValue;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::controls::CheckBox;
-use hikari_shell::{DialogContent, SettingsHandle};
+use hikari_shell::{DialogContent, SettingsHandle, set_setting};
 use hikari_subtitle::SubtitleFormat;
 
 use super::kit::{
@@ -90,14 +90,6 @@ fn setting_int(id: &str, shell: WindowId, cx: &App) -> i64 {
     cx.try_global::<SettingsHandle>()
         .map(|h| h.0.read(cx).integer(id, shell))
         .unwrap_or(0)
-}
-
-fn set_setting(id: &str, value: SettingValue, cx: &mut App) {
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-        settings.update(cx, |store, cx| {
-            let _ = store.set(id, value, cx);
-        });
-    }
 }
 
 fn tag_name_list(names: &str) -> Vec<Vec<u8>> {

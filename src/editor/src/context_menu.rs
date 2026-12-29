@@ -1,13 +1,13 @@
 use gpui::{Context, Pixels, Point, Window};
-use hikari_editor_core::EditorTextRole;
+use hikari_editor_core::{EditorTextRole, utf16_range_to_utf8};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::{Tier, ids};
 use hikari_shell::{
     ContextMenuSpec, EDITOR_AI_SUBMENU, HotkeyWindow, LiteralMenuItem, LogNoticeRequest,
-    LogSeverity, MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word, dictionary_tier,
-    ignore_grammar_group, post_notice, remember_dictionary_tier, show_context_menu,
-    text_menu_action, text_menu_items,
+    LogSeverity, MenuContributions, MenuItem, TEXT_MENU_ROW, add_spelling_word,
+    change_case_submenu, dictionary_tier, ignore_grammar_group, line_breaks_submenu, post_notice,
+    remember_dictionary_tier, show_context_menu, text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
 
@@ -102,24 +102,7 @@ pub fn line_editor_text_menu(
     items.extend(text_menu_items(&state.text_rows));
     items.extend([
         M::Separator,
-        M::submenu(
-            "text-line-breaks",
-            "text-line-breaks",
-            vec![
-                M::command(
-                    "GLOBAL_TEXT_INSERT_BALANCED_BREAK",
-                    "hotkeys-insert-balanced-break",
-                ),
-                M::command("GLOBAL_TEXT_MOVE_BREAK_LEFT", "hotkeys-move-break-left"),
-                M::command("GLOBAL_TEXT_MOVE_BREAK_RIGHT", "hotkeys-move-break-right"),
-                M::command("GLOBAL_TEXT_REMOVE_BREAKS", "hotkeys-remove-breaks"),
-                M::Separator,
-                M::command(
-                    "GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY",
-                    "hotkeys-wrap-only-at-n-q2",
-                ),
-            ],
-        ),
+        line_breaks_submenu(),
         M::submenu(
             "editor-split-here",
             "editor-split-here",
@@ -144,19 +127,7 @@ pub fn line_editor_text_menu(
         .checked(line.shows_as_it_was)
         .gesture(HotkeyWindow::Editor, false)
         .into(),
-        M::submenu(
-            "text-change-case",
-            "text-change-case",
-            vec![
-                M::command("GLOBAL_TEXT_LOWERCASE", "text-lowercase"),
-                M::command("GLOBAL_TEXT_UPPERCASE", "text-uppercase"),
-                M::command("GLOBAL_TEXT_TITLE_CASE", "text-title-case"),
-                M::command("GLOBAL_TEXT_SENTENCE_CASE", "text-sentence-case"),
-                M::Separator,
-                M::command("GLOBAL_TEXT_FULL_WIDTH", "text-full-width"),
-                M::command("GLOBAL_TEXT_HALF_WIDTH", "text-half-width"),
-            ],
-        ),
+        change_case_submenu(),
         M::command(
             "GLOBAL_SWAP_DIALOGUE_ALTERNATIVES",
             "hotkeys-swap-dialogue-alternatives",
@@ -200,23 +171,6 @@ pub fn line_editor_text_menu(
     items
 }
 
-fn utf16_slice(text: &str, range: std::ops::Range<usize>) -> Option<&str> {
-    let mut start = None;
-    let mut units = 0;
-    for (byte, ch) in text.char_indices() {
-        if units == range.start {
-            start = Some(byte);
-        }
-        if units == range.end {
-            return start.map(|s| &text[s..byte]);
-        }
-        units += ch.len_utf16();
-    }
-    (units == range.end)
-        .then(|| start.map(|s| &text[s..]))
-        .flatten()
-}
-
 impl EditorPanel {
     pub(crate) fn show_text_menu(
         &mut self,
@@ -240,7 +194,10 @@ impl EditorPanel {
             None => state
                 .spelling_word_range_utf16
                 .clone()
-                .and_then(|range| utf16_slice(input.content(), range))
+                .and_then(|range| {
+                    let text = input.content();
+                    text.get(utf16_range_to_utf8(text, range))
+                })
                 .map(str::to_owned),
         };
         let header = state

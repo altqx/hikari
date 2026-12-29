@@ -12,15 +12,16 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
     App, AppContext as _, AsyncApp, BorrowAppContext as _, ClipboardItem, Context, Div, Entity,
-    FocusHandle, FontFeatures, FontWeight, Global, IntoElement, KeyDownEvent, ParentElement,
-    Render, ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*,
-    px,
+    FocusHandle, FontWeight, Global, IntoElement, KeyDownEvent, ParentElement, Render,
+    ScrollHandle, SharedString, Stateful, Styled, Subscription, Window, div, prelude::*, px,
 };
+use hikari_agent_catalog::program_on_path;
 use hikari_settings::{SettingDefinition, SettingValue, Settings, SettingsStorage, WindowId};
 use hikari_shell::controls::{
     ControlColours, ScrollBar, busy_ring, focus_as_tab, format_date, parse_date, scroll_area,
     short_date_pattern,
 };
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, LocaleDirectionExt as _, LogSeverity,
     SettingsChanged, SettingsHandle, ToastHandle, ToastLevel, dialog_text_size, log_line,
@@ -53,10 +54,6 @@ const MIRRORED: [&str; 5] = [
     "updater.skippedVersion",
 ];
 const NOTICE_TTL: Duration = Duration::from_secs(8);
-
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
-}
 
 enum Request {
     StartUp { expect_health: bool },
@@ -141,16 +138,6 @@ impl SettingsStorage for MirrorStorage {
     }
 }
 
-fn which(program: &str) -> String {
-    std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join(program))
-        .find(|path| path.is_file())
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 fn glibc_version() -> String {
     Command::new("getconf")
         .arg("GNU_LIBC_VERSION")
@@ -165,11 +152,13 @@ fn environment(events: &UnboundedSender<Event>) -> UpdateEnvironment {
     let mut env = UpdateEnvironment::current();
     if !cfg!(windows) {
         env.glibc_version = glibc_version();
-        env.pkexec = which("pkexec");
+        env.pkexec = program_on_path("pkexec")
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if env.package.kind == hikari_updates::PackageKind::Arch {
             env.aur_helper = ["yay", "paru"]
                 .into_iter()
-                .find(|h| !which(h).is_empty())
+                .find(|helper| program_on_path(helper).is_some())
                 .unwrap_or_default()
                 .to_owned();
         }
@@ -531,6 +520,17 @@ impl UpdatesUi {
 
     fn request(&self, request: Request) {
         let _ = self.requests.send(request);
+    }
+
+    fn accept_offer(&mut self, installs: bool, url: &str, cx: &mut Context<Self>) {
+        if installs {
+            self.installer.state = InstallerState::Downloading;
+            self.installer.progress = 0.0;
+            self.request(Request::DownloadOffer);
+            cx.notify();
+        } else {
+            self.request(Request::OpenReleasePage(url.to_owned()));
+        }
     }
 
     pub(crate) fn start_up(&self, expect_health: bool) {
@@ -1117,18 +1117,7 @@ impl Render for UpdateAvailableDialog {
             let updates = updates.clone();
             buttons.push(
                 default_button("updateOffer", label, &self.default, move |_, _, cx| {
-                    if installs {
-                        updates.update(cx, |ui, cx| {
-                            ui.installer.state = InstallerState::Downloading;
-                            ui.installer.progress = 0.0;
-                            ui.request(Request::DownloadOffer);
-                            cx.notify();
-                        });
-                    } else {
-                        updates
-                            .read(cx)
-                            .request(Request::OpenReleasePage(url.clone()));
-                    }
+                    updates.update(cx, |ui, cx| ui.accept_offer(installs, &url, cx));
                 })
                 .into_any_element(),
             );
@@ -1175,16 +1164,8 @@ impl Render for UpdateAvailableDialog {
             move |window, cx| {
                 if !offers {
                     window.remove_window();
-                } else if installs {
-                    entity_updates.update(cx, |ui, cx| {
-                        ui.installer.state = InstallerState::Downloading;
-                        ui.request(Request::DownloadOffer);
-                        cx.notify();
-                    });
                 } else {
-                    entity_updates
-                        .read(cx)
-                        .request(Request::OpenReleasePage(url.clone()));
+                    entity_updates.update(cx, |ui, cx| ui.accept_offer(installs, &url, cx));
                 }
             },
         )
@@ -1441,7 +1422,8 @@ fn apply_update(version: &str, all_users: bool, arguments: &[String]) -> i32 {
                     &url,
                     &move |hop: &str| match &base {
                         Some(base) => hop.starts_with(base.as_str()),
-                        None => hikari_os_hooks::is_release_host_url(hop),
+                        None => crate::update_transport::host_of(hop)
+                            .is_some_and(hikari_updates::is_allowed_download_host),
                     },
                     hikari_updates::MAX_SUMS_BYTES,
                 )?;

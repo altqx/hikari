@@ -59,9 +59,9 @@ mod platform {
 mod platform {
     use super::IntegrityLabel;
     use crate::sandbox::OWN_PROFILE_NAMES;
-    use std::ffi::OsStr;
+    use crate::wide::wide;
+    use std::ffi::{OsStr, c_void};
     use std::fs;
-    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr;
     use std::sync::OnceLock;
@@ -87,14 +87,49 @@ mod platform {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    fn wide(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
+    pub(crate) struct LocalFreeGuard(pub(crate) *mut c_void);
+
+    impl Drop for LocalFreeGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was allocated by a Win32 API documented to use LocalFree.
+                unsafe { LocalFree(self.0) };
+            }
+        }
+    }
+
+    pub(crate) fn read_dacl(path: impl AsRef<OsStr>) -> Result<(*mut ACL, LocalFreeGuard), u32> {
+        let path_w = wide(path);
+        let mut acl: *mut ACL = ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        // SAFETY: `path_w` is NUL-terminated; `sd` is freed via LocalFreeGuard.
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                path_w.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut acl,
+                ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(status);
+        }
+        Ok((acl, LocalFreeGuard(sd)))
     }
 
     fn current_user_sid_bytes() -> Option<Vec<u8>> {
+        // SAFETY: GetCurrentProcess has no preconditions.
+        user_sid_bytes(unsafe { GetCurrentProcess() })
+    }
+
+    pub(crate) fn user_sid_bytes(process: HANDLE) -> Option<Vec<u8>> {
         let mut token: HANDLE = ptr::null_mut();
-        // SAFETY: Querying the current process token with a valid out-pointer.
-        let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        // SAFETY: Querying the token of a live process handle with a valid out-pointer.
+        let opened = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) };
         if opened == 0 || token.is_null() {
             return None;
         }
@@ -132,11 +167,13 @@ mod platform {
     }
 
     pub(crate) fn current_user_sid_string() -> Option<String> {
-        let sid_bytes = current_user_sid_bytes()?;
+        sid_string(current_user_sid_bytes()?.as_mut_ptr().cast())
+    }
+
+    pub(crate) fn sid_string(sid: PSID) -> Option<String> {
         let mut wide_ptr: *mut u16 = ptr::null_mut();
-        // SAFETY: `sid_bytes` is a valid SID copied via CopySid; `wide_ptr` is freed via LocalFree.
-        let ok =
-            unsafe { ConvertSidToStringSidW(sid_bytes.as_ptr().cast_mut().cast(), &mut wide_ptr) };
+        // SAFETY: `sid` is a valid SID; `wide_ptr` is freed via LocalFree.
+        let ok = unsafe { ConvertSidToStringSidW(sid, &mut wide_ptr) };
         if ok == 0 || wide_ptr.is_null() {
             return None;
         }
@@ -159,7 +196,7 @@ mod platform {
         OWN.get_or_init(|| {
             let mut sids = Vec::new();
             for name in OWN_PROFILE_NAMES {
-                let name_w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+                let name_w = wide(name);
                 let mut derived: PSID = ptr::null_mut();
                 // SAFETY: `name_w` is NUL-terminated UTF-16; `derived` is freed immediately after copying.
                 let hr = unsafe {
@@ -199,64 +236,38 @@ mod platform {
         let Some(mut user) = current_user_sid_bytes() else {
             return false;
         };
-        let path_w = wide(path.as_os_str());
-        let mut acl: *mut ACL = ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: Querying DACL of an existing path; `sd` is freed via LocalFree on success.
-        let status = unsafe {
-            GetNamedSecurityInfoW(
-                path_w.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &mut acl,
-                ptr::null_mut(),
-                &mut sd,
-            )
+        let Ok((acl, _guard)) = read_dacl(path) else {
+            return false;
         };
-        if status != ERROR_SUCCESS {
+        if acl.is_null() {
             return false;
         }
-        let alone = if acl.is_null() {
-            false
-        } else {
-            let mut ok = true;
-            // SAFETY: `acl` points into `sd` returned by GetNamedSecurityInfoW.
-            let count = unsafe { (*acl).AceCount };
-            for i in 0..count {
-                let mut ace: *mut core::ffi::c_void = ptr::null_mut();
-                // SAFETY: `i < (*acl).AceCount` within the valid ACL.
-                if unsafe { GetAce(acl, u32::from(i), &mut ace) } == 0 || ace.is_null() {
-                    ok = false;
-                    break;
-                }
-                // SAFETY: Every ACE starts with ACE_HEADER.
-                let ace_type = u32::from(unsafe { (*(ace.cast::<ACE_HEADER>())).AceType });
-                if ace_type == ACCESS_DENIED_ACE_TYPE {
-                    continue;
-                }
-                if ace_type != ACCESS_ALLOWED_ACE_TYPE {
-                    ok = false;
-                    break;
-                }
-                // SAFETY: `ace_type == ACCESS_ALLOWED_ACE_TYPE` guarantees ACCESS_ALLOWED_ACE layout.
-                let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
-                let sid: PSID = (&raw const allowed.SidStart).cast_mut().cast();
-                // SAFETY: `sid` and `user` are valid SIDs.
-                let same_user = unsafe { EqualSid(sid, user.as_mut_ptr().cast()) } != 0;
-                if allowed.Mask != 0 && !same_user && !is_own_container_sid(sid) {
-                    ok = false;
-                    break;
-                }
+        // SAFETY: `acl` is valid while `_guard` lives.
+        let count = unsafe { (*acl).AceCount };
+        for i in 0..count {
+            let mut ace: *mut c_void = ptr::null_mut();
+            // SAFETY: `i < (*acl).AceCount` within the valid ACL.
+            if unsafe { GetAce(acl, u32::from(i), &mut ace) } == 0 || ace.is_null() {
+                return false;
             }
-            ok
-        };
-        if !sd.is_null() {
-            // SAFETY: `sd` was allocated by GetNamedSecurityInfoW.
-            unsafe { LocalFree(sd) };
+            // SAFETY: Every ACE starts with ACE_HEADER.
+            let ace_type = u32::from(unsafe { (*(ace.cast::<ACE_HEADER>())).AceType });
+            if ace_type == ACCESS_DENIED_ACE_TYPE {
+                continue;
+            }
+            if ace_type != ACCESS_ALLOWED_ACE_TYPE {
+                return false;
+            }
+            // SAFETY: `ace_type == ACCESS_ALLOWED_ACE_TYPE` guarantees ACCESS_ALLOWED_ACE layout.
+            let allowed = unsafe { &*(ace.cast::<ACCESS_ALLOWED_ACE>()) };
+            let sid: PSID = (&raw const allowed.SidStart).cast_mut().cast();
+            // SAFETY: `sid` and `user` are valid SIDs.
+            let same_user = unsafe { EqualSid(sid, user.as_mut_ptr().cast()) } != 0;
+            if allowed.Mask != 0 && !same_user && !is_own_container_sid(sid) {
+                return false;
+            }
         }
-        alone
+        true
     }
 
     pub fn set_integrity_label(path: &Path, label: IntegrityLabel) -> Result<(), u32> {
@@ -286,7 +297,7 @@ mod platform {
         unsafe {
             GetSecurityDescriptorSacl(sd, &mut present, &mut sacl, &mut defaulted);
         }
-        let path_w = wide(path.as_os_str());
+        let path_w = wide(path);
         // SAFETY: Applying mandatory integrity SACL to `path_w` while `sd` stays alive.
         let status = unsafe {
             SetNamedSecurityInfoW(
@@ -340,7 +351,7 @@ mod platform {
         if acl_status != ERROR_SUCCESS || acl.is_null() {
             return false;
         }
-        let path_w = wide(path.as_os_str());
+        let path_w = wide(path);
         // SAFETY: Applying protected user-only DACL to `path_w`.
         let set_status = unsafe {
             SetNamedSecurityInfoW(
@@ -363,4 +374,6 @@ mod platform {
 }
 
 #[cfg(windows)]
-pub(crate) use platform::current_user_sid_string;
+pub(crate) use platform::{
+    LocalFreeGuard, current_user_sid_string, read_dacl, sid_string, user_sid_bytes,
+};

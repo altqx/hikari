@@ -7,11 +7,11 @@ use hikari_settings::ids;
 use hikari_shell::controls::{Button, ToolButton};
 use hikari_shell::{
     ContextMenuSpec, EmptyStateView, LiteralMenuItem, LocaleDirectionExt as _, MenuItem,
-    program_direction, show_context_menu,
+    program_direction, set_setting, show_context_menu,
 };
 use hikari_theme::ThemeMetrics;
 
-use super::{PluginsPanelView, open_setting, set_setting};
+use super::{PluginsPanelView, open_setting};
 use crate::controller::PluginsTab;
 use crate::installing::{no_user_folder, plugin_installer, tell};
 use crate::market::{MarketStatus, Marketplace, MarketplaceHandle, setting};

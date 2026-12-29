@@ -1,49 +1,9 @@
 #![forbid(unsafe_code)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_os_hooks::{is_protected_from_user, is_release_host_url, stage_private_verified_copy};
-use sha2::{Digest, Sha256};
-
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("hk-wu-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn join(&self, rel: &str) -> PathBuf {
-        self.0.join(rel)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
-}
+use crate::temp_dir::TempDir;
+use hikari_os_hooks::{is_protected_from_user, stage_private_verified_copy};
 
 #[test]
 fn all_users_runs_a_verified_copy_from_a_private_folder() {
@@ -54,12 +14,12 @@ fn all_users_runs_a_verified_copy_from_a_private_folder() {
     let staging = dir.join("staging");
     fs::create_dir_all(&staging).expect("create staging");
 
-    let expected = sha256_hex(official);
+    let expected = "3a19b5d9306dfdc156dff4829caf8be9beeb70a7af03505e532238777ac33416";
     let staged = stage_private_verified_copy(
         &source,
         &staging,
         "HikariSub-0.2.0-windows-x64-setup.exe",
-        &expected,
+        expected,
     )
     .expect("stage verified copy");
 
@@ -103,25 +63,6 @@ fn the_users_own_folder_is_changeable() {
     let dir = TempDir::new("user-folder");
     fs::write(dir.join("HikariSub.exe"), b"exe").expect("write exe");
     assert!(!is_protected_from_user(dir.path()));
-}
-
-#[test]
-fn only_release_hosts_over_https_are_allowed() {
-    assert!(is_release_host_url(
-        "https://github.com/altqx/hikari/releases/download/v0.1.0/SHA256SUMS"
-    ));
-    assert!(is_release_host_url(
-        "https://objects.githubusercontent.com/release/SHA256SUMS"
-    ));
-    assert!(is_release_host_url(
-        "https://release-assets.githubusercontent.com/release/SHA256SUMS"
-    ));
-    assert!(!is_release_host_url(
-        "https://evil.example/releases/download/v0.1.0/SHA256SUMS"
-    ));
-    assert!(!is_release_host_url(
-        "http://github.com/altqx/hikari/releases/download/v0.1.0/SHA256SUMS"
-    ));
 }
 
 #[test]

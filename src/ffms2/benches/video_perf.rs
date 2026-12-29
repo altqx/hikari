@@ -50,25 +50,6 @@ fn bgra_payload(width: usize, height: usize) -> (Header, Vec<u8>) {
     (header, payload)
 }
 
-fn resident_mib() -> f64 {
-    #[cfg(target_os = "linux")]
-    {
-        use std::io::Read;
-        let mut buf = [0u8; 128];
-        if let Ok(mut file) = std::fs::File::open("/proc/self/statm")
-            && let Ok(n) = file.read(&mut buf)
-            && let Ok(statm) = std::str::from_utf8(&buf[..n])
-            && let Some(pages) = statm
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u64>().ok())
-        {
-            return (pages as f64 * 4096.0) / 1_048_576.0;
-        }
-    }
-    0.0
-}
-
 #[cfg(feature = "vcpkg")]
 fn bench_media_fixture(fixture: &std::path::Path, results: &mut Vec<BenchmarkResult>) {
     use hikari_ffms2::Ffms2VideoDecoder;
@@ -218,7 +199,7 @@ fn main() {
         }
         drop(one);
         drop(payload128);
-        let before = resident_mib();
+        let before = host::resident_mib().unwrap_or(0.0);
         let mut peak = 0.0f64;
         {
             let mut dec = Decoder::new();
@@ -231,7 +212,7 @@ fn main() {
                 while dec.take_frame().is_some() {
                     taken += 1;
                 }
-                peak = peak.max(resident_mib() - before);
+                peak = peak.max(host::resident_mib().unwrap_or(0.0) - before);
                 done = end;
                 step = one_len;
             }

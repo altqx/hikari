@@ -1,7 +1,6 @@
 use std::fs;
-use std::path::PathBuf;
 
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use crate::common::{load, repo_root, saved};
 use hikari_document::SubtitleDocument;
 use hikari_tools::qc_notes::{
     QcNote, QcNoteLines, document_qc_notes, import_qc_notes, parse_qc_note_text, qc_note_line,
@@ -27,14 +26,6 @@ Dialogue: 0,0:03:26.00,0:03:31.02,Default,,0,0,0,,Run!
 Dialogue: 0,0:03:27.40,0:03:31.02,Sign,,0,0,0,,EXIT
 ";
 
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn saved(document: &SubtitleDocument) -> String {
-    String::from_utf8(encode_ass(document.parts(), SaveOptions::default())).expect("utf8")
-}
-
 fn note(ms: i64, section: &str, text: &str) -> QcNote {
     QcNote {
         ms,
@@ -49,15 +40,6 @@ fn note_done(ms: i64, section: &str, text: &str) -> QcNote {
         done: true,
         ..note(ms, section, text)
     }
-}
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo")
-        .to_path_buf()
 }
 
 #[test]

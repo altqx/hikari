@@ -1008,6 +1008,34 @@ impl ServerEntry {
             && self.registered.config.fields.iter().any(|f| f == field)
             && offers(&self.capabilities, provider)
     }
+
+    fn drop_texts(
+        &mut self,
+        keep: impl Fn(u64, u64) -> bool,
+        close_notify: &mut Vec<(Arc<LspConnection>, String)>,
+        clear_items: &mut Vec<(String, u64, String)>,
+    ) -> bool {
+        let source = self.source();
+        let held = self.texts.len();
+        self.texts.retain(|&(document, line, _), text| {
+            if keep(document, line) {
+                return true;
+            }
+            if text.opened
+                && self.state == LanguageServerState::Running
+                && let Some(conn) = &self.connection
+            {
+                close_notify.push((conn.clone(), uri_of(text.document, text.line, text.field)));
+            }
+            clear_items.push((
+                source.clone(),
+                text.document,
+                text.field.as_str().to_owned(),
+            ));
+            false
+        });
+        self.texts.len() != held
+    }
 }
 
 struct RunnerState {
@@ -1927,39 +1955,17 @@ impl LanguageServers {
 
             for (key, server) in &mut st.servers {
                 let mut changed = false;
-                let source = server.source();
                 if server.registered.config.scope == ServerScope::Line {
                     let target_line = editing_target.and_then(|(doc_id, line_id)| {
                         let doc = open_docs.iter().find(|d| d.id == doc_id)?;
                         let line = doc.document.lines().find(|l| l.id == line_id)?;
                         Some((doc_id, doc.revision, line))
                     });
-                    let mut remove_keys = Vec::new();
-                    for (&tkey, text) in &server.texts {
-                        let keep =
-                            target_line.is_some_and(|(d, _, l)| tkey.0 == d && tkey.1 == l.id.0);
-                        if !keep {
-                            remove_keys.push(tkey);
-                            if text.opened
-                                && server.state == LanguageServerState::Running
-                                && let Some(ref conn) = server.connection
-                            {
-                                close_notify.push((
-                                    conn.clone(),
-                                    uri_of(text.document, text.line, text.field),
-                                ));
-                            }
-                            clear_items.push((
-                                source.clone(),
-                                text.document,
-                                text.field.as_str().to_owned(),
-                            ));
-                        }
-                    }
-                    for rk in remove_keys {
-                        server.texts.remove(&rk);
-                        changed = true;
-                    }
+                    changed |= server.drop_texts(
+                        |doc, line| target_line.is_some_and(|(d, _, l)| doc == d && line == l.id.0),
+                        &mut close_notify,
+                        &mut clear_items,
+                    );
                     if let Some((doc_id, rev, line)) = target_line {
                         let fields = server.registered.config.fields.clone();
                         let tags = server.registered.config.tags;
@@ -1988,31 +1994,11 @@ impl LanguageServers {
                         }
                     }
                 } else {
-                    let mut remove_keys = Vec::new();
-                    for (&tkey, text) in &server.texts {
-                        let still_open = open_docs.iter().any(|d| d.id == tkey.0);
-                        if !still_open {
-                            remove_keys.push(tkey);
-                            if text.opened
-                                && server.state == LanguageServerState::Running
-                                && let Some(ref conn) = server.connection
-                            {
-                                close_notify.push((
-                                    conn.clone(),
-                                    uri_of(text.document, text.line, text.field),
-                                ));
-                            }
-                            clear_items.push((
-                                source.clone(),
-                                text.document,
-                                text.field.as_str().to_owned(),
-                            ));
-                        }
-                    }
-                    for rk in remove_keys {
-                        server.texts.remove(&rk);
-                        changed = true;
-                    }
+                    changed |= server.drop_texts(
+                        |doc, _| open_docs.iter().any(|d| d.id == doc),
+                        &mut close_notify,
+                        &mut clear_items,
+                    );
                     let fields = server.registered.config.fields.clone();
                     let tags = server.registered.config.tags;
                     for doc in &open_docs {

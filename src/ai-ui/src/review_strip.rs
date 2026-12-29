@@ -6,7 +6,9 @@ use gpui::{
     StrikethroughStyle, Styled as _, StyledText, Subscription, Window, div, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ButtonKind, ToolButton, control_scope};
+use hikari_shell::controls::{
+    Button, ButtonKind, ToolButton, control_scope, theme_icon, tinted_icon,
+};
 use hikari_shell::{I18nHandle, LocaleChanged, active_theme, colour_to_rgba, program_direction};
 use hikari_theme::{Colour, ThemeMetrics};
 
@@ -15,7 +17,7 @@ use crate::direction::{flow_row, padded};
 use crate::review::{
     AiReviewHub, ReviewCurrent, ReviewCurrentChanged, ReviewHubAsk, ReviewHubChanged,
 };
-use crate::widgets::{ICON_PX, icon, themed_icon, tnum};
+use crate::widgets::{ICON_PX, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +27,7 @@ pub enum DiffRun {
     Added,
 }
 
-fn diff_text(before: &str, now: &str, danger: Colour, success: Colour) -> StyledText {
+pub(crate) fn diff_text(before: &str, now: &str, danger: Colour, success: Colour) -> StyledText {
     let (text, runs) = compute_word_diff_runs(before, now);
     let highlights: Vec<(Range<usize>, HighlightStyle)> = runs
         .into_iter()
@@ -147,7 +149,7 @@ impl ReviewStripView {
             .w_full()
             .items_center()
             .gap(px(8.0))
-            .child(themed_icon("ai-assistant", ICON_PX, window, cx))
+            .child(theme_icon("ai-assistant", ICON_PX, true, window, cx))
             .child(
                 div()
                     .id("reviewStripTitle")
@@ -251,7 +253,7 @@ impl ReviewStripView {
                     .w_full()
                     .items_center()
                     .gap(px(8.0))
-                    .child(icon(
+                    .child(tinted_icon(
                         "notice-warning",
                         ICON_PX,
                         warning,

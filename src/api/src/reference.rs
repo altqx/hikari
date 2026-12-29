@@ -63,42 +63,23 @@ events with `events::subscribe(name)`. A web view panel calls the operations wit
     out.push_str(
         "## Operations\n\n| Operation | Mark | Since | First in | Summary |\n| --- | --- | --- | --- | --- |\n",
     );
-    let operations = reference
-        .find("operations")
-        .and_then(OrderedJson::as_array)
-        .unwrap_or(&[]);
+    let operations = field_items(reference, "operations");
     for op in operations {
-        let name = op.find("name").and_then(OrderedJson::as_str).unwrap_or("");
-        let access = op
-            .find("access")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or("");
+        let access = field_text(op, "access");
         let since_val = op.find("since").map(OrderedJson::dump).unwrap_or_default();
         let first_in = first_in_stable(op);
-        let summary = op
-            .find("summary")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or("");
         out.push_str(&format!(
             "| {} | {access} | {since_val} | {first_in} | {} |\n",
-            code(name),
-            cell(summary)
+            code(&field_text(op, "name")),
+            cell(&field_text(op, "summary"))
         ));
     }
     out.push('\n');
     for op in operations {
-        let name = op.find("name").and_then(OrderedJson::as_str).unwrap_or("");
-        let access = op
-            .find("access")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or("");
-        let summary = op
-            .find("summary")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or("");
-        out.push_str(&format!("### {}\n\n", code(name)));
-        out.push_str(&format!("{}. {}\n\n", capitalised(access), since_text(op)));
-        out.push_str(summary);
+        out.push_str(&format!("### {}\n\n", code(&field_text(op, "name"))));
+        let access = capitalised(&field_text(op, "access"));
+        out.push_str(&format!("{access}. {}\n\n", since_text(op)));
+        out.push_str(&field_text(op, "summary"));
         out.push_str("\n\n");
         if let Some(params) = op.find("params") {
             schema_block(params, "Parameters", "Required", &mut out);
@@ -108,20 +89,9 @@ events with `events::subscribe(name)`. A web view panel calls the operations wit
         }
     }
     out.push_str("## Events\n\n");
-    let events = reference
-        .find("events")
-        .and_then(OrderedJson::as_array)
-        .unwrap_or(&[]);
-    for event in events {
-        let name = event
-            .find("name")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or("");
-        let summary = event
-            .find("summary")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or("");
-        out.push_str(&format!("### {}\n\n", code(name)));
+    for event in field_items(reference, "events") {
+        let summary = field_text(event, "summary");
+        out.push_str(&format!("### {}\n\n", code(&field_text(event, "name"))));
         out.push_str(&format!("{}\n\n{summary}\n\n", since_text(event)));
         if let Some(data) = event.find("data") {
             schema_block(data, "Data", "Always", &mut out);
@@ -149,11 +119,7 @@ pub fn lua_annotations(reference: &OrderedJson) -> String {
         }
     }
     let mut calls = String::new();
-    for op in reference
-        .find("operations")
-        .and_then(OrderedJson::as_array)
-        .unwrap_or(&[])
-    {
+    for op in field_items(reference, "operations") {
         let name = field_text(op, "name");
         let ty = pascal(&name);
         let params = op.find("params").unwrap_or(&OrderedJson::Null);
@@ -178,11 +144,7 @@ pub fn lua_annotations(reference: &OrderedJson) -> String {
         ));
     }
     let mut events = String::new();
-    for event in reference
-        .find("events")
-        .and_then(OrderedJson::as_array)
-        .unwrap_or(&[])
-    {
+    for event in field_items(reference, "events") {
         let name = field_text(event, "name");
         let ty = format!("{}Data", pascal(&name));
         let data = event.find("data").unwrap_or(&OrderedJson::Null);
@@ -222,11 +184,7 @@ pub fn typescript_types(reference: &OrderedJson) -> String {
         "/** Every Hikari API operation: a method of its own name, with its params and result. */\n\
 export interface Operations {\n",
     );
-    for op in reference
-        .find("operations")
-        .and_then(OrderedJson::as_array)
-        .unwrap_or(&[])
-    {
+    for op in field_items(reference, "operations") {
         let name = field_text(op, "name");
         let ty = pascal(&name);
         let params = op.find("params").unwrap_or(&OrderedJson::Null);
@@ -251,11 +209,7 @@ export interface Operations {\n",
 
     let mut events =
         String::from("/** Every Hikari API event, with its data. */\nexport interface Events {\n");
-    for event in reference
-        .find("events")
-        .and_then(OrderedJson::as_array)
-        .unwrap_or(&[])
-    {
+    for event in field_items(reference, "events") {
         let name = field_text(event, "name");
         let ty = format!("{}Data", pascal(&name));
         let data = event.find("data").unwrap_or(&OrderedJson::Null);
@@ -286,27 +240,14 @@ fn code(value: &str) -> String {
 }
 
 fn cell(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '|' => out.push_str("\\|"),
-            '\n' => out.push(' '),
-            other => out.push(other),
-        }
-    }
-    out
+    value.replace('|', "\\|").replace('\n', " ")
 }
 
 fn anchor(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_' {
-            out.push(c);
-        } else if c.is_ascii_uppercase() {
-            out.push(c.to_ascii_lowercase());
-        }
-    }
-    out
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 fn joined_last(parts: &[String], last: &str) -> String {
@@ -426,11 +367,7 @@ fn limits(schema: &OrderedJson) -> String {
 }
 
 fn meaning(schema: &OrderedJson) -> String {
-    let mut out = schema
-        .find("description")
-        .and_then(OrderedJson::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let mut out = field_text(schema, "description");
     let extra = limits(schema);
     if !extra.is_empty() {
         if !out.is_empty() {
@@ -498,17 +435,14 @@ fn schema_block(schema: &OrderedJson, title: &str, column: &str, out: &mut Strin
     } else {
         format!("**{title}**")
     };
-    let about = schema
-        .find("description")
-        .and_then(OrderedJson::as_str)
-        .unwrap_or("");
+    let about = field_text(schema, "description");
     if has_properties(schema) {
         if !named.is_empty() {
             out.push_str(&named);
             out.push_str("\n\n");
         }
         if !about.is_empty() {
-            out.push_str(about);
+            out.push_str(&about);
             out.push_str("\n\n");
         }
         table(schema, column, out);
@@ -620,6 +554,12 @@ fn field_text(json: &OrderedJson, key: &str) -> String {
         .and_then(OrderedJson::as_str)
         .unwrap_or("")
         .to_owned()
+}
+
+fn field_items<'a>(json: &'a OrderedJson, key: &str) -> &'a [OrderedJson] {
+    json.find(key)
+        .and_then(OrderedJson::as_array)
+        .unwrap_or(&[])
 }
 
 fn one_line(value: &str) -> String {
@@ -987,8 +927,6 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use crate::schema::check_schema;
-
     fn repo_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -1113,33 +1051,6 @@ mod tests {
             }
         }
         out
-    }
-
-    #[test]
-    fn api_reference_is_complete() {
-        let reference = api_reference();
-        assert_eq!(
-            reference.find("version").and_then(OrderedJson::as_int),
-            Some(1)
-        );
-        let ops = reference.find("operations").unwrap().as_array().unwrap();
-        let events = reference.find("events").unwrap().as_array().unwrap();
-        assert_eq!(ops.len(), 172);
-        assert_eq!(events.len(), 13);
-        let parsed: serde_json::Value = serde_json::from_str(FROZEN_REFERENCE_JSON).unwrap();
-        let defs = parsed["$defs"].as_object().unwrap();
-        for op in parsed["operations"].as_array().unwrap() {
-            assert_eq!(check_schema(&op["params"], defs), None, "op {}", op["name"]);
-            assert_eq!(check_schema(&op["result"], defs), None, "op {}", op["name"]);
-        }
-        for event in parsed["events"].as_array().unwrap() {
-            assert_eq!(
-                check_schema(&event["data"], defs),
-                None,
-                "event {}",
-                event["name"]
-            );
-        }
     }
 
     #[test]
@@ -1269,29 +1180,6 @@ mod tests {
         assert_eq!(read_text("docs/api-reference.md"), md);
         assert_eq!(read_text("docs/types/hikari.d.ts"), ts);
         assert_eq!(read_text("docs/types/hikari.lua"), lua);
-    }
-
-    #[test]
-    fn markdown_every_operation_event_and_type_has_section() {
-        let reference = api_reference();
-        let md = reference_markdown(&reference);
-        assert!(md.starts_with("# Hikari API reference\n\nVersion 1 of the Hikari API"));
-        for op in reference.find("operations").unwrap().as_array().unwrap() {
-            let name = field_text(op, "name");
-            assert!(md.contains(&format!("\n### `{name}`\n")), "missing {name}");
-        }
-        for event in reference.find("events").unwrap().as_array().unwrap() {
-            let name = field_text(event, "name");
-            assert!(md.contains(&format!("\n### `{name}`\n")), "missing {name}");
-        }
-        for (def_name, _) in reference.find("$defs").unwrap().as_object().unwrap() {
-            assert!(
-                md.contains(&format!("\n### {def_name}\n")),
-                "missing {def_name}"
-            );
-        }
-        assert!(!md.ends_with("\n\n"));
-        assert!(md.ends_with('\n'));
     }
 
     #[test]

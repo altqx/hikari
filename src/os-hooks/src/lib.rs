@@ -22,6 +22,8 @@ pub mod screen_sampler;
 pub mod single_instance_host;
 mod stack;
 pub mod user_alone;
+#[cfg(windows)]
+mod wide;
 pub mod win_update;
 
 #[cfg(windows)]
@@ -48,10 +50,9 @@ pub use memory_pressure::{MemoryPressureError, MemoryPressureLevel, MemoryPressu
 pub use message_box::show_error_box;
 pub use os_sandbox::{OsSandbox, lua_node_sandbox};
 pub use sandbox::{
-    ChildSetup, Coverage, LUA_NODES_PROFILE_NAME, Launcher, Network, PipedChild, Profile,
-    SIDECAR_PROFILE_NAME, system_coverage,
+    ChildSetup, LUA_NODES_PROFILE_NAME, Launcher, PipedChild, SIDECAR_PROFILE_NAME, system_coverage,
 };
-pub use screen_sampler::{NativeScreenSampler, PortalPickOutcome};
+pub use screen_sampler::NativeScreenSampler;
 pub use single_instance_host::{
     DecodeStatus, HANDOFF_ACK, HANDOFF_COMMIT, HANDOFF_MAGIC, HANDOFF_TAKEN, HandedOn, KeptFiles,
     RawClientStream, RawServerListener, RawServerStream, RequestCallback, SingleInstance,
@@ -65,7 +66,7 @@ pub use win_update::fetch_https_with_policy;
 pub use win_update::{
     DirEntryInfo, PRIVATE_STAGING_SDDL, RUNNING_MUTEX_NAME, SETUP_MUTEX_NAME,
     START_AFTER_SETUP_EVENT, ShellRunOutcome, StagedCopy, ask_start_after_setup,
-    hold_running_mutex, is_protected_from_user, is_protected_tree, is_release_host_url,
-    launch_installer, run_hidden_and_wait, setup_running, stage_private_verified_copy,
-    system_temp_folder, windows_version,
+    hold_running_mutex, is_protected_from_user, is_protected_tree, launch_installer,
+    run_hidden_and_wait, setup_running, stage_private_verified_copy, system_temp_folder,
+    windows_version,
 };

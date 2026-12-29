@@ -22,7 +22,7 @@ use hikari_shell::{
 use crate::catalogs::{FolderFonts, FontCatalogsEntity, FontCatalogsEvent, moved_choice};
 use crate::collector_view::tr;
 use crate::project_fonts::ProjectFontsChanged;
-use crate::widgets::{check_glyph, menu_row, menu_separator, popup_below, popup_frame};
+use crate::widgets::{add_to_catalogue_menu, menu_icon_row, popup_below};
 
 const BAR_SPACING: f32 = 6.0;
 const PILL_RADIUS: f32 = CONTROL_HEIGHT / 2.0;
@@ -327,86 +327,52 @@ impl FontCatalogBarView {
     }
 
     fn add_menu(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let family = self.add_target.clone();
-        let names = self.catalogs.read(cx).catalog_names();
-        let c = ControlColours::active(cx);
-        let mut menu = popup_frame("font-catalog-bar-add-menu", cx).min_w(px(200.0));
-        if names.is_empty() {
-            menu = menu.child(
-                menu_row("font-catalog-bar-no-catalogues", false, cx)
-                    .pl(px(32.0))
-                    .child(tr(cx, "fonts-no-catalogues-yet")),
-            );
-        }
-        for (index, name) in names.into_iter().enumerate() {
-            let checked = self.catalogs.read(cx).is_font_in_catalog(&name, &family);
-            let family = family.clone();
-            let catalog = name.clone();
-            menu = menu.child(
-                menu_row(("font-catalog-bar-add-item", index), true, cx)
-                    .child(
-                        div()
-                            .w(px(14.0))
-                            .when(checked, |el| el.child(check_glyph(rgba(c.text)))),
-                    )
-                    .child(name)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_popup(cx);
-                        this.catalogs.update(cx, |cats, cx| {
-                            if checked {
-                                cats.remove_font_from_catalog(&catalog, &family, cx);
-                            } else {
-                                cats.add_font_to_catalog(&catalog, &family, cx);
-                            }
-                        });
+        add_to_catalogue_menu(
+            [
+                "font-catalog-bar-add-menu",
+                "font-catalog-bar-no-catalogues",
+                "font-catalog-bar-add-item",
+            ],
+            &self.catalogs,
+            &self.add_target,
+            Self::close_popup,
+            cx,
+        )
+        .child(
+            menu_icon_row(
+                "font-catalog-bar-new-catalogue",
+                "add",
+                "fonts-new-catalogue-90b076cb",
+                window,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_popup(cx);
+                let family = this.fonts.read(cx).font_name().to_owned();
+                crate::catalog_window_view::start_new_font_catalog(family, cx);
+            })),
+        )
+        .child(
+            menu_icon_row(
+                "font-catalog-bar-from-subtitles",
+                "fonts-from-subtitles",
+                "fonts-add-fonts-from-subtitles-4fbe3f2c",
+                window,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_popup(cx);
+                let bar = cx.entity().downgrade();
+                crate::from_subtitles_view::open_fonts_from_subtitles_then(
+                    String::new(),
+                    Some(Rc::new(move |catalog: String, cx: &mut App| {
+                        bar.update(cx, |this, cx| this.collected_into(&catalog, cx))
+                            .ok();
                     })),
-            );
-        }
-        let icon_row = |id: &'static str, icon: &str, text: String, window: &Window, cx: &App| {
-            menu_row(id, true, cx)
-                .pl(px(26.0))
-                .when_some(
-                    icon_element(icon, 16.0, c.text, false, window, cx),
-                    |el, i| el.child(i),
-                )
-                .child(text)
-        };
-        menu.child(menu_separator(cx))
-            .child(
-                icon_row(
-                    "font-catalog-bar-new-catalogue",
-                    "add",
-                    tr(cx, "fonts-new-catalogue-90b076cb"),
-                    window,
                     cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_popup(cx);
-                    let family = this.fonts.read(cx).font_name().to_owned();
-                    crate::catalog_window_view::start_new_font_catalog(family, cx);
-                })),
-            )
-            .child(
-                icon_row(
-                    "font-catalog-bar-from-subtitles",
-                    "fonts-from-subtitles",
-                    tr(cx, "fonts-add-fonts-from-subtitles-4fbe3f2c"),
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_popup(cx);
-                    let bar = cx.entity().downgrade();
-                    crate::from_subtitles_view::open_fonts_from_subtitles_then(
-                        String::new(),
-                        Some(Rc::new(move |catalog: String, cx: &mut App| {
-                            bar.update(cx, |this, cx| this.collected_into(&catalog, cx))
-                                .ok();
-                        })),
-                        cx,
-                    );
-                })),
-            )
+                );
+            })),
+        )
     }
 }
 

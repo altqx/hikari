@@ -2,83 +2,22 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
-use hikari_ass::{SaveOptions, ass_line_text, encode_ass, load_ass};
-use hikari_document::SubtitleDocument;
-use hikari_node_effects::build::line_placement;
-use hikari_node_effects::karaoke_layout::{Resolution, written_script_resolution_doc};
-use hikari_node_effects::{
-    GraphTarget, NODE_GRAPH_FORMAT, NodeEffectOptions, NodeEffectRun, NodeGraph, TypesettingGraph,
-    apply_node_effect, document_graphs, graph_json, graph_name_of, graph_text, node_graph_presets,
-    parse_graph, run_document_graph, typesetting_graphs, validate_graph,
+use crate::support::{
+    DEFAULT_MEASURE, comment_line, encode_doc, format_ass_line, graph_line_of, graph_of, lines_of,
+    load_doc, preset_graph, read_preset_fixture,
 };
-use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::{Line, LineFields, LineId, SharedLine};
-
-struct FakeMeasure;
-
-impl TextMeasurePort for FakeMeasure {
-    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-        let size = style.font_size;
-        let scale_x = style.scale_x / 100.0;
-        let scale_y = style.scale_y / 100.0;
-        let spacing = style.spacing;
-        let mut ems = 0.0_f64;
-        let mut chars = 0usize;
-        for ch in text.chars() {
-            ems += if u32::from(ch) >= 0x2E80 { 1.0 } else { 0.55 };
-            chars += 1;
-        }
-        Some(TextExtents {
-            width: ems * size * scale_x + spacing * chars as f64,
-            height: size * scale_y,
-            descent: size * 0.21,
-            ext_lead: 0.0,
-        })
-    }
-}
-
-static DEFAULT_MEASURE: FakeMeasure = FakeMeasure;
-
-fn presets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/backends/karaoke-presets")
-}
+use hikari_document::SubtitleDocument;
+use hikari_document::script_resolution::{Resolution, written_script_resolution};
+use hikari_node_effects::build::line_placement;
+use hikari_node_effects::{
+    GraphTarget, NODE_GRAPH_FORMAT, NodeEffectOptions, NodeEffectRun, TypesettingGraph,
+    apply_node_effect, graph_json, graph_name_of, graph_text, parse_graph, run_document_graph,
+    typesetting_graphs, validate_graph,
+};
+use hikari_subtitle::{LineId, SharedLine};
 
 fn ts_goldens_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/application/typesetting-graphs")
-}
-
-fn load_doc(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn encode_doc(doc: &SubtitleDocument) -> String {
-    String::from_utf8(encode_ass(doc.parts(), SaveOptions::default())).unwrap()
-}
-
-fn format_ass_line(line: &Line) -> String {
-    let mut out = Vec::new();
-    ass_line_text(line, &line.view(), b"", &mut out);
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn lines_of(run: &NodeEffectRun) -> Vec<String> {
-    run.lines.iter().map(format_ass_line).collect()
-}
-
-fn graph_of(json_str: &str) -> NodeGraph {
-    parse_graph(json_str).unwrap()
-}
-
-fn comment_line(effect: &str, body: &str) -> String {
-    format!("Comment: 0,0:00:00.00,0:00:00.00,Romaji,,0,0,0,{effect},{body}\n")
-}
-
-fn graph_line_of(doc: &SubtitleDocument, name: &str) -> LineId {
-    document_graphs(doc)
-        .into_iter()
-        .find(|g| g.name == name)
-        .unwrap()
-        .line
 }
 
 fn run_graph(
@@ -113,7 +52,7 @@ const WHOLE_MIN: &str = r#"{"format": 1, "seed": 0, "target": "lines", "nodes": 
     {"from": "pos.tags", "to": "emit.tags"}]}"#;
 
 fn typesetting_document(graph_json_str: &str) -> SubtitleDocument {
-    let mut fixture = fs::read_to_string(presets_dir().join("fixture.ass")).unwrap();
+    let mut fixture = read_preset_fixture("fixture.ass");
     let pos = fixture.find("Dialogue: ").unwrap();
     fixture.truncate(pos);
     fixture.push_str(&comment_line(
@@ -146,7 +85,7 @@ fn only_line(id: LineId) -> NodeEffectOptions<'static> {
 }
 
 fn library_document(g: &TypesettingGraph) -> SubtitleDocument {
-    let mut fixture = fs::read_to_string(presets_dir().join("fixture.ass")).unwrap();
+    let mut fixture = read_preset_fixture("fixture.ass");
     let pos = fixture.find("Dialogue: ").unwrap();
     fixture.truncate(pos);
     fixture.push_str(&comment_line("graph lib", &graph_text(&graph_of(g.graph))));
@@ -281,12 +220,8 @@ fn target_is_karaoke_or_lines() {
         graph_json(&graph).get("target").and_then(|v| v.as_str()),
         Some("lines")
     );
-    let bounce = node_graph_presets()
-        .iter()
-        .find(|p| p.template_file == "05-bounce.ass")
-        .unwrap()
-        .graph;
-    assert!(graph_json(&graph_of(bounce)).get("target").is_none());
+    let bounce = graph_of(preset_graph("05-bounce.ass"));
+    assert!(graph_json(&bounce).get("target").is_none());
     assert!(parse_graph(r#"{"format": 1, "target": "words", "nodes": []}"#).is_err());
 }
 
@@ -362,7 +297,7 @@ fn a_file_with_play_res_keeps_it() {
     assert!(run.resolution.is_none());
     assert!(apply_node_effect(&mut doc, &run, None));
     assert_eq!(
-        written_script_resolution_doc(&doc),
+        written_script_resolution(&doc),
         Resolution {
             width: 1280,
             height: 720

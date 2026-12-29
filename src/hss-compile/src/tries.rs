@@ -1,11 +1,14 @@
 use crate::{
-    CompileFailure, CompileJob, Problem, SourceFiles, compile_options, parse_source, saved_as,
+    CompileFailure, CompileJob, SourceFiles, compile_options, parse_source, refused_by_compiler,
+    saved_as,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{CompileRun, HssBlock, HssId, LiveBlocks};
 use hikari_hss_generate::uses_chance;
-use hikari_hss_session::{GeneratedView, HssBinding, HssEditError, SourcesAlone, edit_hss};
+use hikari_hss_session::{
+    GeneratedView, HssBinding, HssEditError, SourcesAlone, edit_hss, seed_of,
+};
 use hikari_subtitle::{GroupMarker, LineId};
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
@@ -26,15 +29,6 @@ pub struct TriedLines {
     pub script: Vec<u8>,
     pub start_ms: i64,
     pub end_ms: i64,
-}
-
-fn seed_of(block: &mut HssBlock) -> Option<&mut Option<HssId>> {
-    match block {
-        HssBlock::Template(template) => Some(&mut template.seed),
-        HssBlock::Graph(graph) => Some(&mut graph.seed),
-        HssBlock::Effect(effect) => Some(&mut effect.seed),
-        _ => None,
-    }
 }
 
 impl Reroll {
@@ -114,20 +108,8 @@ pub fn lines_of_source(
 ) -> Result<GeneratedView, CompileFailure> {
     let save = saved_as(document, job.file)?;
     let files = SourceFiles::new(job.file, job.project, &save.added_files);
-    let refused = |error| {
-        let loaded = files.loaded();
-        CompileFailure::Refused {
-            problems: vec![Problem::of_compile_error(
-                job.file,
-                &save.bytes,
-                error,
-                &loaded,
-                Some(&files),
-            )],
-            reasons: Vec::new(),
-        }
-    };
-    let (parsed, _) = parse_source(job, &save.bytes)?;
+    let refused = |error| refused_by_compiler(job, &save.bytes, &files, error);
+    let (parsed, _) = parse_source(job.file, &save.bytes)?;
     let options = compile_options(job);
     let blocks = LiveBlocks::new(parsed, Some(&files), &options).map_err(refused)?;
     job.generators.outside_inputs(&blocks.file());

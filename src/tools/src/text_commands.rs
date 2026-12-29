@@ -1,35 +1,13 @@
-use crate::perspective::TextMeasurePort;
+use hikari_ass::clipboard_rows::replace_all;
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
+use hikari_editor_core::text_projection::{
+    ProjectionSpan, SpanKind, project_u16, raw_offset_in_spans,
+};
+use hikari_grid_core::TextMeasurePort;
 use hikari_subtitle::{Line, LineId, SharedLine, StyleValues, decode_styles, style_raw_fields};
 use std::collections::BTreeSet;
 
 const PROTECTED_MARKER: u16 = 0xFFFC;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SpanKind {
-    Text,
-    HiddenOverride,
-    HardBreak,
-    SoftBreak,
-    HardSpace,
-    DrawingPayload,
-    Malformed,
-}
-
-impl SpanKind {
-    fn is_protected(self) -> bool {
-        matches!(self, Self::DrawingPayload | Self::Malformed)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct ProjectionSpan {
-    raw_start: usize,
-    raw_end: usize,
-    display_start: usize,
-    display_end: usize,
-    kind: SpanKind,
-}
 
 struct Projection {
     text: Vec<u16>,
@@ -44,143 +22,9 @@ fn is_low_surrogate(c: u16) -> bool {
     (0xDC00..=0xDFFF).contains(&c)
 }
 
-fn drawing_after(tag: &[u16], mut drawing: bool) -> bool {
-    let mut depth = 0i32;
-    let mut i = 0;
-    while i < tag.len() {
-        if tag[i] == b'(' as u16 {
-            depth += 1;
-        } else if tag[i] == b')' as u16 {
-            depth = (depth - 1).max(0);
-        } else if tag[i] == b'\\' as u16
-            && depth == 0
-            && i + 1 < tag.len()
-            && tag[i + 1] == b'p' as u16
-        {
-            let mut j = i + 2;
-            let mut value: i64 = 0;
-            let mut digits = false;
-            while j < tag.len() && tag[j] >= b'0' as u16 && tag[j] <= b'9' as u16 {
-                value = value.saturating_mul(10) + (tag[j] - b'0' as u16) as i64;
-                digits = true;
-                j += 1;
-            }
-            if digits {
-                drawing = value != 0;
-            }
-        }
-        i += 1;
-    }
-    drawing
-}
-
-fn project_u16(raw: &[u16]) -> Projection {
-    let mut text = Vec::new();
-    let mut spans = Vec::new();
-    let mut i = 0;
-    let mut drawing = false;
-    while i < raw.len() {
-        let begin = i;
-        let kind;
-        if raw[i] == b'{' as u16 {
-            match raw[i + 1..].iter().position(|&c| c == b'}' as u16) {
-                None => {
-                    i = raw.len();
-                    kind = SpanKind::Malformed;
-                }
-                Some(rel) => {
-                    let close = i + 1 + rel;
-                    if raw[i + 1..close].contains(&(b'{' as u16)) {
-                        i = close + 1;
-                        kind = SpanKind::Malformed;
-                    } else {
-                        i = close + 1;
-                        kind = SpanKind::HiddenOverride;
-                        drawing = drawing_after(&raw[begin..i], drawing);
-                    }
-                }
-            }
-        } else if drawing {
-            match raw[i..].iter().position(|&c| c == b'{' as u16) {
-                Some(rel) => i += rel,
-                None => i = raw.len(),
-            }
-            kind = SpanKind::DrawingPayload;
-        } else if raw[i] == b'}' as u16 {
-            i += 1;
-            kind = SpanKind::Malformed;
-        } else if raw[i] == b'\\' as u16
-            && i + 1 < raw.len()
-            && matches!(raw[i + 1], 0x4E | 0x6E | 0x68)
-        {
-            kind = match raw[i + 1] {
-                0x4E => SpanKind::HardBreak,
-                0x6E => SpanKind::SoftBreak,
-                _ => SpanKind::HardSpace,
-            };
-            i += 2;
-        } else {
-            let step =
-                if is_high_surrogate(raw[i]) && i + 1 < raw.len() && is_low_surrogate(raw[i + 1]) {
-                    2
-                } else {
-                    1
-                };
-            i += step;
-            kind = SpanKind::Text;
-        }
-        let display_start = text.len();
-        match kind {
-            SpanKind::Text => text.extend_from_slice(&raw[begin..i]),
-            SpanKind::HiddenOverride => {}
-            SpanKind::HardBreak => text.push(b'\n' as u16),
-            SpanKind::SoftBreak => text.push(b' ' as u16),
-            SpanKind::HardSpace => text.push(0x00A0),
-            SpanKind::DrawingPayload | SpanKind::Malformed => text.push(PROTECTED_MARKER),
-        }
-        spans.push(ProjectionSpan {
-            raw_start: begin,
-            raw_end: i,
-            display_start,
-            display_end: text.len(),
-            kind,
-        });
-    }
+fn project(raw: &[u16]) -> Projection {
+    let (text, spans) = project_u16(raw, PROTECTED_MARKER);
     Projection { text, spans }
-}
-
-fn raw_offset(p: &Projection, display: usize, after_tags: bool) -> usize {
-    let mut best: Option<usize> = None;
-    for s in &p.spans {
-        if s.display_start == display {
-            best = Some(match best {
-                Some(b) => {
-                    if after_tags {
-                        b.max(s.raw_start)
-                    } else {
-                        b.min(s.raw_start)
-                    }
-                }
-                None => s.raw_start,
-            });
-        }
-        if s.display_end == display {
-            best = Some(match best {
-                Some(b) => {
-                    if after_tags {
-                        b.max(s.raw_end)
-                    } else {
-                        b.min(s.raw_end)
-                    }
-                }
-                None => s.raw_end,
-            });
-        }
-        if s.display_start < display && display < s.display_end {
-            return s.raw_start + (display - s.display_start);
-        }
-    }
-    best.unwrap_or(0)
 }
 
 fn to_utf16(bytes: &[u8]) -> Vec<u16> {
@@ -650,21 +494,6 @@ fn replace_all_lua2(t: &[u8]) -> Vec<u8> {
     out
 }
 
-fn replace_all_plain(t: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(t.len());
-    let mut i = 0;
-    while i < t.len() {
-        if t[i..].starts_with(from) {
-            out.extend_from_slice(to);
-            i += from.len();
-        } else {
-            out.push(t[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
 #[derive(Clone, Copy)]
 struct BreakPoint {
     raw_start: usize,
@@ -684,8 +513,8 @@ fn break_points(p: &Projection, s: &TextServices<'_>) -> Vec<BreakPoint> {
             continue;
         };
         let next = span_at(p, d);
-        if prev.kind.is_protected()
-            || next.is_some_and(|n| n.kind.is_protected())
+        if prev.is_protected()
+            || next.is_some_and(|n| n.is_protected())
             || prev.kind == SpanKind::HardBreak
             || prev.kind == SpanKind::HardSpace
         {
@@ -701,7 +530,7 @@ fn break_points(p: &Projection, s: &TextServices<'_>) -> Vec<BreakPoint> {
             let start = prev.raw_start + (d - 1 - prev.display_start);
             (start, start + 1)
         } else {
-            let off = raw_offset(p, d, false);
+            let off = raw_offset_in_spans(&p.spans, d, false);
             (off, off)
         };
         out.push(BreakPoint {
@@ -818,7 +647,7 @@ fn wrap_tags(text: &[u8]) -> Vec<(usize, usize)> {
 /// Changes letter case on visible text spans, leaving override blocks, escapes, and drawings untouched.
 pub fn change_case(text: &[u8], kind: Case, services: &TextServices<'_>) -> Vec<u8> {
     let raw = to_utf16(text);
-    let p = project_u16(&raw);
+    let p = project(&raw);
     match kind {
         Case::Lower => to_utf8(&map_text_spans(&raw, &p, services.lower)),
         Case::Upper => to_utf8(&map_text_spans(&raw, &p, services.upper)),
@@ -838,7 +667,7 @@ pub fn change_case(text: &[u8], kind: Case, services: &TextServices<'_>) -> Vec<
 /// Converts visible text between full-width and half-width without corrupting tags, breaks, or drawings.
 pub fn change_width(text: &[u8], width: Width) -> Vec<u8> {
     let raw = to_utf16(text);
-    let p = project_u16(&raw);
+    let p = project(&raw);
     to_utf8(&map_text_spans(&raw, &p, |piece| {
         piece
             .iter()
@@ -853,21 +682,22 @@ pub fn change_width(text: &[u8], width: Width) -> Vec<u8> {
 /// Flux.DialogSwapper's three replacements with the `*` delimiter.
 pub fn swap_alternatives(text: &[u8]) -> Vec<u8> {
     let step1 = replace_all_lua1(text);
-    let step2 = replace_all_lua2(&step1);
-    replace_all_plain(&step2, b"{*}{*", b"{**")
+    let mut out = replace_all_lua2(&step1);
+    replace_all(&mut out, b"{*}{*", b"{**");
+    out
 }
 
 /// Removes all `\N` hard line breaks, collapsing adjacent spaces cleanly.
 pub fn remove_breaks(text: &[u8], services: &TextServices<'_>) -> Vec<u8> {
     let raw = to_utf16(text);
-    let p = project_u16(&raw);
+    let p = project(&raw);
     to_utf8(&remove_hard_breaks(&raw, &p, services, |_, _| true))
 }
 
 /// Moves the first `\N` one word left or right; inserts at the first/last break when none exists.
 pub fn move_break(text: &[u8], direction: Direction, services: &TextServices<'_>) -> Vec<u8> {
     let raw = to_utf16(text);
-    let p = project_u16(&raw);
+    let p = project(&raw);
     let first_idx = p.spans.iter().position(|s| s.kind == SpanKind::HardBreak);
     let (ink, base) = match first_idx {
         Some(idx) => {
@@ -877,7 +707,7 @@ pub fn move_break(text: &[u8], direction: Direction, services: &TextServices<'_>
         }
         None => (None, raw),
     };
-    let q = project_u16(&base);
+    let q = project(&base);
     let points = break_points(&q, services);
     let target = match direction {
         Direction::Right => points
@@ -908,7 +738,7 @@ pub fn balanced_break(
     mut width: impl FnMut(&[u8]) -> f64,
 ) -> Vec<u8> {
     let base = to_utf16(&remove_breaks(text, services));
-    let p = project_u16(&base);
+    let p = project(&base);
     let points = break_points(&p, services);
     if points.is_empty() {
         return text.to_vec();

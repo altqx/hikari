@@ -6,9 +6,10 @@ use gpui::{
     App, Bounds, Context, Corners, IntoElement, PathBuilder, Pixels, Render, RenderImage,
     SharedString, StyleRefinement, Window, canvas, div, fill, point, prelude::*, px, size,
 };
+use hikari_ass::ass_time_text;
 use hikari_audio_core::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
-    AudioVideoFrame, AudioView, WaveformColumns, legacy_ass_time, legacy_dashes,
+    AudioVideoFrame, AudioView, WaveformColumns, legacy_dashes,
 };
 use hikari_theme::Colour;
 
@@ -80,10 +81,7 @@ impl AudioBackdropView {
     }
 
     pub(super) fn cached_style() -> StyleRefinement {
-        let mut style = StyleRefinement::default();
-        style.size.width = Some(gpui::relative(1.0).into());
-        style.size.height = Some(gpui::relative(1.0).into());
-        style
+        StyleRefinement::default().size_full()
     }
 
     pub(super) fn snapshot(&self) -> &BackdropSnapshot {
@@ -165,25 +163,27 @@ fn paint_timescale(
     let base_font = window.text_style().font();
     cache.sync_window(window);
 
+    let paint_background_and_rule = |window: &mut Window| {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(origin.x, origin.y + px(h as f32)),
+                size(px(w as f32), px(timeline_h.max(1) as f32)),
+            ),
+            ts_bg,
+        ));
+        window.paint_quad(fill(
+            Bounds::new(
+                point(origin.x, origin.y + px(h as f32 - 0.5)),
+                size(px(w as f32), px(1.0)),
+            ),
+            ts_ink,
+        ));
+    };
+
     let samples = snap.samples;
     let rate = i64::from(snap.sample_rate);
     if rate <= 0 || samples <= 0 {
-        window.paint_layer(|window| {
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x, origin.y + px(h as f32)),
-                    size(px(w as f32), px(timeline_h.max(1) as f32)),
-                ),
-                ts_bg,
-            ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x, origin.y + px(h as f32 - 0.5)),
-                    size(px(w as f32), px(1.0)),
-                ),
-                ts_ink,
-            ));
-        });
+        window.paint_layer(paint_background_and_rule);
         return;
     }
 
@@ -257,20 +257,7 @@ fn paint_timescale(
 
     let mut labels: Vec<(i32, i64, bool)> = Vec::new();
     window.paint_layer(|window| {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(origin.x, origin.y + px(h as f32)),
-                size(px(w as f32), px(timeline_h.max(1) as f32)),
-            ),
-            ts_bg,
-        ));
-        window.paint_quad(fill(
-            Bounds::new(
-                point(origin.x, origin.y + px(h as f32 - 0.5)),
-                size(px(w as f32), px(1.0)),
-            ),
-            ts_ink,
-        ));
+        paint_background_and_rule(window);
         for x in 0..w {
             let pos = i64::from(x) * samples64 + start;
             if pos % rate < samples64 {
@@ -366,10 +353,7 @@ impl AudioGridlinesView {
     }
 
     pub(super) fn cached_style() -> StyleRefinement {
-        let mut style = StyleRefinement::default();
-        style.size.width = Some(gpui::relative(1.0).into());
-        style.size.height = Some(gpui::relative(1.0).into());
-        style
+        StyleRefinement::default().size_full()
     }
 
     pub(super) fn snapshot(&self) -> &GridlinesSnapshot {
@@ -1115,7 +1099,7 @@ pub(super) fn paint_foreground_overlay(
             y1: top,
             x2: left + 300.0,
             y2: top + 100.0,
-            text: legacy_ass_time(mark_ms),
+            text: ass_time_text(i64::from(mark_ms.max(0))),
             font: AudioShapeFont::Label,
             align: AudioShapeAlign::TopCenter,
             outlined: true,

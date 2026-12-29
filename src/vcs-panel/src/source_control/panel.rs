@@ -3,16 +3,14 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontFeatures, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, UniformListScrollHandle, Window, accesskit, canvas, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UniformListScrollHandle, Window, accesskit, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
@@ -21,10 +19,12 @@ use hikari_shell::controls::{
     Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, ScrollBar, TextArea,
     ToolButton, button_height, icon_element, push_button_focused, rgba, with_tooltip,
 };
+pub(crate) use hikari_shell::program_direction as direction;
+pub(crate) use hikari_shell::status_bar::tabular_figures as tnum;
 use hikari_shell::{
     EmptyStateView, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme, panel_padding_px,
-    shell_window_of,
+    record_bounds, shell_window_of,
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::{
@@ -397,11 +397,6 @@ impl ListFocus {
     }
 }
 
-pub(crate) fn direction(cx: &App) -> LayoutDirection {
-    cx.try_global::<I18nHandle>()
-        .map_or(LayoutDirection::Ltr, |i18n| i18n.0.read(cx).direction())
-}
-
 pub(crate) fn column() -> Div {
     div().flex().flex_col()
 }
@@ -415,11 +410,13 @@ pub(crate) fn one_line(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-pub(crate) fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
-    let bounds = Rc::clone(bounds);
-    canvas(move |seen, _, _| bounds.set(seen), |_, _, _, _| {})
+pub(crate) fn focus_frame(cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    div()
         .absolute()
         .inset_0()
+        .border_1()
+        .border_color(rgba(c.focus))
 }
 
 impl Render for SourceControlPanelView {
@@ -786,7 +783,7 @@ impl SourceControlPanelView {
             .relative()
             .flex()
             .flex_row_for(direction(cx))
-            .child(measured(&self.commit_menu_below))
+            .child(record_bounds(&self.commit_menu_below))
             .child(column().flex_1().min_w_0().child(commit))
             .child(more);
         column()
@@ -901,7 +898,7 @@ impl SourceControlPanelView {
             .min_h_0()
             .track_focus(&self.focus.list)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(measured(&self.list_bounds))
+            .child(record_bounds(&self.list_bounds))
             .child(list)
             .child(ScrollBar::vertical("source-control-scroll", &scrolled).at_edge())
     }
@@ -1146,10 +1143,6 @@ impl SourceControlPanelView {
 
 pub(crate) fn filling(empty: EmptyStateView) -> Div {
     div().flex_1().min_h_0().child(empty)
-}
-
-pub(crate) fn tnum() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 fn empty_state(title: SharedString) -> EmptyStateView {

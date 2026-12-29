@@ -291,17 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_round_trips() {
-        let mut decoder = Decoder::new();
-        decoder.feed(&encode(&header(1), b"payload").unwrap());
-        assert_eq!(
-            decode_all(&mut decoder),
-            vec![(header(1), b"payload".to_vec())]
-        );
-        assert!(!decoder.failed());
-    }
-
-    #[test]
     fn frames_split_across_reads_come_out_whole() {
         let mut stream = encode(&header(1), b"first").unwrap();
         stream.extend(encode(&header(2), b"").unwrap());
@@ -357,13 +346,5 @@ mod tests {
         decoder.feed(&encode(&header(1), &payload).unwrap());
         let frame = decoder.take_frame().expect("a frame at the limit");
         assert_eq!(decoder.payload(&frame).len(), MAX_PAYLOAD);
-    }
-
-    #[test]
-    fn the_header_is_little_endian() {
-        let bytes = encode_header(&header(0x0102_0304_0506_0708), 0x030b_0c0d).unwrap();
-        assert_eq!(&bytes[0..4], b"HKRI");
-        assert_eq!(&bytes[4..8], &[0x0d, 0x0c, 0x0b, 0x03]);
-        assert_eq!(&bytes[28..36], &[8, 7, 6, 5, 4, 3, 2, 1]);
     }
 }

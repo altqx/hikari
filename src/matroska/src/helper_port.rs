@@ -519,6 +519,17 @@ fn helper_lost() -> MatroskaError {
     MatroskaError::new(MatroskaFailure::HelperLost, "")
 }
 
+fn malformed_reply() -> MatroskaError {
+    MatroskaError::new(MatroskaFailure::Failed, "malformed reply")
+}
+
+fn subtitles_too_large() -> MatroskaError {
+    MatroskaError::new(
+        MatroskaFailure::LimitExceeded,
+        "subtitle payload exceeds 512 MiB limit",
+    )
+}
+
 fn cancelled() -> MatroskaError {
     MatroskaError::new(MatroskaFailure::Cancelled, "")
 }
@@ -577,10 +588,7 @@ pub(crate) fn decode_subtitle_tracks(payload: &[u8]) -> Result<Vec<MatroskaTrack
     let mut reader = Reader::new(payload);
     let count = reader.i32();
     if !reader.ok() || count < 0 {
-        return Err(MatroskaError::new(
-            MatroskaFailure::Failed,
-            "malformed reply",
-        ));
+        return Err(malformed_reply());
     }
     let count = count as usize;
     let mut tracks = Vec::with_capacity(count.min(1024));
@@ -590,10 +598,7 @@ pub(crate) fn decode_subtitle_tracks(payload: &[u8]) -> Result<Vec<MatroskaTrack
         let language = reader.str();
         let codec = reader.str();
         if !reader.ok() {
-            return Err(MatroskaError::new(
-                MatroskaFailure::Failed,
-                "malformed reply",
-            ));
+            return Err(malformed_reply());
         }
         tracks.push(MatroskaTrack {
             track,
@@ -603,10 +608,7 @@ pub(crate) fn decode_subtitle_tracks(payload: &[u8]) -> Result<Vec<MatroskaTrack
         });
     }
     if !reader.ok() || !reader.at_end() {
-        return Err(MatroskaError::new(
-            MatroskaFailure::Failed,
-            "malformed reply",
-        ));
+        return Err(malformed_reply());
     }
     Ok(tracks)
 }
@@ -621,10 +623,7 @@ fn decode_packet_records(
 ) -> Result<usize, MatroskaError> {
     let count = reader.i32();
     if !reader.ok() || count < 0 {
-        return Err(MatroskaError::new(
-            MatroskaFailure::Failed,
-            "malformed reply",
-        ));
+        return Err(malformed_reply());
     }
     let count = count as usize;
     packets.reserve(count.min(4096));
@@ -633,31 +632,14 @@ fn decode_packet_records(
         let duration = reader.i64();
         let line = reader.str();
         if !reader.ok() {
-            return Err(MatroskaError::new(
-                MatroskaFailure::Failed,
-                "malformed reply",
-            ));
+            return Err(malformed_reply());
         }
-        let Some(packet_bytes) = std::mem::size_of::<MatroskaPacket>().checked_add(line.len())
-        else {
-            return Err(MatroskaError::new(
-                MatroskaFailure::LimitExceeded,
-                "subtitle payload exceeds 512 MiB limit",
-            ));
-        };
-        let Some(next_total) = total_bytes.checked_add(packet_bytes) else {
-            return Err(MatroskaError::new(
-                MatroskaFailure::LimitExceeded,
-                "subtitle payload exceeds 512 MiB limit",
-            ));
-        };
-        if next_total > max_total_bytes {
-            return Err(MatroskaError::new(
-                MatroskaFailure::LimitExceeded,
-                "subtitle payload exceeds 512 MiB limit",
-            ));
+        total_bytes = total_bytes
+            .saturating_add(std::mem::size_of::<MatroskaPacket>())
+            .saturating_add(line.len());
+        if total_bytes > max_total_bytes {
+            return Err(subtitles_too_large());
         }
-        total_bytes = next_total;
         packets.push(MatroskaPacket {
             start,
             duration,
@@ -665,10 +647,7 @@ fn decode_packet_records(
         });
     }
     if !reader.ok() || !reader.at_end() {
-        return Err(MatroskaError::new(
-            MatroskaFailure::Failed,
-            "malformed reply",
-        ));
+        return Err(malformed_reply());
     }
     Ok(total_bytes)
 }
@@ -692,24 +671,13 @@ pub(crate) fn decode_subtitles_into(
     let mut reader = Reader::new(payload);
     let codec_private = reader.str();
     if !reader.ok() {
-        return Err(MatroskaError::new(
-            MatroskaFailure::Failed,
-            "malformed reply",
-        ));
+        return Err(malformed_reply());
     }
-    let Some(next_total) = total_bytes.checked_add(codec_private.len()) else {
-        return Err(MatroskaError::new(
-            MatroskaFailure::LimitExceeded,
-            "subtitle payload exceeds 512 MiB limit",
-        ));
-    };
-    if next_total > max_total_bytes {
-        return Err(MatroskaError::new(
-            MatroskaFailure::LimitExceeded,
-            "subtitle payload exceeds 512 MiB limit",
-        ));
+    let total_bytes = total_bytes.saturating_add(codec_private.len());
+    if total_bytes > max_total_bytes {
+        return Err(subtitles_too_large());
     }
-    decode_packet_records(&mut reader, &mut packets, next_total, max_total_bytes)?;
+    decode_packet_records(&mut reader, &mut packets, total_bytes, max_total_bytes)?;
     Ok(MatroskaSubtitles {
         codec_private: codec_private.to_vec(),
         packets,

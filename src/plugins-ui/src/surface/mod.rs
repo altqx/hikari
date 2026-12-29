@@ -15,6 +15,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+use hikari_editor_core::ass_colour_text;
 use hikari_shell::controls::{
     BODY_TEXT, Button, CONTROL_HEIGHT, CheckBox, ComboBox, ControlColours, FieldAlign, FieldInput,
     FieldLook, HkTooltip as _, LinkButton, ProgressBar, RADIUS, Segment, SegmentedButtons, Slider,
@@ -32,8 +33,8 @@ use serde_json::{Map, Value, json};
 use canvas::{Drawing, canvas_widget};
 use list::{ListEvent, ListHandlers, ListLook, ListState, list_widget};
 use values::{
-    ass_colour, ass_text, clamped, flag, given_colour, items, json_number, number, number_text,
-    text, time_text, typed_number, typed_time,
+    ass_colour, clamped, flag, given_colour, items, json_number, number, number_text, text,
+    time_text, typed_number, typed_time,
 };
 
 use crate::package_files::package_image;
@@ -499,7 +500,7 @@ impl PluginSurface {
         match event {
             ColourPopoverEvent::Preview(colour) => {
                 if let Some(edit) = &self.colour_edit {
-                    let value = json!(ass_text(*colour, edit.alpha));
+                    let value = json!(ass_colour_text(*colour, edit.alpha, edit.alpha));
                     self.held.insert(edit.widget.clone(), value);
                 }
             }

@@ -1,7 +1,7 @@
 use crate::checker::{SpellChecker, WordTier};
 use crate::scan::{
     Misspell, check_text, find_misspells, is_all_upper_case, line_words, replace_misspell,
-    right_case,
+    right_case, same_no_case,
 };
 use crate::scripts::script_of;
 use crate::segment::{SpellingText, is_sea_script, lower_char};
@@ -65,22 +65,6 @@ fn line_text(document: &SubtitleDocument, row: usize) -> String {
         &line.text
     };
     String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn same_no_case(a: &str, b: &str) -> bool {
-    let mut ia = a.chars();
-    let mut ib = b.chars();
-    loop {
-        match (ia.next(), ib.next()) {
-            (Some(ca), Some(cb)) => {
-                if lower_char(ca) != lower_char(cb) {
-                    return false;
-                }
-            }
-            (None, None) => return true,
-            _ => return false,
-        }
-    }
 }
 
 fn contains_sea_script(text: &str) -> bool {

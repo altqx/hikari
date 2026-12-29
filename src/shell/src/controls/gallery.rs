@@ -314,6 +314,19 @@ impl ControlGallery {
                 .child(SharedString::from(label.to_owned())),
         )
     }
+
+    fn setter<T: 'static>(
+        gallery: &Entity<Self>,
+        set: impl Fn(&mut Self, T) + 'static,
+    ) -> impl Fn(T, &mut Window, &mut App) + 'static {
+        let gallery = gallery.clone();
+        move |value, _, cx| {
+            gallery.update(cx, |g, cx| {
+                set(g, value);
+                cx.notify();
+            });
+        }
+    }
 }
 
 impl Render for ControlGallery {
@@ -405,15 +418,7 @@ impl Render for ControlGallery {
                     self.tier_save[0],
                     true,
                 )
-                .on_tier_change({
-                    let entity = entity.clone();
-                    move |tier, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.tier_save[0] = tier;
-                            cx.notify();
-                        })
-                    }
-                }),
+                .on_tier_change(Self::setter(&entity, |g, tier| g.tier_save[0] = tier)),
             )
             .child(
                 TierSaveButton::new(
@@ -423,15 +428,7 @@ impl Render for ControlGallery {
                     self.tier_save[1],
                     true,
                 )
-                .on_tier_change({
-                    let entity = entity.clone();
-                    move |tier, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.tier_save[1] = tier;
-                            cx.notify();
-                        })
-                    }
-                }),
+                .on_tier_change(Self::setter(&entity, |g, tier| g.tier_save[1] = tier)),
             )
             .child(TierSaveButton::new(
                 "g-tier-plain",
@@ -449,28 +446,12 @@ impl Render for ControlGallery {
             .child(
                 CheckBox::new("g-check-a", t("select-lines-match-case"))
                     .checked(self.checks[0])
-                    .on_toggle({
-                        let entity = entity.clone();
-                        move |on, _, cx| {
-                            entity.update(cx, |g, cx| {
-                                g.checks[0] = on;
-                                cx.notify();
-                            })
-                        }
-                    }),
+                    .on_toggle(Self::setter(&entity, |g, on| g.checks[0] = on)),
             )
             .child(
                 CheckBox::new("g-check-b", t("select-lines-regular-expressions"))
                     .checked(self.checks[1])
-                    .on_toggle({
-                        let entity = entity.clone();
-                        move |on, _, cx| {
-                            entity.update(cx, |g, cx| {
-                                g.checks[1] = on;
-                                cx.notify();
-                            })
-                        }
-                    }),
+                    .on_toggle(Self::setter(&entity, |g, on| g.checks[1] = on)),
             )
             .child(
                 CheckBox::new("g-check-p", t("select-lines-comments")).state(CheckState::Partial),
@@ -484,16 +465,10 @@ impl Render for ControlGallery {
         let state = |on| t(if on { "options-on" } else { "options-off" });
         let mut switches = Self::row("Switch", &c);
         for (index, on) in self.checks.into_iter().enumerate() {
-            let entity = entity.clone();
             switches = switches.child(
                 CheckBox::switch(("g-switch", index), state(on))
                     .checked(on)
-                    .on_toggle(move |on, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.checks[index] = on;
-                            cx.notify();
-                        })
-                    }),
+                    .on_toggle(Self::setter(&entity, move |g, on| g.checks[index] = on)),
             );
         }
         for on in [true, false] {
@@ -506,16 +481,10 @@ impl Render for ControlGallery {
         let radio_labels = [t("select-lines-with"), t("select-lines-without")];
         let mut radios = Self::row("RadioButton", &c);
         for (index, label) in radio_labels.into_iter().enumerate() {
-            let entity = entity.clone();
             radios = radios.child(
                 CheckBox::radio(("g-radio", index), label)
                     .checked(self.radio == index)
-                    .on_toggle(move |_, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.radio = index;
-                            cx.notify();
-                        })
-                    }),
+                    .on_toggle(Self::setter(&entity, move |g, _: bool| g.radio = index)),
             );
         }
         radios = radios.child(
@@ -546,17 +515,12 @@ impl Render for ControlGallery {
                     .child(TextField::new("g-field-off", &self.disabled_field).disabled(true)),
             );
         let combos = Self::row("ComboBox", &c)
-            .child(div().w(px(160.0)).child(
-                ComboBox::new("g-combo", fields.clone(), self.combo).on_select({
-                    let entity = entity.clone();
-                    move |index, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.combo = Some(index);
-                            cx.notify();
-                        })
-                    }
-                }),
-            ))
+            .child(
+                div().w(px(160.0)).child(
+                    ComboBox::new("g-combo", fields.clone(), self.combo)
+                        .on_select(Self::setter(&entity, |g, index| g.combo = Some(index))),
+                ),
+            )
             .child(
                 div()
                     .w(px(160.0))
@@ -569,7 +533,6 @@ impl Render for ControlGallery {
             hidden,
         };
         let presets = |id: &'static str, show_tiers: bool| {
-            let entity = entity.clone();
             div().w(px(260.0)).child(
                 ComboBox::new(id, fields[..3].to_vec(), self.preset)
                     .presets(
@@ -581,12 +544,7 @@ impl Render for ControlGallery {
                         ],
                         show_tiers,
                     )
-                    .on_select(move |index, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.preset = Some(index);
-                            cx.notify();
-                        })
-                    }),
+                    .on_select(Self::setter(&entity, |g, index| g.preset = Some(index))),
             )
         };
         let styles_anchor = self.styles_anchor.clone();
@@ -641,15 +599,7 @@ impl Render for ControlGallery {
                 div().w(px(200.0)).flex().child(
                     Slider::new("g-slider", self.slider, 0.0, 100.0)
                         .step(1.0)
-                        .on_change({
-                            let entity = entity.clone();
-                            move |value, _, cx| {
-                                entity.update(cx, |g, cx| {
-                                    g.slider = value;
-                                    cx.notify();
-                                })
-                            }
-                        }),
+                        .on_change(Self::setter(&entity, |g, value| g.slider = value)),
                 ),
             )
             .child(
@@ -684,15 +634,7 @@ impl Render for ControlGallery {
                 ],
                 self.segment,
             )
-            .on_activate({
-                let entity = entity.clone();
-                move |index, _, cx| {
-                    entity.update(cx, |g, cx| {
-                        g.segment = index;
-                        cx.notify();
-                    })
-                }
-            }),
+            .on_activate(Self::setter(&entity, |g, index| g.segment = index)),
         );
         let tabs = Self::row("TabBar", &c).child(
             div().w(px(420.0)).child(
@@ -701,15 +643,7 @@ impl Render for ControlGallery {
                     fields.iter().take(4).cloned().map(Tab::new).collect(),
                     self.tab,
                 )
-                .on_select({
-                    let entity = entity.clone();
-                    move |index, _, cx| {
-                        entity.update(cx, |g, cx| {
-                            g.tab = index;
-                            cx.notify();
-                        })
-                    }
-                }),
+                .on_select(Self::setter(&entity, |g, index| g.tab = index)),
             ),
         );
         let mut list = div()

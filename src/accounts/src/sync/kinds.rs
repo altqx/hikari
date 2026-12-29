@@ -5,14 +5,18 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hikari_api::{RegularReadError, read_regular_file_bounded};
+use hikari_plugin_protocol::reserved_on_windows;
+use hikari_settings::files::json_of_toml;
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStorage, NEVER_SYNC, SETTING_DEFINITIONS, SettingType,
-    SettingValue, SettingsFile, SettingsStorage as _, find_setting, write_file_atomically,
+    AutomationHotkey, Defaults, FileStorage, NEVER_SYNC, SETTING_DEFINITIONS, SettingValue,
+    SettingsFile, SettingsStorage as _, find_setting, write_file_atomically,
 };
-use hikari_subtitle::{Colour, StyleValues, decode_style, style_raw_fields};
+use hikari_subtitle::{StyleValues, read_catalog, write_catalog};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value, json};
 
+use crate::cloud_styles::AssStylePayload;
 use crate::error::AccountError;
 use crate::sync::workflows::{
     AI_WORKFLOWS_PRESET_CATEGORY, MAX_WORKFLOW_SYNC_BYTES, MAX_WORKFLOW_TEMPLATES,
@@ -65,7 +69,7 @@ impl SyncKind for SettingsSyncKind {
                 continue;
             }
             if let Some(value) = storage.read(def) {
-                out.insert(def.id.to_owned(), setting_value_to_json(&value));
+                out.insert(def.id.to_owned(), value.to_json());
             }
         }
         Ok(out)
@@ -78,7 +82,8 @@ impl SyncKind for SettingsSyncKind {
                 if !def.syncable() {
                     continue;
                 }
-                if entry.deleted || json_to_setting_value(&entry.value, def.setting_type).is_some()
+                if entry.deleted
+                    || SettingValue::from_json(def.setting_type, &entry.value).is_some()
                 {
                     entries.insert(key.clone(), entry.clone());
                 }
@@ -108,7 +113,7 @@ impl SyncKind for SettingsSyncKind {
                 storage.remove(def);
                 continue;
             }
-            if let Some(value) = json_to_setting_value(&entry.value, def.setting_type) {
+            if let Some(value) = SettingValue::from_json(def.setting_type, &entry.value) {
                 storage.write(def, value);
                 synced_active.insert(def.id);
             }
@@ -386,7 +391,7 @@ impl SyncKind for SnippetsAndNodesSyncKind {
                 if name == "version" || !is_safe_name(&name) {
                     continue;
                 }
-                out.insert(format!("snippet:{name}"), toml_to_json(&val));
+                out.insert(format!("snippet:{name}"), json_of_toml(&val));
             }
         }
 
@@ -534,11 +539,11 @@ impl SyncKind for PresetsSyncKind {
     fn read_local(&self) -> Result<BTreeMap<String, Value>, AccountError> {
         let root = self.presets_dir();
         let mut out = BTreeMap::new();
-        if is_symlink(&root) {
+        if root.is_symlink() {
             return Ok(out);
         }
         for path in files_in(&root)? {
-            if is_symlink(&path) {
+            if path.is_symlink() {
                 continue;
             }
             if path.is_dir() {
@@ -640,8 +645,8 @@ impl SyncKind for PresetsSyncKind {
             let dir = self.presets_dir().join(category);
             is_safe_name(category)
                 && is_safe_name(name)
-                && !is_symlink(&self.presets_dir())
-                && !is_symlink(&dir)
+                && !self.presets_dir().is_symlink()
+                && !dir.is_symlink()
                 && is_unsyncable_preset_file(category, &dir.join(name))
         })
     }
@@ -649,7 +654,7 @@ impl SyncKind for PresetsSyncKind {
     fn apply_local(&self, payload: &SyncPayload) -> Result<(), AccountError> {
         let sanitized = self.sanitize_remote(payload);
         let root = self.presets_dir();
-        if is_symlink(&root) {
+        if root.is_symlink() {
             return Ok(());
         }
         let mut desired_paths = BTreeSet::new();
@@ -671,12 +676,12 @@ impl SyncKind for PresetsSyncKind {
                 continue;
             };
             let dir = root.join(category);
-            if is_symlink(&root) || is_symlink(&dir) {
+            if root.is_symlink() || dir.is_symlink() {
                 continue;
             }
             fs::create_dir_all(&dir).map_err(io_err)?;
             let path = dir.join(&file_name);
-            if is_symlink(&path) || is_unsyncable_preset_file(category, &path) {
+            if path.is_symlink() || is_unsyncable_preset_file(category, &path) {
                 continue;
             }
             write_file_atomically(&path, &bytes, None).map_err(io_err)?;
@@ -686,7 +691,7 @@ impl SyncKind for PresetsSyncKind {
         if let Ok(categories) = fs::read_dir(&root) {
             for cat in categories.flatten() {
                 let cat_path = cat.path();
-                if is_symlink(&cat_path) || !cat_path.is_dir() {
+                if cat_path.is_symlink() || !cat_path.is_dir() {
                     continue;
                 }
                 let Some(category) = cat_path.file_name().and_then(|n| n.to_str()) else {
@@ -727,129 +732,8 @@ impl StyleCataloguesSyncKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct ColourJson {
-    r: i64,
-    g: i64,
-    b: i64,
-    a: i64,
-}
-
-impl From<Colour> for ColourJson {
-    fn from(c: Colour) -> Self {
-        Self {
-            r: c.r,
-            g: c.g,
-            b: c.b,
-            a: c.a,
-        }
-    }
-}
-
-impl From<ColourJson> for Colour {
-    fn from(c: ColourJson) -> Self {
-        Self {
-            r: c.r,
-            g: c.g,
-            b: c.b,
-            a: c.a,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct StyleJson {
-    name: String,
-    fontname: String,
-    fontsize: String,
-    primary: ColourJson,
-    secondary: ColourJson,
-    outline: ColourJson,
-    back: ColourJson,
-    bold: bool,
-    italic: bool,
-    underline: bool,
-    strike_out: bool,
-    scale_x: String,
-    scale_y: String,
-    spacing: String,
-    angle: String,
-    border_style: i32,
-    outline_width: String,
-    shadow: String,
-    alignment: String,
-    margin_left: String,
-    margin_right: String,
-    margin_vertical: String,
-    encoding: String,
-}
-
-impl From<&StyleValues> for StyleJson {
-    fn from(s: &StyleValues) -> Self {
-        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        Self {
-            name: text(&s.name),
-            fontname: text(&s.fontname),
-            fontsize: text(&s.fontsize),
-            primary: s.primary.into(),
-            secondary: s.secondary.into(),
-            outline: s.outline.into(),
-            back: s.back.into(),
-            bold: s.bold,
-            italic: s.italic,
-            underline: s.underline,
-            strike_out: s.strike_out,
-            scale_x: text(&s.scale_x),
-            scale_y: text(&s.scale_y),
-            spacing: text(&s.spacing),
-            angle: text(&s.angle),
-            border_style: s.border_style,
-            outline_width: text(&s.outline_width),
-            shadow: text(&s.shadow),
-            alignment: text(&s.alignment),
-            margin_left: text(&s.margin_left),
-            margin_right: text(&s.margin_right),
-            margin_vertical: text(&s.margin_vertical),
-            encoding: text(&s.encoding),
-        }
-    }
-}
-
-impl From<StyleJson> for StyleValues {
-    fn from(s: StyleJson) -> Self {
-        Self {
-            name: s.name.into_bytes(),
-            fontname: s.fontname.into_bytes(),
-            fontsize: s.fontsize.into_bytes(),
-            primary: s.primary.into(),
-            secondary: s.secondary.into(),
-            outline: s.outline.into(),
-            back: s.back.into(),
-            bold: s.bold,
-            italic: s.italic,
-            underline: s.underline,
-            strike_out: s.strike_out,
-            scale_x: s.scale_x.into_bytes(),
-            scale_y: s.scale_y.into_bytes(),
-            spacing: s.spacing.into_bytes(),
-            angle: s.angle.into_bytes(),
-            border_style: s.border_style,
-            outline_width: s.outline_width.into_bytes(),
-            shadow: s.shadow.into_bytes(),
-            alignment: s.alignment.into_bytes(),
-            margin_left: s.margin_left.into_bytes(),
-            margin_right: s.margin_right.into_bytes(),
-            margin_vertical: s.margin_vertical.into_bytes(),
-            encoding: s.encoding.into_bytes(),
-            complete: true,
-            ssa_tertiary_colour: None,
-            ssa_alpha_level: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatalogueJson {
-    styles: Vec<StyleJson>,
+    styles: Vec<AssStylePayload>,
 }
 
 impl SyncKind for StyleCataloguesSyncKind {
@@ -872,9 +756,9 @@ impl SyncKind for StyleCataloguesSyncKind {
             let Some(bytes) = existing(&path, fs::read(&path))? else {
                 continue;
             };
-            let styles: Vec<StyleJson> = read_sty_catalog(&bytes)
+            let styles = read_catalog(&bytes)
                 .iter()
-                .map(StyleJson::from)
+                .map(AssStylePayload::from)
                 .collect();
             let val = serde_json::to_value(CatalogueJson { styles })
                 .map_err(|e| AccountError::InvalidResponse(e.to_string()))?;
@@ -911,7 +795,7 @@ impl SyncKind for StyleCataloguesSyncKind {
             };
             fs::create_dir_all(&dir).map_err(io_err)?;
             let styles: Vec<StyleValues> = cat.styles.into_iter().map(StyleValues::from).collect();
-            let bytes = write_sty_catalog(&styles);
+            let bytes = write_catalog(&styles);
             write_file_atomically(&dir.join(format!("{name}.sty")), &bytes, None)
                 .map_err(io_err)?;
             desired.insert(name.clone());
@@ -934,100 +818,12 @@ impl SyncKind for StyleCataloguesSyncKind {
     }
 }
 
-fn read_sty_catalog(mut bytes: &[u8]) -> Vec<StyleValues> {
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        bytes = rest;
+fn read_preset_file_bounded(path: &Path, limit: usize) -> Result<Option<String>, AccountError> {
+    match read_regular_file_bounded(path, limit) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
+        Err(RegularReadError::Io(why)) => Err(unreadable(path, why)),
+        Err(_) => Ok(None),
     }
-    let mut out = Vec::new();
-    for line in bytes.split(|&b| b == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.starts_with(b"Style: ") {
-            out.push(decode_style(line, false));
-        }
-    }
-    out
-}
-
-fn write_sty_catalog(styles: &[StyleValues]) -> Vec<u8> {
-    let mut out = Vec::from(&b"\xEF\xBB\xBF"[..]);
-    for style in styles {
-        let fields = style_raw_fields(style);
-        out.extend_from_slice(b"Style: ");
-        for (i, field) in fields.iter().enumerate() {
-            if i > 0 {
-                out.push(b',');
-            }
-            out.extend_from_slice(field);
-        }
-        out.extend_from_slice(b"\r\n");
-    }
-    out
-}
-
-fn read_preset_file_bounded(path: &Path, limit: usize) -> io::Result<Option<String>> {
-    use std::io::Read as _;
-    let sym = fs::symlink_metadata(path)?;
-    if sym.file_type().is_symlink() || !sym.file_type().is_file() || sym.len() as usize > limit {
-        return Ok(None);
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        #[cfg(all(
-            target_os = "linux",
-            any(
-                target_arch = "x86_64",
-                target_arch = "x86",
-                target_arch = "riscv64",
-                target_arch = "s390x"
-            )
-        ))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
-        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x8000 | 0x800;
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
-        #[cfg(not(any(
-            all(
-                target_os = "linux",
-                any(
-                    target_arch = "x86_64",
-                    target_arch = "x86",
-                    target_arch = "riscv64",
-                    target_arch = "s390x",
-                    target_arch = "aarch64",
-                    target_arch = "arm"
-                )
-            ),
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd"
-        )))]
-        const NOFOLLOW_NONBLOCK: i32 = 0;
-        if NOFOLLOW_NONBLOCK != 0 {
-            opts.custom_flags(NOFOLLOW_NONBLOCK);
-        }
-    }
-    let file = opts.open(path)?;
-    let meta = file.metadata()?;
-    if !meta.file_type().is_file() {
-        return Ok(None);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        if (meta.dev(), meta.ino()) != (sym.dev(), sym.ino()) {
-            return Ok(None);
-        }
-    }
-    let mut buf = Vec::new();
-    file.take((limit as u64) + 1).read_to_end(&mut buf)?;
-    if buf.len() > limit {
-        return Ok(None);
-    }
-    Ok(String::from_utf8(buf).ok())
 }
 
 fn read_preset_file(category: &str, path: &Path) -> Result<Option<(String, Value)>, AccountError> {
@@ -1048,7 +844,7 @@ fn read_preset_file(category: &str, path: &Path) -> Result<Option<(String, Value
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_owned();
-    let Some(text) = existing(path, read_preset_file_bounded(path, limit))?.flatten() else {
+    let Some(text) = read_preset_file_bounded(path, limit)? else {
         return Ok(None);
     };
     let blob = if category == AI_WORKFLOWS_PRESET_CATEGORY {
@@ -1168,51 +964,6 @@ fn preset_body_bytes(blob: &PresetBlob) -> Option<Vec<u8>> {
         "json" => serde_json::to_vec_pretty(&blob.body).ok(),
         "text" => blob.body.as_str().map(|s| s.as_bytes().to_vec()),
         _ => None,
-    }
-}
-
-fn setting_value_to_json(value: &SettingValue) -> Value {
-    match value {
-        SettingValue::Bool(b) => Value::Bool(*b),
-        SettingValue::Int(i) => Value::from(*i),
-        SettingValue::Text(s) => Value::String(s.clone()),
-        SettingValue::List(list) => Value::Array(list.iter().cloned().map(Value::String).collect()),
-    }
-}
-
-fn json_to_setting_value(value: &Value, expected: SettingType) -> Option<SettingValue> {
-    match (expected, value) {
-        (SettingType::Bool, Value::Bool(b)) => Some(SettingValue::Bool(*b)),
-        (SettingType::Int, Value::Number(n)) => n.as_i64().map(SettingValue::Int),
-        (SettingType::String, Value::String(s)) => Some(SettingValue::Text(s.clone())),
-        (SettingType::StringList, Value::Array(arr)) => {
-            let mut list = Vec::with_capacity(arr.len());
-            for item in arr {
-                list.push(item.as_str()?.to_owned());
-            }
-            Some(SettingValue::List(list))
-        }
-        _ => None,
-    }
-}
-
-fn toml_to_json(val: &toml::Value) -> Value {
-    match val {
-        toml::Value::Boolean(b) => Value::Bool(*b),
-        toml::Value::Integer(i) => Value::from(*i),
-        toml::Value::Float(f) => serde_json::Number::from_f64(*f)
-            .map(Value::Number)
-            .unwrap_or(Value::Null),
-        toml::Value::String(s) => Value::String(s.clone()),
-        toml::Value::Array(arr) => Value::Array(arr.iter().map(toml_to_json).collect()),
-        toml::Value::Table(tbl) => {
-            let mut map = JsonMap::new();
-            for (k, v) in tbl {
-                map.insert(k.clone(), toml_to_json(v));
-            }
-            Value::Object(map)
-        }
-        toml::Value::Datetime(dt) => Value::String(dt.to_string()),
     }
 }
 
@@ -1360,37 +1111,7 @@ fn is_safe_name(name: &str) -> bool {
     {
         return false;
     }
-    !is_windows_reserved_name(name)
-}
-
-fn is_windows_reserved_name(name: &str) -> bool {
-    let base = name.split('.').next().unwrap_or(name);
-    let upper = base.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
+    !reserved_on_windows(name)
 }
 
 fn is_safe_extension(ext: &str) -> bool {
@@ -1399,10 +1120,6 @@ fn is_safe_extension(ext: &str) -> bool {
         && ext
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 fn is_regular_file(path: &Path) -> bool {

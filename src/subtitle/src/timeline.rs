@@ -1,5 +1,5 @@
-use crate::checked::{ArithmeticError, Checked, Rounding, checked_add, checked_mul, mul_div};
-use crate::time::{DocumentTime, FrameRate, MICROS_PER_SECOND, Rational, VideoFrameIndex};
+use crate::checked::{ArithmeticError, Checked, Rounding, mul_div};
+use crate::time::{DocumentTime, FrameRate, MICROS_PER_SECOND, VideoFrameIndex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FastDivU64 {
@@ -48,7 +48,6 @@ struct ConstantFast {
     den: u64,
     div: FastDivU64,
     max_us_ceil: i64,
-    max_us_floor: i64,
 }
 
 impl ConstantFast {
@@ -67,14 +66,12 @@ impl ConstantFast {
         if den < 2 || den > i64::MAX as u64 {
             return None;
         }
-        let max_us_floor = (u64::MAX / num).min(i64::MAX as u64) as i64;
         let max_us_ceil = ((u64::MAX - (den - 1)) / num).min(i64::MAX as u64) as i64;
         Some(Self {
             num,
             den,
             div: FastDivU64::new(den),
             max_us_ceil,
-            max_us_floor,
         })
     }
 }
@@ -89,26 +86,25 @@ enum TimelineData {
     },
     Indexed {
         starts: Vec<DocumentTime>,
-        last_frame_end: Option<DocumentTime>,
         ordered: bool,
     },
 }
 
-/// Exact frame-to-microsecond and microsecond-to-frame timeline (CFR or indexed VFR).
+/// Exact microsecond-to-frame timeline (CFR or indexed VFR).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameTimeline {
     data: TimelineData,
 }
 
 #[inline]
-fn frame_position(rate: FrameRate, relative_us: i64, rounding: Rounding) -> Checked<i64> {
+fn frame_position(rate: FrameRate, relative_us: i64) -> Checked<i64> {
     let fps = rate.frames_per_second();
     mul_div(
         relative_us,
         fps.numerator(),
         fps.denominator(),
         MICROS_PER_SECOND,
-        rounding,
+        Rounding::Ceil,
     )
 }
 
@@ -132,14 +128,10 @@ impl FrameTimeline {
         }
     }
 
-    pub fn indexed(starts: Vec<DocumentTime>, last_frame_end: Option<DocumentTime>) -> Self {
+    pub fn indexed(starts: Vec<DocumentTime>) -> Self {
         let ordered = starts.windows(2).all(|pair| pair[0] < pair[1]);
         Self {
-            data: TimelineData::Indexed {
-                starts,
-                last_frame_end,
-                ordered,
-            },
+            data: TimelineData::Indexed { starts, ordered },
         }
     }
 
@@ -183,12 +175,10 @@ impl FrameTimeline {
                 if rel <= 0 {
                     return bounded(0, *frame_count);
                 }
-                let index = frame_position(*rate, rel, Rounding::Ceil)?;
+                let index = frame_position(*rate, rel)?;
                 bounded(index, *frame_count)
             }
-            TimelineData::Indexed {
-                starts, ordered, ..
-            } => {
+            TimelineData::Indexed { starts, ordered } => {
                 if *ordered {
                     let pos = starts.partition_point(|&s| s < t);
                     if pos == starts.len() {
@@ -202,96 +192,6 @@ impl FrameTimeline {
                     }
                 }
                 Err(ArithmeticError::OutOfRange)
-            }
-        }
-    }
-
-    /// Frame with `B[i] <= t < B[i + 1]`.
-    #[inline]
-    pub fn frame_containing(&self, t: DocumentTime) -> Checked<VideoFrameIndex> {
-        match &self.data {
-            TimelineData::Constant {
-                rate,
-                origin,
-                frame_count,
-                fast,
-            } => {
-                let rel = t.minus(*origin)?.microseconds();
-                if rel < 0 {
-                    return Err(ArithmeticError::OutOfRange);
-                }
-                let index = if let Some(f) = fast
-                    && rel <= f.max_us_floor
-                {
-                    let q = f.div.div((rel as u64) * f.num);
-                    i64::try_from(q).map_err(|_| ArithmeticError::Overflow)?
-                } else {
-                    frame_position(*rate, rel, Rounding::Floor)?
-                };
-                bounded(index, *frame_count)
-            }
-            TimelineData::Indexed {
-                starts,
-                last_frame_end,
-                ordered,
-            } => {
-                if starts.is_empty() || t < starts[0] {
-                    return Err(ArithmeticError::OutOfRange);
-                }
-                let index = if *ordered {
-                    starts.partition_point(|&s| s <= t) - 1
-                } else {
-                    let mut idx = 0;
-                    for (i, &s) in starts.iter().enumerate() {
-                        if s <= t {
-                            idx = i;
-                        } else {
-                            break;
-                        }
-                    }
-                    idx
-                };
-                if index + 1 == starts.len() {
-                    let inside = match last_frame_end {
-                        Some(end) => t < *end,
-                        None => t == starts[index],
-                    };
-                    if !inside {
-                        return Err(ArithmeticError::OutOfRange);
-                    }
-                }
-                Ok(VideoFrameIndex::new(index as i64))
-            }
-        }
-    }
-
-    /// Exact start of `frame` in microseconds.
-    pub fn frame_start_microseconds(&self, frame: VideoFrameIndex) -> Checked<Rational> {
-        match &self.data {
-            TimelineData::Constant {
-                rate,
-                origin,
-                frame_count,
-                ..
-            } => {
-                if frame.value() < 0 || frame_count.is_some_and(|c| frame.value() >= c) {
-                    return Err(ArithmeticError::OutOfRange);
-                }
-                let seconds = rate.seconds_at(frame)?;
-                let den = seconds.denominator();
-                let scaled_origin = checked_mul(origin.microseconds(), den)?;
-                let offset = checked_mul(seconds.numerator(), MICROS_PER_SECOND)?;
-                let total = checked_add(scaled_origin, offset)?;
-                Rational::make(total, den)
-            }
-            TimelineData::Indexed { starts, .. } => {
-                let Ok(idx) = usize::try_from(frame.value()) else {
-                    return Err(ArithmeticError::OutOfRange);
-                };
-                let Some(&start) = starts.get(idx) else {
-                    return Err(ArithmeticError::OutOfRange);
-                };
-                Ok(Rational::integer(start.microseconds()))
             }
         }
     }

@@ -5,12 +5,7 @@ fn is_space(b: u8) -> bool {
 }
 
 fn hex_value(b: u8) -> Option<i32> {
-    match b {
-        b'0'..=b'9' => Some((b - b'0') as i32),
-        b'a'..=b'f' => Some((b - b'a') as i32 + 10),
-        b'A'..=b'F' => Some((b - b'A') as i32 + 10),
-        _ => None,
-    }
+    char::from(b).to_digit(16).map(|digit| digit as i32)
 }
 
 fn hex_pair(s: &[u8], at: usize) -> Option<i32> {
@@ -73,16 +68,6 @@ fn find_hash_form(s: &[u8], out: &mut [f64; 4]) -> bool {
         return true;
     }
     false
-}
-
-fn clamp(val: f64, min: f64, max: f64) -> f64 {
-    if val < min {
-        min
-    } else if val > max {
-        max
-    } else {
-        val
-    }
 }
 
 fn lua_mod(a: f64, b: f64) -> f64 {
@@ -175,8 +160,8 @@ pub(crate) fn install(lua: &Lua, aegisub: &Table) -> Result<()> {
         "HSL_to_RGB",
         lua.create_function(|_, (h, s, lum): (f64, f64, f64)| {
             let h = lua_mod(h.abs(), 360.0);
-            let s = clamp(s, 0.0, 1.0);
-            let lum = clamp(lum, 0.0, 1.0);
+            let s = s.clamp(0.0, 1.0);
+            let lum = lum.clamp(0.0, 1.0);
             let (mut r, mut g, mut b) = (lum, lum, lum);
             if s != 0.0 {
                 let q = if lum < 0.5 {

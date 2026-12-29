@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{AnyView, App, Bounds, Entity, Global, Pixels, Window};
-use hikari_document::{ContentId, DocumentId, Line, LineId};
+use hikari_document::{ContentId, DocumentId, Line, LineId, SharedLine};
 
 use crate::menu_bar::MenuItem;
 
@@ -117,6 +117,23 @@ pub struct QuickActionContext {
     pub selected_lines_preview: Vec<(LineId, String)>,
     pub playhead_ms: Option<i64>,
     pub anchor: Bounds<Pixels>,
+}
+
+impl QuickActionContext {
+    pub fn add_lines<'a>(&mut self, lines: impl IntoIterator<Item = &'a SharedLine>) {
+        const MAX_PREVIEW_LINES: usize = 64;
+        const MAX_PREVIEW_BYTES: usize = 512;
+
+        for line in lines {
+            self.selected_line_ids.push(line.id);
+            if self.selected_lines_preview.len() < MAX_PREVIEW_LINES {
+                let raw = String::from_utf8_lossy(&line.text);
+                let preview = &raw[..raw.floor_char_boundary(MAX_PREVIEW_BYTES)];
+                self.selected_lines_preview
+                    .push((line.id, preview.to_owned()));
+            }
+        }
+    }
 }
 
 /// Host installed by `hikari-ai-ui` so Grid and Editor can open the contextual AI quick-action

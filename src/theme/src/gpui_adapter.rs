@@ -186,11 +186,7 @@ fn to_gpui_component_colors(resolved: &ResolvedTheme) -> ThemeColor {
     c.sidebar_primary = accent.to_hsla();
     c.sidebar_primary_foreground = on_accent.to_hsla();
     c.sidebar_accent = select.to_hsla();
-    c.sidebar_accent_foreground = if is_hc {
-        Colour::readable_on(select).to_hsla()
-    } else {
-        text.to_hsla()
-    };
+    c.sidebar_accent_foreground = accent_fg;
 
     c.tab_bar = bg.to_hsla();
     c.tab_bar_segmented = panel.to_hsla();

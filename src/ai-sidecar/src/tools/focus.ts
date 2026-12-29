@@ -1,14 +1,11 @@
 import type { UiFocusHint } from "../protocol";
+import { isObject } from "../rpc";
 import type { OperationName } from "./api.gen";
 
 export const kFocusMinIntervalMs = 250;
 
 const kMaxHighlightLines = 32;
 const kMaxSafeI32 = 0x7fff_ffff;
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function safeTimeMs(value: unknown): number | undefined {
     if (typeof value !== "number" || !Number.isFinite(value))

@@ -1070,21 +1070,24 @@ mod tests {
 
     use super::{ExportFormat, ExportLoss, ExportOptions, export_document};
 
+    const HEADER: &str = concat!(
+        "[Script Info]\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+
     #[test]
     fn srt_direct_writer_and_tag_dispatch_preserve_prefix_precedence_and_losses() {
-        let ass = concat!(
-            "[Script Info]\n",
-            "PlayResX: 1280\n",
-            "PlayResY: 720\n",
-            "[V4+ Styles]\n",
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-            "[Events]\n",
-            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        let ass = [
+            HEADER,
             "Dialogue: 0,0:00:00.00,0:00:01.50,Default,,0,0,0,,{\\an8\\bord2\\blur1\\be1\\b1}Bold {\\b0\\iclip(0,0,10,10)\\i1}Ital{\\i0}\n",
             "Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,{\\clip(0,0,5,5)\\c&H0000FF&\\u1\\pos(100,200)\\pbo1}Red\\N{\\fnArial\\fs24\\fad(10,20)}Next\n",
             "Dialogue: 0,0:00:04.00,0:00:05.50,Default,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}\n",
-        );
+        ]
+        .concat();
         let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
         let line_ids: Vec<_> = doc.lines().map(|l| l.id).collect();
         let opts = ExportOptions {
@@ -1121,12 +1124,7 @@ mod tests {
 
     #[test]
     fn parallel_srt_export_is_byte_identical_to_single_threaded() {
-        let mut ass = String::from(concat!(
-            "[Script Info]\n[V4+ Styles]\n",
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        ));
+        let mut ass = String::from(HEADER);
         for i in 0..6_000u32 {
             let start = (i * 7) % 600;
             let end = if i % 97 == 0 { start } else { start + 1 };
@@ -1159,19 +1157,15 @@ mod tests {
 
     #[test]
     fn srt_orders_cues_by_start_and_keeps_notes_in_document_order() {
-        let ass = concat!(
-            "[Script Info]\n",
-            "[V4+ Styles]\n",
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n",
-            "[Events]\n",
-            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        let ass = [
+            HEADER,
             "Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\fad(1,1)}Late\n",
             "Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Note\n",
             "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\clip(0,0,1,1)}Early\n",
             "Dialogue: 0,0:00:03.00,0:00:03.00,Default,,0,0,0,,Empty\n",
             "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Tie\n",
-        );
+        ]
+        .concat();
         let doc = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
         let ids: Vec<_> = doc.lines().map(|l| l.id).collect();
         let res = export_document(&doc, ExportFormat::Srt, &ExportOptions::default());

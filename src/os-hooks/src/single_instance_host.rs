@@ -69,13 +69,10 @@ impl SingleInstanceLocation {
 }
 
 fn short_hash(text: &str) -> String {
-    use std::fmt::Write;
     Sha256::digest(text.as_bytes())[..8]
         .iter()
-        .fold(String::with_capacity(16), |mut out, byte| {
-            let _ = write!(out, "{byte:02x}");
-            out
-        })
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Launch request delivered from a secondary start to the primary instance.
@@ -760,7 +757,7 @@ impl SingleInstance {
             return false;
         }
         let mut ack = [0u8; 1];
-        if conn.read_exact_timeout(&mut ack, left()).is_err() || ack[0] != HANDOFF_ACK {
+        if read_exact_timeout(&mut conn, &mut ack, left()).is_err() || ack[0] != HANDOFF_ACK {
             return false;
         }
         let wait = left().clamp(MIN_RECEIPT_WAIT, MAX_COMMIT_WINDOW * 2);
@@ -769,8 +766,35 @@ impl SingleInstance {
             return false;
         }
         let mut receipt = [0u8; 1];
-        conn.read_exact_timeout(&mut receipt, wait).is_ok() && receipt[0] == HANDOFF_TAKEN
+        read_exact_timeout(&mut conn, &mut receipt, wait).is_ok() && receipt[0] == HANDOFF_TAKEN
     }
+}
+
+fn read_exact_timeout(
+    conn: &mut platform::ClientStream,
+    buf: &mut [u8],
+    timeout: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut offset = 0;
+    while offset < buf.len() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "read timed out"));
+        }
+        match conn.read_chunk_timeout(&mut buf[offset..], left) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "peer disconnected",
+                ));
+            }
+            Ok(n) => offset += n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
 }
 
 impl Drop for SingleInstance {
@@ -958,7 +982,19 @@ impl RawServerListener {
     }
 
     pub fn accept(&mut self) -> io::Result<RawServerStream> {
-        self.0.accept().map(RawServerStream)
+        loop {
+            match self.0.accept_poll() {
+                Ok(stream) => return Ok(RawServerStream(stream)),
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::TimedOut
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(err) => return Err(err),
+            }
+        }
     }
 }
 
@@ -1068,22 +1104,6 @@ mod platform {
             stream.set_nonblocking(false)?;
             Ok(ServerStream { inner: stream })
         }
-
-        pub fn accept(&mut self) -> io::Result<ServerStream> {
-            loop {
-                match self.accept_poll() {
-                    Ok(stream) => return Ok(stream),
-                    Err(err)
-                        if matches!(
-                            err.kind(),
-                            io::ErrorKind::TimedOut
-                                | io::ErrorKind::WouldBlock
-                                | io::ErrorKind::Interrupted
-                        ) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
     }
 
     pub struct ServerStream {
@@ -1143,30 +1163,6 @@ mod platform {
                 .set_write_timeout(Some(timeout.max(Duration::from_millis(1))))?;
             self.inner.write_all(bytes)?;
             self.inner.flush()
-        }
-
-        pub fn read_exact_timeout(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<()> {
-            let deadline = Instant::now() + timeout;
-            let mut offset = 0;
-            while offset < buf.len() {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "read timed out"));
-                }
-                self.inner.set_read_timeout(Some(left))?;
-                match self.inner.read(&mut buf[offset..]) {
-                    Ok(0) => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "peer disconnected",
-                        ));
-                    }
-                    Ok(n) => offset += n,
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(err) => return Err(err),
-                }
-            }
-            Ok(())
         }
 
         pub fn read_chunk_timeout(
@@ -1366,11 +1362,10 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::{SingleInstanceLocation, short_hash};
-    use crate::user_alone::current_user_sid_string;
+    use crate::user_alone::{current_user_sid_string, user_sid_bytes};
+    use crate::wide::wide;
     use std::collections::HashSet;
-    use std::ffi::OsStr;
     use std::io;
-    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr;
     use std::sync::Mutex;
@@ -1384,9 +1379,8 @@ mod platform {
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::{
-        EqualSid, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
-        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
-        TOKEN_USER, TokenIntegrityLevel, TokenUser,
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, PSECURITY_DESCRIPTOR,
+        PSID, SECURITY_ATTRIBUTES, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
@@ -1430,39 +1424,12 @@ mod platform {
         }
     }
 
-    fn wide(s: &str) -> Vec<u16> {
-        OsStr::new(s)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
     fn pipe_path(server: &str) -> String {
         if server.starts_with(r"\\.\pipe\") {
             server.to_owned()
         } else {
             format!(r"\\.\pipe\{server}")
         }
-    }
-
-    fn token_user_buf(process: HANDLE) -> Option<Vec<u8>> {
-        let mut token: HANDLE = ptr::null_mut();
-        // SAFETY: Opening process token with TOKEN_QUERY and valid out-pointer.
-        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 || token.is_null() {
-            return None;
-        }
-        let mut size = 0u32;
-        // SAFETY: Probing required buffer size for TokenUser.
-        unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut size) };
-        let mut buf = vec![0u8; size as usize];
-        // SAFETY: `buf` has `size` bytes as reported by GetTokenInformation.
-        let ok = size > 0
-            && unsafe {
-                GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), size, &mut size)
-            } != 0;
-        // SAFETY: Closing opened token handle.
-        unsafe { CloseHandle(token) };
-        ok.then_some(buf)
     }
 
     fn integrity_level(process: HANDLE) -> u32 {
@@ -1520,24 +1487,14 @@ mod platform {
         if process.is_null() {
             return false;
         }
-        let other = token_user_buf(process);
+        let peer_user = user_sid_bytes(process);
         let peer_level = integrity_level(process);
         // SAFETY: Closing peer process handle.
         unsafe { CloseHandle(process) };
         // SAFETY: GetCurrentProcess returns a pseudo-handle requiring no close.
         let current = unsafe { GetCurrentProcess() };
-        let self_user = token_user_buf(current);
-        let self_level = integrity_level(current);
-        let (Some(other_buf), Some(self_buf)) = (other, self_user) else {
-            return false;
-        };
-        // SAFETY: Both buffers hold valid TOKEN_USER structs returned by GetTokenInformation.
-        let same_sid = unsafe {
-            let other_sid = (*(other_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid;
-            let self_sid = (*(self_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid;
-            EqualSid(other_sid, self_sid) != 0
-        };
-        same_sid && peer_level != 0 && peer_level >= self_level
+        let same_user = peer_user.is_some() && peer_user == user_sid_bytes(current);
+        same_user && peer_level != 0 && peer_level >= integrity_level(current)
     }
 
     static HELD_LOCKS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -1728,22 +1685,6 @@ mod platform {
             }
             Ok(ServerStream { handle })
         }
-
-        pub fn accept(&mut self) -> io::Result<ServerStream> {
-            loop {
-                match self.accept_poll() {
-                    Ok(stream) => return Ok(stream),
-                    Err(err)
-                        if matches!(
-                            err.kind(),
-                            io::ErrorKind::TimedOut
-                                | io::ErrorKind::WouldBlock
-                                | io::ErrorKind::Interrupted
-                        ) => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        }
     }
 
     impl Drop for Listener {
@@ -1846,28 +1787,6 @@ mod platform {
 
         pub fn write_all_timeout(&mut self, bytes: &[u8], timeout: Duration) -> io::Result<()> {
             write_pipe_timeout(self.handle, bytes, timeout)
-        }
-
-        pub fn read_exact_timeout(&mut self, buf: &mut [u8], timeout: Duration) -> io::Result<()> {
-            let deadline = Instant::now() + timeout;
-            let mut offset = 0;
-            while offset < buf.len() {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "read timed out"));
-                }
-                match read_pipe_timeout(self.handle, &mut buf[offset..], left) {
-                    Ok(0) => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "peer disconnected",
-                        ));
-                    }
-                    Ok(n) => offset += n,
-                    Err(err) => return Err(err),
-                }
-            }
-            Ok(())
         }
 
         pub fn read_chunk_timeout(
@@ -2008,11 +1927,7 @@ mod platform {
         if level == 0 {
             return None;
         }
-        let mut session = 0u32;
-        // SAFETY: Querying current process session ID.
-        if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } == 0 {
-            return None;
-        }
+        let session = current_session_id()?;
         let mut name = format!("{PREFIX}{sid}");
         if level != SECURITY_MANDATORY_MEDIUM_RID as u32 {
             name.push_str(&format!("-IL{level:x}"));
@@ -2140,7 +2055,7 @@ mod platform {
             unsafe { CloseHandle(low) };
             return Err(io::Error::last_os_error());
         }
-        let app_w = wide(&program.to_string_lossy());
+        let app_w = wide(program);
         let mut cmd_w = wide(command_line);
         // SAFETY: Zero-initializing STARTUPINFOW and PROCESS_INFORMATION structs.
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };

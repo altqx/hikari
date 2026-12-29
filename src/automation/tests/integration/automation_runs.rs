@@ -1,38 +1,12 @@
 #![forbid(unsafe_code)]
 
+use crate::automation_reset::TempDir;
 use hikari_automation::{
     AutomationRunLines, AutomationRuns, RunCutNotes, RunLineLevel, RunTimestamp,
 };
 use std::cell::Cell;
 use std::fs;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static RUN_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let seq = RUN_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-auto-runs-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self { path }
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 #[test]
 fn output_continues_the_open_line() {

@@ -5,6 +5,7 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
+use hikari_ass::ass_time_text;
 use hikari_i18n::FluentValue;
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_seams::Timecodes;
@@ -16,7 +17,7 @@ use hikari_shell::{
 };
 use hikari_theme::UiFont;
 use hikari_video::frame::PixelFormat;
-use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
+use hikari_video::sources::{Ratio, is_dummy_video, rate_decimal, rate_is_rounded};
 
 use super::kit::{DialogHandle, column, push_button, tr, tr_args};
 use crate::media_tabs::shown_media;
@@ -180,10 +181,7 @@ fn gather(cx: &App) -> Option<Details> {
         "video-frames",
         &[
             ("count", FluentValue::from(frames)),
-            (
-                "arg1",
-                FluentValue::from(length_text(i32::try_from(last_ms).unwrap_or(i32::MAX))),
-            ),
+            ("arg1", FluentValue::from(ass_time_text(last_ms.max(0)))),
         ],
     );
     let (colour_space, pixel_format) = if dummy {

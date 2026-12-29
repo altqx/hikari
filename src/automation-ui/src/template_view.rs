@@ -7,8 +7,8 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, Size, StyledText,
-    Subscription, TextRun, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div,
-    fill, point, prelude::*, px, size,
+    Subscription, UnderlineStyle, Window, accesskit, anchored, canvas, deferred, div, fill, point,
+    prelude::*, px, size,
 };
 use gpui_component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp, TextDecoration,
@@ -18,25 +18,25 @@ use hikari_automation::TemplateKind;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_document::DocumentSession;
 use hikari_editor_core::SyntaxRun;
-use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, HkTooltip as _, ProgressBar, ScrollBar, SpinBox,
     SpinBoxEvent, TEXT_AREA_WRAP_ROOM, TextField, control_focus, control_scope, focus_as_tab,
     focus_outline, icon_element, padded_text_area, pressable, rgba, room_below_text, tab_focused,
-    with_opacity,
+    text_width, with_opacity,
 };
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, EmptyStateView, GuideSurface,
-    HeaderTool, HeaderTools, I18nEntity, I18nHandle, LineLoop, LocaleDirectionExt as _,
-    LuaTrustBar, MenuItem, PanelDescriptor, PanelRegistration, TextMenu, active_shell_window,
-    active_theme, context_menu_for, guide_url, header_row, panel_padding_px, program_direction,
-    shell_window_of, show_context_menu,
+    HeaderTool, HeaderTools, I18nEntity, LineLoop, LocaleDirectionExt as _, LuaTrustBar, MenuItem,
+    PanelDescriptor, PanelRegistration, TextMenu, active_shell_window, active_theme,
+    context_menu_for, guide_url, header_row, panel_padding_px, program_direction, record_bounds,
+    shell_window_of, show_context_menu, tr, with_i18n,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_theme::{Colour, ResolvedTheme, SyntaxRole};
 use serde_json::{Value, json};
 
+use crate::karaoke_report;
 use crate::template_editor::{
     PANEL_TEMPLATE_EDITOR, TEMPLATE_EDITOR_FOLD_WIDTH, TemplateEditorController, TemplateListRow,
 };
@@ -116,37 +116,16 @@ const CODE_MODIFIERS: [(&str, &str); 3] = [
     ("loop 2", "template-editor-repeat"),
 ];
 
-fn with_text<R>(cx: &App, f: impl FnOnce(&I18nEntity) -> R) -> Option<R> {
-    cx.try_global::<I18nHandle>().map(|h| f(h.0.read(cx)))
-}
-
-fn tr(cx: &App, id: &str) -> SharedString {
-    with_text(cx, |i18n| i18n.get(id).into_owned())
-        .unwrap_or_else(|| id.to_owned())
-        .into()
-}
-
-fn format(cx: &App, id: &str, args: &FluentArgs) -> SharedString {
-    with_text(cx, |i18n| i18n.runtime().format(id, args))
-        .unwrap_or_else(|| id.to_owned())
-        .into()
+fn format(cx: &App, id: &str, count: Option<i64>, args: &[&str]) -> SharedString {
+    with_i18n(cx, |i18n| karaoke_report::text(i18n, id, count, args)).into()
 }
 
 fn tr_args(cx: &App, id: &str, args: &[&str]) -> SharedString {
-    let mut fluent = FluentArgs::new();
-    for (i, arg) in args.iter().enumerate() {
-        fluent.set(format!("arg{}", i + 1), FluentValue::from(*arg));
-    }
-    format(cx, id, &fluent)
+    format(cx, id, None, args)
 }
 
 fn tr_count(cx: &App, id: &str, count: usize, args: &[&str]) -> SharedString {
-    let mut fluent = FluentArgs::new();
-    fluent.set("count", FluentValue::from(count));
-    for (i, arg) in args.iter().enumerate() {
-        fluent.set(format!("arg{}", i + 1), FluentValue::from(*arg));
-    }
-    format(cx, id, &fluent)
+    format(cx, id, Some(count as i64), args)
 }
 
 fn milliseconds(cx: &App, seconds: f64) -> SharedString {
@@ -234,26 +213,6 @@ fn text_marks(
         .collect()
 }
 
-fn text_width(window: &Window, cx: &App, text: &str) -> f32 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    let ui = UiFont::current(cx);
-    let run = TextRun {
-        len: text.len(),
-        font: gpui::font(ui.family),
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line =
-        window
-            .text_system()
-            .shape_line(SharedString::from(text.to_owned()), ui.size, &[run], None);
-    f32::from(line.width).ceil()
-}
-
 #[derive(Debug, Clone, Copy, Default)]
 struct PreviewPlace {
     top: Pixels,
@@ -274,16 +233,6 @@ impl PreviewPlace {
 }
 
 type Anchor = Rc<Cell<Option<Bounds<Pixels>>>>;
-
-fn record(anchor: &Anchor) -> impl IntoElement {
-    let anchor = Rc::clone(anchor);
-    canvas(
-        move |bounds, _, _| anchor.set(Some(bounds)),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
 
 fn line_of(text: impl Into<SharedString>, colour: Colour) -> Div {
     div()
@@ -1065,13 +1014,13 @@ impl TemplateEditorView {
             .with_button(
                 div()
                     .relative()
-                    .child(record(&self.new_template_at))
+                    .child(record_bounds(&self.new_template_at))
                     .child(new_template),
             )
             .with_button(
                 div()
                     .relative()
-                    .child(record(&self.presets_at))
+                    .child(record_bounds(&self.presets_at))
                     .child(from_preset),
             );
         div().flex_1().min_h_0().child(empty)
@@ -1282,7 +1231,7 @@ impl TemplateEditorView {
             )
             .child(
                 div().p(px(6.0)).flex().flex_row_for(dir).child(
-                    div().relative().child(record(&self.new_at)).child(
+                    div().relative().child(record_bounds(&self.new_at)).child(
                         Button::new("template-new", tr(cx, "template-editor-new"))
                             .flat()
                             .icon("add")
@@ -1371,7 +1320,7 @@ impl TemplateEditorView {
             .min_w_0()
             .flex()
             .flex_row_for(dir)
-            .child(record(&self.effect_at))
+            .child(record_bounds(&self.effect_at))
             .child(
                 div().flex_1().min_w_0().child(
                     TextField::new("template-effect", &self.effect)
@@ -1681,7 +1630,7 @@ impl TemplateEditorView {
                     "template-editor-layer",
                 ]
                 .iter()
-                .map(|id| text_width(window, cx, &tr(cx, id)))
+                .map(|id| f32::from(text_width(&tr(cx, id), FontWeight::NORMAL, window, cx)).ceil())
                 .fold(0.0, f32::max);
                 fields
                     .child(row().child(effect_label.w(px(width))).child(effect))

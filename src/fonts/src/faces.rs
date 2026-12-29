@@ -47,7 +47,7 @@ impl Hasher for FnvHasher {
     }
 }
 
-type FastTextMap = HashMap<String, Option<UnscaledExtents>, BuildHasherDefault<FnvHasher>>;
+type FastTextMap = HashMap<String, Option<TextExtents>, BuildHasherDefault<FnvHasher>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct UnscaledStyleKey {
@@ -93,16 +93,8 @@ struct StyleCacheBucket {
     texts: FastTextMap,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct UnscaledExtents {
-    width: f64,
-    height: f64,
-    descent: f64,
-    ext_lead: f64,
-}
-
 #[inline]
-fn scale_extents(base: UnscaledExtents, sx: f32, sy: f32) -> TextExtents {
+fn scale_extents(base: TextExtents, sx: f32, sy: f32) -> TextExtents {
     TextExtents {
         width: (sx * (base.width as f32)) as f64,
         height: (sy * (base.height as f32)) as f64,
@@ -358,7 +350,7 @@ impl CachedTextMeasurePort {
         self.cache.lock().map_or(0, |guard| guard.shaped_calls)
     }
 
-    fn measure_unscaled(&self, style: &TextMeasureStyle, text: &str) -> Option<UnscaledExtents> {
+    fn measure_unscaled(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
         let generation = subtitle_fonts_generation();
         if let Ok(mut guard) = self.cache.lock() {
             if guard.generation != generation {
@@ -374,12 +366,7 @@ impl CachedTextMeasurePort {
         let mut unscaled_style = style.clone();
         unscaled_style.scale_x = 100.0;
         unscaled_style.scale_y = 100.0;
-        let measured = (self.shaper)(&unscaled_style, text).map(|e| UnscaledExtents {
-            width: e.width,
-            height: e.height,
-            descent: e.descent,
-            ext_lead: e.ext_lead,
-        });
+        let measured = (self.shaper)(&unscaled_style, text);
 
         if let Ok(mut guard) = self.cache.lock() {
             if guard.generation != generation {
@@ -460,19 +447,14 @@ impl TextMeasurePort for CachedTextMeasurePort {
         unscaled_style.scale_x = 100.0;
         unscaled_style.scale_y = 100.0;
 
-        let mut computed: Vec<(usize, &str, Option<UnscaledExtents>)> =
+        let mut computed: Vec<(usize, &str, Option<TextExtents>)> =
             Vec::with_capacity(misses.len());
         let mut batch_seen: FastTextMap = HashMap::default();
         for (index, text) in misses {
             let measured = if let Some(cached) = batch_seen.get(text) {
                 *cached
             } else {
-                let value = (self.shaper)(&unscaled_style, text).map(|e| UnscaledExtents {
-                    width: e.width,
-                    height: e.height,
-                    descent: e.descent,
-                    ext_lead: e.ext_lead,
-                });
+                let value = (self.shaper)(&unscaled_style, text);
                 batch_seen.insert(text.to_owned(), value);
                 value
             };

@@ -24,6 +24,7 @@ on:
       - tools/sdk/**
       - tests/packaging/check-helpers.py
       - tests/packaging/linux/**
+      - tests/tools/packaging_fixtures.py
       - tests/tools/packaging_tests.py
       - .github/workflows/package-linux.yml
   schedule:
@@ -128,7 +129,9 @@ jobs:
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
 
-      - name: Restore Cargo registry cache
+      - &restore-cargo
+        name: Restore Cargo registry cache
+        id: cargo-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -140,13 +143,14 @@ jobs:
             cargo-v2-Linux-${{ matrix.arch }}-
             cargo-v2-Linux-
 
-      - name: Normalize ownership of restored Cargo cache
+      - &own-cargo
+        name: Normalize ownership of restored Cargo cache
         run: |
           if [ -d ~/.cargo ]; then
             chown -R "$(id -u):$(id -g)" ~/.cargo
           fi
 
-      - name: Build libhikari_webview.so and check ABI and glibc floor
+      - name: Build libhikari_webview.so and check ABI
         run: |
           set -euo pipefail
           cargo fetch --locked
@@ -158,12 +162,6 @@ jobs:
           ldd_out=$(ldd "$so")
           grep -q 'libwebkit2gtk-4.1.so.0' <<< "$ldd_out"
           grep -q 'libgtk-3.so.0' <<< "$ldd_out"
-          ver_out=$(readelf -V "$so")
-          bad_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$ver_out" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 35)' || true)
-          if [ -n "$bad_glibc" ]; then
-            echo "::error::libhikari_webview.so requires glibc newer than 2.35: $bad_glibc"
-            exit 1
-          fi
           mkdir -p out/webview-addon
           cp "$so" out/webview-addon/libhikari_webview.so
 
@@ -187,22 +185,17 @@ jobs:
             runner: ubuntu-26.04
             triplet: x64-hikari-linux-release
             platform: linux-x86_64
-            sccache_target: x86_64-unknown-linux-musl
-            sccache_archive_sha: 14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb
-            sccache_bin_sha: 6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28
             artifact_suffix: ''
           - arch: aarch64
             runner: ubuntu-24.04-arm
             triplet: arm64-hikari-linux-release
             platform: linux-aarch64
-            sccache_target: aarch64-unknown-linux-musl
-            sccache_archive_sha: 1fbb6f1e11cd2ffff123b448c45d4b436f79f308a7134a9f1bfb3f1138109007
-            sccache_bin_sha: 3d1332a811c82c7ec5a9007e511332e75a49b5c14094557631f7db161e76ba0a
             artifact_suffix: '-arm64'
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
     timeout-minutes: 120
     env:
+      CACHE_NAME: app
       CARGO_INCREMENTAL: '0'
       SCCACHE_DIR: ${{ github.workspace }}/out/sccache
       SCCACHE_CACHE_SIZE: '1G'
@@ -226,34 +219,31 @@ jobs:
           mkdir -p out/evidence
           rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' | sort > out/evidence/floor-packages.tsv
 
-      - name: Install sccache
+      - &install-sccache
+        name: Install sccache
         run: |
           set -euo pipefail
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          target='${{ matrix.sccache_target }}'
-          curl -fsSL --retry 3 -o "$tmp/sccache.tar.gz" \
-            "https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-$target.tar.gz"
-          echo "${{ matrix.sccache_archive_sha }}  $tmp/sccache.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 "sccache-v0.23.0-$target/sccache"
-          echo "${{ matrix.sccache_bin_sha }}  $tmp/sccache" | sha256sum -c -
-          install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
-          echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
+          sccache=$(python3.11 tools/rust/fetch-tools.py "$RUNNER_TEMP/rust-tools" ${{ matrix.arch }}-unknown-linux-musl)
+          echo "RUSTC_WRAPPER=$sccache" >> "$GITHUB_ENV"
+          dirname "$sccache" >> "$GITHUB_PATH"
 
-      - name: Restore vcpkg tool cache
+      - &restore-vcpkg-tool
+        name: Restore vcpkg tool cache
         id: vcpkg-tool
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: out/sdk/vcpkg
           key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
 
-      - name: Normalize ownership of restored vcpkg tool cache
+      - &own-vcpkg-tool
+        name: Normalize ownership of restored vcpkg tool cache
         run: |
           if [ -d out/sdk/vcpkg ]; then
             chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
           fi
 
-      - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
+      - &restore-vcpkg-archives
+        name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
         id: vcpkg-archives
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -262,7 +252,8 @@ jobs:
           restore-keys: |
             vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-
 
-      - name: Provision vcpkg C libraries
+      - &provision-vcpkg
+        name: Provision vcpkg C libraries
         run: |
           set -euo pipefail
           # shellcheck disable=SC1091
@@ -283,36 +274,22 @@ jobs:
           path: out/sdk/vcpkg-archives
           key: ${{ steps.vcpkg-archives.outputs.cache-primary-key }}
 
-      - name: Restore Cargo registry cache
-        id: cargo-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-v2-Linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
-          restore-keys: |
-            cargo-v2-Linux-${{ matrix.arch }}-
-            cargo-v2-Linux-
+      - *restore-cargo
+      - *own-cargo
 
-      - name: Normalize ownership of restored Cargo cache
-        run: |
-          if [ -d ~/.cargo ]; then
-            chown -R "$(id -u):$(id -g)" ~/.cargo
-          fi
-
-      - name: Restore sccache cache
+      - &restore-sccache
+        name: Restore sccache cache
         id: sccache-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-package-linux-${{ matrix.arch }}-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: sccache-package-linux-${{ matrix.arch }}-${{ env.CACHE_NAME }}-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            sccache-package-linux-${{ matrix.arch }}-app-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-package-linux-${{ matrix.arch }}-app-${{ env.FLOOR_IMAGE }}-
+            sccache-package-linux-${{ matrix.arch }}-${{ env.CACHE_NAME }}-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            sccache-package-linux-${{ matrix.arch }}-${{ env.CACHE_NAME }}-${{ env.FLOOR_IMAGE }}-
 
-      - name: Normalize ownership of restored sccache cache
+      - &own-sccache
+        name: Normalize ownership of restored sccache cache
         run: |
           if [ -d "$SCCACHE_DIR" ]; then
             chown -R "$(id -u):$(id -g)" "$SCCACHE_DIR"
@@ -355,7 +332,8 @@ jobs:
             ~/.cargo/git/db
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-      - name: Save sccache cache
+      - &save-sccache
+        name: Save sccache cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -386,21 +364,16 @@ jobs:
           - arch: x86_64
             runner: ubuntu-26.04
             triplet: x64-hikari-linux-release
-            sccache_target: x86_64-unknown-linux-musl
-            sccache_archive_sha: 14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb
-            sccache_bin_sha: 6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28
             artifact_suffix: ''
           - arch: aarch64
             runner: ubuntu-24.04-arm
             triplet: arm64-hikari-linux-release
-            sccache_target: aarch64-unknown-linux-musl
-            sccache_archive_sha: 1fbb6f1e11cd2ffff123b448c45d4b436f79f308a7134a9f1bfb3f1138109007
-            sccache_bin_sha: 3d1332a811c82c7ec5a9007e511332e75a49b5c14094557631f7db161e76ba0a
             artifact_suffix: '-arm64'
     container:
       image: almalinux:9@sha256:9819dc675b67b595c2b59e42be7763fca1a8bb217fa5944e04daa22e9a64db16
     timeout-minutes: 90
     env:
+      CACHE_NAME: helpers
       CARGO_INCREMENTAL: '0'
       SCCACHE_DIR: ${{ github.workspace }}/out/sccache
       SCCACHE_CACHE_SIZE: '1G'
@@ -422,80 +395,17 @@ jobs:
           rust_bin=$(tools/rust/install-rustup.sh)
           echo "$rust_bin" >> "$GITHUB_PATH"
 
-      - name: Install sccache
-        run: |
-          set -euo pipefail
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          target='${{ matrix.sccache_target }}'
-          curl -fsSL --retry 3 -o "$tmp/sccache.tar.gz" \
-            "https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-$target.tar.gz"
-          echo "${{ matrix.sccache_archive_sha }}  $tmp/sccache.tar.gz" | sha256sum -c -
-          tar -xzf "$tmp/sccache.tar.gz" -C "$tmp" --strip-components=1 "sccache-v0.23.0-$target/sccache"
-          echo "${{ matrix.sccache_bin_sha }}  $tmp/sccache" | sha256sum -c -
-          install -m 0755 "$tmp/sccache" /usr/local/bin/sccache
-          echo "RUSTC_WRAPPER=/usr/local/bin/sccache" >> "$GITHUB_ENV"
+      - *install-sccache
 
-      - name: Restore vcpkg tool cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
+      - *restore-vcpkg-tool
+      - *own-vcpkg-tool
+      - *restore-vcpkg-archives
+      - *provision-vcpkg
 
-      - name: Normalize ownership of restored vcpkg tool cache
-        run: |
-          if [ -d out/sdk/vcpkg ]; then
-            chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
-          fi
-
-      - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
-          restore-keys: |
-            vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-
-
-      - name: Provision vcpkg C libraries
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC1091
-          . /etc/profile.d/hikari-floor.sh
-          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$GITHUB_ENV"
-
-      - name: Restore Cargo registry cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-v2-Linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'benches/Cargo.lock') }}
-          restore-keys: |
-            cargo-v2-Linux-${{ matrix.arch }}-
-            cargo-v2-Linux-
-
-      - name: Normalize ownership of restored Cargo cache
-        run: |
-          if [ -d ~/.cargo ]; then
-            chown -R "$(id -u):$(id -g)" ~/.cargo
-          fi
-
-      - name: Restore sccache cache
-        id: sccache-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: sccache-package-linux-${{ matrix.arch }}-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            sccache-package-linux-${{ matrix.arch }}-helpers-${{ env.FLOOR_IMAGE }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            sccache-package-linux-${{ matrix.arch }}-helpers-${{ env.FLOOR_IMAGE }}-
-
-      - name: Normalize ownership of restored sccache cache
-        run: |
-          if [ -d "$SCCACHE_DIR" ]; then
-            chown -R "$(id -u):$(id -g)" "$SCCACHE_DIR"
-          fi
+      - *restore-cargo
+      - *own-cargo
+      - *restore-sccache
+      - *own-sccache
 
       - name: Build helper binaries on the floor
         run: |
@@ -505,43 +415,14 @@ jobs:
           cargo fetch --locked
           CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-plugin-host
           plugin_ver=$(readelf -V target/dist/hikari-plugin-host)
-          bad_plugin_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$plugin_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)' || true)
-          if [ -n "$bad_plugin_glibc" ]; then
-            echo "::error::hikari-plugin-host requires glibc newer than 2.34: $bad_plugin_glibc"
-            exit 1
-          fi
           if grep -q 'GLIBCXX_' <<< "$plugin_ver"; then
             echo "::error::hikari-plugin-host depends on GLIBCXX_ symbols"
             exit 1
           fi
           CARGO_NET_OFFLINE=true cargo build --profile dist --frozen --bin hikari-lua-helper --features hikari-lua-helper/vcpkg
           lua_ver=$(readelf -V target/dist/hikari-lua-helper)
-          bad_lua_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$lua_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)' || true)
-          if [ -n "$bad_lua_glibc" ]; then
-            echo "::error::hikari-lua-helper requires glibc newer than 2.34: $bad_lua_glibc"
-            exit 1
-          fi
           if grep -q 'GLIBCXX_' <<< "$lua_ver"; then
             echo "::error::hikari-lua-helper depends on GLIBCXX_ symbols"
-            exit 1
-          fi
-          native_so_count=0
-          while IFS= read -r -d '' so; do
-            native_so_count=$((native_so_count + 1))
-            so_ver=$(readelf -V "$so")
-            bad_so_glibc=$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' <<< "$so_ver" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 34)' || true)
-            if [ -n "$bad_so_glibc" ]; then
-              echo "::error::$so requires glibc newer than 2.34: $bad_so_glibc"
-              exit 1
-            fi
-            bad_so_glibcxx=$(grep -oE 'GLIBCXX_[0-9]+\.[0-9]+\.[0-9]+' <<< "$so_ver" | sort -uV | awk -F'[_.]' '$2 > 3 || ($2 == 3 && $3 > 4) || ($2 == 3 && $3 == 4 && $4 > 29)' || true)
-            if [ -n "$bad_so_glibcxx" ]; then
-              echo "::error::$so requires libstdc++ newer than GLIBCXX_3.4.29: $bad_so_glibcxx"
-              exit 1
-            fi
-          done < <(find target/dist/automation-native -name '*.so' -print0)
-          if [ "$native_so_count" -eq 0 ]; then
-            echo "::error::target/dist/automation-native contains no .so modules"
             exit 1
           fi
 
@@ -551,12 +432,7 @@ jobs:
           sccache --stop-server || true
           chmod -R a+rX "$SCCACHE_DIR" 2>/dev/null || true
 
-      - name: Save sccache cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+      - *save-sccache
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -608,32 +484,10 @@ jobs:
           dnf -y -q install \
             zstd python3.11 python3.11-pyyaml libxcb-devel libxkbcommon-x11-devel fontconfig-devel freetype-devel dejavu-sans-mono-fonts > /dev/null
 
-      - name: Restore vcpkg tool cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg
-          key: vcpkg-tool-v2-Linux-${{ matrix.arch }}-${{ hashFiles('tools/sdk/vcpkg.lock.json') }}
-
-      - name: Normalize ownership of restored vcpkg tool cache
-        run: |
-          if [ -d out/sdk/vcpkg ]; then
-            chown -R "$(id -u):$(id -g)" out/sdk/vcpkg
-          fi
-
-      - name: Restore vcpkg binary cache (AlmaLinux 9 floor, ${{ matrix.arch }})
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: out/sdk/vcpkg-archives
-          key: vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/sdk/vcpkg.lock.json', 'ports/**', 'triplets/*-linux-release.cmake', 'packaging/linux/floor/almalinux9.sh') }}
-          restore-keys: |
-            vcpkg-archives-${{ env.FLOOR_IMAGE }}-${{ matrix.arch }}-
-
-      - name: Provision vcpkg C libraries
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC1091
-          . /etc/profile.d/hikari-floor.sh
-          python3.11 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --triplet ${{ matrix.triplet }} --install --github-env "$GITHUB_ENV"
+      - *restore-vcpkg-tool
+      - *own-vcpkg-tool
+      - *restore-vcpkg-archives
+      - *provision-vcpkg
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

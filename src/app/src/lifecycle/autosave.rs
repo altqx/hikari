@@ -45,7 +45,8 @@ use super::dialog_window::{
 use crate::background_save::{Awaited, are_over, drain_to_quit, is_given_up};
 use crate::panels::tab_layouts::layout_for_file;
 
-use super::local_time::{day_start_ms, local, short_date, short_time};
+use super::local_time::{date_of, day_start_ms, local, short_date, short_time};
+use super::recent::now_ms;
 
 const DIALOG: &str = "autosaves";
 const PRUNE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -139,7 +140,7 @@ impl Autosave {
     }
 }
 
-fn setting(id: &str, cx: &App) -> i64 {
+pub(crate) fn setting(id: &str, cx: &App) -> i64 {
     cx.try_global::<SettingsHandle>()
         .map_or(0, |s| s.0.read(cx).integer(id, WindowId(0)))
 }
@@ -353,9 +354,8 @@ pub(crate) fn tell_not_kept(id: DocumentId, cx: &mut App) {
     let file = [("file", super::saving::tab_title(id, cx))];
     let text = tr_args(cx, "documents-not-closed-because-not-autosaved", &file);
     let title = tr(cx, "documents-save-b54d7141");
-    let mut notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
-    notice.window = crate::document_commands::window_of(id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
+    crate::document_commands::post_document_notice(id, notice, cx);
 }
 
 #[cfg(test)]
@@ -581,12 +581,6 @@ pub(crate) fn leftovers(cx: &App) -> Vec<RecoveryEntry> {
     state.store.leftovers(|s| session_ended(&dir, s))
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
 fn open_recovered(kind: Kind, content: &RecoveryContent, title: String, cx: &mut App) -> bool {
     let Some(loaded) = super::hss::load_recovered(content) else {
         return false;
@@ -794,19 +788,8 @@ fn open_legacy_bytes(file: &Path, bytes: Vec<u8>, cx: &mut App) -> bool {
     open_recovered(Kind::Legacy, &content, title, cx)
 }
 
-fn days_from_civil(y: i32, m: u8, d: u8) -> i64 {
-    let y = i64::from(y) - i64::from(m <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (i64::from(m) + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 fn local_day(ms: i64) -> i64 {
-    let t = local(ms);
-    days_from_civil(t.year, t.month, t.day)
+    date_of(&local(ms)).to_days()
 }
 
 fn when_text(ms: i64, now: i64, cx: &App) -> SharedString {
@@ -864,10 +847,7 @@ fn month_ago() -> CalendarDate {
 }
 
 fn date_start_ms(date: CalendarDate, now: i64) -> i64 {
-    day_start_ms(
-        local_day(now) - days_from_civil(date.year, date.month, date.day),
-        now,
-    )
+    day_start_ms(local_day(now) - date.to_days(), now)
 }
 
 fn date_picker(window: &mut Window, cx: &mut App) -> Entity<DatePicker> {
@@ -885,7 +865,7 @@ impl AutosavesWindow {
                             this.open_delete_older(window, cx);
                         }
                         this.deleting = deleting;
-                        window.set_window_title(&this.title(cx));
+                        window.set_window_title(&Self::title(this.deleting, cx));
                         this.reload(cx);
                     });
                     window.activate_window();
@@ -898,14 +878,7 @@ impl AutosavesWindow {
             }
             return;
         }
-        let title = tr(
-            cx,
-            if deleting {
-                "session-delete-old-autosaves"
-            } else {
-                "session-autosaves-44870b76"
-            },
-        );
+        let title = Self::title(deleting, cx);
         let (entries, notice) = all_rows(cx);
         let smallest_width = help_width(cx);
         let shrink = if entries.is_empty() { 0.0 } else { 108.0 };
@@ -927,7 +900,7 @@ impl AutosavesWindow {
                     cx.subscribe(&older, |_, _, _: &DatePickerEvent, cx| cx.notify()),
                     cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
                         this.translate_fields(window, cx);
-                        window.set_window_title(&this.title(cx));
+                        window.set_window_title(&Self::title(this.deleting, cx));
                         cx.notify();
                     }),
                 ];
@@ -984,10 +957,10 @@ impl AutosavesWindow {
         });
     }
 
-    fn title(&self, cx: &App) -> SharedString {
+    fn title(deleting: bool, cx: &App) -> SharedString {
         tr(
             cx,
-            if self.deleting {
+            if deleting {
                 "session-delete-old-autosaves"
             } else {
                 "session-autosaves-44870b76"

@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::thread;
 
 use futures::channel::mpsc::UnboundedSender;
-use futures::channel::oneshot;
 use gpui::App;
 use hikari_api::registry::ApiResult;
 use hikari_api::{ApiEvent, ProblemField, ProblemSeverity, Problems};
@@ -20,7 +18,7 @@ use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::{
     PluginAnswer as AnswerTo, PluginApi, PluginCall, PluginMarks, answer_plugin,
 };
-use hikari_shell::WorkspaceHandle;
+use hikari_shell::active_document_id;
 use hikari_webview_panel::post_to_page;
 use serde_json::Value;
 
@@ -29,6 +27,7 @@ use crate::api_host::{
     PluginAnswer, call_about_package, call_for_plugin, call_slowly, clear_marks_of_caller,
     end_open_group, forget_caller, is_about_package, marks_of_caller, subscribe_caller,
 };
+use crate::mux::on_own_thread;
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
     ServiceReply::refused(PluginRpcError::refused(kind, message))
@@ -259,18 +258,13 @@ impl AppPluginApi {
             } else if let Some(document) = params
                 .get("document")
                 .and_then(Value::as_u64)
-                .or_else(|| active_document(cx))
+                .or_else(|| active_document_id(cx).map(|id| id.0))
             {
                 take_problems(&self.shared, plugin, &params, document, &given);
             }
         }
         outcome
     }
-}
-
-fn active_document(cx: &App) -> Option<u64> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?;
-    workspace.0.read(cx).active_document().map(|id| id.0)
 }
 
 fn answer_to(call: PluginCall) -> AnswerTo {
@@ -283,10 +277,7 @@ fn answer_later(
     work: impl FnOnce() -> ServiceReply + Send + 'static,
     cx: &mut App,
 ) {
-    let (done, ended) = oneshot::channel();
-    thread::spawn(move || {
-        let _ = done.send(work());
-    });
+    let ended = on_own_thread(work);
     cx.spawn(async move |cx| {
         if let Ok(reply) = ended.await {
             cx.update(|cx| answer(&reply, cx));

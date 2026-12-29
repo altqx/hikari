@@ -11,9 +11,9 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{Segment, SegmentedButtons, body_text};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome, I18nHandle,
-    LocaleDirectionExt as _, MenuItem, VideoFullscreenControl, VideoFullscreenRequest,
-    VideoFullscreenState, WorkspaceHandle, colour_to_rgba,
+    CommandAvailability, CommandRegistry, ContextMenuSpec, FullscreenTypesettingChrome,
+    LocaleDirectionExt as _, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
+    WorkspaceHandle, colour_to_rgba, video_zoom_levels, with_i18n,
 };
 use hikari_visual_tools::{Family, family_info};
 use serde_json::{Value, json};
@@ -308,14 +308,11 @@ pub(crate) fn build(
 }
 
 pub(crate) fn translate_args(cx: &App, ftl_id: &str, args: &[&str]) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return ftl_id.to_owned();
-    };
     let mut fluent = FluentArgs::new();
     for (i, arg) in args.iter().enumerate() {
         fluent.set(format!("arg{}", i + 1), arg.to_string());
     }
-    i18n.0.read(cx).format(ftl_id, &fluent)
+    with_i18n(cx, |i18n| i18n.format(ftl_id, &fluent))
 }
 
 fn video_state(shell: WindowId, cx: &App) -> VideoFullscreenState {
@@ -435,25 +432,7 @@ impl TopBar {
             zoom_menu: MenuButton::default(),
         }
     }
-}
 
-fn zoom_levels() -> Vec<MenuItem> {
-    vec![
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_50", "video-50"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_100", "video-100"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_200", "video-200"),
-        MenuItem::command(
-            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
-            "main-window-1-1-device-pixels",
-        ),
-        MenuItem::Separator,
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
-    ]
-}
-
-impl TopBar {
     fn zoom_readout(
         &mut self,
         state: &VideoFullscreenState,
@@ -494,7 +473,7 @@ impl TopBar {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 let at = cell.get();
-                let spec = ContextMenuSpec::new(at.origin, zoom_levels()).below(at);
+                let spec = ContextMenuSpec::new(at.origin, video_zoom_levels()).below(at);
                 click_menu_button(this, |bar| &mut bar.zoom_menu, spec, window, cx);
             }));
         if open {
@@ -702,12 +681,7 @@ impl Render for NamedRail {
                 }
                 let chosen = family == active;
                 let name = family_name(family, cx);
-                let key = bound_keys(family_info(family).hotkey, cx);
-                let tip = if key.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{name} ({key})")
-                };
+                let tip = tip_with_key(&name, family_info(family).hotkey, "", cx);
                 let tint = if enabled {
                     p.roles.text()
                 } else {

@@ -3,13 +3,12 @@ use std::rc::Rc;
 use gpui::{
     Context, Div, IntoElement, KeyDownEvent, Pixels, Point, SharedString, Window, div, prelude::*,
 };
-use hikari_settings::{self as settings, WindowId, ids, remember_save_tier, remembered_save_tier};
 use hikari_shell::controls::{
     TierSaveButton, TierTransfer, ToolButton, tier_transfer_items, tier_transfer_menu,
 };
 use hikari_shell::{
     ClashAction as Answer, ClashReviewSpec, ClashRow, ContextMenuSpec, I18nHandle, LiteralMenuItem,
-    MenuItem, SettingsHandle, open_clash_review, show_context_menu,
+    MenuItem, open_clash_review, remember_tier, remembered_tier, show_context_menu,
 };
 use hikari_visual_tools::{
     ClashAction, ClashChoice, Tier, TieredItem, items_in, landing_name_by, other_tier,
@@ -47,20 +46,6 @@ pub(crate) trait TieredEditor: Sized + 'static {
     fn undo_all(&mut self, cx: &mut Context<Self>);
 }
 
-pub(crate) const fn settings_tier(tier: Tier) -> settings::Tier {
-    match tier {
-        Tier::Project => settings::Tier::Project,
-        Tier::Mine => settings::Tier::Mine,
-    }
-}
-
-const fn tier_of(tier: settings::Tier) -> Tier {
-    match tier {
-        settings::Tier::Project => Tier::Project,
-        settings::Tier::Mine => Tier::Mine,
-    }
-}
-
 fn selected<V: TieredEditor>(editor: &V) -> Option<(usize, &V::Item)> {
     let at = usize::try_from(editor.selection()).ok()?;
     Some((at, editor.items().get(at)?))
@@ -78,7 +63,7 @@ fn clash_of<T: TieredItem + Clone>(items: &[T], at: usize) -> Option<ClashRow> {
         new_name: String::new(),
     };
     let name = item.item_name();
-    let free = landing_name_by(&taken, name, &rename, "", same_name_ignoring_case)?;
+    let free = landing_name_by(&taken, name, &rename, same_name_ignoring_case)?;
     Some(ClashRow {
         name: name.to_owned().into(),
         suggestion: free.into(),
@@ -159,7 +144,7 @@ pub(crate) fn open_tier_menu<V: TieredEditor>(
     let Some((_, item)) = selected(editor) else {
         return;
     };
-    let from = settings_tier(item.tier_mark().tier);
+    let from = item.tier_mark().tier;
     let editor = cx.weak_entity();
     let menu = tier_transfer_menu(from, true, at, &i18n, cx, move |choice, window, cx| {
         let _ = editor.update(cx, |editor, cx| transfer(editor, choice, window, cx));
@@ -182,7 +167,7 @@ fn more_menu_rows<V: TieredEditor>(
         && let Some((_, item)) = selected(editor)
         && let Some(i18n) = cx.try_global::<I18nHandle>()
     {
-        let from = settings_tier(item.tier_mark().tier);
+        let from = item.tier_mark().tier;
         rows.extend(tier_transfer_items(from, true, i18n.0.read(cx)));
         rows.push(MenuItem::Separator);
     }
@@ -239,29 +224,16 @@ pub(crate) fn new_item_button<V: TieredEditor>(
     cx: &Context<V>,
 ) -> Option<impl IntoElement + use<V>> {
     let i18n = cx.try_global::<I18nHandle>()?.0.clone();
-    let remembered = cx.try_global::<SettingsHandle>().and_then(|settings| {
-        let rows = settings
-            .0
-            .read(cx)
-            .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-        remembered_save_tier(&rows, V::WORDS.save_list)
-    });
-    let tier = remembered.unwrap_or(settings::Tier::Project);
+    let tier = remembered_tier(V::WORDS.save_list, cx);
     let (editor, view) = (cx.weak_entity(), cx.weak_entity());
     Some(
         TierSaveButton::new(id, &i18n, text, tier, has_project)
             .icon("add")
             .on_save(move |tier, window, cx| {
-                let _ = editor.update(cx, |editor, cx| editor.add_to(tier_of(tier), window, cx));
+                let _ = editor.update(cx, |editor, cx| editor.add_to(tier, window, cx));
             })
             .on_tier_change(move |tier, _, cx| {
-                if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-                    settings.update(cx, |settings, cx| {
-                        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-                        let rows = remember_save_tier(rows, V::WORDS.save_list, tier);
-                        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
-                    });
-                }
+                remember_tier(V::WORDS.save_list, tier, cx);
                 let _ = view.update(cx, |_, cx| cx.notify());
             }),
     )

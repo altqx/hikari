@@ -22,7 +22,7 @@ pub struct TranslateSink {
     pub done: TranslateDone,
 }
 
-fn str_at(obj: &Value, key: &str) -> String {
+pub(crate) fn str_at(obj: &Value, key: &str) -> String {
     obj.get(key)
         .and_then(Value::as_str)
         .unwrap_or("")
@@ -260,6 +260,10 @@ struct RequestsCore<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'stati
     state: Mutex<RequestsState>,
 }
 
+fn not_installed() -> AiError {
+    AiError::with_detail(ErrorKind::Network, "the AI sidecar is not installed")
+}
+
 /// Coordinates completion, translation, model-catalogue, and search-test calls over [`AiSidecarHost`].
 pub struct AiRequests<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> {
     core: Arc<RequestsCore<C, K>>,
@@ -333,6 +337,15 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
         None
     }
 
+    fn config(&self) -> Config {
+        self.core
+            .providers
+            .lock()
+            .expect("providers mutex")
+            .config()
+            .clone()
+    }
+
     pub fn host(&self) -> Option<WeakSidecarHost> {
         let cfg = {
             let guard = self.core.providers.lock().expect("providers mutex");
@@ -352,14 +365,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
             (wired, st.aliases.len() != before)
         };
         if changed {
-            let cfg = self
-                .core
-                .providers
-                .lock()
-                .expect("providers mutex")
-                .config()
-                .clone();
-            let _ = self.connect_with(&cfg);
+            let _ = self.connect_with(&self.config());
         }
         wired
     }
@@ -402,18 +408,9 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
             }
         }
 
-        let config = self
-            .core
-            .providers
-            .lock()
-            .expect("providers mutex")
-            .config()
-            .clone();
+        let config = self.config();
         let Some(host) = self.connect_with(&config) else {
-            sink(StreamEvent::Failed(AiError::with_detail(
-                ErrorKind::Network,
-                "the AI sidecar is not installed",
-            )));
+            sink(StreamEvent::Failed(not_installed()));
             return id;
         };
 
@@ -496,18 +493,9 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
             }
         }
 
-        let config = self
-            .core
-            .providers
-            .lock()
-            .expect("providers mutex")
-            .config()
-            .clone();
+        let config = self.config();
         let Some(host) = self.connect_with(&config) else {
-            (sink.done)(Err(AiError::with_detail(
-                ErrorKind::Network,
-                "the AI sidecar is not installed",
-            )));
+            (sink.done)(Err(not_installed()));
             return id;
         };
 
@@ -592,10 +580,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
             return;
         }
         let Some(host) = self.connect_with(&config) else {
-            done(Some(AiError::with_detail(
-                ErrorKind::Network,
-                "the AI sidecar is not installed",
-            )));
+            done(Some(not_installed()));
             return;
         };
         let weak = Arc::downgrade(&self.core);
@@ -628,23 +613,14 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
         key: String,
         done: Box<dyn FnOnce(Result<Vec<Model>, AiError>) + Send + 'static>,
     ) {
-        let mut config = self
-            .core
-            .providers
-            .lock()
-            .expect("providers mutex")
-            .config()
-            .clone();
+        let mut config = self.config();
         if let Some(existing) = config.providers.iter_mut().find(|p| p.id == provider.id) {
             *existing = provider.clone();
         } else {
             config.providers.push(provider.clone());
         }
         let Some(host) = self.connect_with(&config) else {
-            done(Err(AiError::with_detail(
-                ErrorKind::Network,
-                "the AI sidecar is not installed",
-            )));
+            done(Err(not_installed()));
             return;
         };
         let draft_gen = {
@@ -690,18 +666,9 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
         typed_key: Option<String>,
         done: Box<dyn FnOnce(Option<AiError>) + Send + 'static>,
     ) {
-        let config = self
-            .core
-            .providers
-            .lock()
-            .expect("providers mutex")
-            .config()
-            .clone();
+        let config = self.config();
         let Some(host) = self.connect_with(&config) else {
-            done(Some(AiError::with_detail(
-                ErrorKind::Network,
-                "the AI sidecar is not installed",
-            )));
+            done(Some(not_installed()));
             return;
         };
         let test_gen = {
@@ -743,13 +710,7 @@ impl<C: ConfigStore + Send + 'static, K: KeyStore + Send + 'static> AiRequests<C
         if cache_key.is_empty() {
             return;
         }
-        let config = self
-            .core
-            .providers
-            .lock()
-            .expect("providers mutex")
-            .config()
-            .clone();
+        let config = self.config();
         if config.provider(provider_id).is_none() {
             return;
         }

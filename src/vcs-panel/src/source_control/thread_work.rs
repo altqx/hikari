@@ -41,8 +41,14 @@ struct Found {
     by_plugin: bool,
 }
 
-fn failed(problem: VcsProblem, message: &str) -> VcsFailure {
+pub(super) fn failed(problem: VcsProblem, message: &str) -> VcsFailure {
     VcsFailure::new(problem, message)
+}
+
+fn is_allowed(root: &Path, confined_project: Option<&Path>) -> bool {
+    confined_project.is_none_or(|project| {
+        std::fs::canonicalize(root).is_ok_and(|root| root.starts_with(project))
+    })
 }
 
 pub(super) fn require_wanted(still_wanted: &StillWanted) -> Result<(), VcsFailure> {
@@ -243,14 +249,7 @@ fn find(asked: AskedGit, cx: &App) -> Result<Found, VcsFailure> {
     } else {
         None
     };
-    let allowed_repo = |repo_root: &Path| -> bool {
-        match &confined_project {
-            Some(canon_proj) => {
-                std::fs::canonicalize(repo_root).is_ok_and(|c| c.starts_with(canon_proj))
-            }
-            None => true,
-        }
-    };
+    let allowed_repo = |repo_root: &Path| is_allowed(repo_root, confined_project.as_deref());
     let root = if let Some(named) = &asked.repository {
         let named = known
             .iter()
@@ -409,11 +408,7 @@ async fn run(
         let roots = source_control.read_with(cx, |it, _| {
             it.repositories()
                 .iter()
-                .filter(|repo| {
-                    confined_project.as_ref().is_none_or(|canon_proj| {
-                        std::fs::canonicalize(&repo.root).is_ok_and(|c| c.starts_with(canon_proj))
-                    })
-                })
+                .filter(|repo| is_allowed(&repo.root, confined_project.as_deref()))
                 .map(|repo| json!(repo.root.to_string_lossy()))
                 .collect::<Vec<_>>()
         });

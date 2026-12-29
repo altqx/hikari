@@ -1,7 +1,4 @@
-use std::fmt::Write as _;
-use std::path::{Component, Path};
-
-use sha2::{Digest, Sha256};
+pub use hikari_settings::user_folder::{is_safe_relative_path, sha256_hex_bytes as sha256_hex};
 
 /// Maximum size in bytes accepted from an imported source file.
 pub const MAX_SOURCE_FILE_BYTES: usize = 16 * 1024 * 1024;
@@ -159,38 +156,4 @@ pub fn decode_settings_text(
     }
     out.evidence.decoded = out.text.is_some();
     out
-}
-
-/// Computes the lowercase hexadecimal SHA-256 digest of `bytes`.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex
-}
-
-/// Returns `true` when `path` is a safe forward-slash relative path containing only normal segments.
-pub fn is_safe_relative_path(path: &str) -> bool {
-    if path.is_empty()
-        || path.contains('\0')
-        || path.contains('\\')
-        || path.starts_with('/')
-        || path.ends_with('/')
-    {
-        return false;
-    }
-    let bytes = path.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return false;
-    }
-    let mut has_segment = false;
-    for comp in Path::new(path).components() {
-        match comp {
-            Component::Normal(_) => has_segment = true,
-            _ => return false,
-        }
-    }
-    has_segment
 }

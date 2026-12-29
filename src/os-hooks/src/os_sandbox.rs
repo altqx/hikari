@@ -9,10 +9,7 @@ use hikari_seams::{
     StartedProcess,
 };
 
-use crate::sandbox::{
-    ChildSetup, Coverage, LUA_NODES_PROFILE_NAME, Launcher, Network, PipedChild, Profile,
-    system_coverage,
-};
+use crate::sandbox::{ChildSetup, LUA_NODES_PROFILE_NAME, Launcher, PipedChild, system_coverage};
 
 /// The platform's sandbox for the AI component, its agents, and plugins with their programs.
 #[derive(Debug)]
@@ -42,35 +39,6 @@ impl ProcessHandle for Confined {
     }
 }
 
-fn network(allowed: bool) -> Network {
-    if allowed { Network::Any } else { Network::None }
-}
-
-fn reported(coverage: &Coverage) -> SandboxCoverage {
-    SandboxCoverage {
-        files: coverage.files,
-        network: coverage.network,
-        missing: coverage.missing.clone(),
-    }
-}
-
-impl From<&SandboxProfile> for Profile {
-    fn from(profile: &SandboxProfile) -> Self {
-        Self {
-            name: profile.name.clone(),
-            read_execute: profile.read_execute.clone(),
-            read: profile.read.clone(),
-            read_write: profile.read_write.clone(),
-            network: network(profile.network),
-            low_rights_helper: profile.low_rights_helper.clone(),
-        }
-    }
-}
-
-fn launcher(profile: &SandboxProfile) -> Launcher {
-    Launcher::new(profile.into())
-}
-
 /// The sandbox `hikari-lua-helper` runs Lua nodes in: its own folder and no network.
 pub fn lua_node_sandbox(helper: &Path) -> Sandbox {
     let helper = std::path::absolute(helper).unwrap_or_else(|_| helper.to_path_buf());
@@ -90,12 +58,12 @@ pub fn lua_node_sandbox(helper: &Path) -> Sandbox {
 }
 
 impl SandboxLauncher for OsSandbox {
-    fn system_coverage(&self, allowed: bool) -> SandboxCoverage {
-        reported(&system_coverage(network(allowed)))
+    fn system_coverage(&self, network: bool) -> SandboxCoverage {
+        system_coverage(network)
     }
 
     fn coverage(&self, profile: &SandboxProfile) -> SandboxCoverage {
-        reported(launcher(profile).coverage())
+        Launcher::new(profile.clone()).coverage().clone()
     }
 
     fn start(&self, profile: &SandboxProfile, start: &ProcessStart) -> io::Result<StartedProcess> {
@@ -104,7 +72,8 @@ impl SandboxLauncher for OsSandbox {
             environment: start.environment.clone(),
             working_directory: start.working_directory.clone(),
         };
-        let mut child = launcher(profile).start_piped(&start.program, &arguments, &setup)?;
+        let mut child =
+            Launcher::new(profile.clone()).start_piped(&start.program, &arguments, &setup)?;
         let missing = || io::Error::other("a standard stream wasn't piped");
         let stdin = child.stdin.take().ok_or_else(missing)?;
         let stdout = child.stdout.take().ok_or_else(missing)?;
@@ -119,7 +88,7 @@ impl SandboxLauncher for OsSandbox {
 
     #[cfg(windows)]
     fn open_pipe(&self, profile: &SandboxProfile) -> io::Result<Arc<dyn hikari_seams::AgentPipe>> {
-        let pipe = crate::AgentPipe::open(launcher(profile).container_sid())?;
+        let pipe = crate::AgentPipe::open(Launcher::new(profile.clone()).container_sid())?;
         Ok(Arc::new(pipe))
     }
 }

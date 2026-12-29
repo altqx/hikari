@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_os_hooks::{Network, OsSandbox, system_coverage};
+use hikari_os_hooks::{OsSandbox, system_coverage};
 use hikari_plugin_protocol::manifest::{Confinement, Manifest, Program, ProgramRun};
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::installer::{Installer, PluginFolders};
@@ -133,7 +133,7 @@ impl Drop for Fixture {
 }
 
 fn sandboxed_here() -> bool {
-    let coverage = system_coverage(Network::None);
+    let coverage = system_coverage(false);
     if !coverage.complete() {
         eprintln!(
             "SKIPPED: this machine can't enforce the sandbox: {}",

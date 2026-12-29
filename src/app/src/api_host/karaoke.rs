@@ -17,6 +17,7 @@ use hikari_automation_ui::AutomationRuntimeHandle;
 use hikari_document::DocumentId;
 use hikari_hss::{
     HssId, IncludeError, IncludeResolver, MAX_INCLUDED_FILES, is_absolute_path, parse_hss,
+    resolve_include_path,
 };
 use hikari_hss_generate::{DEFAULT_LUA_TIMEOUT, LuaPermission, Stop};
 use hikari_lua_protocol::{MacroSnapshot, ScriptState};
@@ -153,38 +154,6 @@ impl KaraokeHost for KaraokePort<'_> {
     fn lua_trust(&self) -> SharedLuaTrust {
         self.lua_trust.clone()
     }
-
-    fn align(&mut self, request: &AlignRequest) -> AlignResult {
-        let wanted = Wanted::Align {
-            request: request.clone(),
-            audio: self.audio.clone(),
-        };
-        match self.slow.borrow_mut().ask(wanted) {
-            Some(Done::Align(result)) => result,
-            _ => AlignResult::default(),
-        }
-    }
-}
-
-fn resolve_rel(base_file: &str, rel: &str) -> String {
-    let mut parts: Vec<&str> = match base_file.rsplit_once(['/', '\\']) {
-        Some((dir, _)) if !dir.is_empty() => dir.split(['/', '\\']).collect(),
-        _ => Vec::new(),
-    };
-    for seg in rel.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|p| *p != "..") {
-                    parts.pop();
-                } else {
-                    parts.push("..");
-                }
-            }
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
 }
 
 fn preload_includes(
@@ -217,7 +186,7 @@ fn preload_includes(
         {
             continue;
         }
-        let target = resolve_rel(&current, &raw_rel);
+        let target = resolve_include_path(&current, &raw_rel);
         if files.contains_key(&target) {
             continue;
         }
@@ -313,34 +282,7 @@ impl HssTemplateHost for HssTemplatePort<'_, '_> {
         &mut self,
         request: HssTemplateEvalRequest<'_>,
     ) -> Option<HssTemplateEvalOutcome> {
-        let Some(generators) =
-            self.trusted_generators(request.document, request.source, request.file_path)
-        else {
-            return Some(HssTemplateEvalOutcome::Untrusted);
-        };
-        let includes = preload_includes(request.source, request.file_path, request.resolver);
-        let file_path = request
-            .file_path
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("untitled.hss"));
-        let key = HssEvalKey {
-            file_path: file_path.clone(),
-            digest: hss_eval_digest(&file_path, request.source, &includes, None),
-            block_id: None,
-        };
-        let wanted = Wanted::HssTemplateEval {
-            key,
-            payload: Some(Box::new(HssTemplateEvalItem {
-                source: request.source.to_vec(),
-                file_path,
-                includes,
-                generators,
-            })),
-        };
-        match self.slow.borrow_mut().ask(wanted) {
-            Some(Done::HssTemplateEval(outcome)) => Some(outcome),
-            _ => None,
-        }
+        self.evaluate_templates_batch(&[request])?.pop()
     }
 
     fn evaluate_templates_batch(

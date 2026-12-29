@@ -7,7 +7,7 @@ use hikari_document::{
 use hikari_subtitle::{Arranged, GroupMarker, Line, LineId, LineVisibility};
 
 use crate::clipboard::{clipboard_rows, translation_mode};
-use crate::doc_ext::{edit_line_kept, edit_line_versioned, insert_shared_before};
+use crate::doc_ext::{edit_line, edit_line_versioned, insert_shared_before};
 
 fn is_description(session: &DocumentSession, id: LineId) -> bool {
     session
@@ -34,7 +34,7 @@ fn regroup(
     };
     match version {
         Some(v) => edit_line_versioned(doc, id, v, apply),
-        None => edit_line_kept(doc, id, apply),
+        None => edit_line(doc, id, apply),
     }
 }
 
@@ -171,46 +171,56 @@ pub fn make_groups(
     Ok(())
 }
 
+fn contents_and_level(
+    session: &DocumentSession,
+    description: LineId,
+) -> Result<(Vec<LineId>, usize), CommandRefusal> {
+    let document = session.document();
+    let line = document
+        .line(description)
+        .filter(|l| l.group == GroupMarker::Description)
+        .ok_or(CommandRefusal::Invalid)?;
+    Ok((group_contents(document, description), group_depth(line)))
+}
+
+fn change_markers(
+    session: &mut DocumentSession,
+    contents: &[LineId],
+    level: usize,
+    change: impl Fn(GroupMarker) -> GroupMarker,
+) -> Result<(), CommandRefusal> {
+    session.run_keeping_marks(Command::new(
+        b"Opening or closing tree",
+        session.revision(),
+        contents.iter().copied().collect(),
+        true,
+        |doc| {
+            contents.iter().all(|&id| {
+                regroup(doc, id, None, |m| {
+                    if let Some(slot) = m.get_mut(level) {
+                        *slot = change(*slot);
+                    }
+                })
+            })
+        },
+    ))
+}
+
 pub fn toggle_group(
     session: &mut DocumentSession,
     description: LineId,
 ) -> Result<(), CommandRefusal> {
-    if !is_description(session, description) {
-        return Err(CommandRefusal::Invalid);
-    }
-    let contents = group_contents(session.document(), description);
+    let (contents, level) = contents_and_level(session, description)?;
     if contents.is_empty() {
         return Err(CommandRefusal::Invalid);
     }
-    let level = group_depth(
-        session
-            .document()
-            .line(description)
-            .ok_or(CommandRefusal::Invalid)?,
-    );
-    let touches: BTreeSet<LineId> = contents.iter().copied().collect();
-    session.run_keeping_marks(Command::new(
-        b"Opening or closing tree",
-        session.revision(),
-        touches,
-        true,
-        |doc| {
-            for &id in &contents {
-                if !regroup(doc, id, None, |m| {
-                    if let Some(slot) = m.get_mut(level) {
-                        *slot = if *slot == GroupMarker::Closed {
-                            GroupMarker::Opened
-                        } else {
-                            GroupMarker::Closed
-                        };
-                    }
-                }) {
-                    return false;
-                }
-            }
-            true
-        },
-    ))?;
+    change_markers(session, &contents, level, |marker| {
+        if marker == GroupMarker::Closed {
+            GroupMarker::Opened
+        } else {
+            GroupMarker::Closed
+        }
+    })?;
     keep_active_shown(session, description);
     Ok(())
 }
@@ -237,16 +247,7 @@ pub fn remove_group(
     session: &mut DocumentSession,
     description: LineId,
 ) -> Result<(), CommandRefusal> {
-    if !is_description(session, description) {
-        return Err(CommandRefusal::Invalid);
-    }
-    let contents = group_contents(session.document(), description);
-    let level = group_depth(
-        session
-            .document()
-            .line(description)
-            .ok_or(CommandRefusal::Invalid)?,
-    );
+    let (contents, level) = contents_and_level(session, description)?;
     let mut touches: BTreeSet<LineId> = contents.iter().copied().collect();
     touches.insert(description);
     let version = session.next_change_version();
@@ -285,39 +286,12 @@ pub fn select_group(
     session: &mut DocumentSession,
     description: LineId,
 ) -> Result<(), CommandRefusal> {
-    if !is_description(session, description) {
-        return Err(CommandRefusal::Invalid);
-    }
-    let contents = group_contents(session.document(), description);
+    let (contents, level) = contents_and_level(session, description)?;
     if contents.is_empty() {
         return Err(CommandRefusal::Invalid);
     }
-    let level = group_depth(
-        session
-            .document()
-            .line(description)
-            .ok_or(CommandRefusal::Invalid)?,
-    );
     if any_closed_at(session, &contents, level) {
-        let touches: BTreeSet<LineId> = contents.iter().copied().collect();
-        session.run_keeping_marks(Command::new(
-            b"Opening or closing tree",
-            session.revision(),
-            touches,
-            true,
-            |doc| {
-                for &id in &contents {
-                    if !regroup(doc, id, None, |m| {
-                        if let Some(slot) = m.get_mut(level) {
-                            *slot = GroupMarker::Opened;
-                        }
-                    }) {
-                        return false;
-                    }
-                }
-                true
-            },
-        ))?;
+        change_markers(session, &contents, level, |_| GroupMarker::Opened)?;
     }
     let active = session
         .selection()

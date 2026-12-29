@@ -1,10 +1,12 @@
 use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 
+use hikari_override_tags::format_fixed;
 pub use hikari_shape::Point;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gradient::parse_text_pieces;
+use crate::gradient_geometry::{add, mul, sub};
 use crate::tag_lerp::parse_f64_prefix;
 
 const TABLE_STEPS: usize = 64;
@@ -22,30 +24,6 @@ const GAUSS_W: [f64; 5] = [
     0.478_628_670_499_366_5,
     0.236_926_885_056_189_1,
 ];
-
-#[inline]
-fn add(a: Point, b: Point) -> Point {
-    Point {
-        x: a.x + b.x,
-        y: a.y + b.y,
-    }
-}
-
-#[inline]
-fn sub(a: Point, b: Point) -> Point {
-    Point {
-        x: a.x - b.x,
-        y: a.y - b.y,
-    }
-}
-
-#[inline]
-fn mul(a: Point, k: f64) -> Point {
-    Point {
-        x: a.x * k,
-        y: a.y * k,
-    }
-}
 
 #[inline]
 fn norm(a: Point) -> f64 {
@@ -107,17 +85,6 @@ fn positional(name: &str, drop_rotation: bool) -> bool {
         return true;
     }
     drop_rotation && matches!(name, "frz" | "fr")
-}
-
-fn format_number(value: f64) -> String {
-    let mut s = format!("{value:.3}");
-    while s.ends_with('0') {
-        s.pop();
-    }
-    if s.ends_with('.') {
-        s.pop();
-    }
-    if s == "-0" { "0".to_owned() } else { s }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -463,49 +430,14 @@ pub fn units(text: &str, mut measure: impl FnMut(&str) -> f64, drop_rotation: bo
         let bytes = text_str.as_bytes();
         let mut at = 0;
         while at < bytes.len() {
-            if bytes[at] == b'\\'
-                && at + 1 < bytes.len()
-                && matches!(bytes[at + 1], b'N' | b'n' | b'h')
-            {
-                let w = if tags.is_empty() {
-                    measure(" ")
-                } else {
-                    raw_buf.clear();
-                    raw_buf.push('{');
-                    raw_buf.push_str(&tags);
-                    raw_buf.push_str("} ");
-                    measure(&raw_buf)
-                };
-                out.push(Unit {
-                    tags: tags.clone(),
-                    text: " ".to_owned(),
-                    width: w,
-                    space: true,
-                });
-                at += 2;
-                continue;
-            }
-            if bytes[at] == b' ' {
-                let w = if tags.is_empty() {
-                    measure(" ")
-                } else {
-                    raw_buf.clear();
-                    raw_buf.push('{');
-                    raw_buf.push_str(&tags);
-                    raw_buf.push_str("} ");
-                    measure(&raw_buf)
-                };
-                out.push(Unit {
-                    tags: tags.clone(),
-                    text: " ".to_owned(),
-                    width: w,
-                    space: true,
-                });
-                at += 1;
-                continue;
-            }
-            let next_len = text_str[at..].graphemes(true).next().map_or(1, str::len);
-            let shown = &text_str[at..at + next_len];
+            let (shown, space, advance) = match bytes[at..] {
+                [b'\\', b'N' | b'n' | b'h', ..] => (" ", true, 2),
+                [b' ', ..] => (" ", true, 1),
+                _ => {
+                    let len = text_str[at..].graphemes(true).next().map_or(1, str::len);
+                    (&text_str[at..at + len], false, len)
+                }
+            };
             let w = if tags.is_empty() {
                 measure(shown)
             } else {
@@ -520,9 +452,9 @@ pub fn units(text: &str, mut measure: impl FnMut(&str) -> f64, drop_rotation: bo
                 tags: tags.clone(),
                 text: shown.to_owned(),
                 width: w,
-                space: false,
+                space,
             });
-            at += next_len;
+            at += advance;
         }
     }
     out
@@ -626,12 +558,12 @@ pub fn glyph_text(unit: &Unit, placed: &Placed, rotate: bool) -> String {
     let mut out = format!(
         "{{{}\\an2\\pos({},{})",
         unit.tags,
-        format_number(placed.at.x),
-        format_number(placed.at.y)
+        format_fixed(placed.at.x, 3),
+        format_fixed(placed.at.y, 3)
     );
     if rotate {
         out.push_str("\\frz");
-        out.push_str(&format_number(placed.rotation));
+        out.push_str(&format_fixed(placed.rotation, 3));
     }
     out.push('}');
     out.push_str(&unit.text);

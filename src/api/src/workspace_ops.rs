@@ -11,10 +11,9 @@ use hikari_hss_compile::{
     CompileFailure, ProblemKind, compile_source_with_resolver, document_for_export,
 };
 use hikari_hss_session::HssBinding;
-use hikari_override_tags::{TagName, TokenKind, tokenize_bytes};
+use hikari_override_tags::{TagName, TokenKind, tokenize_bytes, without_override_blocks};
 use hikari_subtitle::{
-    AttachmentKind, LineId, SharedLine, SubtitleFormat, attachments, decode_styles,
-    style_raw_fields,
+    AttachmentKind, LineId, SharedLine, attachments, decode_styles, style_raw_fields,
 };
 use hikari_tools::export_steps::fix_unknown_styles;
 use hikari_tools::matrix_conversion::MatrixConversion;
@@ -25,17 +24,19 @@ use hikari_tools::script_resolution::Resolution;
 use hikari_workspace::is_video_extension;
 use serde_json::{Map, Value, json};
 
+use crate::document_ops::format_name;
 use crate::effects_ops::refusal_error;
 use crate::file_ops::{
-    KeptInFolder, check_write_place, granted_folder, may_read, open_in_a_tab, project_folder,
+    AUDIO_EXTENSIONS, KeptInFolder, canonical_or_raw, check_write_place, granted_folder, inside,
+    may_read, open_in_a_tab, project_folder,
 };
-use crate::folder::{path_inside, reserved_on_windows, weakly_canonical};
+use crate::folder::reserved_on_windows;
 use crate::host::{ApiHost, OpenDocumentOutcome, ProjectState, ReloadDocumentOutcome, StagedFile};
 use crate::hss_patch_ops::{ConfinedIncludeResolver, DenyIncludeResolver};
-use crate::operations::{can_see_document, resolve_document};
+use crate::operations::{can_see_document, finish_edit, resolve_document};
 use crate::registry::{
-    Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, err_with, errors, fail,
-    fail_with,
+    Api, ApiError, ApiResult, Caller, GrantedFolder, PROJECT_FOLDER_HANDLE, bad_param, err_with,
+    errors, fail, fail_with,
 };
 
 const DEFAULT_LIST_DEPTH: usize = 3;
@@ -50,29 +51,6 @@ const SUBTITLE_EXTENSIONS: [&str; 14] = [
     "hss", "ass", "ssa", "srt", "vtt", "sub", "txt", "mpl", "lrc", "krc", "qrc", "ttml", "ytt",
     "srv3",
 ];
-
-const AUDIO_EXTENSIONS: [&str; 13] = [
-    "wav", "mp3", "flac", "ogg", "opus", "m4a", "aac", "ac3", "eac3", "dts", "wma", "mka", "aiff",
-];
-
-fn bad_param(pointer: &str, why: &str) -> Box<ApiError> {
-    err_with(
-        errors::INVALID_PARAMS,
-        format!("Parameter {pointer}: {why}."),
-        json!({ "pointer": pointer }),
-    )
-}
-
-fn format_name(format: SubtitleFormat) -> &'static str {
-    match format {
-        SubtitleFormat::Ass => "ass",
-        SubtitleFormat::Srt => "srt",
-        SubtitleFormat::TmPlayer => "tmplayer",
-        SubtitleFormat::MicroDvd => "microdvd",
-        SubtitleFormat::Mpl2 => "mpl2",
-        SubtitleFormat::PlainText => "text",
-    }
-}
 
 fn document_kind(session: &DocumentSession, plugin_format: Option<&str>) -> String {
     if HssBinding::of(session.document()).is_some() {
@@ -178,11 +156,6 @@ pub(crate) fn reject_symlink_components(root: &Path, relative: &str) -> Result<(
     Ok(())
 }
 
-fn canonical_or_raw(path: &str) -> PathBuf {
-    let p = Path::new(path);
-    weakly_canonical(p).unwrap_or_else(|_| p.to_path_buf())
-}
-
 fn visible_project_state(host: &ApiHost<'_>, caller: &Caller) -> Option<ProjectState> {
     if !caller.project.is_empty() {
         let caller_canon = canonical_or_raw(&caller.project);
@@ -242,12 +215,6 @@ fn file_category(path: &Path) -> &'static str {
     } else {
         "other"
     }
-}
-
-fn is_subtitle_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| SUBTITLE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
 fn safe_media_path(
@@ -569,13 +536,7 @@ pub(crate) fn op_project_list_files(
     let clean_rel = validate_relative_path("/path", raw_path, true, false)?;
     let root = Path::new(&folder.path);
     reject_symlink_components(root, &clean_rel)?;
-    let start_real = path_inside(root, &clean_rel).map_err(|why| {
-        err_with(
-            errors::NOT_GRANTED,
-            format!("\"{clean_rel}\": {why}."),
-            json!({ "path": clean_rel }),
-        )
-    })?;
+    let start_real = inside(&folder, &clean_rel)?;
     let canon_root = fs::canonicalize(root).map_err(|_| {
         err_with(
             errors::NOT_FOUND,
@@ -715,15 +676,8 @@ pub(crate) fn op_project_open_document(
                 .unwrap_or(PROJECT_FOLDER_HANDLE);
             let folder = granted_folder(api, host, caller, folder_handle)?;
             let clean_rel = validate_relative_path("/path", raw_path, false, false)?;
-            let root = Path::new(&folder.path);
-            reject_symlink_components(root, &clean_rel)?;
-            let real = path_inside(root, &clean_rel).map_err(|why| {
-                err_with(
-                    errors::NOT_GRANTED,
-                    format!("\"{clean_rel}\": {why}."),
-                    json!({ "path": clean_rel }),
-                )
-            })?;
+            reject_symlink_components(Path::new(&folder.path), &clean_rel)?;
+            let real = inside(&folder, &clean_rel)?;
             let meta = fs::symlink_metadata(&real).map_err(|_| {
                 err_with(
                     errors::NOT_FOUND,
@@ -755,7 +709,7 @@ pub(crate) fn op_project_open_document(
                     json!({ "path": clean_rel }),
                 );
             }
-            if !is_subtitle_path(&real) {
+            if file_category(&real) != "subtitle" {
                 return fail_with(
                     errors::REFUSED,
                     format!("\"{clean_rel}\" does not have a supported subtitle file extension."),
@@ -1120,14 +1074,14 @@ pub(crate) fn op_document_resample(
         return Ok(build_result(current_rev, false));
     }
 
-    let new_rev = {
+    let (new_rev, before, previous) = {
         let Some(docs) = host.documents.as_deref_mut() else {
             return fail(errors::UNAVAILABLE, "No documents are available.");
         };
         let Some(session) = docs.session_mut(id) else {
             return fail(errors::NOT_FOUND, "The Document was closed.");
         };
-        let before_for_review = caller.reviewed.then(|| session.document().clone());
+        let before = caller.reviewed.then(|| session.document().clone());
         let previous = session.content_id();
         let opts = ResampleOptions {
             stretch,
@@ -1141,43 +1095,11 @@ pub(crate) fn op_document_resample(
         if let Err(refusal) = change_resolution(session, from, to, do_resample, opts) {
             return refusal_error(refusal, session);
         }
-        if caller.reviewed
-            && let (Some(review), Some(before_ref)) =
-                (host.review.as_deref_mut(), before_for_review.as_ref())
-        {
-            review.record_document_edit(
-                id,
-                &caller.id,
-                &caller.label,
-                &step_name,
-                before_ref,
-                previous,
-                session,
-            );
-        }
-        let rev = session.revision();
-        docs.committed(id);
-        rev
+        (session.revision(), before, previous)
     };
 
-    api.document_changed(host, id);
+    finish_edit(api, host, caller, id, &step_name, before, previous);
     Ok(build_result(new_rev, true))
-}
-
-fn strip_override_blocks(input: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    let mut i = 0;
-    while i < input.len() {
-        if input[i] == b'{'
-            && let Some(close) = input[i + 1..].iter().position(|&b| b == b'}')
-        {
-            i = i + 1 + close + 1;
-            continue;
-        }
-        out.push(input[i]);
-        i += 1;
-    }
-    out
 }
 
 fn starts_drawing(scale: &[u8]) -> bool {
@@ -1294,17 +1216,11 @@ pub(crate) fn op_document_export(
     }
     let root = Path::new(&folder.path);
     reject_symlink_components(root, &clean_rel)?;
-    let real = path_inside(root, &clean_rel).map_err(|why| {
-        err_with(
-            errors::NOT_GRANTED,
-            format!("\"{clean_rel}\": {why}."),
-            json!({ "path": clean_rel }),
-        )
-    })?;
+    let real = inside(&folder, &clean_rel)?;
     if !format_matches_extension(export_format, &real) {
         return Err(bad_param(
             "/path",
-            &format!("output file extension must match format \"{format_str}\""),
+            format!("output file extension must match format \"{format_str}\""),
         ));
     }
     if let Some(kept) = KeptInFolder::new(host, caller, &folder) {
@@ -1531,7 +1447,7 @@ pub(crate) fn op_document_export(
     if strip_empty {
         let before_count = working_doc.lines().count();
         working_doc.remove_lines_if(|line| {
-            let visible = strip_override_blocks(&line.text);
+            let visible = without_override_blocks(&line.text);
             is_blank_bytes(&visible)
         });
         filter_empty_removed = before_count.saturating_sub(working_doc.lines().count());

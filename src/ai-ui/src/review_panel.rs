@@ -6,11 +6,12 @@ use gpui::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, list, prelude::FluentBuilder as _, px, size,
 };
+use hikari_ai::file_diff::{FileDiff, FileDiffKind};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_document::DocumentId;
-use hikari_i18n::FluentArgs;
+use hikari_i18n::{FluentArgs, data_size};
 use hikari_shell::controls::{
-    Button, ButtonKind, HkTooltip as _, ScrollBar, ToolButton, control_scope,
+    Button, ButtonKind, HkTooltip as _, ScrollBar, ToolButton, control_scope, theme_icon,
 };
 use hikari_shell::{
     EmptyStateView, I18nEntity, I18nHandle, LocaleChanged, MessageBoxSpec, MessageHost,
@@ -21,12 +22,11 @@ use hikari_theme::{Colour, ThemeMetrics, UiFontStyled as _};
 
 use crate::direction::{flow_row, padded};
 use crate::review::{
-    AiReviewHub, FileDiffLineKind, KeptFile, PANEL_REVIEW, ReviewChangeRow, ReviewElsewhereRow,
-    ReviewFileDetail, ReviewFileDiff, ReviewFileRow, ReviewHubAsk, ReviewHubChanged,
-    ReviewItemDetail, ReviewItemRow, ReviewItemTitle, ReviewRows, ReviewTurnRow,
-    formatted_data_size,
+    AiReviewHub, KeptFile, PANEL_REVIEW, ReviewChangeRow, ReviewElsewhereRow, ReviewFileDetail,
+    ReviewFileRow, ReviewHubAsk, ReviewHubChanged, ReviewItemDetail, ReviewItemRow,
+    ReviewItemTitle, ReviewRows, ReviewTurnRow,
 };
-use crate::widgets::{ICON_PX, hairline, item_row, question, themed_icon, tnum};
+use crate::widgets::{ICON_PX, hairline, item_row, question, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(crate) fn files_not_kept_message(cx: &App) -> MessageBoxSpec {
@@ -151,7 +151,7 @@ pub struct ReviewPanelView {
     list: ListState,
     confirming: Option<Confirming>,
     open_file: Option<u64>,
-    open_diff: Option<ReviewFileDiff>,
+    open_diff: Option<FileDiff>,
     keeping_file: Option<u64>,
     messages: Option<Entity<MessageHost>>,
     _subs: Vec<Subscription>,
@@ -579,7 +579,7 @@ impl ReviewPanelView {
             .when(open, |row| row.bg(colour_to_rgba(roles.select())))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(file_id, cx)))
             .child(stripe(stripe_ink))
-            .child(themed_icon(icon, ICON_PX, window, cx))
+            .child(theme_icon(icon, ICON_PX, true, window, cx))
             .child(
                 div()
                     .flex_1()
@@ -648,7 +648,7 @@ impl ReviewPanelView {
             .w_full()
             .items_center()
             .gap(px(6.0))
-            .child(themed_icon("checkpoint", ICON_PX, window, cx))
+            .child(theme_icon("checkpoint", ICON_PX, true, window, cx))
             .child(
                 div()
                     .flex_shrink_0()
@@ -753,7 +753,7 @@ fn stripe(ink: Colour) -> Div {
         .bg(colour_to_rgba(ink))
 }
 
-fn file_diff(diff: &ReviewFileDiff, cx: &App) -> Div {
+fn file_diff(diff: &FileDiff, cx: &App) -> Div {
     let roles = active_theme(cx).roles;
     let pane = div()
         .ml(px(10.0))
@@ -771,23 +771,24 @@ fn file_diff(diff: &ReviewFileDiff, cx: &App) -> Div {
                 .child(tr_cx(cx, "review-not-a-text-file-or")),
         );
     }
-    pane.children(diff.lines.iter().map(|(kind, text)| {
+    pane.children(diff.shown.iter().map(|shown| {
         let line = div().w_full().truncate().mono_font(cx);
-        let ink = match kind {
-            FileDiffLineKind::Same | FileDiffLineKind::Gap => roles.muted(),
-            FileDiffLineKind::Removed | FileDiffLineKind::Added => roles.text(),
+        let ink = match shown.kind {
+            FileDiffKind::Same | FileDiffKind::Gap => roles.muted(),
+            FileDiffKind::Removed | FileDiffKind::Added => roles.text(),
         };
         let line = line.text_color(colour_to_rgba(ink));
-        match kind {
-            FileDiffLineKind::Same => line.child(SharedString::from(text.clone())),
-            FileDiffLineKind::Gap => line.child("⋯"),
-            FileDiffLineKind::Removed => line
+        let text = SharedString::from(shown.text.clone());
+        match shown.kind {
+            FileDiffKind::Same => line.child(text),
+            FileDiffKind::Gap => line.child("⋯"),
+            FileDiffKind::Removed => line
                 .bg(colour_to_rgba(roles.danger().with_alpha(56)))
                 .line_through()
-                .child(SharedString::from(text.clone())),
-            FileDiffLineKind::Added => line
+                .child(text),
+            FileDiffKind::Added => line
                 .bg(colour_to_rgba(roles.success().with_alpha(56)))
-                .child(SharedString::from(text.clone())),
+                .child(text),
         }
     }))
 }
@@ -821,11 +822,11 @@ pub(crate) fn file_detail_text(detail: &ReviewFileDetail, cx: &App) -> SharedStr
     let mut args = FluentArgs::new();
     match detail {
         ReviewFileDetail::ChangedBytes(bytes) => {
-            args.set("arg1", formatted_data_size(*bytes));
+            args.set("arg1", data_size(*bytes as i64));
             tr_fmt_cx(cx, "review-changed", &args)
         }
         ReviewFileDetail::NewBytes(bytes) => {
-            args.set("arg1", formatted_data_size(*bytes));
+            args.set("arg1", data_size(*bytes as i64));
             tr_fmt_cx(cx, "review-new-file", &args)
         }
         ReviewFileDetail::NewLines(lines) => {

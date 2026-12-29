@@ -1,16 +1,19 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
+use std::str::FromStr;
 
 use hikari_settings::write_file_atomically;
+pub use hikari_telemetry::analytics::{
+    FREEZE_RENDER_THREAD_TYPE, FREEZE_TYPE, MAX_CRASH_FRAMES as STRICT_MAX_FRAMES, SLOW_START_TYPE,
+};
+use hikari_telemetry::analytics::{
+    is_debug_id, matches_address, matches_exception_type, matches_module, matches_version,
+};
 
 pub const CRASH_FORMAT_HEADER: &str = "hikari-crash 1";
 
-pub const FREEZE_TYPE: &str = "APP_HANG";
-pub const FREEZE_RENDER_THREAD_TYPE: &str = "APP_HANG_RENDER_THREAD";
-pub const SLOW_START_TYPE: &str = "APP_SLOW_START";
 pub const RUST_PANIC_TYPE: &str = "RUST_PANIC";
-pub const STRICT_MAX_FRAMES: usize = 32;
 
 pub const DIAGNOSIS_BUSY: &str = "busy";
 pub const DIAGNOSIS_STARVED: &str = "starved";
@@ -100,21 +103,6 @@ pub fn diagnose_freeze(
         return Some(DIAGNOSIS_STARVED);
     }
     Some(DIAGNOSIS_BLOCKED)
-}
-
-/// Returns whether `s` matches lowercase symbolic debug ID format (`uuid` or `uuid-age`).
-pub fn is_debug_id(s: &str) -> bool {
-    if !s.is_ascii() || s.len() < 36 || !matches_uuid_lower(&s[..36]) {
-        return false;
-    }
-    let rest = &s[36..];
-    if rest.is_empty() {
-        return true;
-    }
-    let Some(tail) = rest.strip_prefix('-') else {
-        return false;
-    };
-    (1..=8).contains(&tail.len()) && tail.bytes().all(is_hex_lower)
 }
 
 /// Computes a freeze's `$exception_fingerprint`: type, phase, diagnosis, and top HikariSub frame
@@ -249,7 +237,7 @@ pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
                 rec.version = val.to_owned();
             }
             "type" => {
-                if !matches_record_type(val) {
+                if !matches_exception_type(val) {
                     return None;
                 }
                 rec.record_type = val.to_owned();
@@ -262,14 +250,7 @@ pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
             }
             "seconds" => {
                 has_freeze_field = true;
-                if !val.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                let secs: u64 = val.parse().ok()?;
-                if secs > 1_000_000_000 {
-                    return None;
-                }
-                rec.seconds = Some(secs);
+                rec.seconds = Some(parse_count(val, 1_000_000_000)?);
             }
             "phase" => {
                 has_freeze_field = true;
@@ -280,14 +261,7 @@ pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
             }
             "cpu-ms" => {
                 has_freeze_field = true;
-                if !val.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                let v: i64 = val.parse().ok()?;
-                if !(0..=1_000_000_000).contains(&v) {
-                    return None;
-                }
-                rec.cpu_ms = Some(v);
+                rec.cpu_ms = Some(parse_count(val, 1_000_000_000)?);
             }
             "load" => {
                 has_freeze_field = true;
@@ -302,25 +276,11 @@ pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
             }
             "memory-stall-ms" => {
                 has_freeze_field = true;
-                if !val.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                let v: i64 = val.parse().ok()?;
-                if !(0..=1_000_000_000).contains(&v) {
-                    return None;
-                }
-                rec.memory_stall_ms = Some(v);
+                rec.memory_stall_ms = Some(parse_count(val, 1_000_000_000)?);
             }
             "memory-load" => {
                 has_freeze_field = true;
-                if !val.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                let v: i32 = val.parse().ok()?;
-                if !(0..=100).contains(&v) {
-                    return None;
-                }
-                rec.memory_load = Some(v);
+                rec.memory_load = Some(parse_count(val, 100)?);
             }
             "diagnosis" => {
                 has_freeze_field = true;
@@ -333,33 +293,7 @@ pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
                 if key == "render-frame" {
                     has_freeze_field = true;
                 }
-                let parts: Vec<&str> = val.split(' ').collect();
-                if parts.len() != 2 && parts.len() != 4 {
-                    return None;
-                }
-                let module = parts[0];
-                let offset_str = parts[1];
-                if !matches_module(module) || !matches_hex_addr(offset_str) {
-                    return None;
-                }
-                let offset = u64::from_str_radix(offset_str.strip_prefix("0x")?, 16).ok()?;
-                let (base, debug_id) = if parts.len() == 4 {
-                    let base_str = parts[2];
-                    let id_str = parts[3];
-                    if module == "other" || !matches_hex_addr(base_str) || !is_debug_id(id_str) {
-                        return None;
-                    }
-                    let b = u64::from_str_radix(base_str.strip_prefix("0x")?, 16).ok()?;
-                    (Some(b), Some(id_str.to_owned()))
-                } else {
-                    (None, None)
-                };
-                let frame = CrashFrame {
-                    module: module.to_owned(),
-                    offset,
-                    base,
-                    debug_id,
-                };
+                let frame = parse_frame(&val.split(' ').collect::<Vec<_>>())?;
                 let target = if key == "frame" {
                     &mut rec.frames
                 } else {
@@ -395,74 +329,37 @@ pub fn parse_strict_crash_record(text: &str) -> Option<CrashRecord> {
     Some(rec)
 }
 
-pub(crate) fn is_hex_lower(b: u8) -> bool {
-    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+fn parse_count<T: FromStr + PartialOrd>(text: &str, max: T) -> Option<T> {
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<T>().ok().filter(|count| *count <= max)
 }
 
-pub(crate) fn matches_uuid_lower(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.len() != 36 {
-        return false;
+fn parse_address(text: &str) -> Option<u64> {
+    if !matches_address(text) {
+        return None;
     }
-    for (i, &b) in bytes.iter().enumerate() {
-        if matches!(i, 8 | 13 | 18 | 23) {
-            if b != b'-' {
-                return false;
-            }
-        } else if !is_hex_lower(b) {
-            return false;
+    u64::from_str_radix(text.strip_prefix("0x")?, 16).ok()
+}
+
+pub(crate) fn parse_frame(parts: &[&str]) -> Option<CrashFrame> {
+    match *parts {
+        [module, offset] if matches_module(module) => {
+            Some(CrashFrame::plain(module, parse_address(offset)?))
         }
-    }
-    true
-}
-
-pub(crate) fn matches_module(s: &str) -> bool {
-    (1..=80).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-'))
-}
-
-pub(crate) fn matches_hex_addr(s: &str) -> bool {
-    let Some(hex) = s.strip_prefix("0x") else {
-        return false;
-    };
-    (1..=16).contains(&hex.len()) && hex.bytes().all(is_hex_lower)
-}
-
-pub(crate) fn matches_version(s: &str) -> bool {
-    let (core, suffix) = match s.find(['-', '+']) {
-        Some(pos) => (&s[..pos], Some(&s[pos + 1..])),
-        None => (s, None),
-    };
-    let mut parts = core.split('.');
-    for _ in 0..3 {
-        let Some(p) = parts.next() else {
-            return false;
-        };
-        if !(1..=4).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit()) {
-            return false;
+        [module, offset, base, debug_id]
+            if matches_module(module) && module != "other" && is_debug_id(debug_id) =>
+        {
+            Some(CrashFrame::named(
+                module,
+                parse_address(offset)?,
+                parse_address(base)?,
+                debug_id,
+            ))
         }
+        _ => None,
     }
-    if parts.next().is_some() {
-        return false;
-    }
-    if let Some(suf) = suffix
-        && (!(1..=24).contains(&suf.len())
-            || !suf.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.'))
-    {
-        return false;
-    }
-    true
-}
-
-pub(crate) fn matches_record_type(s: &str) -> bool {
-    if let Some(rest) = s.strip_prefix("SIG") {
-        return (2..=6).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_uppercase());
-    }
-    if let Some(hex) = s.strip_prefix("0x") {
-        return (1..=8).contains(&hex.len()) && hex.bytes().all(is_hex_lower);
-    }
-    (4..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
 }
 
 fn matches_load(s: &str) -> bool {

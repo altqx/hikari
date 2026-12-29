@@ -35,9 +35,9 @@ use hikari_dock::{
     DockArea, DockError, DockEvent, DockLabels, DockLayout, DockPanelEntry, DockPlacement,
     DockWorkspace, DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig,
     InsertTarget, MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId,
-    Placement, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState,
-    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness, is_plugin_panel,
-    layout_least, shown_sizes,
+    Placement, Reach, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge,
+    SideBarFrameState, SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
+    is_plugin_panel, layout_least, middle_bounds, node_rect, resized_slot, shown_sizes,
 };
 use hikari_node_panel::NodeEffects;
 use hikari_panel_video::active_video_panel;
@@ -976,7 +976,7 @@ fn open_at_first_place(
 ) {
     let catalog = dock.read(cx).catalog().clone();
     let area = dock.read(cx).dock_area().clone();
-    let least = panel_least_map(dock.read(cx), cx);
+    let least = dock.read(cx).panel_least_sizes(cx);
     let anchor_of = |name: &str, cx: &App| catalog.get(name).map(|e| e.panel_id(cx));
     let name = entry.name().to_owned();
     let plugin_area = is_plugin_panel(&name).then(|| entry.meta().preferred_placement);
@@ -990,7 +990,7 @@ fn open_at_first_place(
         .filter_map(|other| anchor_of(other, cx))
         .collect();
     area.update(cx, |area, cx| {
-        let container = placement_container_size(area, DockPlacement::Center);
+        let middle = middle_bounds(area);
         let panel_id = entry.panel_id(cx);
         if name == ids::AUDIO
             && let Some(editor) = editor
@@ -1007,8 +1007,8 @@ fn open_at_first_place(
             } else if name == ids::AUDIO
                 && let Some(node) = editor.and_then(node_of)
             {
-                let height = node_size_in_tree(tree.root(), node, container)
-                    .map_or(0.0, |size| f32::from(size.height));
+                let height = node_rect(tree.root(), node, middle)
+                    .map_or(0.0, |rect| f32::from(rect.size.height));
                 let above = groups_above(tree, node, &[original]);
                 FirstPlace::Beside(Slot {
                     node: above.last().copied().unwrap_or(node),
@@ -1061,8 +1061,10 @@ fn open_at_first_place(
                 FirstPlace::TabOf(column)
             } else {
                 let node = grid_node.unwrap_or_else(|| tree.root().id());
-                let room = node_size_in_tree(tree.root(), node, container)
-                    .map_or(container.width, |size| size.width);
+                let room = node_rect(tree.root(), node, middle)
+                    .unwrap_or(middle)
+                    .size
+                    .width;
                 let own = least
                     .get(&panel_id)
                     .map_or(TAB_GROUP_LEAST, |size| f32::from(size.width));
@@ -1132,14 +1134,14 @@ fn make_room_above_low_editor(
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
-    let container = placement_container_size(area, DockPlacement::Center);
+    let middle = middle_bounds(area);
     let grown = area.layout(DockPlacement::Center).and_then(|tree| {
         let node = tree.find_panel_node(editor)?;
-        let height = f32::from(node_size_in_tree(tree.root(), node, container)?.height);
+        let height = f32::from(node_rect(tree.root(), node, middle)?.size.height);
         let alone = groups_above(tree, node, &[original]).is_empty();
         (alone && height < EDITOR_NATURAL_HEIGHT).then_some(())?;
         let wanted = EDITOR_NATURAL_HEIGHT + AUDIO_ABOVE_LOW_EDITOR;
-        resize_in_tree(tree, node, Axis::Vertical, wanted, container, least)
+        resize_in_tree(tree, node, Axis::Vertical, wanted, middle.size, least)
     });
     if let Some((split, sizes)) = grown {
         area.set_split_sizes(split, sizes, window, cx);
@@ -1179,18 +1181,18 @@ fn split_left_of_column(
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
-    let container = placement_container_size(area, DockPlacement::Center);
+    let middle = middle_bounds(area);
     let Some((width, heights, rows, groups)) =
         area.layout(DockPlacement::Center).and_then(|tree| {
             let (top, rest) = column.split_first()?;
-            let width = node_size_in_tree(tree.root(), *top, container)?.width;
+            let width = node_rect(tree.root(), *top, middle)?.size.width;
             let heights: Vec<f32> = column
                 .iter()
-                .filter_map(|node| node_size_in_tree(tree.root(), *node, container))
-                .map(|size| f32::from(size.height))
+                .filter_map(|node| node_rect(tree.root(), *node, middle))
+                .map(|rect| f32::from(rect.size.height))
                 .collect();
             let rows =
-                joined_slots(tree, *top, Placement::Top, container).map(|(_, ix, mut rows)| {
+                joined_slots(tree, *top, Placement::Top, middle.size).map(|(_, ix, mut rows)| {
                     rows.splice(ix..ix + column.len(), [heights.iter().sum()]);
                     rows
                 });
@@ -1245,7 +1247,7 @@ fn split_left_of_column(
         let split = area.layout(DockPlacement::Center).and_then(|tree| {
             let node = member.or_else(|| tree.find_panel_node(panel))?;
             let mut found = None;
-            find_deepest_split(tree.root(), node, Axis::Vertical, container, &mut found);
+            find_deepest_split(tree.root(), node, Axis::Vertical, middle.size, &mut found);
             found
         });
         if let (Some((split, ..)), Some(sizes)) = (split, sizes) {
@@ -1323,10 +1325,10 @@ fn split_beside(
     } = slot;
     let axis = side.axis();
     let before = matches!(side, Placement::Left | Placement::Top);
-    let container = placement_container_size(area, DockPlacement::Center);
+    let middle = middle_bounds(area);
     let (joined, room) = area.layout(DockPlacement::Center).map(|tree| {
-        let room = node_size_in_tree(tree.root(), node, container);
-        (joined_slots(tree, node, side, container), room)
+        let room = node_rect(tree.root(), node, middle);
+        (joined_slots(tree, node, side, middle.size), room)
     })?;
     area.move_panel(
         panel,
@@ -1340,14 +1342,14 @@ fn split_beside(
     );
     let (ix, mut slots) = match &joined {
         Some((_, ix, slots)) => (*ix, slots.clone()),
-        None => (0, vec![f32::from(room?.along(axis))]),
+        None => (0, vec![f32::from(room?.size.along(axis))]),
     };
     let at = if before { ix } else { ix + 1 };
     slots.insert(at, 0.0);
     let edit = area.layout(DockPlacement::Center).and_then(|tree| {
         let own = tree.find_panel_node(panel)?;
         let mut found = None;
-        find_deepest_split(tree.root(), own, axis, container, &mut found);
+        find_deepest_split(tree.root(), own, axis, middle.size, &mut found);
         let (split, own_ix, _) = found?;
         let PaneRef::Split { children, .. } = tree.find_node(split)?.kind() else {
             return None;
@@ -1385,7 +1387,7 @@ fn tab_when_too_tight(
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) -> bool {
-    let container = placement_container_size(area, DockPlacement::Center);
+    let container = middle_bounds(area).size;
     let nearest = area.layout(DockPlacement::Center).and_then(|tree| {
         let root = tree.root();
         let fits = [Axis::Horizontal, Axis::Vertical]
@@ -1432,16 +1434,9 @@ fn group_places(node: &PaneNode, bounds: Bounds<Pixels>, out: &mut Vec<(NodeId, 
     let mut origin = bounds.origin;
     let resolved = shown_sizes(sizes, f32::from(bounds.size.along(axis)));
     for (child, extent) in children.iter().zip(resolved) {
-        let mut child_size = bounds.size;
-        match axis {
-            Axis::Horizontal => child_size.width = px(extent),
-            Axis::Vertical => child_size.height = px(extent),
-        }
+        let child_size = bounds.size.apply_along(axis, |_| px(extent));
         group_places(child, Bounds::new(origin, child_size), out);
-        match axis {
-            Axis::Horizontal => origin.x += px(extent),
-            Axis::Vertical => origin.y += px(extent),
-        }
+        origin = origin.apply_along(axis, |at| at + px(extent));
     }
 }
 
@@ -2179,11 +2174,7 @@ pub(crate) fn reset_side_bars(shell: WindowId, cx: &mut App) {
 }
 
 pub(crate) fn edge_slot(state: &SideBarFrameState, left: bool) -> &SideBarSlot {
-    state.slot(if left {
-        state.visual_left_edge()
-    } else {
-        state.visual_right_edge()
-    })
+    state.slot(visual_edge(state, left))
 }
 
 pub(crate) fn visual_edge(state: &SideBarFrameState, left: bool) -> SideBarEdge {
@@ -2234,29 +2225,12 @@ pub(crate) fn panel_size(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> 
         let area_h = f32::from(ws.dock_area().read(cx).bounds().size.height);
         return (slot.width.round() as i64, area_h.round() as i64);
     }
-    let Some(entry) = ws.catalog().get(name) else {
-        return (0, 0);
-    };
-    let panel_id = entry.panel_id(cx);
-    let area = ws.dock_area().read(cx);
-    let Some(placement) = find_panel_placement(area, panel_id) else {
-        return (0, 0);
-    };
-    let Some(tree) = area.layout(placement) else {
-        return (0, 0);
-    };
-    let Some(node) = tree.find_panel_node(panel_id) else {
-        return (0, 0);
-    };
-    let container = placement_container_size(area, placement);
-    node_size_in_tree(tree.root(), node, container)
-        .map(|s| {
-            (
-                f32::from(s.width).round() as i64,
-                f32::from(s.height).round() as i64,
-            )
-        })
-        .unwrap_or((0, 0))
+    ws.panel_room(name, cx).map_or((0, 0), |room| {
+        (
+            f32::from(room.size.width).round() as i64,
+            f32::from(room.size.height).round() as i64,
+        )
+    })
 }
 
 pub(crate) fn move_panel_to_placement(
@@ -2414,147 +2388,14 @@ pub(crate) fn resize_panel_to(
         schedule_save_of(window, cx);
         return true;
     }
-    let Some(entry) = dock.read(cx).catalog().get(name) else {
-        return false;
-    };
-    let panel_id = entry.panel_id(cx);
-    let area = dock.read(cx).dock_area().clone();
-    let Some(placement) = find_panel_placement(area.read(cx), panel_id) else {
-        return false;
-    };
-    let mut changed = false;
-    match placement {
-        DockPlacement::Left | DockPlacement::Right => {
-            dock.update(cx, |d, cx| {
-                d.resize_dock_clamped(placement, px(width as f32), window, cx);
-            });
-            changed = true;
-        }
-        DockPlacement::Bottom => {
-            dock.update(cx, |d, cx| {
-                d.resize_dock_clamped(placement, px(height as f32), window, cx);
-            });
-            changed = true;
-        }
-        DockPlacement::Center => {}
-    }
-    let least = panel_least_map(dock.read(cx), cx);
-    let container = placement_container_size(area.read(cx), placement);
-    let edits: Vec<(NodeId, Vec<Pixels>)> = area
-        .read(cx)
-        .layout(placement)
-        .and_then(|tree| {
-            let node = tree.find_panel_node(panel_id)?;
-            let mut out = Vec::new();
-            if placement != DockPlacement::Left
-                && placement != DockPlacement::Right
-                && let Some(edit) = resize_in_tree(
-                    tree,
-                    node,
-                    Axis::Horizontal,
-                    width as f32,
-                    container,
-                    &least,
-                )
-            {
-                out.push(edit);
-            }
-            if placement != DockPlacement::Bottom
-                && let Some(edit) =
-                    resize_in_tree(tree, node, Axis::Vertical, height as f32, container, &least)
-            {
-                out.push(edit);
-            }
-            Some(out)
-        })
-        .unwrap_or_default();
-    if !edits.is_empty() {
-        area.update(cx, |area, cx| {
-            for (split_node, sizes) in edits {
-                area.set_split_sizes(split_node, sizes, window, cx);
-            }
-        });
-        changed = true;
-    }
+    let wanted = size(px(width as f32), px(height as f32));
+    let changed = dock.update(cx, |dock, cx| {
+        dock.resize_docked_panel(name, wanted, window, cx)
+    });
     if changed {
         schedule_save_of(window, cx);
     }
     changed
-}
-
-fn placement_container_size(area: &DockArea, placement: DockPlacement) -> Size<Pixels> {
-    let total = area.bounds().size;
-    match placement {
-        DockPlacement::Left | DockPlacement::Right => {
-            size(area.dock_size(placement).unwrap_or(px(0.0)), total.height)
-        }
-        DockPlacement::Bottom => size(total.width, area.dock_size(placement).unwrap_or(px(0.0))),
-        DockPlacement::Center => {
-            let left = area
-                .is_dock_open(DockPlacement::Left)
-                .then(|| area.dock_size(DockPlacement::Left))
-                .flatten()
-                .unwrap_or(px(0.0));
-            let right = area
-                .is_dock_open(DockPlacement::Right)
-                .then(|| area.dock_size(DockPlacement::Right))
-                .flatten()
-                .unwrap_or(px(0.0));
-            let bottom = area
-                .is_dock_open(DockPlacement::Bottom)
-                .then(|| area.dock_size(DockPlacement::Bottom))
-                .flatten()
-                .unwrap_or(px(0.0));
-            size(
-                (total.width - left - right).max(px(0.0)),
-                (total.height - bottom).max(px(0.0)),
-            )
-        }
-    }
-}
-
-fn panel_least_map(ws: &DockWorkspace, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
-    ws.catalog()
-        .names()
-        .into_iter()
-        .filter_map(|name| {
-            let entry = ws.catalog().get(&name)?;
-            Some((entry.panel_id(cx), ws.panel_least_size(&name)?))
-        })
-        .collect()
-}
-
-fn node_size_in_tree(
-    node: &PaneNode,
-    target: NodeId,
-    available: Size<Pixels>,
-) -> Option<Size<Pixels>> {
-    if node.id() == target {
-        return Some(available);
-    }
-    let PaneRef::Split {
-        axis,
-        children,
-        sizes,
-    } = node.kind()
-    else {
-        return None;
-    };
-    let total = match axis {
-        Axis::Horizontal => f32::from(available.width),
-        Axis::Vertical => f32::from(available.height),
-    };
-    let resolved = shown_sizes(sizes, total);
-    for (child, extent) in children.iter().zip(resolved) {
-        let child_available = match axis {
-            Axis::Horizontal => size(px(extent), available.height),
-            Axis::Vertical => size(available.width, px(extent)),
-        };
-        if let Some(found) = node_size_in_tree(child, target, child_available) {
-            return Some(found);
-        }
-    }
-    None
 }
 
 fn resize_in_tree(
@@ -2602,16 +2443,10 @@ fn find_deepest_split(
     else {
         return false;
     };
-    let total = match axis {
-        Axis::Horizontal => f32::from(available.width),
-        Axis::Vertical => f32::from(available.height),
-    };
+    let total = f32::from(available.along(axis));
     let resolved = shown_sizes(sizes, total);
     for (ix, (child, extent)) in children.iter().zip(resolved).enumerate() {
-        let child_available = match axis {
-            Axis::Horizontal => size(px(extent), available.height),
-            Axis::Vertical => size(available.width, px(extent)),
-        };
+        let child_available = available.apply_along(axis, |_| px(extent));
         if find_deepest_split(child, target, wanted_axis, child_available, best) {
             if axis == wanted_axis && best.is_none() {
                 *best = Some((node.id(), ix, total));
@@ -2623,46 +2458,12 @@ fn find_deepest_split(
 }
 
 fn resize_split_slots(sizes: &[f32], mins: &[f32], index: usize, wanted: f32) -> Option<Vec<f32>> {
-    if sizes.len() < 2 || index >= sizes.len() {
+    if sizes.len() < 2 {
         return None;
     }
-    let mut next = sizes.to_vec();
-    let clamped = wanted.max(mins[index]);
-    let delta = clamped - next[index];
-    if delta.abs() < 0.5 {
-        return None;
-    }
-    if delta > 0.0 {
-        let mut need = delta;
-        for distance in 1..sizes.len() {
-            for donor in [index.checked_add(distance), index.checked_sub(distance)]
-                .into_iter()
-                .flatten()
-                .filter(|&donor| donor < sizes.len())
-            {
-                if need < 0.5 {
-                    break;
-                }
-                let take = (next[donor] - mins[donor]).max(0.0).min(need);
-                if take > 0.0 {
-                    next[donor] -= take;
-                    next[index] += take;
-                    need -= take;
-                }
-            }
-        }
-        ((next[index] - sizes[index]).abs() >= 0.5).then_some(next)
-    } else {
-        let receiver = if index + 1 < sizes.len() {
-            index + 1
-        } else {
-            index - 1
-        };
-        let give = -delta;
-        next[index] -= give;
-        next[receiver] += give;
-        Some(next)
-    }
+    let reach = Reach::within(sizes, mins, index);
+    let extent = wanted.max(mins[index]).min(reach.most);
+    ((extent - reach.now).abs() >= 0.5).then(|| resized_slot(sizes, mins, index, extent))
 }
 
 fn schedule_save_of(window: &Window, cx: &mut App) {
@@ -3032,10 +2833,11 @@ mod tests {
                     let sizes = |cx: &App| {
                         let area = dock.read(cx).dock_area().read(cx);
                         let tree = area.layout(DockPlacement::Center).expect("a middle");
-                        let room = placement_container_size(area, DockPlacement::Center);
+                        let room = middle_bounds(area);
                         [ids::AUDIO, ids::EDITOR, ids::GRID, ids::VIDEO].map(|name| {
                             let id = dock.read(cx).catalog().get(name)?.panel_id(cx);
-                            node_size_in_tree(tree.root(), tree.find_panel_node(id)?, room)
+                            let rect = node_rect(tree.root(), tree.find_panel_node(id)?, room)?;
+                            Some(rect.size)
                         })
                     };
                     let before = sizes(cx);

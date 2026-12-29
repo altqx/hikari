@@ -91,18 +91,82 @@ fn find_macro(host: &LuaScriptHost, name: &str) -> i32 {
         .unwrap_or_else(|| panic!("no macro named {name:?}")) as i32
 }
 
+fn load_macro(host: &LuaScriptHost, name: &str) -> i32 {
+    host.load();
+    assert_eq!(
+        host.wait_loaded(Duration::from_secs(30)),
+        ScriptHostState::Ready,
+        "{}",
+        host.last_error()
+    );
+    find_macro(host, name)
+}
+
+fn timed_run(host: &LuaScriptHost, idx: i32, snapshot: &MacroSnapshot, timeout: Duration) -> f64 {
+    let t0 = Instant::now();
+    assert!(host.run(idx, snapshot, false));
+    let (outcome, msg) = host.wait_finished(timeout).expect("finish");
+    let us = t0.elapsed().as_secs_f64() * 1e6;
+    assert_eq!(outcome, RunOutcome::Ok, "{msg}");
+    us
+}
+
+fn sample_runs(host: &LuaScriptHost, idx: i32, snapshot: &MacroSnapshot) -> Vec<f64> {
+    let timeout = Duration::from_secs(120);
+    let _ = timed_run(host, idx, snapshot, timeout);
+    (0..5)
+        .map(|_| timed_run(host, idx, snapshot, timeout))
+        .collect()
+}
+
+fn snapshot_selecting(ass: &str, is_selected: impl Fn(usize) -> bool) -> MacroSnapshot {
+    let mut session = DocumentSession::new(Document::new(load_ass(ass.as_bytes()).document), false);
+    let selected: BTreeSet<LineId> = session
+        .document()
+        .lines()
+        .enumerate()
+        .filter(|(row, _)| is_selected(*row))
+        .map(|(_, line)| line.id)
+        .collect();
+    let first = selected.first().copied();
+    session.set_selection(Selection {
+        active: first,
+        anchor: first,
+        extent: selected.last().copied(),
+        selected,
+    });
+    snapshot_for_macro(&mut session).expect("snapshot")
+}
+
+fn dependency_control_paths(work_dir: &Path) -> AutomationPathContext {
+    let automation = work_dir.join("Automation");
+    for sub in ["config", "log", "autosave", "temp"] {
+        std::fs::create_dir_all(automation.join(sub)).unwrap();
+    }
+    std::fs::write(
+        automation.join("config/l0.DependencyControl.json"),
+        r#"{"config": {"updaterEnabled": false}}"#,
+    )
+    .unwrap();
+    AutomationPathContext {
+        automation_dir: automation.to_string_lossy().into_owned(),
+        windows: cfg!(windows),
+        ..AutomationPathContext::default()
+    }
+}
+
+const ASS_HEADER: &str = "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
+     [V4+ Styles]\n\
+     Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
+     Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
+     Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+     Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,\
+     2,10,10,10,1\n\n\
+     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+
 fn generate_skew_ass(line_count: usize, selected_index: usize) -> String {
     let mut s = String::with_capacity(line_count * 72 + 512);
-    s.push_str(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
-         [V4+ Styles]\n\
-         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
-         Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
-         Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,\
-         2,10,10,10,1\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
+    s.push_str(ASS_HEADER);
     for i in 0..line_count {
         if i == selected_index {
             s.push_str(
@@ -117,16 +181,7 @@ fn generate_skew_ass(line_count: usize, selected_index: usize) -> String {
 }
 
 fn generate_assf_ass(line_count: usize, with_tags: bool) -> String {
-    let mut s = String::from(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
-         [V4+ Styles]\n\
-         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
-         Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
-         Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,\
-         2,10,10,10,1\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
+    let mut s = String::from(ASS_HEADER);
     let row = if with_tags {
         "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\an5\\pos(960,540)\\fnArial\\fs48\\fscx105\\fscy95\
          \\fsp1.5\\frz-12.5\\frx3\\fry-2\\fax0.1\\bord2.5\\shad1.5\\blur1.2\\1c&H112233&\\3c&H445566&\\alpha&H10&\
@@ -164,23 +219,11 @@ fn bench_task_flood(helper: &Path, work_dir: &Path) -> BenchmarkResult {
             tasks_cb.fetch_add(1, Ordering::Relaxed);
         }
     }));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(30)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
-    let idx = find_macro(&host, "Flood");
+    let idx = load_macro(&host, "Flood");
     let empty = MacroSnapshot::default();
     let run_once = || -> f64 {
         tasks.store(0, Ordering::Relaxed);
-        let t0 = Instant::now();
-        assert!(host.run(idx, &empty, false));
-        let (outcome, msg) = host.wait_finished(Duration::from_secs(60)).expect("finish");
-        let us = t0.elapsed().as_secs_f64() * 1e6;
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}");
-        us
+        timed_run(&host, idx, &empty, Duration::from_secs(60))
     };
     let _ = run_once();
     let mut samples = Vec::with_capacity(5);
@@ -200,15 +243,7 @@ fn bench_skew_gradient(helper: &Path, work_dir: &Path) -> BenchmarkResult {
     let lines = 20_000usize;
     let selected = 10_000usize;
     let ass = generate_skew_ass(lines, selected);
-    let mut session = DocumentSession::new(Document::new(load_ass(ass.as_bytes()).document), false);
-    let sel_id = session.document().lines().nth(selected).unwrap().id;
-    session.set_selection(Selection {
-        active: Some(sel_id),
-        anchor: Some(sel_id),
-        extent: Some(sel_id),
-        selected: BTreeSet::from([sel_id]),
-    });
-    let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
+    let snapshot = snapshot_selecting(&ass, |row| row == selected);
 
     let user_dir = work_dir.to_string_lossy().into_owned();
     let host = LuaScriptHost::new(
@@ -245,23 +280,10 @@ fn bench_skew_gradient(helper: &Path, work_dir: &Path) -> BenchmarkResult {
             tasks_cb.fetch_add(1, Ordering::Relaxed);
         }
     }));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(30)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
-    let idx = find_macro(&host, "Skew gradient");
+    let idx = load_macro(&host, "Skew gradient");
     let run_once = || -> (f64, usize) {
         tasks.store(0, Ordering::Relaxed);
-        let t0 = Instant::now();
-        assert!(host.run(idx, &snapshot, false));
-        let (outcome, msg) = host
-            .wait_finished(Duration::from_secs(120))
-            .expect("finish");
-        let us = t0.elapsed().as_secs_f64() * 1e6;
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}");
+        let us = timed_run(&host, idx, &snapshot, Duration::from_secs(120));
         let out_lines = host.last_result().expect("res").dialogues.len();
         (us, out_lines)
     };
@@ -287,15 +309,7 @@ fn bench_skew_gradient(helper: &Path, work_dir: &Path) -> BenchmarkResult {
 
 fn bench_assf_parse(helper: &Path, work_dir: &Path, with_tags: bool) -> BenchmarkResult {
     let lines = 5_000usize;
-    let automation = work_dir.join("Automation");
-    for sub in ["config", "log", "autosave", "temp"] {
-        std::fs::create_dir_all(automation.join(sub)).unwrap();
-    }
-    std::fs::write(
-        automation.join("config/l0.DependencyControl.json"),
-        r#"{"config": {"updaterEnabled": false}}"#,
-    )
-    .unwrap();
+    let paths = dependency_control_paths(work_dir);
     let script_path = work_dir.join("assf-parse.lua");
     std::fs::write(
         &script_path,
@@ -313,23 +327,8 @@ fn bench_assf_parse(helper: &Path, work_dir: &Path, with_tags: bool) -> Benchmar
     )
     .unwrap();
 
-    let ass = generate_assf_ass(lines, with_tags);
-    let mut session = DocumentSession::new(Document::new(load_ass(ass.as_bytes()).document), false);
-    let all: BTreeSet<LineId> = session.document().lines().map(|l| l.id).collect();
-    let first = *all.iter().next().unwrap();
-    session.set_selection(Selection {
-        active: Some(first),
-        anchor: Some(first),
-        extent: all.iter().last().copied(),
-        selected: all,
-    });
-    let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
+    let snapshot = snapshot_selecting(&generate_assf_ass(lines, with_tags), |_| true);
 
-    let paths = AutomationPathContext {
-        automation_dir: automation.to_string_lossy().into_owned(),
-        windows: cfg!(windows),
-        ..AutomationPathContext::default()
-    };
     let host = LuaScriptHost::new(
         helper,
         script_path.to_string_lossy().into_owned(),
@@ -345,26 +344,8 @@ fn bench_assf_parse(helper: &Path, work_dir: &Path, with_tags: bool) -> Benchmar
         out.strings = vec![decode_automation_path(&r.strings[0], &paths)];
         reply(out);
     })));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(30)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
-    let idx = find_macro(&host, "Parse");
-    let run_once = || -> f64 {
-        let t0 = Instant::now();
-        assert!(host.run(idx, &snapshot, false));
-        let (outcome, msg) = host
-            .wait_finished(Duration::from_secs(120))
-            .expect("finish");
-        let us = t0.elapsed().as_secs_f64() * 1e6;
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}");
-        us
-    };
-    let _ = run_once();
-    let samples = (0..5).map(|_| run_once()).collect();
+    let idx = load_macro(&host, "Parse");
+    let samples = sample_runs(&host, idx, &snapshot);
     make_result(
         if with_tags {
             "lualib.assf_parse_5k"
@@ -385,15 +366,7 @@ fn bench_assf_parse(helper: &Path, work_dir: &Path, with_tags: bool) -> Benchmar
 fn bench_assf_effective_tags(helper: &Path, work_dir: &Path) -> BenchmarkResult {
     let lines = 500usize;
     let tag_sections = 20usize;
-    let automation = work_dir.join("Automation");
-    for sub in ["config", "log", "autosave", "temp"] {
-        std::fs::create_dir_all(automation.join(sub)).unwrap();
-    }
-    std::fs::write(
-        automation.join("config/l0.DependencyControl.json"),
-        r#"{"config": {"updaterEnabled": false}}"#,
-    )
-    .unwrap();
+    let paths = dependency_control_paths(work_dir);
     let script_path = work_dir.join("assf-eff-tags-bench.lua");
     std::fs::write(
         &script_path,
@@ -418,35 +391,12 @@ fn bench_assf_effective_tags(helper: &Path, work_dir: &Path) -> BenchmarkResult 
         row.push_str(&format!("{{\\fs{}\\bord{}}}t{s}", 24 + s, 1 + (s % 4)));
     }
     row.push('\n');
-    let mut ass = String::from(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n\
-         [V4+ Styles]\n\
-         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
-         Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, \
-         Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,\
-         2,10,10,10,1\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-    );
+    let mut ass = String::from(ASS_HEADER);
     for _ in 0..lines {
         ass.push_str(&row);
     }
-    let mut session = DocumentSession::new(Document::new(load_ass(ass.as_bytes()).document), false);
-    let all: BTreeSet<LineId> = session.document().lines().map(|l| l.id).collect();
-    let first = *all.iter().next().unwrap();
-    session.set_selection(Selection {
-        active: Some(first),
-        anchor: Some(first),
-        extent: all.iter().last().copied(),
-        selected: all,
-    });
-    let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
+    let snapshot = snapshot_selecting(&ass, |_| true);
 
-    let paths = AutomationPathContext {
-        automation_dir: automation.to_string_lossy().into_owned(),
-        windows: cfg!(windows),
-        ..AutomationPathContext::default()
-    };
     let host = LuaScriptHost::new(
         helper,
         script_path.to_string_lossy().into_owned(),
@@ -466,26 +416,8 @@ fn bench_assf_effective_tags(helper: &Path, work_dir: &Path) -> BenchmarkResult 
         }
         _ => reply(HostServiceReply::unavailable()),
     })));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(30)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
-    let idx = find_macro(&host, "EffTags");
-    let run_once = || -> f64 {
-        let t0 = Instant::now();
-        assert!(host.run(idx, &snapshot, false));
-        let (outcome, msg) = host
-            .wait_finished(Duration::from_secs(120))
-            .expect("finish");
-        let us = t0.elapsed().as_secs_f64() * 1e6;
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}");
-        us
-    };
-    let _ = run_once();
-    let samples = (0..5).map(|_| run_once()).collect();
+    let idx = load_macro(&host, "EffTags");
+    let samples = sample_runs(&host, idx, &snapshot);
     make_result(
         "lualib.assf_effective_tags",
         samples,
@@ -520,27 +452,8 @@ fn bench_re_sub_50k(helper: &Path, work_dir: &Path) -> BenchmarkResult {
         include_dir(),
         3,
     );
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(30)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
-    let idx = find_macro(&host, "ReSub");
-    let empty = MacroSnapshot::default();
-    let run_once = || -> f64 {
-        let t0 = Instant::now();
-        assert!(host.run(idx, &empty, false));
-        let (outcome, msg) = host
-            .wait_finished(Duration::from_secs(120))
-            .expect("finish");
-        let us = t0.elapsed().as_secs_f64() * 1e6;
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}");
-        us
-    };
-    let _ = run_once();
-    let samples = (0..5).map(|_| run_once()).collect();
+    let idx = load_macro(&host, "ReSub");
+    let samples = sample_runs(&host, idx, &MacroSnapshot::default());
     make_result(
         "lualib.re_sub_50k",
         samples,
@@ -563,15 +476,7 @@ Style: Default,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 50 900 b 200 100 1700 100 1850 900)}The quick brown fox jumps over the lazy dog near the river!!
 ";
-    let mut session = DocumentSession::new(Document::new(load_ass(ass.as_bytes()).document), false);
-    let id = session.document().lines().next().unwrap().id;
-    session.set_selection(Selection {
-        active: Some(id),
-        anchor: Some(id),
-        extent: Some(id),
-        selected: BTreeSet::from([id]),
-    });
-    let snapshot = snapshot_for_macro(&mut session).expect("snapshot");
+    let snapshot = snapshot_selecting(ass, |row| row == 0);
 
     let host = LuaScriptHost::new(
         helper,
@@ -591,20 +496,9 @@ Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\clip(m 50 900 b 200 100 170
             reply(HostServiceReply::unavailable());
         }
     })));
-    host.load();
-    assert_eq!(
-        host.wait_loaded(Duration::from_secs(30)),
-        ScriptHostState::Ready,
-        "{}",
-        host.last_error()
-    );
-    let idx = find_macro(&host, "Bezier");
+    let idx = load_macro(&host, "Bezier");
     let run_once = || -> (f64, usize) {
-        let t0 = Instant::now();
-        assert!(host.run(idx, &snapshot, false));
-        let (outcome, msg) = host.wait_finished(Duration::from_secs(60)).expect("finish");
-        let us = t0.elapsed().as_secs_f64() * 1e6;
-        assert_eq!(outcome, RunOutcome::Ok, "{msg}");
+        let us = timed_run(&host, idx, &snapshot, Duration::from_secs(60));
         let n = host.last_result().expect("res").dialogues.len();
         (us, n)
     };

@@ -1,4 +1,4 @@
-use crate::{MemoryIncludes, encode, fixtures, line_of, open, replace};
+use crate::{MemoryIncludes, encode, fixtures, line_of, open, outline, replace, run, saved};
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, Selection, SessionEvent, SubtitleDocument,
@@ -190,13 +190,6 @@ fn an_edit_of_a_locked_line_is_refused_when_it_is_made() {
     let karaoke = id_of(&session, "r6m2q4za", 0);
     let opened = encode(session.document()).unwrap().bytes;
 
-    fn run(
-        session: &mut DocumentSession,
-        edit: impl FnOnce(&mut SubtitleDocument) -> bool,
-    ) -> Result<(), CommandRefusal> {
-        let revision = session.revision();
-        session.run(Command::new("Edit", revision, BTreeSet::new(), false, edit))
-    }
     fn retyped(doc: &mut SubtitleDocument, id: LineId) -> bool {
         let mut line = Line::clone(doc.line(id).unwrap());
         line.text.push(b'!');
@@ -282,7 +275,7 @@ fn undo_after_a_save_brings_back_what_the_document_cant_show() {
         let revision = session.revision();
         let command = Command::new("Edit", revision, BTreeSet::new(), true, edit);
         session.run(command).unwrap();
-        String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
+        saved(&session)
     };
     let without_hana = run(&|doc| doc.remove_line(hana.id));
     assert!(!without_hana.contains("\n@p7d4n2ce"));
@@ -521,9 +514,6 @@ name: Part A
         .replace("[chapter e4t7k2qa] 0\nname: Intro\n\n", "")
         .replace("Part A", "Part B")
         .replace("One", "Two");
-    let saved = |session: &DocumentSession| {
-        String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
-    };
     assert_eq!(saved(&session), edited);
     assert!(session.undo() && session.undo());
     assert_eq!(saved(&session), source);
@@ -579,7 +569,7 @@ fn a_tool_gives_lines_its_effect_and_changes_the_one_they_have() {
     let binding = HssBinding::of(session.document()).unwrap();
     let id = binding.hss_id(added.unwrap()).unwrap();
     let new = binding.hss().blocks.last().unwrap().id().unwrap();
-    let saved = String::from_utf8(encode(session.document()).unwrap().bytes).unwrap();
+    let saved = saved(&session);
     let edited = source.replace("keep", "bake").replace(
         "> Two\n",
         &format!("> Two\n\n@{id} 2 3\nstyle: Default\n> Three\n"),
@@ -872,22 +862,6 @@ group: g5q7r2ta
     assert_eq!(encode(&doc).unwrap().bytes, episode.as_bytes());
     assert!(split_groups(&doc).is_empty());
 
-    let outline = |d: &SubtitleDocument| -> Vec<String> {
-        d.lines()
-            .map(|l| {
-                let mark = if l.group == GroupMarker::Description {
-                    "+"
-                } else {
-                    ""
-                };
-                format!(
-                    "{}{mark}{}",
-                    "-".repeat(l.group_depth()),
-                    String::from_utf8_lossy(&l.text)
-                )
-            })
-            .collect()
-    };
     assert_eq!(
         outline(&doc),
         [
@@ -1015,23 +989,6 @@ style: Default
 group: g6r2t4wa
 > In own child
 ";
-    let outline = |d: &SubtitleDocument| -> Vec<String> {
-        d.lines()
-            .map(|l| {
-                let mark = if l.group == GroupMarker::Description {
-                    "+"
-                } else {
-                    ""
-                };
-                format!(
-                    "{}{mark}{}",
-                    "-".repeat(l.group_depth()),
-                    String::from_utf8_lossy(&l.text)
-                )
-            })
-            .collect()
-    };
-
     let files_v1 = MemoryIncludes(HashMap::from([("op.hss", op_v1), ("ed.hss", ed)]));
     let files_v2 = MemoryIncludes(HashMap::from([("op.hss", op_v2), ("ed.hss", ed)]));
     let mut session = DocumentSession::new(open(episode, &files_v1), false);
@@ -1110,7 +1067,7 @@ group: g6r2t4wa
             "--In own child",
         ]
     );
-    let saved_with_ed = String::from_utf8(encode(session.document()).unwrap().bytes).unwrap();
+    let saved_with_ed = saved(&session);
     assert_eq!(saved_with_ed.matches("[group ").count(), 1);
     assert!(saved_with_ed.contains("group: g2p4m6qa"));
     assert!(saved_with_ed.contains("group: g5q7r2ta"));
@@ -1136,7 +1093,7 @@ group: g6r2t4wa
             "-In own child",
         ]
     );
-    let saved_no_inc = String::from_utf8(encode(session.document()).unwrap().bytes).unwrap();
+    let saved_no_inc = saved(&session);
     assert!(!saved_no_inc.contains("group: g2p4m6qa"));
     assert!(!saved_no_inc.contains("group: g5q7r2ta"));
     assert!(!saved_no_inc.contains("parent: g2p4m6qa"));
@@ -1198,23 +1155,6 @@ font: 48 Arial
 style: Default
 > Dialogue
 ";
-    let outline = |d: &SubtitleDocument| -> Vec<String> {
-        d.lines()
-            .map(|l| {
-                let mark = if l.group == GroupMarker::Description {
-                    "+"
-                } else {
-                    ""
-                };
-                format!(
-                    "{}{mark}{}",
-                    "-".repeat(l.group_depth()),
-                    String::from_utf8_lossy(&l.text)
-                )
-            })
-            .collect()
-    };
-
     let mut session = DocumentSession::new(
         open(
             episode,
@@ -1335,7 +1275,7 @@ group: g6r2t4wa
         outline(cross_session.document()),
         ["+RootParent", "-Root line"]
     );
-    let saved = String::from_utf8(encode(cross_session.document()).unwrap().bytes).unwrap();
+    let saved = saved(&cross_session);
     assert!(!saved.contains("include: inc.hss"));
     assert!(saved.contains("[group g6r2t4wa] RootParent"));
     assert!(saved.contains("group: g6r2t4wa"));

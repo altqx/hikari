@@ -90,7 +90,7 @@ fn drawing_after(tag: &[u16], mut drawing: bool) -> bool {
     drawing
 }
 
-fn project_u16(raw: &[u16]) -> (Vec<u16>, Vec<ProjectionSpan>) {
+pub fn project_u16(raw: &[u16], protected_marker: u16) -> (Vec<u16>, Vec<ProjectionSpan>) {
     let mut display_units = Vec::with_capacity(raw.len());
     let mut spans = Vec::new();
     let mut i = 0;
@@ -151,7 +151,7 @@ fn project_u16(raw: &[u16]) -> (Vec<u16>, Vec<ProjectionSpan>) {
             SpanKind::SoftBreak => display_units.push(u16::from(b' ')),
             SpanKind::HardSpace => display_units.push(0x00A0),
             SpanKind::DrawingPayload | SpanKind::Malformed => {
-                display_units.push(PROTECTED_MARKER_U16);
+                display_units.push(protected_marker);
             }
         }
         spans.push(ProjectionSpan {
@@ -169,7 +169,7 @@ fn project_u16(raw: &[u16]) -> (Vec<u16>, Vec<ProjectionSpan>) {
 /// Projects `raw` ASS text into hidden-tags display text and raw↔display span mappings.
 pub fn project(raw: &str) -> Projection {
     let units = to_utf16(raw);
-    let (display_units, spans) = project_u16(&units);
+    let (display_units, spans) = project_u16(&units, PROTECTED_MARKER_U16);
     Projection {
         text: to_utf8(&display_units),
         spans,
@@ -212,7 +212,7 @@ pub fn mapped_replace(
     grapheme_boundaries: &[usize],
 ) -> Result<String, MapRefusal> {
     let raw_units = to_utf16(raw);
-    let (display_units, spans) = project_u16(&raw_units);
+    let (display_units, spans) = project_u16(&raw_units, PROTECTED_MARKER_U16);
 
     if start > end {
         std::mem::swap(&mut start, &mut end);
@@ -320,7 +320,7 @@ pub fn mapped_replace(
     let insert_at = where_raw - removed_before;
     result.splice(insert_at..insert_at, encoded);
 
-    let (after_display, after_spans) = project_u16(&result);
+    let (after_display, after_spans) = project_u16(&result, PROTECTED_MARKER_U16);
     let mut desired = Vec::with_capacity(start + inserted.len() + (display_units.len() - end));
     desired.extend_from_slice(&display_units[..start]);
     desired.extend_from_slice(&inserted);
@@ -336,8 +336,12 @@ pub fn mapped_replace(
 
 /// Maps a display UTF-16 offset to a raw UTF-16 offset; at a hidden-tag boundary, `after_tags` chooses after vs before.
 pub fn raw_offset(projection: &Projection, display: usize, after_tags: bool) -> usize {
+    raw_offset_in_spans(&projection.spans, display, after_tags)
+}
+
+pub fn raw_offset_in_spans(spans: &[ProjectionSpan], display: usize, after_tags: bool) -> usize {
     let mut best: Option<usize> = None;
-    for s in &projection.spans {
+    for s in spans {
         if s.display_start == display {
             best = Some(match best {
                 Some(prev) if after_tags => prev.max(s.raw_start),

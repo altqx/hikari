@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Empty,
-    FocusHandle, Font, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
+    FocusHandle, Font, FontWeight, Img, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TextRun, Window, WindowControlArea, accesskit,
     canvas, div, font, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
     size,
@@ -32,6 +32,18 @@ pub(crate) const TITLE_X: f32 = 12.0;
 const TAB_LABEL_X: f32 = 10.0;
 const UNDERLINE: f32 = 2.0;
 const MENU_ICON: f32 = 16.0;
+
+pub(crate) fn panel_menu_icon(mirrored: bool, window: &Window, cx: &App) -> Option<Img> {
+    let theme = HikariTheme::try_global(cx)?;
+    IconBridge::try_global(cx)?.icon_element(
+        "panel-menu",
+        px(MENU_ICON),
+        theme.resolved.roles.text(),
+        theme.resolved.roles.accent(),
+        mirrored,
+        window,
+    )
+}
 
 pub(crate) type MenuRequester =
     Rc<dyn Fn(String, MenuTrigger, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
@@ -403,18 +415,7 @@ pub(crate) fn render_group_header(
     .absolute()
     .size_full();
 
-    let menu_icon = IconBridge::try_global(cx)
-        .zip(HikariTheme::try_global(cx))
-        .and_then(|(bridge, theme)| {
-            bridge.icon_element(
-                "panel-menu",
-                px(MENU_ICON),
-                theme.resolved.roles.text(),
-                theme.resolved.roles.accent(),
-                false,
-                window,
-            )
-        });
+    let menu_icon = panel_menu_icon(false, window, cx);
     let requester = state.menu_requester.borrow().clone();
     let menu_top = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
     let button_bounds = menu_button_bounds(header_bounds, menu_x);
@@ -585,16 +586,18 @@ pub(crate) fn render_group_header(
         .get(&(node, active_name.clone()))
         .map_or(0.0, |width| width + DOCK_MENU_INSET);
     let moves_window = state.moves_window.get();
-    if moves_window {
-        let mut taken = vec![(menu_x, menu_x + DOCK_MENU_BUTTON_SIZE)];
-        taken.push(if rtl {
+    let mut taken = vec![
+        (menu_x, menu_x + DOCK_MENU_BUTTON_SIZE),
+        if rtl {
             (0.0, toolbar_width)
         } else {
             (width - toolbar_width, width)
-        });
-        if tabs.len() > 1 {
-            taken.extend(layout.tabs.iter().map(|tab| (tab.x, tab.x + tab.width)));
-        }
+        },
+    ];
+    if !moves_window || tabs.len() > 1 {
+        taken.extend(layout.tabs.iter().map(|tab| (tab.x, tab.x + tab.width)));
+    }
+    if moves_window {
         let strips = free_spans(width, taken).into_iter().enumerate();
         header = header
             .on_mouse_down(MouseButton::Left, |event, _, cx| {
@@ -608,17 +611,6 @@ pub(crate) fn render_group_header(
                 window_move_strip(id, span, state.move_press.clone(), docks)
             }));
     } else if draggable && layout.mode == HeaderMode::Tab {
-        let mut taken: Vec<_> = layout
-            .tabs
-            .iter()
-            .map(|tab| (tab.x, tab.x + tab.width))
-            .collect();
-        taken.push((menu_x, menu_x + DOCK_MENU_BUTTON_SIZE));
-        taken.push(if rtl {
-            (0.0, toolbar_width)
-        } else {
-            (width - toolbar_width, width)
-        });
         let title = tabs.get(active_ix).map(|tab| tab.title.clone());
         header = header.children(free_spans(width, taken).into_iter().enumerate().map(
             |(ix, (start, end))| {

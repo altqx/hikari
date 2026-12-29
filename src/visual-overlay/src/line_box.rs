@@ -22,7 +22,7 @@ use crate::active_line::{ActiveLine, ShownText};
 use crate::controller::VisualToolsController;
 use crate::dialog_kit::InputsHome;
 use crate::fullscreen_typesetting::{active_line_position, run, tip_with_key, translate_args};
-use crate::host::session_entity;
+use crate::host::{follow_session, session_entity};
 use crate::rail::observe_visual_sources;
 use crate::style_picker::StylePicker;
 use crate::views::translate;
@@ -127,19 +127,6 @@ impl LineBox {
     pub(crate) fn text_focus(&self, cx: &App) -> Option<FocusHandle> {
         let (field, _) = self.field.as_ref()?;
         Some(field.read(cx).focus_handle(cx))
-    }
-
-    fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = session_entity(self.shell(cx), cx);
-        match (current, &self.session) {
-            (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
-            (Some(ent), _) => {
-                let id = ent.entity_id();
-                let sub = cx.observe(&ent, |_, _, cx| cx.notify());
-                self.session = Some((id, sub));
-            }
-            (None, _) => self.session = None,
-        }
     }
 
     fn line_view(&mut self, cx: &App) -> Option<LineView> {
@@ -350,7 +337,8 @@ impl Render for LineBox {
             }
             self.subs = Some(subs);
         }
-        self.observe_session(cx);
+        let shell = self.shell(cx);
+        follow_session(&mut self.session, shell, cx);
         let p = Palette::of(cx);
         let line = self.line_view(cx);
         let mut focused = false;

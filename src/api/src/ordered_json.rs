@@ -1,7 +1,8 @@
 use std::collections::HashSet;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
-use crate::schema::MAX_JSON_DEPTH;
+use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OrderedJson {
@@ -39,16 +40,7 @@ impl OrderedJson {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut parser = Parser {
-            bytes: text.as_bytes(),
-            pos: 0,
-        };
-        let value = parser.parse_value(0)?;
-        parser.skip_ws();
-        if parser.pos != parser.bytes.len() {
-            return Err("trailing characters".to_owned());
-        }
-        Ok(value)
+        serde_json::from_str(text).map_err(|e| e.to_string())
     }
 
     pub fn is_null(&self) -> bool {
@@ -153,163 +145,62 @@ impl OrderedJson {
     }
 }
 
-struct Parser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+impl<'de> Deserialize<'de> for OrderedJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(OrderedVisitor)
+    }
 }
 
-impl<'a> Parser<'a> {
-    fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len()
-            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n')
-        {
-            self.pos += 1;
-        }
+struct OrderedVisitor;
+
+impl<'de> Visitor<'de> for OrderedVisitor {
+    type Value = OrderedJson;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
     }
 
-    fn parse_string(&mut self) -> Result<String, String> {
-        let start = self.pos;
-        if self.bytes.get(self.pos) != Some(&b'"') {
-            return Err("expected string".to_owned());
-        }
-        self.pos += 1;
-        while self.pos < self.bytes.len() {
-            match self.bytes[self.pos] {
-                b'"' => {
-                    self.pos += 1;
-                    let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-                        .map_err(|_| "invalid utf-8".to_owned())?;
-                    return serde_json::from_str::<String>(raw).map_err(|e| e.to_string());
-                }
-                b'\\' => self.pos += 2,
-                b if b < 0x20 => return Err("control character in string".to_owned()),
-                _ => self.pos += 1,
-            }
-        }
-        Err("unterminated string".to_owned())
+    fn visit_unit<E: Error>(self) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Null)
     }
 
-    fn parse_value(&mut self, depth: usize) -> Result<OrderedJson, String> {
-        self.skip_ws();
-        let Some(&b) = self.bytes.get(self.pos) else {
-            return Err("unexpected end of input".to_owned());
-        };
-        match b {
-            b'{' => {
-                if depth >= MAX_JSON_DEPTH {
-                    return Err("nests too deeply".to_owned());
-                }
-                self.pos += 1;
-                self.skip_ws();
-                let mut members = Vec::new();
-                if self.bytes.get(self.pos) == Some(&b'}') {
-                    self.pos += 1;
-                    return Ok(OrderedJson::Object(members));
-                }
-                let mut seen = HashSet::new();
-                loop {
-                    self.skip_ws();
-                    let key = self.parse_string()?;
-                    if !seen.insert(key.clone()) {
-                        return Err(format!("duplicate key {key}"));
-                    }
-                    self.skip_ws();
-                    if self.bytes.get(self.pos) != Some(&b':') {
-                        return Err("expected ':'".to_owned());
-                    }
-                    self.pos += 1;
-                    let value = self.parse_value(depth + 1)?;
-                    members.push((key, value));
-                    self.skip_ws();
-                    match self.bytes.get(self.pos) {
-                        Some(&b',') => self.pos += 1,
-                        Some(&b'}') => {
-                            self.pos += 1;
-                            return Ok(OrderedJson::Object(members));
-                        }
-                        _ => return Err("expected ',' or '}'".to_owned()),
-                    }
-                }
-            }
-            b'[' => {
-                if depth >= MAX_JSON_DEPTH {
-                    return Err("nests too deeply".to_owned());
-                }
-                self.pos += 1;
-                self.skip_ws();
-                let mut items = Vec::new();
-                if self.bytes.get(self.pos) == Some(&b']') {
-                    self.pos += 1;
-                    return Ok(OrderedJson::Array(items));
-                }
-                loop {
-                    items.push(self.parse_value(depth + 1)?);
-                    self.skip_ws();
-                    match self.bytes.get(self.pos) {
-                        Some(&b',') => self.pos += 1,
-                        Some(&b']') => {
-                            self.pos += 1;
-                            return Ok(OrderedJson::Array(items));
-                        }
-                        _ => return Err("expected ',' or ']'".to_owned()),
-                    }
-                }
-            }
-            b'"' => Ok(OrderedJson::String(self.parse_string()?)),
-            b't' => {
-                if self.bytes[self.pos..].starts_with(b"true") {
-                    self.pos += 4;
-                    Ok(OrderedJson::Bool(true))
-                } else {
-                    Err("invalid token".to_owned())
-                }
-            }
-            b'f' => {
-                if self.bytes[self.pos..].starts_with(b"false") {
-                    self.pos += 5;
-                    Ok(OrderedJson::Bool(false))
-                } else {
-                    Err("invalid token".to_owned())
-                }
-            }
-            b'n' => {
-                if self.bytes[self.pos..].starts_with(b"null") {
-                    self.pos += 4;
-                    Ok(OrderedJson::Null)
-                } else {
-                    Err("invalid token".to_owned())
-                }
-            }
-            _ => {
-                let start = self.pos;
-                while self.pos < self.bytes.len()
-                    && !matches!(
-                        self.bytes[self.pos],
-                        b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}'
-                    )
-                {
-                    self.pos += 1;
-                }
-                let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-                    .map_err(|_| "invalid utf-8".to_owned())?;
-                let val: serde_json::Value =
-                    serde_json::from_str(raw).map_err(|e| e.to_string())?;
-                let Some(num) = val.as_number() else {
-                    return Err("expected number".to_owned());
-                };
-                if !raw.contains(['.', 'e', 'E'])
-                    && let Some(i) = num.as_i64()
-                {
-                    return Ok(OrderedJson::Int(i));
-                }
-                let f = num
-                    .as_f64()
-                    .ok_or_else(|| "out of range number".to_owned())?;
-                if !f.is_finite() {
-                    return Err("non-finite number".to_owned());
-                }
-                Ok(OrderedJson::Float(f))
-            }
+    fn visit_bool<E: Error>(self, value: bool) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Bool(value))
+    }
+
+    fn visit_i64<E: Error>(self, value: i64) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Int(value))
+    }
+
+    fn visit_u64<E: Error>(self, value: u64) -> Result<OrderedJson, E> {
+        Ok(i64::try_from(value).map_or(OrderedJson::Float(value as f64), OrderedJson::Int))
+    }
+
+    fn visit_f64<E: Error>(self, value: f64) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::Float(value))
+    }
+
+    fn visit_str<E: Error>(self, value: &str) -> Result<OrderedJson, E> {
+        Ok(OrderedJson::String(value.to_owned()))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<OrderedJson, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            items.push(item);
         }
+        Ok(OrderedJson::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<OrderedJson, A::Error> {
+        let mut seen = HashSet::new();
+        let mut members = Vec::new();
+        while let Some((key, value)) = map.next_entry::<String, OrderedJson>()? {
+            if !seen.insert(key.clone()) {
+                return Err(Error::custom(format!("duplicate key {key}")));
+            }
+            members.push((key, value));
+        }
+        Ok(OrderedJson::Object(members))
     }
 }

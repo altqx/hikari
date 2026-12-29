@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::common::TestRegexEngine;
-use hikari_ass::load_ass;
-use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
+use crate::common::{TestRegexEngine, load};
+use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_subtitle::LineId;
 use hikari_tools::{
     FileWrite, FindAnswer, FindField, FindInText, FindLines, FindLog, FindMatchAt, FindQuestion,
@@ -20,10 +19,6 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,Anna,0,0,0,,Hello hello\n\
 Comment: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,hello sign\n\
 Dialogue: 0,0:00:05.00,0:00:06.00,Sign,Bob,0,0,0,fx,{\\i1}hello{\\b1}\n\
 Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,the end hello\n";
-
-fn load_doc(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
 
 fn s(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -66,7 +61,7 @@ impl TestHost {
         let idx = self.docs.len();
         self.docs.push(DocEntry {
             id: DocumentId(idx as u64 + 1),
-            session: DocumentSession::new(load_doc(text), false),
+            session: DocumentSession::new(load(text), false),
             name: name.as_bytes().to_vec(),
         });
         idx

@@ -1,3 +1,4 @@
+use crate::{is_space, peek_word};
 use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -43,28 +44,18 @@ struct Unsupported;
 
 type Result<T> = std::result::Result<T, Unsupported>;
 
-fn is_lua_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 #[derive(Clone, Copy)]
 struct Token {
     start: usize,
     end: usize,
 }
 
-fn next_token(bytes: &[u8], mut from: usize) -> Option<Token> {
-    while from < bytes.len() && is_lua_space(bytes[from]) {
-        from += 1;
-    }
-    if from >= bytes.len() {
-        return None;
-    }
-    let start = from;
-    while from < bytes.len() && !is_lua_space(bytes[from]) {
-        from += 1;
-    }
-    Some(Token { start, end: from })
+fn next_token(bytes: &[u8], from: usize) -> Option<Token> {
+    let (word, end) = peek_word(bytes, from)?;
+    Some(Token {
+        start: end - word.len(),
+        end,
+    })
 }
 
 fn lua_number(token: &str) -> Result<Option<f64>> {
@@ -420,7 +411,7 @@ fn flatten_text(mut shape: String, tolerance: f64) -> Result<String> {
             };
             if c.end - c.start == 1 && bytes[c.start] == b'b' && c.end < bytes.len() {
                 let mut curves_end = c.end;
-                while curves_end < bytes.len() && is_lua_space(bytes[curves_end]) {
+                while curves_end < bytes.len() && is_space(bytes[curves_end]) {
                     curves_end += 1;
                 }
                 found = Some((a, b, curves_end));

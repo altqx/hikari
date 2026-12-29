@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::mux::error::refuse_redirected_messages;
 use crate::mux::presets::{Expand, NamePatterns, stays_inside};
-use crate::mux::recipes::{TRACK_PROPERTIES, bad_recipe, join_shell_options, split_shell_options};
+use crate::mux::recipes::{
+    TRACK_PROPERTIES, bad_recipe, is_off, join_shell_options, split_shell_options,
+};
 use crate::mux::{
     AddedFile, ChapterSourceChoice, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource, MuxTrackPlan,
     OutputTokens, SourceAttachmentPlan, TrackFlags, TrackType, expand_output_pattern, expand_title,
@@ -89,10 +91,6 @@ pub struct TrackPicks {
     /// mkvmerge's video and audio properties, each one of [`TRACK_PROPERTIES`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, String>,
-}
-
-fn is_off(switch: &bool) -> bool {
-    !switch
 }
 
 /// The files and names that picks are about.
@@ -529,13 +527,19 @@ impl<'a> TrackKey<'a> {
     }
 }
 
-const fn kind_name(kind: TrackType) -> Option<&'static str> {
+pub(super) const fn kind_name(kind: TrackType) -> Option<&'static str> {
     match kind {
         TrackType::Video => Some("video"),
         TrackType::Audio => Some("audio"),
         TrackType::Subtitles => Some("subtitles"),
         TrackType::Buttons => None,
     }
+}
+
+fn nameable(file: &Path, relative: &impl Fn(&Path) -> Option<String>) -> Result<String, MuxError> {
+    relative(file).ok_or_else(|| MuxError::NotNameable {
+        file: file.to_path_buf(),
+    })
 }
 
 fn track_of_key(key: &str, tracks: &[&MuxTrackPlan], place: PicksPlace<'_>) -> Option<usize> {
@@ -686,11 +690,9 @@ pub fn changed_picks(
     picks.options = pick(options, &own.options, |options| {
         Ok(join_shell_options(options))
     })?;
-    let named = |file: &Option<PathBuf>| match file {
-        Some(file) => relative(file)
-            .map(Some)
-            .ok_or_else(|| MuxError::NotNameable { file: file.clone() }),
-        None => Ok(None),
+    let named = |file: &Option<PathBuf>| {
+        let file = file.as_deref();
+        file.map(|file| nameable(file, &relative)).transpose()
     };
     let named_pick = |files: [&Option<PathBuf>; 3], own: &Option<String>| {
         let pick = pick(files, &own.clone().map(Some), named)?;
@@ -718,10 +720,8 @@ pub fn changed_picks(
         if files.is_empty() {
             return Ok(vec![String::new()]);
         }
-        let name = |file: &PathBuf| {
-            relative(file).ok_or_else(|| MuxError::NotNameable { file: file.clone() })
-        };
-        files.iter().map(name).collect()
+        let names = files.iter().map(|file| nameable(file, &relative));
+        names.collect()
     })?;
     picks.append = appended.unwrap_or_default();
     picks.split = pick(
@@ -896,16 +896,14 @@ pub fn export_picks(
         .as_deref()
         .filter(|title| !title.is_empty())
         .and_then(|title| names.of_title(title, place.tokens));
-    let named = |file: &Option<PathBuf>| match file {
-        Some(file) => relative(file)
-            .map(Some)
-            .ok_or_else(|| MuxError::NotNameable { file: file.clone() }),
-        None => Ok(None),
+    let named = |file: &Option<PathBuf>| {
+        let file = file.as_deref();
+        file.map(|file| nameable(file, &relative)).transpose()
     };
     let append = plan
         .appended
         .iter()
-        .map(|file| relative(file).ok_or_else(|| MuxError::NotNameable { file: file.clone() }))
+        .map(|file| nameable(file, &relative))
         .collect::<Result<Vec<_>, _>>()?;
     let options =
         (!plan.additional_options.is_empty()).then(|| join_shell_options(&plan.additional_options));
@@ -1055,9 +1053,7 @@ fn changed_attachments(
         }
     }
     for new in now.iter().filter(|new| !old.contains(new)) {
-        let file = relative(&new.path).ok_or_else(|| MuxError::NotNameable {
-            file: new.path.clone(),
-        })?;
+        let file = nameable(&new.path, &relative)?;
         let mut attached = place.attached.iter().rev();
         let attached = attached.find(|attached| attached.file == new.path);
         let changed = AttachmentPicks {

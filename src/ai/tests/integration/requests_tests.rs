@@ -1,10 +1,10 @@
+use crate::support::{MemConfig, MemKeys, temp_dir};
 use hikari_ai::ApiCaller;
 use hikari_ai::http_relay::HttpRelay;
 use hikari_ai::providers::*;
 use hikari_ai::requests::*;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -13,44 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-#[derive(Default)]
-struct MemConfig(Config);
-impl ConfigStore for MemConfig {
-    fn load(&self) -> Config {
-        self.0.clone()
-    }
-    fn save(&mut self, config: &Config) -> bool {
-        self.0 = config.clone();
-        true
-    }
-}
-
-#[derive(Default)]
-struct MemKeys(HashMap<String, String>);
-impl KeyStore for MemKeys {
-    fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        self.0.get(id).cloned().ok_or(KeyError::NotFound)
-    }
-    fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-        self.0.insert(id.to_owned(), key.to_owned());
-        Ok(())
-    }
-    fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-        self.0.remove(id);
-        Ok(())
-    }
-}
-
 fn make_host(tag: &str) -> (AiSidecarHost, PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "hikari-req-{}-{}-{}",
-        tag,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
+    let dir = temp_dir(tag);
     let opts = SidecarOptions {
         program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
         working_directory: Some(dir.clone()),

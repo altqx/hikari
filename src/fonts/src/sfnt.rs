@@ -9,6 +9,7 @@ use skrifa::raw::{CollectionRef, TableProvider};
 use skrifa::string::StringId;
 use skrifa::{FontRef, GlyphId, MetadataProvider, NamedInstance};
 
+use crate::inspect::ParsedGlyphLookup;
 use crate::service::{FontAttachment, NameMatch, SystemFace};
 
 pub(crate) const MAX_FACES: u32 = 256;
@@ -25,7 +26,7 @@ pub enum FontParseError {
     TooManyFaces { count: u32, max_faces: u32 },
 }
 
-fn raw_name_bytes<'a>(table: &Name<'a>, record: &NameRecord) -> Option<&'a [u8]> {
+pub(crate) fn raw_name_bytes<'a>(table: &Name<'a>, record: &NameRecord) -> Option<&'a [u8]> {
     let start = record.string_offset().to_u32() as usize;
     let end = start.checked_add(record.length() as usize)?;
     table.string_data().as_bytes().get(start..end)
@@ -52,7 +53,7 @@ fn face_count(bytes: &[u8]) -> u32 {
     CollectionRef::new(bytes).map(|c| c.len()).unwrap_or(1)
 }
 
-fn take_budget(bytes_left: &mut usize, len: usize) -> bool {
+pub(crate) fn take_budget(bytes_left: &mut usize, len: usize) -> bool {
     if len > *bytes_left {
         *bytes_left = 0;
         return false;
@@ -301,42 +302,8 @@ pub(crate) fn instance_of<'a>(face: &FontRef<'a>, index: u32) -> Option<NamedIns
     face.named_instances().get(instance as usize)
 }
 
-/// Returns `true` if the face has a non-`.notdef` glyph for `ch` (including Windows symbol cmap `0xF000 + ch`).
-pub fn has_glyph(bytes: &[u8], index: u32, ch: char) -> bool {
-    if ch == '\0' {
-        return false;
-    }
-    let Some(face) = face_at(bytes, index) else {
-        return false;
-    };
-    if face.charmap().map(ch).is_some_and(|gid| gid.to_u32() != 0) {
-        return true;
-    }
-    if (ch as u32) <= 0xFF
-        && let Ok(cmap) = face.cmap()
-    {
-        let offset_data = cmap.offset_data();
-        for record in cmap.encoding_records() {
-            if record.platform_id() == CmapPlatformId::Windows
-                && record.encoding_id() == 0
-                && let Ok(sub) = record.subtable(offset_data)
-            {
-                if sub
-                    .map_codepoint(0xF000 + ch as u32)
-                    .is_some_and(|gid| gid.to_u32() != 0)
-                {
-                    return true;
-                }
-                if sub
-                    .map_codepoint(ch as u32)
-                    .is_some_and(|gid| gid.to_u32() != 0)
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+pub(crate) fn has_glyph(bytes: &[u8], index: u32, ch: char) -> bool {
+    face_at(bytes, index).is_some_and(|face| ParsedGlyphLookup::new(&face).contains(ch))
 }
 
 /// Returns `true` when every character in `characters` is covered by the face (never `'\0'`).

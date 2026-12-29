@@ -4,17 +4,17 @@ use hikari_node_panel::NodeEffects;
 use hikari_settings::WindowId;
 use hikari_settings::ids::AI_OFF;
 use hikari_shell::menu_ids::{
-    EDIT_SET_UP_AGENT, FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS,
-    PANEL_MENU_CLOSE, PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR,
-    PANEL_MENU_SIDE_BAR_LEFT, PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
+    EDIT_SET_UP_AGENT, FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, PANEL_MENU_CLOSE,
+    PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
+    PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
     VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_RESET_SIDE_BARS,
     panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, LogSeverity, Need, PanelAction, SettingsHandle, active_settings_window,
-    active_shell_window, command_window, log_notice, needs_met, request_panel_in,
+    CommandAvailability, CommandError, CommandRegistry, I18nHandle, LAYOUT_PRESETS, LogSeverity,
+    Need, PanelAction, SettingsHandle, active_settings_window, active_shell_window, command_window,
+    log_notice, needs_met, request_panel_in,
 };
 use hikari_tools_ui::{
     FIND_NEXT_COMMAND_ID, FIND_PREVIOUS_COMMAND_ID, FindReplacePanelView, is_empty_command_args,
@@ -268,15 +268,6 @@ fn in_translation_mode(cx: &App) -> bool {
         .is_checked("GLOBAL_TRANSLATION_MODE", cx)
 }
 
-fn ensure(reg: &mut CommandRegistry, id: &str) {
-    if reg.descriptor(id).is_none() {
-        reg.register(CommandDescriptor::custom(
-            id.to_owned(),
-            HotkeyWindow::Global,
-        ));
-    }
-}
-
 fn ok() -> Result<Value, hikari_shell::CommandError> {
     Ok(Value::Null)
 }
@@ -329,8 +320,7 @@ pub(super) fn register(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        for (id, preset) in LAYOUT_PRESET_COMMANDS {
-            ensure(reg, id);
+        for (preset, id, _) in LAYOUT_PRESETS {
             reg.register_handler(id, move |_, window, cx| {
                 run_in(window.as_deref(), cx, move |_, window, cx| {
                     apply_preset(preset, window, cx);
@@ -345,7 +335,6 @@ pub(super) fn register(cx: &mut App) {
             });
         }
 
-        ensure(reg, VIEW_LAYOUT_APPLY_SAVED);
         reg.register_handler(VIEW_LAYOUT_APPLY_SAVED, |args, window, cx| {
             let Some(name) = args.get("name").and_then(Value::as_str) else {
                 return ok();
@@ -359,13 +348,11 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.set_availability(VIEW_LAYOUT_APPLY_SAVED, locked_reason);
 
-        ensure(reg, VIEW_LAYOUT_DISMISS_NOTICE);
         reg.register_handler(VIEW_LAYOUT_DISMISS_NOTICE, |_, window, cx| {
             dismiss_layout_notice(target(window.as_deref(), cx)?, cx);
             ok()
         });
 
-        ensure(reg, VIEW_LAYOUT_RESET);
         reg.register_handler(VIEW_LAYOUT_RESET, |_, window, cx| {
             run_in(window.as_deref(), cx, |_, window, cx| {
                 reset_layout(window, cx)
@@ -373,7 +360,6 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.set_availability(VIEW_LAYOUT_RESET, locked_reason);
 
-        ensure(reg, VIEW_LAYOUT_RESTORE_PREVIOUS);
         reg.register_handler(VIEW_LAYOUT_RESTORE_PREVIOUS, |_, window, cx| {
             run_in(window.as_deref(), cx, |_, window, cx| {
                 restore_backup(window, cx)
@@ -387,14 +373,12 @@ pub(super) fn register(cx: &mut App) {
             }
         });
 
-        ensure(reg, VIEW_LAYOUT_SAVE_AS);
         reg.register_handler(VIEW_LAYOUT_SAVE_AS, |_, window, cx| {
             run_in(window.as_deref(), cx, |_, window, cx| {
                 super::layout_dialogs::open_save_layout(window, cx);
             })
         });
 
-        ensure(reg, VIEW_LAYOUT_MANAGE);
         reg.register_handler(VIEW_LAYOUT_MANAGE, |_, window, cx| {
             run_in(window.as_deref(), cx, |_, window, cx| {
                 super::layout_dialogs::open_manage_layouts(window, cx);
@@ -408,7 +392,6 @@ pub(super) fn register(cx: &mut App) {
             }
         });
 
-        ensure(reg, TOGGLE_LOCK_LAYOUT);
         reg.register_handler(TOGGLE_LOCK_LAYOUT, |_, window, cx| {
             run_in(window.as_deref(), cx, |dock, window, cx| {
                 let locked = dock.read(cx).is_locked(cx);
@@ -429,7 +412,6 @@ pub(super) fn register(cx: &mut App) {
         });
 
         for (id, left) in [(TOGGLE_LEFT_SIDE_BAR, true), (TOGGLE_RIGHT_SIDE_BAR, false)] {
-            ensure(reg, id);
             reg.register_handler(id, move |_, window, cx| {
                 update_side_bars(
                     target(window.as_deref(), cx)?,
@@ -445,19 +427,16 @@ pub(super) fn register(cx: &mut App) {
                 active_dock(cx).is_some_and(|d| edge_slot(d.read(cx).sidebars(), left).open)
             });
         }
-        ensure(reg, SWAP_SIDE_BARS);
         reg.register_handler(SWAP_SIDE_BARS, |_, window, cx| {
             update_side_bars(target(window.as_deref(), cx)?, cx, |state, _| state.swap());
             ok()
         });
-        ensure(reg, VIEW_RESET_SIDE_BARS);
         reg.register_handler(VIEW_RESET_SIDE_BARS, |_, window, cx| {
             reset_side_bars(target(window.as_deref(), cx)?, cx);
             ok()
         });
         reg.set_availability(VIEW_RESET_SIDE_BARS, locked_reason);
 
-        ensure(reg, EDIT_SET_UP_AGENT);
         reg.register_handler(EDIT_SET_UP_AGENT, |_, window, cx| {
             let shell = target(window.as_deref(), cx)?;
             request_panel_in(shell, ids::AGENT, PanelAction::Show, cx);
@@ -474,7 +453,6 @@ pub(super) fn register(cx: &mut App) {
         });
 
         for id in NODE_EFFECTS_COMMANDS {
-            ensure(reg, id);
             reg.register_handler(id, |_, window, cx| {
                 let shell = target(window.as_deref(), cx)?;
                 let on = !in_node_effects(shell, cx);
@@ -495,7 +473,6 @@ pub(super) fn register(cx: &mut App) {
             });
         }
 
-        ensure(reg, TYPESETTING_GRAPH);
         reg.register_handler(TYPESETTING_GRAPH, |_, window, cx| {
             let shell = target(window.as_deref(), cx)?;
             in_shell_window(shell, cx, |_, window, cx| {
@@ -522,7 +499,6 @@ pub(super) fn register(cx: &mut App) {
         });
 
         for command in PANEL_COMMANDS {
-            ensure(reg, command.id);
             if command.lane_handler_wins && reg.has_handler(command.id) {
                 continue;
             }
@@ -536,7 +512,6 @@ pub(super) fn register(cx: &mut App) {
         }
 
         for (id, find) in FIND_AGAIN_COMMANDS {
-            ensure(reg, id);
             reg.register_handler(id, move |_, window, cx| {
                 let view = dock(target(window.as_deref(), cx)?, cx)
                     .and_then(|dock| find_view(&dock, cx))
@@ -582,7 +557,6 @@ pub(super) fn register_panel_commands(reg: &mut CommandRegistry, panel: &str) {
         (panel_close_command(panel), PanelAction::Close, movable),
     ];
     for (id, action, available) in commands {
-        ensure(reg, &id);
         let name = panel.to_owned();
         reg.register_handler(&id, move |_, window, cx| {
             request_panel_in(target(window.as_deref(), cx)?, &name, action, cx);
@@ -600,7 +574,6 @@ pub(super) fn register_panel_commands(reg: &mut CommandRegistry, panel: &str) {
 }
 
 fn register_panel_menu(reg: &mut CommandRegistry) {
-    ensure(reg, PANEL_MENU_MOVE);
     reg.register_handler(PANEL_MENU_MOVE, |_, window, cx| {
         let shell = target(window.as_deref(), cx)?;
         if !is_locked(shell, cx) {
@@ -617,7 +590,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         (PANEL_MENU_TO_LEFT_SIDE_BAR, true),
         (PANEL_MENU_TO_RIGHT_SIDE_BAR, false),
     ] {
-        ensure(reg, id);
         reg.register_handler(id, move |_, window, cx| {
             on_menu_target(window.as_deref(), cx, move |dock, name, window, cx| {
                 if dock.read(cx).floating_host().read(cx).is_floating(name) {
@@ -633,7 +605,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         reg.set_availability(id, locked_reason);
     }
 
-    ensure(reg, PANEL_MENU_OUT_OF_SIDE_BAR);
     reg.register_handler(PANEL_MENU_OUT_OF_SIDE_BAR, |_, window, cx| {
         on_menu_target(window.as_deref(), cx, super::move_out_of_side_bar)
     });
@@ -643,7 +614,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         (PANEL_MENU_SIDE_BAR_LEFT, -1isize),
         (PANEL_MENU_SIDE_BAR_RIGHT, 1),
     ] {
-        ensure(reg, id);
         reg.register_handler(id, move |_, window, cx| {
             on_menu_target(window.as_deref(), cx, move |dock, name, _, cx| {
                 dock.update(cx, |dock, cx| {
@@ -671,7 +641,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
     }
 
     for (id, step) in [(PANEL_MENU_TAB_LEFT, -1isize), (PANEL_MENU_TAB_RIGHT, 1)] {
-        ensure(reg, id);
         reg.register_handler(id, move |_, window, cx| {
             on_menu_target(window.as_deref(), cx, move |dock, name, window, cx| {
                 dock.update(cx, |dock, cx| {
@@ -697,7 +666,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         });
     }
 
-    ensure(reg, PANEL_MENU_FLOAT);
     reg.register_handler(PANEL_MENU_FLOAT, |_, window, cx| {
         request_menu_target(window.as_deref(), PanelAction::Float, cx)
     });
@@ -707,7 +675,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         (FLOATING_WINDOW_DOCK, FloatingWindowMenuAction::Dock),
         (FLOATING_WINDOW_CLOSE, FloatingWindowMenuAction::Close),
     ] {
-        ensure(reg, id);
         reg.register_handler(id, move |_, window, cx| {
             on_menu_target(window.as_deref(), cx, move |dock, name, window, cx| {
                 let host = dock.read(cx).floating_host().read(cx);
@@ -724,7 +691,6 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         });
     }
 
-    ensure(reg, PANEL_MENU_CLOSE);
     reg.register_handler(PANEL_MENU_CLOSE, |_, window, cx| {
         request_menu_target(window.as_deref(), PanelAction::Close, cx)
     });

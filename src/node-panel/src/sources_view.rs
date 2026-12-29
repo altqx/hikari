@@ -9,6 +9,7 @@ use gpui::{
     Subscription, UniformListScrollHandle, Window, accesskit, div, prelude::*, px, uniform_list,
 };
 use gpui_component::input::InputEvent;
+use hikari_ass::ass_time_text;
 use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_shell::controls::{
     CheckBox, ComboBox, ScrollBar, Segment, SegmentedButtons, TextField, control_scope, scroll_area,
@@ -30,18 +31,6 @@ const ROW_HEIGHT: f32 = 32.0;
 
 pub const PANEL_NODE_SOURCES: &str = "NodeSources";
 
-/// `h:mm:ss.cc`, as the Source lines list shows times.
-pub fn line_time(ms: i64) -> String {
-    let cs = ms.max(0) / 10;
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        cs / 360_000,
-        (cs / 6000) % 60,
-        (cs / 100) % 60,
-        cs % 100
-    )
-}
-
 #[derive(Default, PartialEq)]
 struct RowFilter {
     text: String,
@@ -56,7 +45,7 @@ impl RowFilter {
             && (self.text.is_empty()
                 || row.text.to_lowercase().contains(&self.text)
                 || row.actor.to_lowercase().contains(&self.text)
-                || line_time(row.start_ms).contains(&self.text))
+                || ass_time_text(row.start_ms.max(0)).contains(&self.text))
     }
 }
 
@@ -374,8 +363,8 @@ impl NodeSourcesView {
                         div()
                             .mono_font(cx)
                             .text_color(pal.muted)
-                            .child(SharedString::from(line_time(
-                                l.start.value.microseconds() / 1000,
+                            .child(SharedString::from(ass_time_text(
+                                (l.start.value.microseconds() / 1000).max(0),
                             ))),
                     )
                     .child(
@@ -483,7 +472,7 @@ impl NodeSourcesView {
                 .flex_shrink_0()
                 .mono_font(cx)
                 .text_color(pal.muted)
-                .child(SharedString::from(line_time(r.start_ms))),
+                .child(SharedString::from(ass_time_text(r.start_ms.max(0)))),
         )
         .child(
             div()

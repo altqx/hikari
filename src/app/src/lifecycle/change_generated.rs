@@ -18,7 +18,7 @@ use hikari_shell::controls::{EditableComboBox, FooterRole, TextArea, TextField};
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, GeneratedLinesChanged,
     GeneratedLinesReady, GeneratedLinesStore, LogNoticeRequest, LogSeverity, Modality,
-    current_generated_lines, generated_lines, post_notice,
+    current_generated_lines, generated_lines,
 };
 use hikari_subtitle::{DocumentTime, LineId, Record, SectionKind};
 use serde_json::{Value, json};
@@ -30,6 +30,7 @@ use super::dialog_window::{
 use super::generated_lines::{
     Open, change_or_tell, close_bar_in, index_in, line_in, open_in, revision_of,
 };
+use crate::document_commands::post_document_notice;
 use crate::generated_lines::{is_being_made, make_to_change};
 
 const ID: &str = "changeGeneratedLine";
@@ -98,14 +99,13 @@ fn tell(open: &Open, why: &GeneratedEditError, cx: &mut App) {
         GeneratedEditError::NoPlace(_) => "hss-change-no-place",
         _ => return super::generated_lines::tell_refused(open, why, cx),
     };
-    tell_text(open, text, cx);
+    tell_text(open.id, text, cx);
 }
 
-fn tell_text(open: &Open, text: &str, cx: &mut App) {
+fn tell_text(document: DocumentId, text: &str, cx: &mut App) {
     let title = tr(cx, "hss-change-line");
-    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, tr(cx, text));
-    notice.window = crate::document_commands::window_of(open.id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, tr(cx, text));
+    post_document_notice(document, notice, cx);
 }
 
 fn leave_out(open: &Open, place: Place, cx: &mut App) {
@@ -175,7 +175,7 @@ impl Asked {
             None => Some(place.index),
         };
         let Some(index) = index else {
-            return tell_text(open, "hss-change-moved", cx);
+            return tell_text(open.id, "hss-change-moved", cx);
         };
         let place = Place { index, ..place };
         match editable_line(document, &now, place.source, index) {
@@ -218,7 +218,7 @@ fn act_after_waiting(id: DocumentId, cx: &mut App) {
     if asked.place.revision == revision_of(&open, cx) {
         asked.act(&open, cx);
     } else {
-        tell_text(&open, "hss-change-not-ready", cx);
+        tell_text(id, "hss-change-not-ready", cx);
     }
 }
 
@@ -352,11 +352,7 @@ impl ChangeGenerated {
     }
 
     fn tell_stale(&self, cx: &mut App) {
-        let title = tr(cx, "hss-change-line");
-        let text = tr(cx, "hss-change-stale");
-        let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
-        notice.window = crate::document_commands::window_of(self.place.document, cx);
-        post_notice(cx, notice);
+        tell_text(self.place.document, "hss-change-stale", cx);
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
@@ -514,9 +510,8 @@ pub(crate) fn tell_left_out_changes(document: DocumentId, cx: &mut App) {
     let count = i64::try_from(left_out.changes).unwrap_or(i64::MAX);
     let text = tr_count(cx, "hss-changes-left-out", count, &[]);
     let title = tr(cx, "hss-generated-lines");
-    let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
-    notice.window = crate::document_commands::window_of(document, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text);
+    post_document_notice(document, notice, cx);
 }
 
 pub(super) fn register(registry: &mut CommandRegistry) {
@@ -595,9 +590,7 @@ mod tests {
             crate::generated_lines::install(cx);
             let file = desk.folder.join("song.hss");
             fs::write(&file, SONG).unwrap();
-            let args = json!({ "file": file });
-            CommandRegistry::dispatch_global("document.open_sync", &args, None, cx).unwrap();
-            let open = Open::of(desk.workspace.read(cx).active_document().unwrap(), cx).unwrap();
+            let open = Open::of(desk.open_file(&file, cx), cx).unwrap();
             allow_hss_lua(open.id, cx);
             (desk, open)
         });

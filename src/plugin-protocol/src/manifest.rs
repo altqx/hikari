@@ -629,7 +629,7 @@ impl PermissionIncrease {
 
 struct LoadedSchema {
     root: Value,
-    defs: Value,
+    defs: Map<String, Value>,
 }
 
 fn loaded_schema() -> &'static LoadedSchema {
@@ -637,39 +637,12 @@ fn loaded_schema() -> &'static LoadedSchema {
     SCHEMA.get_or_init(|| {
         let mut root: Value =
             serde_json::from_str(PUBLISHED_MANIFEST_SCHEMA).expect("valid embedded schema");
-        let defs = root
-            .get("$defs")
-            .cloned()
-            .unwrap_or_else(|| Value::Object(Map::new()));
+        let mut defs = Map::new();
         if let Some(map) = root.as_object_mut() {
-            map.retain(|k, _| !k.starts_with('$'));
-            if let Some(props) = map.get_mut("properties").and_then(Value::as_object_mut) {
-                props.insert(
-                    "wasm".into(),
-                    serde_json::json!({
-                        "type": "string",
-                        "maxLength": 200,
-                        "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.wasm$"
-                    }),
-                );
-                if let Some(panel_props) = props
-                    .get_mut("contributes")
-                    .and_then(|c| c.get_mut("properties"))
-                    .and_then(|p| p.get_mut("panels"))
-                    .and_then(|p| p.get_mut("items"))
-                    .and_then(|i| i.get_mut("properties"))
-                    .and_then(Value::as_object_mut)
-                {
-                    panel_props.insert(
-                        "entry".into(),
-                        serde_json::json!({
-                            "type": "string",
-                            "maxLength": 200,
-                            "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.html$"
-                        }),
-                    );
-                }
+            if let Some(Value::Object(found)) = map.remove("$defs") {
+                defs = found;
             }
+            map.retain(|k, _| !k.starts_with('$'));
         }
         LoadedSchema { root, defs }
     })
@@ -1107,7 +1080,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
 
     let schema = loaded_schema();
     if let Some(fail) = validate_schema(&schema.root, &json, &schema.defs) {
-        return Err(schema_problem(fail.path, fail.detail));
+        return Err(schema_problem(fail.path, fail.message));
     }
 
     let min_hikari = if let Some(spec) = json.get("hikari").and_then(Value::as_str) {
@@ -1620,7 +1593,7 @@ pub fn parse_manifest(text: &str, host_api: i64) -> Result<Manifest, ManifestPro
         }
     }
 
-    let empty_defs = Value::Object(Map::new());
+    let empty_defs = Map::new();
     for (i, tool) in m.ai_tools.iter().enumerate() {
         let at = format!("/contributes/aiTools/{i}");
         if !m.commands.iter().any(|c| c.id == tool.command) {

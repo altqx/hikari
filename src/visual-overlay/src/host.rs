@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity, EntityId, Subscription};
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection};
 use hikari_hss_generate::{kept_gradients, motion_shift, set_gradient};
 use hikari_hss_session::HssBinding;
@@ -110,18 +110,26 @@ impl VisualHostState {
     }
 }
 
-fn colour_to_argb(c: hikari_theme::Colour) -> u32 {
-    ((u32::from(c.a())) << 24)
-        | ((u32::from(c.r())) << 16)
-        | ((u32::from(c.g())) << 8)
-        | u32::from(c.b())
-}
-
 pub(crate) fn session_entity(shell: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
     cx.try_global::<WorkspaceHandle>()?
         .0
         .read(cx)
         .active_session_in(shell)
+}
+
+pub(crate) fn follow_session<V: 'static>(
+    followed: &mut Option<(EntityId, Subscription)>,
+    shell: WindowId,
+    cx: &mut Context<V>,
+) {
+    let session = session_entity(shell, cx);
+    let known = followed.as_ref().map(|(id, _)| *id);
+    if session.as_ref().map(Entity::entity_id) != known {
+        *followed = session.map(|session| {
+            let changes = cx.observe(&session, |_, _, cx| cx.notify());
+            (session.entity_id(), changes)
+        });
+    }
 }
 
 pub(crate) fn commit_typed_text(shell: WindowId, cx: &mut App) {
@@ -157,9 +165,9 @@ impl VisualHostState {
         let theme = active_theme(cx);
         let handles = theme.content.visual_tools;
         self.handle_colours = HandleColours {
-            fill: colour_to_argb(handles.handle),
-            selected_fill: colour_to_argb(handles.handle_selected),
-            border: colour_to_argb(handles.handle_border),
+            fill: handles.handle.0,
+            selected_fill: handles.handle_selected.0,
+            border: handles.handle_border.0,
         };
 
         let media = media_session_in(self.shell, cx);
@@ -178,25 +186,6 @@ impl VisualHostState {
             if self.fonts.generation != media.font_environment().generation {
                 self.fonts = media.font_environment().clone();
             }
-        }
-
-        if let Some(settings_handle) = cx.try_global::<SettingsHandle>() {
-            let settings = settings_handle.0.read(cx);
-            let win = WindowId(0);
-            self.handle_scale =
-                (settings.integer(ids::VIDEO_HANDLE_SIZE, win).clamp(50, 400) as f32) / 100.0;
-            self.freehand_smoothing.insert(
-                Family::VectorClip,
-                settings
-                    .integer(ids::VIDEO_VECTOR_CLIP_SMOOTHING, win)
-                    .clamp(0, 100) as i32,
-            );
-            self.freehand_smoothing.insert(
-                Family::Drawing,
-                settings
-                    .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
-                    .clamp(0, 100) as i32,
-            );
         }
 
         if self.gesture.is_none() {
@@ -634,16 +623,15 @@ impl VisualHost for VisualHostBridge<'_> {
 #[cfg(test)]
 mod tests {
     use crate::window_tools::visual_tools;
-    use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton};
+    use gpui::{App, Entity, Modifiers, MouseButton};
     use hikari_document::{Selection, SubtitleDocument};
     use hikari_hss::HssId;
     use hikari_hss_session::{GeneratedView, HssBinding, open_hss};
     use hikari_seams::{Point2D, Rect2D, Timecodes, VideoMetadata, VideoViewport};
     use hikari_settings::WindowId;
     use hikari_shell::{
-        DocumentSessionEntity, GeneratedLinesStore, MediaSessionEntity, MediaSessionHandle,
-        VideoPointerEvent, VideoPointerKind, WorkspaceEntity, WorkspaceHandle,
-        install_shell_globals,
+        DocumentSessionEntity, GeneratedLinesStore, MediaSessionHandle, VideoPointerEvent,
+        VideoPointerKind, WorkspaceHandle,
     };
     use hikari_visual_tools::{Family, Key, keys};
     use std::sync::Arc;
@@ -676,12 +664,7 @@ mod tests {
     ) {
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
-                install_shell_globals(cx);
-                let workspace = cx.new(|_| WorkspaceEntity::new());
-                cx.set_global(WorkspaceHandle(workspace.clone()));
-                let media = cx.new(|_| MediaSessionEntity::new());
-                cx.set_global(MediaSessionHandle(media));
-                crate::register(cx);
+                let workspace = crate::open_test_shell(cx);
                 let document = SubtitleDocument::new(open_hss(file.as_bytes(), None).document);
                 let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
                 let entity = workspace.read(cx).session_entity(id).expect("session");

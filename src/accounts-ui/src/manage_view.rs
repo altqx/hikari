@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Bounds, Context, Entity, FontWeight, IntoElement, ObjectFit,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, StyledImage as _, Subscription,
-    Task, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Bounds, Context, Entity, FontWeight, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, Window,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_accounts::{AccountStatus, DeleteTokenResponse};
@@ -21,8 +21,8 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 
 use crate::{
-    AccountController, PRIVACY_POLICY_URL, account_controller, push_error_toast, push_info_toast,
-    tr, tr_args,
+    AccountController, PRIVACY_POLICY_URL, account_controller, avatar, push_error_toast,
+    push_info_toast, tr, tr_args,
 };
 
 pub const ACCOUNT_SETTINGS_PAGE_ID: &str = "account";
@@ -74,14 +74,8 @@ impl SettingsPageRegistration for AccountSettingsPageRegistration {
         }
     }
 
-    fn build(
-        &self,
-        state: Entity<SettingsPageState>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyView {
-        cx.new(|cx| ManageAccountView::new(state, window, cx))
-            .into()
+    fn build(&self, state: Entity<SettingsPageState>, _: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|cx| ManageAccountView::new(state, cx)).into()
     }
 }
 
@@ -115,16 +109,9 @@ pub struct ManageAccountView {
 }
 
 impl ManageAccountView {
-    pub fn new(
-        state: Entity<SettingsPageState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(state: Entity<SettingsPageState>, cx: &mut Context<Self>) -> Self {
         let controller = account_controller(cx);
         let mut subscriptions = Vec::new();
-        let mut sync_section_view = None;
-        let mut github_clone_section_view = None;
-        let mut git_sites_section_view = None;
 
         if let Some(ctrl) = &controller {
             subscriptions.push(cx.observe(ctrl, |this, entity, cx| {
@@ -138,16 +125,6 @@ impl ManageAccountView {
                 }
                 cx.notify();
             }));
-            let exts = ctrl.read(cx).extensions().clone();
-            if let Some(builder) = exts.sync_section_builder {
-                sync_section_view = Some(builder(window, cx));
-            }
-            if let Some(builder) = exts.github_clone_section_builder {
-                github_clone_section_view = Some(builder(window, cx));
-            }
-            if let Some(builder) = exts.git_sites_section_builder {
-                git_sites_section_view = Some(builder(window, cx));
-            }
         }
 
         Self {
@@ -159,9 +136,9 @@ impl ManageAccountView {
             export_error: None,
             delete_state: DeleteState::Idle,
             delete_error: None,
-            sync_section_view,
-            github_clone_section_view,
-            git_sites_section_view,
+            sync_section_view: None,
+            github_clone_section_view: None,
+            git_sites_section_view: None,
             _export_task: None,
             _delete_task: None,
             _input_sub: None,
@@ -452,39 +429,11 @@ impl ManageAccountView {
                 )
             }
             AccountStatus::SignedIn(profile) => {
-                let roles = active_theme(cx).roles;
                 let avatar_image = controller.update(cx, |c, cx| {
                     c.avatar_image(AVATAR_LARGE_PX, window.scale_factor(), cx)
                 });
-                let initials: SharedString = profile.initials().into();
                 let name_text: SharedString = profile.best_name().to_owned().into();
                 let handle_text: SharedString = format!("@{}", profile.github_login).into();
-
-                let avatar = if let Some(image) = avatar_image {
-                    div()
-                        .size(px(AVATAR_LARGE_PX))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .flex_none()
-                        .child(
-                            img(image)
-                                .size(px(AVATAR_LARGE_PX))
-                                .rounded_full()
-                                .object_fit(ObjectFit::Cover),
-                        )
-                } else {
-                    div()
-                        .size(px(AVATAR_LARGE_PX))
-                        .rounded_full()
-                        .flex_none()
-                        .bg(colour_to_rgba(roles.accent()))
-                        .text_color(colour_to_rgba(roles.on_accent()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(initials)
-                };
 
                 let ctrl = controller.clone();
                 card.child(
@@ -493,7 +442,12 @@ impl ManageAccountView {
                         .flex_row_for(dir)
                         .items_center()
                         .gap(px(12.0))
-                        .child(avatar)
+                        .child(avatar(
+                            avatar_image,
+                            profile.initials().into(),
+                            AVATAR_LARGE_PX,
+                            cx,
+                        ))
                         .child(
                             div()
                                 .flex_1()
@@ -801,9 +755,8 @@ mod tests {
         });
 
         let state_for_window = state.clone();
-        let (_, vcx) = cx.add_window_view(move |window, cx| {
-            ManageAccountView::new(state_for_window, window, cx)
-        });
+        let (_, vcx) =
+            cx.add_window_view(move |_, cx| ManageAccountView::new(state_for_window, cx));
         vcx.simulate_resize(size(px(800.0), px(700.0)));
         vcx.run_until_parked();
 

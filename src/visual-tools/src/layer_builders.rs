@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession};
+use hikari_override_tags::format_fixed;
 use hikari_subtitle::{Document, GroupMarker, IntField, Line, LineId, SharedLine};
 use serde_json::{Value, json};
 
 use crate::override_blocks::{
-    Item, Kind, Piece, Tag, arguments, canonical, fixed, format_values, hex_value, number, parse,
+    Item, Kind, Piece, Tag, arguments, canonical, format_values, hex_value, number, parse,
     parse_tags, serialize,
 };
 use crate::style::{Colour, StyleValues, decode_colour, decode_styles};
@@ -391,7 +392,7 @@ fn line_facts(text: &Text, style: &StyleValues, styles: &[StyleValues]) -> Facts
 }
 
 fn num(v: f64) -> Vec<u8> {
-    fixed(v).into_bytes()
+    format_fixed(v, 3).into_bytes()
 }
 
 fn colour(c: Colour) -> Vec<u8> {
@@ -1053,7 +1054,7 @@ fn format_ass_colour(colour: Option<Colour>) -> String {
     }
 }
 
-fn format_number(value: f64) -> String {
+pub fn format_number(value: f64) -> String {
     if !value.is_finite() {
         return String::from("0");
     }

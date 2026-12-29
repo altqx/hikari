@@ -8,7 +8,7 @@ use crate::controls::{
     Button, ControlColours, ICON, ToolButton, popover_surface, rgba, theme_icon,
 };
 use crate::i18n_layout::LocaleDirectionExt as _;
-use crate::{I18nHandle, ToastHandle, program_direction};
+use crate::{ToastHandle, program_direction, tr};
 
 const WIDTH: f32 = 340.0;
 
@@ -97,11 +97,8 @@ pub fn run_line(progress: Option<f32>, cx: &App) -> Div {
         .child(div().flex_1().h_full().bg(rgba(colours.line)))
 }
 
-fn text(id: &str, cx: &App) -> SharedString {
-    cx.try_global::<I18nHandle>().map_or_else(
-        || id.to_owned().into(),
-        |i18n| i18n.0.read(cx).get(id).into_owned().into(),
-    )
+pub(crate) fn text(id: &str, cx: &App) -> SharedString {
+    tr(cx, id)
 }
 
 impl Render for RunCard {

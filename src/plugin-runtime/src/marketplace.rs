@@ -26,7 +26,7 @@ const MARKETPLACE_INDEX_SCHEMA: &str =
 
 struct LoadedSchema {
     root: Value,
-    defs: Value,
+    defs: Map<String, Value>,
 }
 
 fn index_schema() -> &'static LoadedSchema {
@@ -34,9 +34,9 @@ fn index_schema() -> &'static LoadedSchema {
     LOADED.get_or_init(|| {
         let mut root: Value =
             serde_json::from_str(MARKETPLACE_INDEX_SCHEMA).expect("valid marketplace schema JSON");
-        let mut defs = Value::Object(Map::new());
+        let mut defs = Map::new();
         if let Some(obj) = root.as_object_mut() {
-            if let Some(d) = obj.remove("$defs") {
+            if let Some(Value::Object(d)) = obj.remove("$defs") {
                 defs = d;
             }
             obj.retain(|k, _| !k.starts_with('$'));
@@ -359,7 +359,7 @@ pub fn read_index(
             IndexRefusalKind::Malformed,
             format!(
                 "index.json fails its schema at {}: {}",
-                failure.path, failure.detail
+                failure.path, failure.message
             ),
         ));
     }

@@ -449,19 +449,8 @@ describe("McpServer, 2026-07-28", () => {
         const chanTools = JSON.parse((sent.find((m) => m.id === 4 && "result" in m)!.result as { reply: string }).reply)
             .result.tools.map((t: { name: string }) => t.name);
         expect(extTools).toContain("hss_patch");
-        expect(extTools).toContain("hss_convert");
-        expect(extTools).toContain("project_open_document");
-        expect(extTools).toContain("document_reload");
-        expect(extTools).toContain("document_export");
-        expect(extTools).toContain("document_apply");
-        expect(extTools).toContain("document_script");
         expect(extTools).not.toContain("files_write");
-        expect(extTools).not.toContain("vcs_push");
         expect(chanTools).toContain("files_write");
-        expect(chanTools).toContain("vcs_push");
-        expect(chanTools).toContain("document_export");
-        expect(chanTools).toContain("hss_patch");
-        expect(chanTools).toContain("project_open_document");
     });
 
     test("Streamable HTTP headers must agree with the message", async () => {

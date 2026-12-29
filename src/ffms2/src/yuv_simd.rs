@@ -260,6 +260,19 @@ fn deinterleave_u8_pairs(src: &[u8], first: &mut [u8], second: &mut [u8], pairs:
 
 /// SIMD-accelerated YUV420/422 row conversion to BGRA8, bit-exact with `hikari_video::frame::yuv_row`.
 pub fn yuv_row_simd(m: YuvMatrix, y: &[u8], u: &[u8], v: &[u8], width: usize, out_bgra: &mut [u8]) {
+    yuv_row_dispatch(m, y, u, v, width, out_bgra, false);
+}
+
+#[inline]
+fn yuv_row_dispatch(
+    m: YuvMatrix,
+    y: &[u8],
+    u: &[u8],
+    v: &[u8],
+    width: usize,
+    out_bgra: &mut [u8],
+    stream: bool,
+) {
     let n = width.min(y.len()).min(out_bgra.len() / 4);
     let chroma_needed = n.div_ceil(2);
     if u.len() < chroma_needed || v.len() < chroma_needed {
@@ -269,27 +282,23 @@ pub fn yuv_row_simd(m: YuvMatrix, y: &[u8], u: &[u8], v: &[u8], width: usize, ou
     {
         match simd_level() {
             2 => {
+                type Kernel = unsafe fn(YuvMatrix, *const u8, *const u8, *const u8, usize, *mut u8);
+                let kernel: Kernel = match (m.shift == 10, stream) {
+                    (true, true) => yuv_row_avx2::<true, true>,
+                    (true, false) => yuv_row_avx2::<true, false>,
+                    (false, true) => yuv_row_avx2::<false, true>,
+                    (false, false) => yuv_row_avx2::<false, false>,
+                };
                 // SAFETY: AVX2 verified; slices have at least `n`, `ceil(n/2)`, `ceil(n/2)`, and `n*4` bytes.
                 unsafe {
-                    if m.shift == 10 {
-                        yuv_row_avx2::<true, false>(
-                            m,
-                            y.as_ptr(),
-                            u.as_ptr(),
-                            v.as_ptr(),
-                            n,
-                            out_bgra.as_mut_ptr(),
-                        );
-                    } else {
-                        yuv_row_avx2::<false, false>(
-                            m,
-                            y.as_ptr(),
-                            u.as_ptr(),
-                            v.as_ptr(),
-                            n,
-                            out_bgra.as_mut_ptr(),
-                        );
-                    }
+                    kernel(
+                        m,
+                        y.as_ptr(),
+                        u.as_ptr(),
+                        v.as_ptr(),
+                        n,
+                        out_bgra.as_mut_ptr(),
+                    );
                 }
                 return;
             }
@@ -310,64 +319,8 @@ pub fn yuv_row_simd(m: YuvMatrix, y: &[u8], u: &[u8], v: &[u8], width: usize, ou
             _ => {}
         }
     }
-    yuv_row_scalar(m, y, u, v, n, out_bgra);
-}
-
-#[inline]
-fn yuv_row_dispatch(
-    m: YuvMatrix,
-    y: &[u8],
-    u: &[u8],
-    v: &[u8],
-    width: usize,
-    out_bgra: &mut [u8],
-    stream: bool,
-) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    {
-        if simd_level() >= 2 {
-            // SAFETY: AVX2 verified; caller validated plane slice bounds for `width`.
-            unsafe {
-                match (m.shift == 10, stream) {
-                    (true, true) => yuv_row_avx2::<true, true>(
-                        m,
-                        y.as_ptr(),
-                        u.as_ptr(),
-                        v.as_ptr(),
-                        width,
-                        out_bgra.as_mut_ptr(),
-                    ),
-                    (true, false) => yuv_row_avx2::<true, false>(
-                        m,
-                        y.as_ptr(),
-                        u.as_ptr(),
-                        v.as_ptr(),
-                        width,
-                        out_bgra.as_mut_ptr(),
-                    ),
-                    (false, true) => yuv_row_avx2::<false, true>(
-                        m,
-                        y.as_ptr(),
-                        u.as_ptr(),
-                        v.as_ptr(),
-                        width,
-                        out_bgra.as_mut_ptr(),
-                    ),
-                    (false, false) => yuv_row_avx2::<false, false>(
-                        m,
-                        y.as_ptr(),
-                        u.as_ptr(),
-                        v.as_ptr(),
-                        width,
-                        out_bgra.as_mut_ptr(),
-                    ),
-                }
-            }
-            return;
-        }
-    }
     let _ = stream;
-    yuv_row_simd(m, y, u, v, width, out_bgra);
+    yuv_row_scalar(m, y, u, v, n, out_bgra);
 }
 
 #[inline]

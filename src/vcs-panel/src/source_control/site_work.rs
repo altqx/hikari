@@ -9,13 +9,9 @@ use hikari_vcs::hosts::{CheckItem, HttpTransport, MergeMethod, ReviewEvent};
 use hikari_vcs::{GitWork, SettledWork, VcsFailure, VcsProblem};
 use serde_json::{Value, json};
 
-use super::thread_work::{StillWanted, require_wanted};
+use super::thread_work::{StillWanted, failed, require_wanted};
 use crate::accounts::accounts;
 use crate::pull_requests::{Hosted, pull_requests};
-
-fn failed(problem: VcsProblem, message: &str) -> VcsFailure {
-    VcsFailure::new(problem, message)
-}
 
 fn changed_meanwhile() -> VcsFailure {
     let message = "The pull request or the repository changed since the user was asked.";

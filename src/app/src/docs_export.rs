@@ -13,7 +13,7 @@ use hikari_hotkeys::{
 use hikari_i18n::{FluentArgs, I18n, native_name};
 use hikari_settings::{
     Defaults, Hub, OptionsBinding, OptionsControl, SETTING_DEFINITIONS, SettingDefinition,
-    SettingType, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_pages,
+    SettingType, WindowId, catalogue_description, catalogue_label, catalogue_pages,
     catalogue_section_of, catalogue_section_title, catalogue_settings, find_options_binding,
     find_setting, options_binding_shown, options_bindings, options_conversion_fps,
     write_file_atomically,
@@ -38,15 +38,9 @@ const EXPORTED_DATA_FILES: [&str; 7] = [
     "hikari.d.ts",
 ];
 
-fn is_symlink_path(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .ok()
-        .is_some_and(|meta| meta.file_type().is_symlink())
-}
-
 fn write_checked(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let dest = dir.join(name);
-    if is_symlink_path(&dest) {
+    if dest.is_symlink() {
         return Err(format!(
             "refusing to write symlink target {}",
             dest.display()
@@ -289,17 +283,6 @@ fn setting_type_name(ty: SettingType) -> &'static str {
     }
 }
 
-fn setting_value_to_json(val: &SettingValue) -> Value {
-    match val {
-        SettingValue::Bool(b) => Value::Bool(*b),
-        SettingValue::Int(n) => Value::Number((*n).into()),
-        SettingValue::Text(s) => Value::String(s.clone()),
-        SettingValue::List(items) => {
-            Value::Array(items.iter().cloned().map(Value::String).collect())
-        }
-    }
-}
-
 fn control_of(definition: &SettingDefinition, binding: Option<&OptionsBinding>) -> &'static str {
     if let Some(binding) = binding {
         return match binding.control {
@@ -326,31 +309,10 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
             extra.insert("max".to_owned(), Value::Number(150.into()));
             extra.insert("default".to_owned(), Value::Number(40.into()));
         }
-        "appearance.theme" => {
-            extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.theme", &|id| {
-                    i18n.get(id)
-                })),
-            );
+        "appearance.theme" | "appearance.titleBar" => {
             extra.insert("control".to_owned(), Value::String("choice".to_owned()));
         }
-        "appearance.followSystem" => {
-            extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.theme", &|id| {
-                    i18n.get(id)
-                })),
-            );
-            extra.insert("control".to_owned(), Value::String("check".to_owned()));
-        }
         "appearance.lightTheme" => {
-            extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.theme", &|id| {
-                    i18n.get(id)
-                })),
-            );
             extra.insert("control".to_owned(), Value::String("choice".to_owned()));
             extra.insert(
                 "values".to_owned(),
@@ -358,12 +320,6 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
             );
         }
         "appearance.darkTheme" => {
-            extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.theme", &|id| {
-                    i18n.get(id)
-                })),
-            );
             extra.insert("control".to_owned(), Value::String("choice".to_owned()));
             extra.insert(
                 "values".to_owned(),
@@ -377,12 +333,6 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
                 .map(|a| json!({ "value": a.id, "label": a.title }))
                 .collect();
             extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.accentColour", &|id| {
-                    i18n.get(id)
-                })),
-            );
-            extra.insert(
                 "label".to_owned(),
                 Value::String(i18n.get("options-accent").into_owned()),
             );
@@ -391,24 +341,9 @@ fn extra_setting_metadata(key: &str, i18n: &I18n) -> Map<String, Value> {
         }
         "appearance.colours" => {
             extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.uiColours", &|id| {
-                    i18n.get(id)
-                })),
-            );
-            extra.insert(
                 "label".to_owned(),
                 Value::String(i18n.get("options-ui-colours").into_owned()),
             );
-        }
-        "appearance.titleBar" => {
-            extra.insert(
-                "section".to_owned(),
-                Value::String(catalogue_section_title("appearance.window", &|id| {
-                    i18n.get(id)
-                })),
-            );
-            extra.insert("control".to_owned(), Value::String("choice".to_owned()));
         }
         "video.subtitleProvider" => {
             let mut args = FluentArgs::new();
@@ -519,7 +454,7 @@ fn add_setting_row(
             .map(str::to_owned)
             .unwrap_or_else(|| key.to_owned());
     }
-    let default_val = setting_value_to_json(&hub.value(definition, WindowId(0)));
+    let default_val = hub.value(definition, WindowId(0)).to_json();
 
     let mut obj = Map::new();
     obj.insert("key".to_owned(), Value::String(key.to_owned()));
@@ -668,7 +603,7 @@ fn build_meta_json(app_version: &str) -> Value {
 /// into `dir` using atomic writes and refusing symlink targets.
 pub fn export_docs(dir: &Path, app_version: &str) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
-    if is_symlink_path(dir) {
+    if dir.is_symlink() {
         return Err(format!(
             "refusing to export into symlink directory {}",
             dir.display()

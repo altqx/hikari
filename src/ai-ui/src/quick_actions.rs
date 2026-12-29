@@ -214,18 +214,12 @@ impl QuickActionPopoverView {
                 self.dismiss(window, cx);
                 cx.stop_propagation();
             }
-            "down" if !m.modified() => {
-                self.select_next(cx);
-                if self.editing_custom() {
-                    let focus = self.custom_input.focus_handle(cx);
-                    window.focus(&focus, cx);
-                } else if input_focused {
-                    window.focus(&self.focus_handle, cx);
+            key @ ("up" | "down") if !m.modified() => {
+                if key == "down" {
+                    self.select_next(cx);
+                } else {
+                    self.select_prev(cx);
                 }
-                cx.stop_propagation();
-            }
-            "up" if !m.modified() => {
-                self.select_prev(cx);
                 if self.editing_custom() {
                     let focus = self.custom_input.focus_handle(cx);
                     window.focus(&focus, cx);

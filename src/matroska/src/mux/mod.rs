@@ -20,7 +20,7 @@ mod tool;
 pub mod track_fields;
 
 pub use check::verify_muxed_output;
-pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
+pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, not_writable, unreadable};
 pub use find::{find_mkvtoolnix, mkvmerge_version};
 pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
 pub use output::{

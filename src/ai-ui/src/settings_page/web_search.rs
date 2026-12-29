@@ -24,11 +24,7 @@ const SERVICES: [&str; 5] = ["", "brave", "tavily", "exa", "firecrawl"];
 fn service_name(service: &str, cx: &App) -> SharedString {
     match service {
         "" => tr_cx(cx, "options-none"),
-        "brave" => "Brave Search".into(),
-        "tavily" => "Tavily".into(),
-        "exa" => "Exa".into(),
-        "firecrawl" => "Firecrawl".into(),
-        other => SharedString::from(other.to_owned()),
+        id => crate::agent_panel::service_name(id).into(),
     }
 }
 

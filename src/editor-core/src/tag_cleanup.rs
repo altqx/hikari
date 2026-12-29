@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use crate::lua_pattern;
 
 pub const TAG_FAMILY_COUNT: usize = 22;
@@ -274,14 +272,6 @@ fn serialize_pieces(pieces: &[Piece]) -> String {
     out
 }
 
-fn canonical(name: &str) -> &str {
-    match name {
-        "c" => "1c",
-        "fr" => "frz",
-        other => other,
-    }
-}
-
 fn filter_transform(t: &mut Tag, keep: &impl Fn(&Tag) -> bool) -> bool {
     if !t.value.starts_with('(') {
         return false;
@@ -316,37 +306,6 @@ fn filter_transform(t: &mut Tag, keep: &impl Fn(&Tag) -> bool) -> bool {
         &t.value[close..]
     );
     emptied
-}
-
-fn last_wins(family: TagFamily) -> bool {
-    !matches!(
-        family,
-        TagFamily::Position
-            | TagFamily::Origin
-            | TagFamily::Alignment
-            | TagFamily::Clip
-            | TagFamily::Fade
-            | TagFamily::Transform
-            | TagFamily::Karaoke
-            | TagFamily::Reset
-            | TagFamily::WrapStyle
-            | TagFamily::Drawing
-            | TagFamily::Other
-    )
-}
-
-fn is_relative(tag: &Tag) -> bool {
-    tag.name == "fs" && (tag.value.starts_with('+') || tag.value.starts_with('-'))
-}
-
-fn line_wide_key(name: &str) -> Option<&'static str> {
-    match family_of(name) {
-        TagFamily::Position => Some("pos"),
-        TagFamily::Origin => Some("org"),
-        TagFamily::Alignment => Some("an"),
-        TagFamily::Fade => Some("fad"),
-        _ => None,
-    }
 }
 
 /// Removes tags belonging to `families` in `scope`, including inside `\t(...)`, dropping emptied blocks.
@@ -394,60 +353,12 @@ pub fn remove_comments(text: &str) -> String {
 
 /// Merges adjacent `{...}{...}` tag blocks into a single block.
 pub fn merge_blocks(text: &str) -> String {
-    let mut out = text.to_owned();
-    loop {
-        let r = lua_pattern::gsub(&out, r"({\[^}]-)}{(\[^}]-})", "%1%2")
-            .expect("static Lua pattern is valid");
-        out = r.text;
-        if r.count == 0 {
-            return out;
-        }
-    }
+    String::from_utf8_lossy(&hikari_grid_core::merge_blocks(text.as_bytes())).into_owned()
 }
 
 /// Drops tags overridden by a later tag in the same block and duplicate line-wide tags.
 pub fn drop_redundant(text: &str) -> String {
-    let mut pieces = parse_pieces(text);
-    let mut seen_line_wide: BTreeSet<&'static str> = BTreeSet::new();
-    for piece in &mut pieces {
-        if !piece.block {
-            continue;
-        }
-        let mut drop = vec![false; piece.items.len()];
-        let mut pending: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (i, item) in piece.items.iter().enumerate() {
-            let Some(tag) = &item.tag else {
-                continue;
-            };
-            if tag.name == "r" {
-                pending.clear();
-                continue;
-            }
-            if let Some(key) = line_wide_key(&tag.name) {
-                drop[i] = !seen_line_wide.insert(key);
-                continue;
-            }
-            if !last_wins(family_of(&tag.name)) {
-                continue;
-            }
-            let earlier = pending.entry(canonical(&tag.name).to_owned()).or_default();
-            if !is_relative(tag) {
-                for &e in earlier.iter() {
-                    drop[e] = true;
-                }
-                earlier.clear();
-            }
-            earlier.push(i);
-        }
-        let mut kept = Vec::with_capacity(piece.items.len());
-        for (i, item) in piece.items.drain(..).enumerate() {
-            if !drop[i] {
-                kept.push(item);
-            }
-        }
-        piece.items = kept;
-    }
-    serialize_pieces(&pieces)
+    String::from_utf8_lossy(&hikari_grid_core::drop_redundant(text.as_bytes())).into_owned()
 }
 
 /// Byte-for-byte port of `cleantags()` from `cleantags.lua 1.302`.

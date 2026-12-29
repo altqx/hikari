@@ -15,7 +15,7 @@ use hikari_theme::{IconColours, UiFont};
 
 use super::AiSettingsPageView;
 use super::external_agents::copy_button;
-use super::parts::{BOX_RADIUS, row, sign_in_text, tr_arg};
+use super::parts::{form_box, muted_text, row, sign_in_text, tr_arg};
 use crate::component_section::busy_icon;
 use crate::tr_cx;
 
@@ -31,20 +31,16 @@ fn countdown(expires_at: i64, now: i64) -> String {
     format!("{}:{:02}", left / 60, left % 60)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_millis() as i64)
 }
 
 fn note(id: &str, cx: &App) -> AnyElement {
-    div()
-        .w_full()
-        .text_color(rgba(ControlColours::active(cx).muted))
-        .child(tr_cx(cx, id))
-        .into_any_element()
+    muted_text(0.0, tr_cx(cx, id), cx).into_any_element()
 }
 
-fn busy(id: &'static str, cx: &App) -> AnyElement {
+pub(super) fn busy(id: &'static str, cx: &App) -> AnyElement {
     let icons = IconColours::from_theme(&hikari_shell::active_theme(cx));
     busy_icon(
         id,
@@ -168,26 +164,12 @@ impl AiSettingsPageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
-        let title = div()
-            .font_weight(FontWeight::BOLD)
-            .child(tr_cx(cx, "options-sign-in-with-chatgpt-c704271d"));
         let steps = match codex.state.as_str() {
             "" => self.codex_failure(codex, window, cx),
             "code" => self.codex_code(codex, cx),
             state => self.codex_waiting(state, cx),
         };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(8.0))
-            .p(px(11.0))
-            .bg(rgba(c.panel))
-            .border_1()
-            .border_color(rgba(c.accent))
-            .rounded(px(BOX_RADIUS))
-            .child(title)
+        form_box(tr_cx(cx, "options-sign-in-with-chatgpt-c704271d"), cx)
             .children(steps)
             .into_any_element()
     }

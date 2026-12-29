@@ -1,4 +1,4 @@
-use crate::common::TestSigner;
+use crate::common::{TestSigner, other_platform};
 use hikari_minisign::sha256_hex;
 use hikari_plugin_runtime::marketplace::{
     IndexRefusalKind as Kind, MarketIndex, OfficialAuthor, read_index,
@@ -14,14 +14,6 @@ fn market_signer() -> TestSigner {
 
 fn author_signer() -> TestSigner {
     TestSigner::numbered(7)
-}
-
-fn other_platform() -> &'static str {
-    if this_platform() == "linux-x64" {
-        "windows-x64"
-    } else {
-        "linux-x64"
-    }
 }
 
 fn version_json(number: &str, api: i64, extra: &str) -> String {

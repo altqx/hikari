@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
 use hikari_peak_pyramid::PeakPyramid;
-use hikari_seams::{AudioPeaksError, AudioPeaksPort};
+use hikari_seams::{AudioPeakBuckets, AudioPeaksError, AudioPeaksPort};
 
 use crate::pcm::AudioPcmSource;
 
@@ -137,25 +137,22 @@ struct DiskShared {
     drained: Condvar,
 }
 
-#[cfg(unix)]
 struct PositionalReader {
     file: Option<File>,
 }
 
-#[cfg(unix)]
 impl PositionalReader {
     fn new(file: File) -> Self {
         Self { file: Some(file) }
     }
 
     fn read_at_bytes(&self, offset: u64, buf: &mut [u8]) -> usize {
-        use std::os::unix::fs::FileExt;
         let Some(file) = &self.file else {
             return 0;
         };
         let mut total = 0usize;
         while total < buf.len() {
-            match file.read_at(&mut buf[total..], offset + total as u64) {
+            match read_at(file, &mut buf[total..], offset + total as u64) {
                 Ok(0) => break,
                 Ok(n) => total += n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -170,40 +167,14 @@ impl PositionalReader {
     }
 }
 
-#[cfg(windows)]
-struct PositionalReader {
-    file: Mutex<Option<File>>,
+#[cfg(unix)]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buf, offset)
 }
 
 #[cfg(windows)]
-impl PositionalReader {
-    fn new(file: File) -> Self {
-        Self {
-            file: Mutex::new(Some(file)),
-        }
-    }
-
-    fn read_at_bytes(&self, offset: u64, buf: &mut [u8]) -> usize {
-        use std::os::windows::fs::FileExt;
-        let guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(file) = guard.as_ref() else {
-            return 0;
-        };
-        let mut total = 0usize;
-        while total < buf.len() {
-            match file.seek_read(&mut buf[total..], offset + total as u64) {
-                Ok(0) => break,
-                Ok(n) => total += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            }
-        }
-        total
-    }
-
-    fn close(&mut self) {
-        *self.file.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
 }
 
 struct DiskStore {
@@ -586,16 +557,8 @@ impl DisplayAudio {
 
     pub fn noise(sample_rate: i32, sample_count: i64) -> Self {
         Self {
-            rate: sample_rate,
-            count: sample_count,
-            silence: true,
             noise: true,
-            inner: RwLock::new(DisplayInner {
-                store: None,
-                finished: true,
-                scanned: 0,
-                pyramid: PeakPyramid::new(),
-            }),
+            ..Self::silence(sample_rate, sample_count)
         }
     }
 
@@ -827,12 +790,6 @@ impl AudioPcmSource for DisplayAudio {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AudioPeakBuckets {
-    pub min: Vec<i16>,
-    pub max: Vec<i16>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioPeaksTooLong;
 
@@ -963,7 +920,7 @@ impl AudioPeaksPort for SharedAudioPeaks {
         start_ms: i64,
         end_ms: i64,
         buckets: usize,
-    ) -> Result<hikari_seams::AudioPeakBuckets, AudioPeaksError> {
+    ) -> Result<AudioPeakBuckets, AudioPeaksError> {
         let audio = {
             let guard = self.state.read().unwrap_or_else(|e| e.into_inner());
             match &*guard {
@@ -978,14 +935,10 @@ impl AudioPeaksPort for SharedAudioPeaks {
             return Err(AudioPeaksError::Loading);
         }
         if buckets == 0 || end_ms <= start_ms {
-            return Ok(hikari_seams::AudioPeakBuckets::default());
+            return Ok(AudioPeakBuckets::default());
         }
         let buckets = i32::try_from(buckets).unwrap_or(i32::MAX);
         audio_peaks(&audio, start_ms, end_ms, buckets)
-            .map(|p| hikari_seams::AudioPeakBuckets {
-                min: p.min,
-                max: p.max,
-            })
             .map_err(|AudioPeaksTooLong| AudioPeaksError::TooLongWhileLoading)
     }
 }
@@ -1286,14 +1239,8 @@ mod tests {
         samples[100] = -12_000;
         samples[200] = 15_000;
         assert!(loading_audio.append_frames(&samples, samples.len() as i64, 1));
-        assert_eq!(
-            peaks.peaks(0, 100, 0),
-            Ok(hikari_seams::AudioPeakBuckets::default())
-        );
-        assert_eq!(
-            peaks.peaks(100, 100, 4),
-            Ok(hikari_seams::AudioPeakBuckets::default())
-        );
+        assert_eq!(peaks.peaks(0, 100, 0), Ok(AudioPeakBuckets::default()));
+        assert_eq!(peaks.peaks(100, 100, 4), Ok(AudioPeakBuckets::default()));
         assert_eq!(
             peaks.peaks(0, 1_000_000, 4),
             Err(AudioPeaksError::TooLongWhileLoading)

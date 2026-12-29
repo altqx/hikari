@@ -6,6 +6,7 @@ use hikari_shell::{
     CommandError, MessageBoxSpec, MessageChoice, MessageChoiceRole, ask_hidable, withdraw_question,
 };
 use hikari_video::sources::{NextFileStep, NextFileWalker, is_dummy_video};
+use hikari_workspace::explorer::natural_cmp;
 use serde_json::{Value, json};
 
 use super::{current_video_path, first_recent, translate};
@@ -109,11 +110,13 @@ fn folder_of_current(cx: &App) -> Option<(Option<Vec<String>>, String)> {
         .parent()
         .and_then(|folder| std::fs::read_dir(folder).ok())
         .map(|entries| {
-            entries
+            let mut files: Vec<String> = entries
                 .filter_map(Result::ok)
                 .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
                 .map(|entry| entry.path().to_string_lossy().into_owned())
-                .collect()
+                .collect();
+            files.sort_by(|a, b| natural_cmp(a, b));
+            files
         });
     Some((listing, current))
 }

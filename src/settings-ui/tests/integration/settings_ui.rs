@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
 
-use std::sync::Arc;
-
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Modifiers,
     ParentElement as _, Render, Styled as _, Subscription, TestAppContext, VisualTestContext,
@@ -9,9 +7,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use hikari_i18n::Pseudo;
-use hikari_settings::{
-    Defaults, SETTING_DEFINITIONS, SettingDisposition, SettingValue, WindowId, ids,
-};
+use hikari_settings::{Defaults, SettingValue, WindowId, ids};
 use hikari_settings_ui::{
     SettingsPanelView, ShortcutItem, ShortcutsPageView, SystemColorScheme, open_settings_dialog,
     register_settings_ui,
@@ -21,8 +17,8 @@ use hikari_shell::keymap_data::{
 };
 use hikari_shell::{
     DialogHost, HotkeyWindow, I18nEntity, I18nHandle, KeymapEntity, KeymapHandle, LayoutDirection,
-    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    assert_pseudo_localized, dialog_window_handle, install_shell_globals,
+    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, assert_pseudo_localized,
+    dialog_window_handle, install_shell_globals,
 };
 use hikari_theme::ThemeType;
 
@@ -40,43 +36,6 @@ fn setup_globals(
     cx.set_global(I18nHandle(i18n));
     cx.set_global(WorkspaceHandle(workspace));
     register_settings_ui(cx)
-}
-
-#[gpui::test]
-fn every_active_setting_notifies_subscribers_live_through_settings_entity(cx: &mut TestAppContext) {
-    let seen = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
-    let seen_cb = Arc::clone(&seen);
-
-    let (settings, _sub) = cx.update(|cx| {
-        install_shell_globals(cx);
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let sub = cx.subscribe(&settings, move |_, event: &SettingsChanged, _| {
-            seen_cb
-                .lock()
-                .unwrap()
-                .extend_from_slice(&event.changed_ids);
-        });
-        (settings, sub)
-    });
-
-    let defaults = Defaults::default();
-    let mut expected_count = 0usize;
-    cx.update(|cx| {
-        for def in SETTING_DEFINITIONS {
-            if def.disposition == SettingDisposition::Excluded {
-                continue;
-            }
-            let next = defaults.next_value(def);
-            settings.update(cx, |entity, cx| {
-                entity.set(def.id, next, cx).unwrap();
-            });
-            expected_count += 1;
-        }
-    });
-    cx.run_until_parked();
-
-    let recorded = seen.lock().unwrap();
-    assert_eq!(recorded.len(), expected_count);
 }
 
 fn open_shortcuts_page(cx: &mut TestAppContext) -> (Entity<ShortcutsPageView>, VisualTestContext) {

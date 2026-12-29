@@ -12,10 +12,11 @@ use hikari_crash_report::{
     ALWAYS_SEND_SETTING, CrashFrame, CrashRecord, CrashReports, CrashReportsConfig, CrashScrubber,
     DIAGNOSIS_BLOCKED, DIAGNOSIS_BUSY, DIAGNOSIS_STARVED, FREEZE_TYPE, FreezeSendLimit, LOG_CHARS,
     LOG_LINE_CHARS, LogSeverity, NEW_ISSUE_BASE, NOTE_CHARS, RUST_PANIC_TYPE, Report, ReportEvents,
-    SLOW_START_TYPE, System, TelemetrySink, Window, conforms_exception, conforms_report,
-    diagnose_freeze, freeze_fingerprint, read_crash_record, write_crash_record,
+    SLOW_START_TYPE, System, TelemetrySink, Window, diagnose_freeze, freeze_fingerprint,
+    read_crash_record, write_crash_record,
 };
 use hikari_settings::{MemoryStorage, SettingValue, Settings};
+use hikari_telemetry::conforms;
 use serde_json::{Map, Value, json};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -95,12 +96,7 @@ impl TelemetrySink for FakeTelemetry {
         if !self.active() {
             return false;
         }
-        let ok = match event {
-            "$exception" => conforms_exception(&properties),
-            "crash_report" => conforms_report(&properties),
-            _ => false,
-        };
-        if !ok {
+        if !conforms(event, &properties) {
             return false;
         }
         self.queued.push((event.to_owned(), properties));
@@ -111,15 +107,8 @@ impl TelemetrySink for FakeTelemetry {
         if !self.has_key || self.in_flight.is_some() || events.is_empty() {
             return false;
         }
-        for (event, props) in &events {
-            let ok = match event.as_str() {
-                "$exception" => conforms_exception(props),
-                "crash_report" => conforms_report(props),
-                _ => false,
-            };
-            if !ok {
-                return false;
-            }
+        if !events.iter().all(|(event, props)| conforms(event, props)) {
+            return false;
         }
         self.in_flight = Some(events);
         true
@@ -177,6 +166,18 @@ fn make_config(
         now_ms: Box::new(move || now_ms.get()),
         now_secs: Box::new(|| 1_793_610_000),
     }
+}
+
+fn quiet_config(dir: &TempDir) -> CrashReportsConfig {
+    make_config(dir, Rc::default(), Rc::default(), true, Rc::default())
+}
+
+fn quiet_reports(
+    dir: &TempDir,
+    settings: &Rc<RefCell<Settings<MemoryStorage>>>,
+    telemetry: &FakeTelemetry,
+) -> CrashReports<MemoryStorage> {
+    CrashReports::new(Rc::clone(settings), telemetry, quiet_config(dir))
 }
 
 fn percent_decode(input: &str) -> String {
@@ -286,7 +287,7 @@ fn a_crash_report_lists_each_windows_tabs_and_the_active_one() {
     );
     let mut win_only = Map::new();
     win_only.insert("windows".into(), props["windows"].clone());
-    assert!(conforms_report(&win_only));
+    assert!(conforms("crash_report", &win_only));
     assert_eq!(Report::from_json(&r.to_json()).unwrap().windows, windows);
 
     r.windows = vec![Window {
@@ -303,7 +304,7 @@ fn a_crash_report_lists_each_windows_tabs_and_the_active_one() {
     ] {
         let mut map = Map::new();
         map.insert("windows".into(), bad);
-        assert!(!conforms_report(&map));
+        assert!(!conforms("crash_report", &map));
     }
 }
 
@@ -347,17 +348,7 @@ fn a_recovered_slow_start_is_counted_but_not_offered() {
         .borrow_mut()
         .set(ALWAYS_SEND_SETTING, SettingValue::Bool(true));
     let mut telemetry = FakeTelemetry::new(true, true);
-    let mut reports = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
+    let mut reports = quiet_reports(&dir, &settings, &telemetry);
     reports.started(&mut telemetry, "appimage", 1, 1.0, "editing");
     let slow = CrashRecord {
         version: "0.1.0-beta.1".into(),
@@ -388,7 +379,7 @@ fn a_recovered_slow_start_is_counted_but_not_offered() {
         }),
         ..Report::default()
     };
-    assert!(conforms_exception(&with_render.exception_properties()));
+    assert!(conforms("$exception", &with_render.exception_properties()));
     assert!(
         with_render
             .record_text()
@@ -408,17 +399,7 @@ fn send_works_with_usage_data_off() {
         .set("privacy.usageData", SettingValue::Bool(false));
     let mut telemetry = FakeTelemetry::new(true, false);
     assert!(!telemetry.active());
-    let mut reports = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
+    let mut reports = quiet_reports(&dir, &settings, &telemetry);
     reports.started(&mut telemetry, "installer", 2, 1.25, "timing");
     assert!(telemetry.queued.is_empty());
     let note = "It closed when I pressed Play.";
@@ -439,8 +420,8 @@ fn send_works_with_usage_data_off() {
     assert!(telemetry.queued.is_empty());
     assert_eq!(reports.pending(), "");
     assert!(!dir.join("crash-report.json").exists());
-    assert!(conforms_exception(exc));
-    assert!(conforms_report(cr));
+    assert!(conforms("$exception", exc));
+    assert!(conforms("crash_report", cr));
 }
 
 #[test]
@@ -487,17 +468,7 @@ fn long_note_and_log_still_send() {
     fs::write(dir.join("log-tail.txt"), line.repeat(200)).expect("write log");
     let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
     let mut telemetry = FakeTelemetry::new(true, false);
-    let mut reports = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
+    let mut reports = quiet_reports(&dir, &settings, &telemetry);
     reports.started(&mut telemetry, "appimage", 1, 1.0, "editing");
     let note = "n".repeat(5000);
     assert!(reports.send(&mut telemetry, "start", &note));
@@ -532,13 +503,7 @@ fn report_files_are_the_users_alone() {
 
         let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
         let telemetry = FakeTelemetry::new(true, false);
-        let mut cfg = make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        );
+        let mut cfg = quiet_config(&dir);
         cfg.pending_file = Some(dir.join("reports/crash-report.json"));
         cfg.log_tail = Some(dir.join("reports/log-tail.txt"));
         cfg.attachments = Some(dir.join("linked"));
@@ -571,17 +536,7 @@ fn always_send_busy_offers_the_freeze() {
         .borrow_mut()
         .set(ALWAYS_SEND_SETTING, SettingValue::Bool(true));
     let mut telemetry = FakeTelemetry::new(true, false);
-    let mut reports = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
+    let mut reports = quiet_reports(&dir, &settings, &telemetry);
     reports.started(&mut telemetry, "appimage", 1, 1.0, "editing");
     assert!(
         reports
@@ -610,17 +565,7 @@ fn issue_takes_what_the_form_showed() {
 
     let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
     let telemetry = FakeTelemetry::new(true, true);
-    let mut reports = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
+    let mut reports = quiet_reports(&dir, &settings, &telemetry);
     let current = Rc::new(RefCell::new(first.clone()));
     let current_reader = Rc::clone(&current);
     reports.set_current_file(move || Some(current_reader.borrow().clone()));
@@ -648,17 +593,7 @@ fn multiline_entries_and_busy_logs() {
     let dir = TempDir::new("multiline");
     let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
     let telemetry = FakeTelemetry::new(true, true);
-    let mut reports = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
+    let mut reports = quiet_reports(&dir, &settings, &telemetry);
     reports.set_known(
         Box::new(Vec::new),
         Box::new(|| vec!["Kenta waits\\Nat the station".into()]),
@@ -705,24 +640,8 @@ fn an_indexed_scrubber_writes_what_a_plain_search_writes() {
     let dir = TempDir::new("indexed-vs-plain");
     let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
     let telemetry = FakeTelemetry::new(true, true);
-    let mut indexed = CrashReports::new(
-        Rc::clone(&settings),
-        &telemetry,
-        make_config(
-            &dir,
-            Rc::new(RefCell::new(Vec::new())),
-            Rc::new(RefCell::new(Vec::new())),
-            true,
-            Rc::new(Cell::new(0)),
-        ),
-    );
-    let mut plain_cfg = make_config(
-        &dir,
-        Rc::new(RefCell::new(Vec::new())),
-        Rc::new(RefCell::new(Vec::new())),
-        true,
-        Rc::new(Cell::new(0)),
-    );
+    let mut indexed = quiet_reports(&dir, &settings, &telemetry);
+    let mut plain_cfg = quiet_config(&dir);
     plain_cfg.log_tail = Some(dir.join("plain-log-tail.txt"));
     let mut plain = CrashReports::new(Rc::clone(&settings), &telemetry, plain_cfg);
 
@@ -831,17 +750,7 @@ fn zip_takes_only_the_named_file() {
 
         let settings = Rc::new(RefCell::new(Settings::new(MemoryStorage::default())));
         let telemetry = FakeTelemetry::new(true, true);
-        let mut reports = CrashReports::new(
-            Rc::clone(&settings),
-            &telemetry,
-            make_config(
-                &dir,
-                Rc::new(RefCell::new(Vec::new())),
-                Rc::new(RefCell::new(Vec::new())),
-                true,
-                Rc::new(Cell::new(0)),
-            ),
-        );
+        let mut reports = quiet_reports(&dir, &settings, &telemetry);
         let named_cb = named.clone();
         reports.set_current_file(move || Some(named_cb.clone()));
         reports.begin_issue();
@@ -1204,7 +1113,7 @@ fn freeze_record_keeps_the_render_thread() {
         ..Report::default()
     };
     let props = r.exception_properties();
-    assert!(conforms_exception(&props));
+    assert!(conforms("$exception", &props));
     let list = props["$exception_list"].as_array().unwrap();
     assert_eq!(list.len(), 2);
     assert_eq!(list[0]["type"], FREEZE_TYPE);
@@ -1220,13 +1129,13 @@ fn freeze_record_keeps_the_render_thread() {
         "$exception_list".into(),
         Value::Array(vec![list[1].clone(), list[0].clone()]),
     );
-    assert!(!conforms_exception(&swapped));
+    assert!(!conforms("$exception", &swapped));
     let mut three = props.clone();
     three.insert(
         "$exception_list".into(),
         Value::Array(vec![list[0].clone(), list[1].clone(), list[1].clone()]),
     );
-    assert!(!conforms_exception(&three));
+    assert!(!conforms("$exception", &three));
 }
 
 #[test]
@@ -1260,7 +1169,7 @@ fn exception_carries_debug_images() {
         ..Report::default()
     };
     let props = r.exception_properties();
-    assert!(conforms_exception(&props));
+    assert!(conforms("$exception", &props));
     let frames = props["$exception_list"][0]["stacktrace"]["frames"]
         .as_array()
         .unwrap();
@@ -1291,7 +1200,7 @@ fn exception_carries_debug_images() {
         let mut list = p["$debug_images"].as_array().unwrap().clone();
         list[0].as_object_mut().unwrap().insert(key.into(), value);
         p.insert("$debug_images".into(), Value::Array(list));
-        conforms_exception(&p)
+        conforms("$exception", &p)
     };
     assert!(with_image("code_file", json!("hikarisub")));
     assert!(!with_image(
@@ -1312,7 +1221,7 @@ fn exception_carries_debug_images() {
     assert!(!with_image("arch", json!("x86_64")));
     let mut no_images = props.clone();
     no_images.insert("$debug_images".into(), json!([]));
-    assert!(!conforms_exception(&no_images));
+    assert!(!conforms("$exception", &no_images));
 
     let with_frame = |index: usize, key: &str, value: Value| {
         let mut p = props.clone();
@@ -1320,7 +1229,7 @@ fn exception_carries_debug_images() {
             .as_object_mut()
             .unwrap()
             .insert(key.into(), value);
-        conforms_exception(&p)
+        conforms("$exception", &p)
     };
     assert!(with_frame(0, "image_addr", json!("0x400000")));
     assert!(!with_frame(2, "image_addr", json!("0x400000")));
@@ -1425,7 +1334,7 @@ fn freezes_with_the_same_diagnosis_and_top_frame_group() {
     };
     let p1 = props_of_rec(one.clone());
     let p2 = props_of_rec(two.clone());
-    assert!(conforms_exception(&p2));
+    assert!(conforms("$exception", &p2));
     assert_eq!(p2["$exception_fingerprint"], p1["$exception_fingerprint"]);
 
     let mut blocked = one.clone();

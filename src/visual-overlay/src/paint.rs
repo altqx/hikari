@@ -3,13 +3,12 @@ use gpui::{
     TextRun, Window, WindowTextSystem, point, px, rgba, size,
 };
 use hikari_seams::VideoViewport;
+use hikari_shell::controls::add_circle;
 use hikari_theme::{UiFont, points_to_px};
 use hikari_visual_tools::{
     Overlay, OverlayCircle, OverlayLine, OverlayPolygon, OverlayText, PointD, PointF, PointerShape,
     SourceGeometry, VideoView,
 };
-
-const CIRCLE_KAPPA: f32 = 0.552_284_8;
 
 #[inline]
 pub fn argb_to_rgba(argb: u32) -> Rgba {
@@ -173,34 +172,12 @@ fn paint_circle(
     let cx = origin_x + circle.centre.x * inv_dpr;
     let cy = origin_y + circle.centre.y * inv_dpr;
     let r = circle.radius * inv_dpr;
-    let k = r * CIRCLE_KAPPA;
     let mut builder = if circle.filled {
         PathBuilder::fill()
     } else {
         PathBuilder::stroke(px((1.5 * unit * inv_dpr).max(1.0)))
     };
-    builder.move_to(point(px(cx + r), px(cy)));
-    builder.cubic_bezier_to(
-        point(px(cx), px(cy + r)),
-        point(px(cx + r), px(cy + k)),
-        point(px(cx + k), px(cy + r)),
-    );
-    builder.cubic_bezier_to(
-        point(px(cx - r), px(cy)),
-        point(px(cx - k), px(cy + r)),
-        point(px(cx - r), px(cy + k)),
-    );
-    builder.cubic_bezier_to(
-        point(px(cx), px(cy - r)),
-        point(px(cx - r), px(cy - k)),
-        point(px(cx - k), px(cy - r)),
-    );
-    builder.cubic_bezier_to(
-        point(px(cx + r), px(cy)),
-        point(px(cx + k), px(cy - r)),
-        point(px(cx + r), px(cy - k)),
-    );
-    builder.close();
+    add_circle(&mut builder, cx, cy, r);
     if let Ok(path) = builder.build() {
         window.paint_path(path, argb_to_rgba(circle.argb));
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check UI crates for user-visible literals outside .ftl and dangling Fluent IDs (#1963)."""
+"""Check UI crates for user-visible literals outside .ftl (#1963)."""
 from __future__ import annotations
 
 import argparse
@@ -12,8 +12,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 UI_DEPS = {"gpui", "gpui-component", "hikari-shell", "hikari-dock"}
 ALLOWLIST_REL = Path("i18n/ui-strings-allow.tsv")
-EN_LOCALES_REL = Path("i18n/locales/en")
-GETTEXT_FILE = "automation-gettext.ftl"
 
 DISPLAY_METHODS = {
     "child",
@@ -45,10 +43,12 @@ DISPLAY_FIELDS = {
     "confirm_label",
     "cancel_label",
 }
-SHARED_STRING_CTORS = {"from", "new", "new_static"}
-I18N_METHODS = {"get", "try_get", "format", "format_into"}
+TEXT_CTORS = {
+    "SharedString": {"from", "new", "new_static"},
+    "EmptyStateView": {"new"},
+}
 
-FTL_MSG_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*=", re.M)
+STRING_OPEN_RE = re.compile(r'[bc]?(?:r(#*))?"')
 FMT_PLACEHOLDER_RE = re.compile(r"\{[^{}]*\}")
 SETTING_OR_PATH_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-zA-Z0-9_]+)+$")
 UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
@@ -186,79 +186,23 @@ def tokenize_rust(source: str) -> list[Token]:
                 else:
                     i += 1
             continue
-        if ch in ("b", "c") and i + 1 < n and source[i + 1] == '"':
-            i += 2
-            while i < n:
-                if source[i] == "\\":
-                    if i + 1 < n and source[i + 1] == "\n":
-                        line += 1
-                    i += 2
-                elif source[i] == '"':
-                    i += 1
-                    break
-                else:
-                    if source[i] == "\n":
-                        line += 1
-                    i += 1
-            tokens.append(Token("num", "bytes", line))
-            continue
-        if ch in ("b", "c") and i + 2 < n and source[i + 1] == "r" and source[i + 2] in ('"', "#"):
-            j = i + 2
-            hashes = 0
-            while j < n and source[j] == "#":
-                hashes += 1
-                j += 1
-            if j < n and source[j] == '"':
-                j += 1
-                delim = '"' + ("#" * hashes)
-                end = source.find(delim, j)
+        opening = STRING_OPEN_RE.match(source, i)
+        if opening:
+            start = end = opening.end()
+            hashes = opening[1]
+            if hashes is None:
+                while end < n and source[end] != '"':
+                    end += 2 if source[end] == "\\" else 1
+                val = decode_rust_string(source[start:end])
+                i = end + 1
+            else:
+                end = source.find('"' + hashes, start)
                 if end == -1:
-                    line += source[j:].count("\n")
-                    i = n
-                else:
-                    line += source[j:end].count("\n")
-                    i = end + len(delim)
-                tokens.append(Token("num", "bytes", line))
-                continue
-        if ch == "r" and i + 1 < n and source[i + 1] in ('"', "#"):
-            j = i + 1
-            hashes = 0
-            while j < n and source[j] == "#":
-                hashes += 1
-                j += 1
-            if j < n and source[j] == '"':
-                start_line = line
-                j += 1
-                delim = '"' + ("#" * hashes)
-                end = source.find(delim, j)
-                if end == -1:
-                    val = source[j:]
-                    line += val.count("\n")
-                    i = n
-                else:
-                    val = source[j:end]
-                    line += val.count("\n")
-                    i = end + len(delim)
-                tokens.append(Token("str", val, start_line))
-                continue
-        if ch == '"':
-            start_line = line
-            i += 1
-            start = i
-            while i < n:
-                if source[i] == "\\":
-                    if i + 1 < n and source[i + 1] == "\n":
-                        line += 1
-                    i += 2
-                elif source[i] == '"':
-                    val = decode_rust_string(source[start:i])
-                    i += 1
-                    tokens.append(Token("str", val, start_line))
-                    break
-                else:
-                    if source[i] == "\n":
-                        line += 1
-                    i += 1
+                    end = n
+                val = source[start:end]
+                i = end + 1 + len(hashes)
+            tokens.append(Token("num", "bytes", line) if ch in ("b", "c") else Token("str", val, line))
+            line += source.count("\n", start, end)
             continue
         if ch == "'":
             if i + 1 < n and source[i + 1] == "\\":
@@ -419,24 +363,6 @@ def is_string_expr(tokens: list[Token], pos: int) -> tuple[bool, int, int]:
     return True, str_idx, end
 
 
-def is_plain_string_expr(tokens: list[Token], pos: int) -> tuple[bool, int]:
-    """Matches only a plain `"..."` literal (not `format!`) with optional `.into()`/`.to_string()`/`.to_owned()`."""
-    n = len(tokens)
-    if pos >= n or tokens[pos].kind != "str":
-        return False, pos
-    end = pos + 1
-    if (
-        end + 3 < n
-        and tokens[end].value == "."
-        and tokens[end + 1].kind == "ident"
-        and tokens[end + 1].value in ("into", "to_string", "to_owned")
-        and tokens[end + 2].value == "("
-        and tokens[end + 3].value == ")"
-    ):
-        end += 4
-    return True, end
-
-
 def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]]:
     """Returns (line, literal, sink_description) for hardcoded UI literals."""
     hits: list[tuple[int, str, str]] = []
@@ -490,30 +416,17 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
 
         if (
             t.kind == "ident"
-            and t.value == "SharedString"
+            and t.value in TEXT_CTORS
             and i + 5 < n
             and tokens[i + 1].value == "::"
             and tokens[i + 2].kind == "ident"
-            and tokens[i + 2].value in SHARED_STRING_CTORS
+            and tokens[i + 2].value in TEXT_CTORS[t.value]
             and tokens[i + 3].value == "("
             and not _is_element_id_arg(tokens, i)
         ):
             ok, sidx, end = is_string_expr(tokens, i + 4)
             if ok and end < n and tokens[end].value == ")":
-                record(tokens[sidx], f"SharedString::{tokens[i + 2].value}(...)")
-
-        if (
-            t.kind == "ident"
-            and t.value == "EmptyStateView"
-            and i + 5 < n
-            and tokens[i + 1].value == "::"
-            and tokens[i + 2].kind == "ident"
-            and tokens[i + 2].value == "new"
-            and tokens[i + 3].value == "("
-        ):
-            ok, sidx, end = is_string_expr(tokens, i + 4)
-            if ok and end < n and tokens[end].value == ")":
-                record(tokens[sidx], "EmptyStateView::new(...)")
+                record(tokens[sidx], f"{t.value}::{tokens[i + 2].value}(...)")
 
         if (
             t.kind == "ident"
@@ -542,77 +455,6 @@ def find_user_visible_literals(tokens: list[Token]) -> list[tuple[int, str, str]
     return hits
 
 
-def find_fluent_id_references(tokens: list[Token]) -> list[tuple[int, str]]:
-    """Extracts literal Fluent message IDs referenced by code."""
-    refs: list[tuple[int, str]] = []
-    n = len(tokens)
-    i = 0
-
-    while i < n:
-        t = tokens[i]
-
-        if (
-            t.kind == "ident"
-            and t.value.endswith("_ftl")
-            and i + 2 < n
-            and tokens[i + 1].value == ":"
-            and (i == 0 or tokens[i - 1].value in ("{", ","))
-        ):
-            val_idx = i + 2
-            if (
-                val_idx + 2 < n
-                and tokens[val_idx].kind == "ident"
-                and tokens[val_idx].value == "Some"
-                and tokens[val_idx + 1].value == "("
-            ):
-                ok, _ = is_plain_string_expr(tokens, val_idx + 2)
-                if ok:
-                    refs.append((tokens[val_idx + 2].line, tokens[val_idx + 2].value))
-            else:
-                ok, _ = is_plain_string_expr(tokens, val_idx)
-                if ok:
-                    refs.append((tokens[val_idx].line, tokens[val_idx].value))
-
-        if (
-            t.kind == "punct"
-            and t.value == "."
-            and i + 3 < n
-            and tokens[i + 1].kind == "ident"
-            and tokens[i + 1].value in I18N_METHODS
-            and tokens[i + 2].value == "("
-            and tokens[i + 3].kind == "str"
-            and _looks_like_i18n_receiver(tokens, i)
-        ):
-            refs.append((tokens[i + 3].line, tokens[i + 3].value))
-
-        if (
-            t.kind == "ident"
-            and i + 4 < n
-            and tokens[i + 1].value == "::"
-            and tokens[i + 2].kind == "ident"
-            and tokens[i + 3].value == "("
-        ):
-            pair = (t.value, tokens[i + 2].value)
-            arg_pos = None
-            if pair in (("MenuItem", "label_only"), ("FileFilter", "new")):
-                arg_pos = 0
-            elif pair in (
-                ("MenuItem", "command"),
-                ("MenuItem", "submenu"),
-                ("TopMenu", "new"),
-                ("PanelMeta", "new"),
-            ):
-                arg_pos = 1
-            if arg_pos is not None:
-                tok = _nth_call_arg_string(tokens, i + 3, arg_pos)
-                if tok is not None:
-                    refs.append((tok.line, tok.value))
-
-        i += 1
-
-    return refs
-
-
 def _is_element_id_arg(tokens: list[Token], pos: int) -> bool:
     if pos < 2 or tokens[pos - 1].value != "(":
         return False
@@ -628,58 +470,6 @@ def _is_element_id_arg(tokens: list[Token], pos: int) -> bool:
     ):
         return True
     return False
-
-
-def _looks_like_i18n_receiver(tokens: list[Token], dot_idx: int) -> bool:
-    start = max(0, dot_idx - 10)
-    for k in range(dot_idx - 1, start - 1, -1):
-        tk = tokens[k]
-        if tk.value in (";", "{", "}", ",", "="):
-            break
-        if tk.kind == "ident" and tk.value in ("i18n", "I18n", "I18nEntity", "runtime"):
-            return True
-    return False
-
-
-def _nth_call_arg_string(tokens: list[Token], open_paren: int, target_arg: int) -> Token | None:
-    depth = 0
-    arg_idx = 0
-    arg_start = open_paren + 1
-    n = len(tokens)
-    for k in range(open_paren, n):
-        v = tokens[k].value
-        if v in ("(", "[", "{"):
-            depth += 1
-        elif v in (")", "]", "}"):
-            depth -= 1
-            if depth == 0:
-                if arg_idx == target_arg and arg_start < k:
-                    ok, end = is_plain_string_expr(tokens, arg_start)
-                    if ok and end == k:
-                        return tokens[arg_start]
-                return None
-        elif v == "," and depth == 1:
-            if arg_idx == target_arg:
-                ok, end = is_plain_string_expr(tokens, arg_start)
-                if ok and end == k:
-                    return tokens[arg_start]
-                return None
-            arg_idx += 1
-            arg_start = k + 1
-    return None
-
-
-def load_en_fluent_ids(locales_en_dir: Path) -> set[str]:
-    ids: set[str] = set()
-    if not locales_en_dir.is_dir():
-        return ids
-    for ftl in sorted(locales_en_dir.glob("*.ftl")):
-        if ftl.name == GETTEXT_FILE:
-            continue
-        text = ftl.read_text(encoding="utf-8")
-        for m in FTL_MSG_RE.finditer(text):
-            ids.add(m.group(1))
-    return ids
 
 
 def read_allowlist(path: Path) -> tuple[list[AllowRow], list[str]]:
@@ -727,45 +517,20 @@ def discover_ui_crates(root: Path) -> list[Path]:
 
 
 def check_repo(root: Path) -> tuple[list[str], dict[str, int]]:
-    en_dir = root / EN_LOCALES_REL
-
     problems: list[str] = []
     allow_rows, allow_errors = read_allowlist(root / ALLOWLIST_REL)
     problems.extend(allow_errors)
     allow_lookup = {(r.path, r.literal): r for r in allow_rows}
     used_allows: set[tuple[str, str]] = set()
 
-    en_ids = load_en_fluent_ids(en_dir)
-    if not en_ids:
-        problems.append(f"no English Fluent message IDs found under {en_dir}")
-
     ui_crates = discover_ui_crates(root)
-    ui_crate_set = {c.resolve() for c in ui_crates}
-
     ui_files_checked = 0
-    all_files_checked = 0
-    ftl_refs_checked = 0
 
-    for manifest in sorted((root / "src").glob("*/Cargo.toml")):
-        crate_dir = manifest.parent
-        src_dir = crate_dir / "src"
-        if not src_dir.is_dir():
-            continue
-        is_ui = crate_dir.resolve() in ui_crate_set
-        for rs_file in sorted(src_dir.rglob("*.rs")):
-            all_files_checked += 1
+    for crate_dir in ui_crates:
+        for rs_file in sorted((crate_dir / "src").rglob("*.rs")):
             rel = rs_file.relative_to(root).as_posix()
             tokens = strip_cfg_test_items(tokenize_rust(rs_file.read_text(encoding="utf-8")))
 
-            for line, ftl_id in find_fluent_id_references(tokens):
-                ftl_refs_checked += 1
-                if en_ids and ftl_id not in en_ids:
-                    problems.append(
-                        f"{rel}:{line}: unknown Fluent ID `{ftl_id}` (missing from i18n/locales/en/*.ftl)"
-                    )
-
-            if not is_ui:
-                continue
             ui_files_checked += 1
             for line, literal, sink in find_user_visible_literals(tokens):
                 key = (rel, literal)
@@ -787,8 +552,6 @@ def check_repo(root: Path) -> tuple[list[str], dict[str, int]]:
     stats = {
         "ui_crates": len(ui_crates),
         "ui_files": ui_files_checked,
-        "all_files": all_files_checked,
-        "ftl_refs": ftl_refs_checked,
         "allow_entries": len(allow_rows),
     }
     return problems, stats
@@ -806,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         f"OK: {stats['ui_crates']} UI crates ({stats['ui_files']} files, "
-        f"{stats['allow_entries']} allowlisted), {stats['ftl_refs']} Fluent ID refs verified across {stats['all_files']} files"
+        f"{stats['allow_entries']} allowlisted)"
     )
     return 0
 

@@ -17,6 +17,7 @@ use hikari_shell::{ContextMenuSpec, MenuItem, active_theme, colour_to_rgba, show
 use hikari_theme::{ThemeMetrics, ThemeType, TypeRole, UiFontStyled};
 use serde_json::Value;
 
+use super::items::arr;
 use super::timeline::{TimelineView, link_button};
 use crate::direction::{flow_row, padded};
 use crate::tr_cx;
@@ -84,19 +85,14 @@ impl AnswerState {
     }
 }
 
-fn citations(item: &Value) -> &[Value] {
-    item.get("citations")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-}
-
 fn number_of(citation: &Value) -> u64 {
     citation.get("index").and_then(Value::as_u64).unwrap_or(0)
 }
 
 pub(super) fn has_inline_citations(item: &Value) -> bool {
-    citations(item).iter().any(|c| c.get("end").is_some())
+    arr(item, "citations")
+        .iter()
+        .any(|c| c.get("end").is_some())
 }
 
 fn byte_offset_of_utf16(text: &str, offset: u64) -> Option<usize> {
@@ -111,7 +107,7 @@ fn byte_offset_of_utf16(text: &str, offset: u64) -> Option<usize> {
 }
 
 fn spans(item: &Value) -> Option<Vec<CitationSpan>> {
-    let list = citations(item);
+    let list = arr(item, "citations");
     if !list.iter().any(|c| c.get("end").is_some()) {
         return None;
     }
@@ -437,7 +433,7 @@ impl TimelineView {
 
     fn citation(&self, index: usize, number: u64) -> Option<Value> {
         let items = self.items();
-        citations(items.get(index)?)
+        arr(items.get(index)?, "citations")
             .iter()
             .find(|c| number_of(c) == number)
             .cloned()

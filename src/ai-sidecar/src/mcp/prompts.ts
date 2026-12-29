@@ -1,4 +1,4 @@
-import { RpcError } from "../rpc";
+import { isObject, RpcError } from "../rpc";
 import type { Content } from "../tools/toolset";
 import { McpError } from "./errors";
 
@@ -27,10 +27,6 @@ export interface PromptDefinition extends PromptSummary {
 export interface GetPromptResult {
     description: string;
     messages: PromptMessage[];
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 const kDefaultPrompts: readonly PromptDefinition[] = [

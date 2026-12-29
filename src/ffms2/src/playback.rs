@@ -1,4 +1,4 @@
-use crate::media::{ERROR_LEN, MediaError};
+use crate::media::{ERROR_LEN, MediaError, checked};
 use std::ffi::c_char;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -49,6 +49,7 @@ impl Picture {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct Plane {
     data: *mut u8,
     len: usize,
@@ -136,11 +137,7 @@ impl Stream {
         // SAFETY: self holds a live stream; error is valid for the call.
         let failed =
             unsafe { hk_playback_seek(self.0.as_ptr(), pts, error.as_mut_ptr(), ERROR_LEN) };
-        if failed == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(failed, &error)
     }
 
     pub fn next_picture(&mut self) -> Result<Option<Picture>, MediaError> {
@@ -157,13 +154,7 @@ impl Stream {
 
     /// Copies the last picture of [`Self::next_picture`] into `planes`, each with its stride.
     pub fn copy_picture(&mut self, planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
-        let mut raw = [const {
-            Plane {
-                data: std::ptr::null_mut(),
-                len: 0,
-                stride: 0,
-            }
-        }; 3];
+        let mut raw = <[Plane; 3]>::default();
         for (slot, (bytes, stride)) in raw.iter_mut().zip(planes) {
             *slot = Plane {
                 data: bytes.as_mut_ptr(),
@@ -176,11 +167,7 @@ impl Stream {
         let failed = unsafe {
             hk_playback_copy(self.0.as_ptr(), raw.as_ptr(), error.as_mut_ptr(), ERROR_LEN)
         };
-        if failed == 0 {
-            Ok(())
-        } else {
-            Err(MediaError::from_buffer(&error))
-        }
+        checked(failed, &error)
     }
 }
 

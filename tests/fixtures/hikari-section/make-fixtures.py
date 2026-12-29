@@ -7,18 +7,6 @@ ATTACHMENTS = os.path.join(HERE, "..", "attachments")
 FAMILY = "HikariAttachedTest"
 
 
-def uuencode(data):
-    out = []
-    for i in range(0, len(data), 3):
-        chunk = data[i:i + 3]
-        n = len(chunk)
-        b = chunk + bytes(3 - n)
-        v = [b[0] >> 2, ((b[0] & 3) << 4) | (b[1] >> 4), ((b[1] & 15) << 2) | (b[2] >> 6), b[2] & 63]
-        out.extend(chr(x + 33) for x in v[:n + 1])
-    text = "".join(out)
-    return [text[i:i + 80] for i in range(0, len(text), 80)]
-
-
 def script():
     return [
         "[Script Info]",
@@ -51,8 +39,8 @@ def script():
 
 
 def fonts():
-    font = open(os.path.join(ATTACHMENTS, FAMILY + ".ttf"), "rb").read()
-    return ["[Fonts]", "fontname: " + FAMILY + "_0.ttf"] + uuencode(font)
+    attached = open(os.path.join(ATTACHMENTS, "attached.ass")).read()
+    return attached[attached.index("[Fonts]"):attached.index("[Graphics]")].splitlines()[:-1]
 
 
 def write(name, lines):

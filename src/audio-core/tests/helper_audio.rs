@@ -1,3 +1,7 @@
+#[path = "../../media-protocol/tests/media_fixtures/mod.rs"]
+#[allow(dead_code)]
+mod media_fixtures;
+
 use std::env;
 use std::fs::{self};
 use std::io::Write;
@@ -46,213 +50,6 @@ fn helper_binary() -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
-fn find_ffmpeg() -> Option<PathBuf> {
-    let exe_name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let mut candidates = Vec::new();
-    if let Some(explicit) = env::var_os("HIKARI_FFMPEG") {
-        candidates.push(PathBuf::from(explicit));
-    } else {
-        if let Some(prefix) = env::var_os("HIKARI_VCPKG_INSTALLED") {
-            let tool = PathBuf::from(prefix)
-                .join("tools")
-                .join("ffmpeg")
-                .join(exe_name);
-            if tool.is_file() {
-                candidates.push(tool);
-            }
-        }
-        candidates.push(PathBuf::from(exe_name));
-    }
-    candidates.into_iter().find(|cand| {
-        Command::new(cand)
-            .arg("-version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    })
-}
-
-fn fill_index_8(buf: &mut [u8], w: usize, h: usize, index: usize) {
-    let y_len = w * h;
-    let uv_len = (w / 2) * (h / 2);
-    for y in 0..h {
-        let row = y * w;
-        let by = (y * 4) / h;
-        for x in 0..w {
-            let bit = by * 4 + (x * 4) / w;
-            buf[row + x] = if (index >> bit) & 1 != 0 { 235 } else { 16 };
-        }
-    }
-    buf[y_len..y_len + 2 * uv_len].fill(128);
-}
-
-fn sawtooth_pcm(samples: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(samples * 4);
-    for s in 0..samples {
-        let v = (s % 32_768) as i16;
-        out.extend_from_slice(&v.to_le_bytes());
-        out.extend_from_slice(&v.wrapping_neg().to_le_bytes());
-    }
-    out
-}
-
-fn run_ffmpeg_with_stdin<F>(ffmpeg: &Path, args: &[String], writer: F)
-where
-    F: FnOnce(&mut dyn Write) -> std::io::Result<()>,
-{
-    let mut child = Command::new(ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-y"])
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| panic!("cannot start {}: {e}", ffmpeg.display()));
-    let mut stdin = child.stdin.take().unwrap();
-    let wres = writer(&mut stdin);
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "ffmpeg failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    wres.unwrap();
-}
-
-fn generate_fixture(ffmpeg: &Path, dir: &Path, kind: &str) -> PathBuf {
-    let out = dir.join(format!("{kind}.mkv"));
-    if out.is_file() {
-        return out;
-    }
-    let tmp = dir.join(format!("{kind}.tmp.mkv"));
-    let bitexact = [
-        "-threads",
-        "1",
-        "-map_metadata:g",
-        "-1",
-        "-fflags",
-        "+bitexact",
-        "-flags:v",
-        "+bitexact",
-        "-flags:a",
-        "+bitexact",
-    ];
-    let (w, h, frames) = (320usize, 240usize, 48usize);
-    let mut args: Vec<String> = [
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "yuv420p",
-        "-s",
-        "320x240",
-        "-r",
-        "24000/1001",
-        "-i",
-        "pipe:0",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let pcm_path = dir.join(format!("{kind}.a0.pcm"));
-    fs::write(&pcm_path, sawtooth_pcm(96_256)).unwrap();
-    args.extend([
-        "-f".into(),
-        "s16le".into(),
-        "-ar".into(),
-        "48000".into(),
-        "-ac".into(),
-        "2".into(),
-        "-i".into(),
-        pcm_path.to_string_lossy().into_owned(),
-    ]);
-    let mut temps = vec![pcm_path];
-    if kind == "tracks" {
-        let pcm2_path = dir.join("tracks.a1.pcm");
-        fs::write(&pcm2_path, vec![0u8; 96_256 * 4]).unwrap();
-        let srt_path = dir.join("tracks.srt");
-        fs::write(&srt_path, b"1\n00:00:00,500 --> 00:00:01,500\nHello\n").unwrap();
-        args.extend([
-            "-f".into(),
-            "s16le".into(),
-            "-ar".into(),
-            "48000".into(),
-            "-ac".into(),
-            "2".into(),
-            "-i".into(),
-            pcm2_path.to_string_lossy().into_owned(),
-            "-i".into(),
-            srt_path.to_string_lossy().into_owned(),
-            "-map".into(),
-            "0:v".into(),
-            "-map".into(),
-            "1:a".into(),
-            "-map".into(),
-            "2:a".into(),
-            "-map".into(),
-            "3:s".into(),
-        ]);
-        temps.push(pcm2_path);
-        temps.push(srt_path);
-    }
-    args.extend([
-        "-c:v".into(),
-        "mpeg4".into(),
-        "-b:v".into(),
-        "2M".into(),
-        "-g".into(),
-        "12".into(),
-        "-bf".into(),
-        "0".into(),
-        "-c:a".into(),
-        "pcm_s16le".into(),
-    ]);
-    if kind == "audiodelay" {
-        args.extend(["-af".into(), "asetpts=PTS+0.5/TB".into()]);
-    }
-    if kind == "tracks" {
-        args.extend([
-            "-c:s".into(),
-            "srt".into(),
-            "-metadata:s:a:0".into(),
-            "language=eng".into(),
-            "-metadata:s:a:0".into(),
-            "title=Main".into(),
-            "-metadata:s:a:1".into(),
-            "language=jpn".into(),
-            "-metadata:s:a:1".into(),
-            "title=Commentary".into(),
-            "-metadata:s:s:0".into(),
-            "language=eng".into(),
-        ]);
-    }
-    args.extend(bitexact.into_iter().map(str::to_owned));
-    args.extend([
-        "-f".into(),
-        "matroska".into(),
-        tmp.to_string_lossy().into_owned(),
-    ]);
-    run_ffmpeg_with_stdin(ffmpeg, &args, |stdin| {
-        let mut frame = vec![0u8; w * h * 3 / 2];
-        for i in 0..frames {
-            fill_index_8(&mut frame, w, h, i);
-            stdin.write_all(&frame)?;
-        }
-        Ok(())
-    });
-    for t in temps {
-        let _ = fs::remove_file(t);
-    }
-    let _ = fs::rename(&tmp, &out);
-    out
-}
-
 #[derive(Debug)]
 enum Fixtures {
     Given(PathBuf),
@@ -277,7 +74,7 @@ fn fixtures() -> Option<Fixtures> {
             return Some(Fixtures::Given(path));
         }
     }
-    find_ffmpeg()?;
+    media_fixtures::ffmpeg_binary()?;
     static GENERATED: Mutex<Weak<TempFolder>> = Mutex::new(Weak::new());
     let mut generated = GENERATED.lock().unwrap();
     let folder = generated.upgrade().unwrap_or_else(|| {
@@ -298,8 +95,16 @@ fn ensure_fixture(dir: &Path, kind: &str) -> PathBuf {
     if out.is_file() {
         return out;
     }
-    let ffmpeg = find_ffmpeg().expect("ffmpeg available");
-    generate_fixture(&ffmpeg, dir, kind)
+    let ffmpeg = media_fixtures::ffmpeg_binary().expect("ffmpeg available");
+    let unfinished = dir.join(format!("{kind}.tmp.mkv"));
+    media_fixtures::ffmpeg::generate_ffmpeg_fixture(
+        &ffmpeg,
+        &format!("{kind}.mkv"),
+        &unfinished,
+        dir,
+    );
+    let _ = fs::rename(&unfinished, &out);
+    out
 }
 
 fn require_env() -> Option<(PathBuf, Fixtures)> {
@@ -332,15 +137,16 @@ fn right(b: &AudioBlock, i: i64) -> i16 {
     b.sample_i16(i, 1)
 }
 
-fn probe_sync(client: &HelperAudioClient, path: &str) -> Result<MediaProbe, AudioFailure> {
+fn wait<T: Send + 'static>(start: impl FnOnce(Box<dyn FnOnce(T) + Send>)) -> T {
     let (tx, rx) = mpsc::channel();
-    client.probe(
-        path,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("probe timeout")
+    start(Box::new(move |r| {
+        let _ = tx.send(r);
+    }));
+    rx.recv_timeout(TIMEOUT).expect("helper timeout")
+}
+
+fn probe_sync(client: &HelperAudioClient, path: &str) -> Result<MediaProbe, AudioFailure> {
+    wait(|done| client.probe(path, done))
 }
 
 fn open_display_sync(
@@ -350,33 +156,17 @@ fn open_display_sync(
     index_path: &str,
     progress: Option<&Arc<Mutex<Vec<i64>>>>,
 ) -> Result<DisplayAudioOpened, AudioFailure> {
-    let (tx, rx) = mpsc::channel();
     let p_opt = progress.cloned();
-    client.open_display_audio(
-        path,
-        track,
-        index_path,
-        Box::new(move |done, _| {
-            if let Some(ref p) = p_opt {
-                p.lock().unwrap().push(done);
-            }
-        }),
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("open_display timeout")
+    let on_progress: ProgressCallback = Box::new(move |done, _| {
+        if let Some(ref p) = p_opt {
+            p.lock().unwrap().push(done);
+        }
+    });
+    wait(|done| client.open_display_audio(path, track, index_path, on_progress, done))
 }
 
 fn display_sync(client: &HelperAudioClient, read: BlockRead) -> Result<AudioBlock, AudioFailure> {
-    let (tx, rx) = mpsc::channel();
-    client.display_audio(
-        read,
-        Box::new(move |r| {
-            let _ = tx.send(r);
-        }),
-    );
-    rx.recv_timeout(TIMEOUT).expect("display_audio timeout")
+    wait(|done| client.display_audio(read, done))
 }
 
 fn write_video_index(helper: &Path, path: &str, audio_track: i32, index_file: &str) {

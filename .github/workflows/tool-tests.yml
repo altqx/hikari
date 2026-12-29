@@ -7,6 +7,7 @@ on:
       - packaging/offer/**
       - tools/crash/**
       - tools/perf/blackbox-*.py
+      - tools/perf/blackbox_common.py
       - tools/release/make-ai-manifest.py
       - tools/release/make-update-manifest.py
       - tools/rewrite/generate_perf.py
@@ -21,6 +22,7 @@ on:
       - packaging/offer/**
       - tools/crash/**
       - tools/perf/blackbox-*.py
+      - tools/perf/blackbox_common.py
       - tools/release/make-ai-manifest.py
       - tools/release/make-update-manifest.py
       - tools/rewrite/generate_perf.py

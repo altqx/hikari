@@ -1,33 +1,17 @@
+use super::ass_load_save::read_repo_file;
 use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_subtitle::{
     Colour, Document, SharedLine, decode_style, decode_styles, parse_colour, style_raw_fields,
 };
-use std::fs;
-use std::path::PathBuf;
-
-fn repository_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn capture_input(name: &str) -> Vec<u8> {
-    let path: PathBuf = repository_root()
-        .join("tests/fixtures/legacy-cases/inputs")
-        .join(name);
-    fs::read(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
+    read_repo_file(&format!("tests/fixtures/legacy-cases/inputs/{name}"))
 }
 
 fn legacy_output(name: &str) -> String {
-    let path: PathBuf = repository_root()
-        .join("tests/fixtures/legacy-observations/run-37014681128/outputs/c4-ssa-edge-families")
-        .join(name);
-    let bytes =
-        fs::read(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-    text_no_cr(&bytes)
+    text_no_cr(&read_repo_file(&format!(
+        "tests/fixtures/legacy-observations/run-37014681128/outputs/c4-ssa-edge-families/{name}"
+    )))
 }
 
 fn text_no_cr(bytes: &[u8]) -> String {

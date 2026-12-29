@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hikari_base64::encode_url_no_pad;
+use hikari_net_sys::constant_time_eq;
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
@@ -37,9 +39,9 @@ impl PkceChallenge {
         let mut state_raw = [0u8; 16];
         getrandom::fill(&mut state_raw)
             .map_err(|e| AccountError::InvalidConfig(format!("OS CSPRNG unavailable: {e}")))?;
-        let verifier = base64url_no_pad(&verifier_raw);
+        let verifier = encode_url_no_pad(&verifier_raw);
         let challenge = s256_challenge(&verifier);
-        let state = base64url_no_pad(&state_raw);
+        let state = encode_url_no_pad(&state_raw);
         Ok(Self {
             verifier,
             challenge,
@@ -377,45 +379,5 @@ fn write_plain_response(stream: &mut TcpStream, status: &str, body: &str) {
 /// Computes the RFC 7636 PKCE `S256` challenge for `verifier`.
 pub fn s256_challenge(verifier: &str) -> String {
     let digest = Sha256::digest(verifier.as_bytes());
-    base64url_no_pad(&digest)
-}
-
-/// Constant-time equality comparison for secrets and OAuth CSRF state tokens.
-pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = a.len() ^ b.len();
-    let max_len = a.len().max(b.len());
-    for i in 0..max_len {
-        let ba = a.get(i).copied().unwrap_or(0);
-        let bb = b.get(i).copied().unwrap_or(0);
-        diff |= usize::from(ba ^ bb);
-    }
-    diff == 0
-}
-
-fn base64url_no_pad(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    let (chunks, rem) = bytes.as_chunks::<3>();
-    for &[a, b, c] in chunks {
-        let n = (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c);
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        out.push(TABLE[(n & 63) as usize] as char);
-    }
-    match rem {
-        [a] => {
-            let n = u32::from(*a) << 16;
-            out.push(TABLE[((n >> 18) & 63) as usize] as char);
-            out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        }
-        [a, b] => {
-            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
-            out.push(TABLE[((n >> 18) & 63) as usize] as char);
-            out.push(TABLE[((n >> 12) & 63) as usize] as char);
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        }
-        _ => {}
-    }
-    out
+    encode_url_no_pad(&digest)
 }

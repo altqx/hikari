@@ -151,14 +151,14 @@ pub(super) fn refuse_redirected_messages(options: &[String]) -> Result<(), MuxEr
     Ok(())
 }
 
-pub(super) fn unreadable(file: &Path) -> impl Fn(io::Error) -> MuxError + '_ {
+pub fn unreadable(file: &Path) -> impl Fn(io::Error) -> MuxError + '_ {
     move |e| MuxError::Unreadable {
         file: file.to_path_buf(),
         reason: e.to_string(),
     }
 }
 
-pub(super) fn not_writable(file: &Path) -> impl Fn(io::Error) -> MuxError + '_ {
+pub fn not_writable(file: &Path) -> impl Fn(io::Error) -> MuxError + '_ {
     move |e| MuxError::NotWritable {
         file: file.to_path_buf(),
         reason: e.to_string(),

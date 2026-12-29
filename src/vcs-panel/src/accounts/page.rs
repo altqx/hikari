@@ -9,7 +9,7 @@ use hikari_vcs::hosts::SignInMethod;
 use hikari_vcs::hosts::shared::AccountState;
 
 use super::{Accounts, Site, accounts, connect_host, edit_host, kind_name, sign_in_to, sign_out};
-use crate::source_control::{direction, reason_of, tr, tr_args, tr_name};
+use crate::source_control::{direction, one_line, reason_of, tr, tr_args, tr_name};
 
 /// Legacy Settings page identifier aliased to Settings › Account › Git sites.
 pub const ACCOUNTS_PAGE: &str = "accounts";
@@ -93,21 +93,10 @@ impl AccountsPage {
             .flex_col()
             .gap(px(2.0))
             .child(
-                div()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{host} · {}", kind_name(site.instance.kind))),
+                one_line(format!("{host} · {}", kind_name(site.instance.kind)))
+                    .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(
-                div()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_color(rgba(c.muted))
-                    .child(state),
-            )
+            .child(one_line(state).text_color(rgba(c.muted)))
             .children(details.map(|text| div().text_color(rgba(c.muted)).child(text)));
         div()
             .flex()

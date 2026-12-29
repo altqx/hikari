@@ -1,8 +1,8 @@
 use super::AiSettingsController;
+use crate::agent_threads::default_now_ms;
 use crate::signin::{SignInFailure, SignInFlow, SignInProgress, openable, session_from_codex_auth};
 use std::sync::Arc;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const CANCELLED: &str = "cancelled";
 
@@ -48,11 +48,6 @@ impl CodexState {
     }
 }
 
-fn now_ms() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| since.as_millis() as i64)
-}
-
 fn ai_is_off() -> SignInFailure {
     SignInFailure::new("unavailable", "AI is off", "")
 }
@@ -89,7 +84,8 @@ impl AiSettingsController {
                 None => codex.signed_out(),
             }
         });
-        let ran_out = session.is_some_and(|s| s.expires_at != 0 && s.expires_at <= now_ms());
+        let ran_out =
+            session.is_some_and(|s| s.expires_at != 0 && s.expires_at <= default_now_ms());
         if ran_out && self.codex().state.is_empty() {
             self.renew_codex();
         }

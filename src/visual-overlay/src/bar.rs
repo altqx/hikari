@@ -1,6 +1,4 @@
-use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Entity, EntityId, FocusHandle, Focusable,
@@ -15,11 +13,14 @@ use hikari_shell::{
 };
 use hikari_subtitle::LineId;
 use hikari_theme::{ThemeMetrics, TypeRole, UiFont};
-use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
+use hikari_visual_tools::{
+    Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit, format_number,
+};
 
 use crate::controller::VisualToolsController;
+use crate::fullscreen_typesetting::translate_args;
 use crate::guide::render_guide;
-use crate::host::session_entity;
+use crate::host::{follow_session, session_entity};
 use crate::rail::{SharedHint, observe_visual_sources};
 use crate::value_fields::{HasValueFields, ShownValue, ValueFields, value_field, value_field_room};
 use crate::views::{
@@ -117,18 +118,25 @@ fn choice_of_row(option: &ToolOption, row: usize) -> i32 {
     i32::try_from(row - usize::from(below_line)).unwrap_or(-1)
 }
 
+fn choice_text(option: &ToolOption, index: usize, cx: &App) -> String {
+    let choice = &option.choices[index];
+    if !option.list_ends {
+        entry_text(choice, cx)
+    } else if index == 0 {
+        translate(cx, "visual-tools-free-drawing").to_string()
+    } else if index + 1 == option.choices.len() {
+        translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
+    } else {
+        choice.clone()
+    }
+}
+
 fn choice_rows(option: &ToolOption, cx: &App) -> Vec<MenuItem> {
     let last = option.choices.len().saturating_sub(1);
     let mut rows = Vec::with_capacity(option.choices.len() + 1);
-    for (index, choice) in option.choices.iter().enumerate() {
+    for index in 0..option.choices.len() {
         let edits = has_edit_row(option) && index == last;
-        let text = match (option.list_ends, index) {
-            (true, 0) => translate(cx, "visual-tools-free-drawing"),
-            (true, _) if edits => translate(cx, "visual-tools-edit-shapes-ecfb0fcf"),
-            (true, _) => choice.clone().into(),
-            (false, _) => entry_text(choice, cx).into(),
-        };
-        let row = LiteralMenuItem::new("", text)
+        let row = LiteralMenuItem::new("", choice_text(option, index, cx))
             .args(index.into())
             .enabled(true)
             .closes_menu();
@@ -154,16 +162,6 @@ fn choice_rows(option: &ToolOption, cx: &App) -> Vec<MenuItem> {
         });
     }
     rows
-}
-
-fn format_number(v: f64) -> String {
-    let rounded = (v * 1000.0).round() / 1000.0;
-    if rounded == rounded.trunc() {
-        format!("{}", rounded as i64)
-    } else {
-        let s = format!("{rounded:.3}");
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
-    }
 }
 
 #[derive(Clone)]
@@ -224,10 +222,6 @@ pub struct VisualSubBar {
     column: bool,
 }
 
-fn cell() -> BoundsCell {
-    Rc::new(Cell::new(Bounds::default()))
-}
-
 impl VisualSubBar {
     pub fn new(tools: Entity<VisualToolsController>) -> Self {
         Self::with_hint(tools, SharedHint::default())
@@ -239,8 +233,8 @@ impl VisualSubBar {
             subs: None,
             session: None,
             focus: None,
-            area: cell(),
-            picker: cell(),
+            area: BoundsCell::default(),
+            picker: BoundsCell::default(),
             widths: Vec::new(),
             anchors: HashMap::new(),
             popup: None,
@@ -295,23 +289,7 @@ impl VisualSubBar {
     }
 
     fn anchor(&mut self, key: &str) -> BoundsCell {
-        self.anchors
-            .entry(key.to_owned())
-            .or_insert_with(cell)
-            .clone()
-    }
-
-    fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = session_entity(self.tools.read(cx).shell(), cx);
-        match (current, &self.session) {
-            (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
-            (Some(ent), _) => {
-                let id = ent.entity_id();
-                let sub = cx.observe(&ent, |_, _, cx| cx.notify());
-                self.session = Some((id, sub));
-            }
-            (None, _) => self.session = None,
-        }
+        self.anchors.entry(key.to_owned()).or_default().clone()
     }
 
     pub(crate) fn ensure_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
@@ -601,24 +579,14 @@ impl VisualSubBar {
                 )
                 .child(arrow)
         } else if opt.icon_role.is_empty() || !opt.group.is_empty() {
-            let entry = |i: usize, cx: &App| {
-                let last = opt.choices.len().saturating_sub(1);
-                if opt.list_ends && i == 0 {
-                    translate(cx, "visual-tools-free-drawing").to_string()
-                } else if opt.list_ends && i == last && i > 0 {
-                    translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
-                } else if opt.list_ends {
-                    opt.choices[i].clone()
-                } else {
-                    entry_text(&opt.choices[i], cx)
-                }
-            };
             let text = usize::try_from(current_ix)
                 .ok()
                 .filter(|&i| i < opt.choices.len())
-                .map(|i| entry(i, cx))
+                .map(|i| choice_text(opt, i, cx))
                 .unwrap_or_default();
-            let entries = (0..opt.choices.len()).map(|i| entry(i, cx)).collect();
+            let entries = (0..opt.choices.len())
+                .map(|i| choice_text(opt, i, cx))
+                .collect();
             div()
                 .id(SharedString::from(id_base))
                 .h(px(BUTTON))
@@ -670,12 +638,7 @@ impl VisualSubBar {
                 tooltip
             } else if opt.list_ends {
                 if current_ix > 0 {
-                    let mut args = hikari_i18n::FluentArgs::new();
-                    args.set("arg1", current.clone());
-                    let shape = cx
-                        .try_global::<hikari_shell::I18nHandle>()
-                        .map(|h| h.0.read(cx).format("visual-tools-shape-c77811d1", &args))
-                        .unwrap_or_else(|| format!("Shape: {current}"));
+                    let shape = translate_args(cx, "visual-tools-shape-c77811d1", &[&current]);
                     format!("{shape}\n{tooltip}")
                 } else {
                     tooltip
@@ -1050,7 +1013,8 @@ impl Render for VisualSubBar {
             }
             self.subs = Some(subs);
         }
-        self.observe_session(cx);
+        let shell = self.tools.read(cx).shell();
+        follow_session(&mut self.session, shell, cx);
         let focus = self.ensure_focus(cx);
         let p = Palette::of(cx);
 
@@ -1099,7 +1063,7 @@ impl Render for VisualSubBar {
         let hydra = family == Family::Hydra;
 
         if self.widths.len() != segments.len() {
-            self.widths = (0..segments.len()).map(|_| cell()).collect();
+            self.widths = segments.iter().map(|_| BoundsCell::default()).collect();
         }
         let widths: Option<Vec<f32>> = self
             .widths

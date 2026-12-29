@@ -115,7 +115,7 @@ impl CpalOutput {
             let Ok(host) = cpal::host_from_id(host_id) else {
                 continue;
             };
-            let api = host_api_name(host_id).to_owned();
+            let api = host_id.name().to_owned();
             let default_key = if host_id == default_host_id {
                 host.default_output_device().and_then(|d| device_key(&d))
             } else {
@@ -185,7 +185,7 @@ impl CpalOutput {
                 && let Some(key) = device_key(&dev)
             {
                 let host_id = host.id();
-                let api = host_api_name(host_id);
+                let api = host_id.name();
                 if let Some(target) = list
                     .iter()
                     .find(|d| d.host_api == api && scoped_device_key(&d.id) == Some(key.as_str()))
@@ -233,7 +233,7 @@ impl CpalOutput {
     ) -> Result<(Device, OutputDevice), OutputError> {
         let host_id = cpal::available_hosts()
             .into_iter()
-            .find(|&id| host_api_name(id) == target.host_api)
+            .find(|id| id.name() == target.host_api)
             .ok_or(OutputError::DeviceUnavailable)?;
         let host = cpal::host_from_id(host_id).map_err(|_| OutputError::DeviceUnavailable)?;
         let devices = playable_devices(&host).map_err(|_| OutputError::DeviceUnavailable)?;
@@ -255,7 +255,7 @@ impl CpalOutput {
         }
         let host_id = cpal::available_hosts()
             .into_iter()
-            .find(|&id| host_api_name(id) == req_api)
+            .find(|id| id.name() == req_api)
             .ok_or(OutputError::DeviceUnavailable)?;
         let host = cpal::host_from_id(host_id).map_err(|_| OutputError::DeviceUnavailable)?;
         let devices = playable_devices(&host).map_err(|_| OutputError::DeviceUnavailable)?;
@@ -434,21 +434,6 @@ impl AudioOutputPort for CpalOutput {
         self.engine
             .as_ref()
             .map_or_else(ClockEstimate::default, |e| e.clock(now))
-    }
-}
-
-fn host_api_name(id: HostId) -> &'static str {
-    match format!("{id:?}").as_str() {
-        "Alsa" => "ALSA",
-        "Jack" => "JACK",
-        "Wasapi" => "WASAPI",
-        "Asio" => "ASIO",
-        "CoreAudio" => "CoreAudio",
-        "AAudio" => "AAudio",
-        "Oboe" => "Oboe",
-        "PulseAudio" => "PulseAudio",
-        "PipeWire" => "PipeWire",
-        _ => "Host",
     }
 }
 

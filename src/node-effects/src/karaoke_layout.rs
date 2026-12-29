@@ -2,16 +2,13 @@ use std::collections::BTreeMap;
 use std::num::IntErrorKind;
 
 use hikari_document::SubtitleDocument;
+pub use hikari_document::script_resolution::Resolution;
+use hikari_document::script_resolution::{
+    lacks_script_resolution, layout_resolution, players_script_resolution,
+};
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
-use hikari_subtitle::{Line as DocLine, LineId, Record, SectionKind, SubtitleFormat};
+use hikari_subtitle::{Line as DocLine, LineId, Record, SectionKind};
 use unicode_segmentation::UnicodeSegmentation;
-
-/// Video or script pixel resolution (`PlayResX` x `PlayResY`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Resolution {
-    pub width: i32,
-    pub height: i32,
-}
 
 /// One dialogue line normalized for layout and effect evaluation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -126,7 +123,7 @@ impl StyleInfo {
 }
 
 /// Cached text measurement result, matching `ExtentsCache` deduplication.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ExtentsResult {
     pub extents: Option<TextExtents>,
     pub measured_now: bool,
@@ -168,6 +165,35 @@ impl<'a> ExtentsCache<'a> {
     pub fn measured(&self) -> usize {
         self.measured_count
     }
+}
+
+pub trait LayoutMeasurer {
+    fn measure_layout(&mut self, style: &StyleInfo, text: &str) -> ExtentsResult;
+}
+
+impl LayoutMeasurer for ExtentsCache<'_> {
+    fn measure_layout(&mut self, style: &StyleInfo, text: &str) -> ExtentsResult {
+        self.measure(style, text)
+    }
+}
+
+pub fn measure_text(
+    measurer: &mut impl LayoutMeasurer,
+    style: &StyleInfo,
+    text: &str,
+    problems: &mut Vec<String>,
+) -> TextExtents {
+    let r = measurer.measure_layout(style, text);
+    if let Some(e) = r.extents {
+        return e;
+    }
+    if r.measured_now {
+        problems.push(format!(
+            "could not measure text in the Style \"{}\"",
+            style.name
+        ));
+    }
+    TextExtents::default()
 }
 
 /// Formats a double as LuaJIT's `tostring` (`%.14g`), locale-independently.
@@ -310,7 +336,7 @@ pub struct KaraSyllable {
     pub kdur: f64,
     pub i: i32,
     pub highlights: Vec<Highlight>,
-    pub furi: Vec<i32>,
+    pub furi: Vec<usize>,
     pub width: f64,
     pub height: f64,
     pub prespace_width: f64,
@@ -479,110 +505,8 @@ pub fn parse_karaoke_syllables(raw: &str, start_ms: i64, end_ms: i64) -> Vec<Raw
     out
 }
 
-/// Written `PlayResX`/`PlayResY` in a [`SubtitleDocument`].
-pub fn written_script_resolution_doc(document: &SubtitleDocument) -> Resolution {
-    let read = |key: &[u8]| -> i32 {
-        document
-            .script_info(key)
-            .map(|v| parse_prefix_i32(&String::from_utf8_lossy(v)))
-            .unwrap_or(0)
-    };
-    Resolution {
-        width: read(b"PlayResX"),
-        height: read(b"PlayResY"),
-    }
-}
-
-pub fn lacks_script_resolution(written: Resolution) -> bool {
-    written.width < 1 || written.height < 1
-}
-
-pub fn legacy_script_resolution(written: Resolution) -> Resolution {
-    let (mut x, mut y) = (written.width, written.height);
-    if x < 1 && y < 1 {
-        return Resolution {
-            width: 1280,
-            height: 720,
-        };
-    }
-    if x < 1 {
-        x = ((y as f32) as f64 * (16.0 / 9.0)) as i32;
-    } else if y < 1 {
-        y = ((x as f32) as f64 * (9.0 / 16.0)) as i32;
-    }
-    Resolution {
-        width: x,
-        height: y,
-    }
-}
-
-pub fn players_script_resolution(written: Resolution) -> Resolution {
-    let (mut x, mut y) = (written.width, written.height);
-    if x < 1 && y < 1 {
-        return Resolution {
-            width: 384,
-            height: 288,
-        };
-    }
-    if x < 1 {
-        x = if y == 1024 {
-            1280
-        } else {
-            ((i64::from(y) * 4 / 3) as i32).max(1)
-        };
-    } else if y < 1 {
-        y = if x == 1280 {
-            1024
-        } else {
-            ((i64::from(x) * 3 / 4) as i32).max(1)
-        };
-    }
-    Resolution {
-        width: x,
-        height: y,
-    }
-}
-
-pub fn suggested_script_resolution(written: Resolution, video: Option<Resolution>) -> Resolution {
-    if let Some(v) = video
-        && v.width > 0
-        && v.height > 0
-    {
-        return v;
-    }
-    legacy_script_resolution(written)
-}
-
-pub fn layout_resolution_doc(document: &SubtitleDocument, video: Option<Resolution>) -> Resolution {
-    let has_dialogue = document.lines().any(|l| !l.comment);
-    let written = written_script_resolution_doc(document);
-    if !lacks_script_resolution(written) {
-        return written;
-    }
-    if has_dialogue {
-        players_script_resolution(written)
-    } else {
-        suggested_script_resolution(written, video)
-    }
-}
-
-/// Stamps `PlayResX`/`PlayResY` on an ASS document when it lacks a script resolution.
-pub fn stamp_script_resolution(document: &mut SubtitleDocument, resolution: Resolution) -> bool {
-    if document.parts().format != SubtitleFormat::Ass
-        || resolution.width < 1
-        || resolution.height < 1
-        || !lacks_script_resolution(written_script_resolution_doc(document))
-    {
-        return false;
-    }
-    document.set_script_info(b"PlayResX", resolution.width.to_string().into_bytes());
-    document.set_script_info(b"PlayResY", resolution.height.to_string().into_bytes());
-    true
-}
-
-/// Karaskel-compatible karaoke layout engine over a cached [`TextMeasurePort`].
-pub struct Layout<'a, 'b> {
-    extents: &'a mut ExtentsCache<'b>,
+/// Karaskel-compatible karaoke layout engine; each line is measured by a [`LayoutMeasurer`].
+pub struct Layout {
     styles: BTreeMap<String, StyleInfo>,
     added_styles: BTreeMap<String, StyleInfo>,
     first_style_name: Option<String>,
@@ -592,12 +516,8 @@ pub struct Layout<'a, 'b> {
     x_factor: f64,
 }
 
-impl<'a, 'b> Layout<'a, 'b> {
-    pub fn from_document(
-        document: &SubtitleDocument,
-        extents: &'a mut ExtentsCache<'b>,
-        video: Option<Resolution>,
-    ) -> Self {
+impl Layout {
+    pub fn from_document(document: &SubtitleDocument, video: Option<Resolution>) -> Self {
         let mut raw_styles = Vec::new();
         for section in &document.parts().sections {
             if section.kind != SectionKind::Styles {
@@ -615,8 +535,15 @@ impl<'a, 'b> Layout<'a, 'b> {
                 }
             }
         }
+        Self::new(raw_styles, layout_resolution(document, video), video)
+    }
+
+    pub fn new(
+        styles: Vec<(String, Vec<String>)>,
+        written: Resolution,
+        video: Option<Resolution>,
+    ) -> Self {
         let mut this = Self {
-            extents,
             styles: BTreeMap::new(),
             added_styles: BTreeMap::new(),
             first_style_name: None,
@@ -625,8 +552,34 @@ impl<'a, 'b> Layout<'a, 'b> {
             res_y: 0.0,
             x_factor: 1.0,
         };
-        this.add_styles(raw_styles, layout_resolution_doc(document, video), video);
+        this.add_styles(styles, written, video);
         this
+    }
+
+    pub fn from_tables(
+        styles: Vec<(String, Vec<String>)>,
+        res_x: f64,
+        res_y: f64,
+        x_factor: f64,
+    ) -> Self {
+        let mut map = BTreeMap::new();
+        let mut first = None;
+        for (name, fields) in styles {
+            if first.is_none() {
+                first = Some(name.clone());
+            }
+            let info = style_of(name.clone(), fields);
+            map.insert(name, info);
+        }
+        Self {
+            styles: map,
+            added_styles: BTreeMap::new(),
+            first_style_name: first,
+            added_count: 0,
+            res_x,
+            res_y,
+            x_factor,
+        }
     }
 
     fn add_styles(
@@ -677,6 +630,11 @@ impl<'a, 'b> Layout<'a, 'b> {
         self.added_count
     }
 
+    pub fn without_added_styles(&mut self) {
+        self.added_styles.clear();
+        self.added_count = 0;
+    }
+
     pub fn style(&self, name: &str) -> Option<&StyleInfo> {
         self.styles
             .get(name)
@@ -699,38 +657,20 @@ impl<'a, 'b> Layout<'a, 'b> {
         self.x_factor
     }
 
-    fn measure(
-        &mut self,
-        style: &StyleInfo,
-        text: &str,
-        problems: &mut Vec<String>,
-    ) -> TextExtents {
-        let r = self.extents.measure(style, text);
-        if let Some(e) = r.extents {
-            return e;
-        }
-        if r.measured_now {
-            problems.push(format!(
-                "could not measure text in the Style \"{}\"",
-                style.name
-            ));
-        }
-        TextExtents::default()
-    }
-
     pub fn line(
-        &mut self,
+        &self,
         source: &MacroDialogueLine,
         li: f64,
         options: LineOptions,
+        measurer: &mut impl LayoutMeasurer,
         problems: &mut Vec<String>,
     ) -> LaidLine {
         let kara = parse_karaoke_syllables(&source.text, source.start_ms, source.end_ms);
-        let mut syls: Vec<Work> = Vec::new();
-        let mut furi: Vec<FuriWork> = Vec::new();
+        let mut syls: Vec<KaraSyllable> = Vec::new();
+        let mut furi: Vec<KaraFuri> = Vec::new();
         let mut line_stripped = String::new();
         let mut inline_effect = String::new();
-        let mut work = Work::default();
+        let mut work = KaraSyllable::default();
 
         for (i, syl) in kara.iter().enumerate() {
             let fx = inline_fx(&syl.text);
@@ -754,7 +694,7 @@ impl<'a, 'b> Layout<'a, 'b> {
             if !hash && i > 0 {
                 work.i = syls.len() as i32;
                 syls.push(work);
-                work = Work::default();
+                work = KaraSyllable::default();
             }
             work.highlights.push(Highlight {
                 start: f64::from(syl.start),
@@ -777,7 +717,7 @@ impl<'a, 'b> Layout<'a, 'b> {
                     if is_break {
                         furi_text = furi_text[first.len()..].to_owned();
                     }
-                    let f = FuriWork {
+                    let f = KaraFuri {
                         text: furi_text,
                         tag: syl.tag.clone(),
                         inline_fx: inline_effect.clone(),
@@ -789,16 +729,15 @@ impl<'a, 'b> Layout<'a, 'b> {
                         highlight: work.highlights.len() - 1,
                         is_break,
                         spillback,
-                        ..FuriWork::default()
+                        ..KaraFuri::default()
                     };
-                    work.furi.push(furi.len() as i32);
+                    work.furi.push(furi.len());
                     furi.push(f);
                 }
             }
-            if !work.has_text || !hash {
+            if work.highlights.len() == 1 || !hash {
                 let combined = format!("{prespace}{text}{postspace}");
                 line_stripped.push_str(&combined);
-                work.has_text = true;
                 work.text = syl.text.clone();
                 work.duration = f64::from(syl.duration);
                 work.kdur = f64::from(syl.duration) / 10.0;
@@ -836,19 +775,21 @@ impl<'a, 'b> Layout<'a, 'b> {
         let furi_style_name = format!("{}-furigana", source.style);
         let furi_style = self.style(&furi_style_name).cloned();
 
-        let whole = self.measure(&styleref, &line_stripped, problems);
+        let whole = measure_text(measurer, &styleref, &line_stripped, problems);
         let mut width = whole.width * self.x_factor;
         let height = whole.height;
         for s in &mut syls {
-            let e = self.measure(&styleref, &s.space_stripped, problems);
+            let e = measure_text(measurer, &styleref, &s.space_stripped, problems);
             s.width = e.width * self.x_factor;
             s.height = e.height;
-            s.pre_width = self.measure(&styleref, &s.prespace, problems).width * self.x_factor;
-            s.post_width = self.measure(&styleref, &s.postspace, problems).width * self.x_factor;
+            s.prespace_width =
+                measure_text(measurer, &styleref, &s.prespace, problems).width * self.x_factor;
+            s.postspace_width =
+                measure_text(measurer, &styleref, &s.postspace, problems).width * self.x_factor;
         }
         if let Some(fs) = &furi_style {
             for f in &mut furi {
-                let e = self.measure(fs, &f.text, problems);
+                let e = measure_text(measurer, fs, &f.text, problems);
                 f.width = e.width * self.x_factor;
                 f.height = e.height;
             }
@@ -946,54 +887,6 @@ impl<'a, 'b> Layout<'a, 'b> {
             .to_owned();
         }
 
-        let kara_syllables: Vec<KaraSyllable> = syls
-            .iter()
-            .map(|w| KaraSyllable {
-                text: w.text.clone(),
-                stripped: w.stripped.clone(),
-                space_stripped: w.space_stripped.clone(),
-                prespace: w.prespace.clone(),
-                postspace: w.postspace.clone(),
-                tag: w.tag.clone(),
-                inline_fx: w.inline_fx.clone(),
-                start: w.start,
-                end: w.end,
-                duration: w.duration,
-                kdur: w.kdur,
-                i: w.i,
-                highlights: w.highlights.clone(),
-                furi: w.furi.clone(),
-                width: w.width,
-                height: w.height,
-                prespace_width: w.pre_width,
-                postspace_width: w.post_width,
-                left: w.left,
-                center: w.center,
-                right: w.right,
-            })
-            .collect();
-        let kara_furi: Vec<KaraFuri> = furi
-            .iter()
-            .map(|f| KaraFuri {
-                text: f.text.clone(),
-                tag: f.tag.clone(),
-                inline_fx: f.inline_fx.clone(),
-                start: f.start,
-                end: f.end,
-                duration: f.duration,
-                kdur: f.kdur,
-                i: f.i,
-                highlight: f.highlight,
-                is_break: f.is_break,
-                spillback: f.spillback,
-                width: f.width,
-                height: f.height,
-                left: f.left,
-                center: f.center,
-                right: f.right,
-            })
-            .collect();
-
         let tenths = options.kara_ok;
         let lstart = source.start_ms as f64;
         let lend = source.end_ms as f64;
@@ -1066,18 +959,10 @@ impl<'a, 'b> Layout<'a, 'b> {
                 space_stripped: s.space_stripped.clone(),
                 prespace: s.prespace.clone(),
                 postspace: s.postspace.clone(),
-                prespace_width: s.pre_width,
-                postspace_width: s.post_width,
-                start: s.start,
-                end: s.end,
-                duration: s.duration,
-                kdur: s.kdur,
-                mid: s.start + s.duration / 2.0,
-                rel_start: s.start,
-                rel_end: s.end,
-                i: f64::from(s.i),
+                prespace_width: s.prespace_width,
+                postspace_width: s.postspace_width,
                 style: source.style.clone(),
-                ..Unit::default()
+                ..timed_unit(s.start, s.end, s.duration, s.kdur, s.i)
             };
             place(&mut u, s.left, s.center, s.right, s.width, s.height, false);
             u.blank = is_blank(&u.text, s.duration, options.kara_ok);
@@ -1093,22 +978,14 @@ impl<'a, 'b> Layout<'a, 'b> {
                     let w = if matches!(c.as_str(), "\\N" | "\\n") {
                         0.0
                     } else {
-                        self.measure(&styleref, &c, problems).width
+                        measure_text(measurer, &styleref, &c, problems).width
                     };
                     let mut u = Unit {
                         text: c.clone(),
                         raw: c.clone(),
                         space_stripped: c,
-                        start: s.start,
-                        end: s.end,
-                        duration: s.duration,
-                        kdur: s.kdur,
-                        mid: s.start + s.duration / 2.0,
-                        rel_start: s.start,
-                        rel_end: s.end,
-                        i: f64::from(s.i),
                         style: source.style.clone(),
-                        ..Unit::default()
+                        ..timed_unit(s.start, s.end, s.duration, s.kdur, s.i)
                     };
                     place(&mut u, at, at + w / 2.0, at + w, w, s.height, false);
                     u.blank = is_blank(&u.text, s.duration, options.kara_ok);
@@ -1125,16 +1002,8 @@ impl<'a, 'b> Layout<'a, 'b> {
                 let mut u = Unit {
                     text: f.text.clone(),
                     raw: f.text.clone(),
-                    start: f.start,
-                    end: f.end,
-                    duration: f.duration,
-                    kdur: f.kdur,
-                    mid: f.start + f.duration / 2.0,
-                    rel_start: f.start,
-                    rel_end: f.end,
-                    i: f64::from(f.i),
                     style: fs.name.clone(),
-                    ..Unit::default()
+                    ..timed_unit(f.start, f.end, f.duration, f.kdur, f.i)
                 };
                 place(&mut u, f.left, f.center, f.right, f.width, f.height, true);
                 u.blank = is_blank(&u.text, f.duration, options.kara_ok);
@@ -1193,13 +1062,27 @@ impl<'a, 'b> Layout<'a, 'b> {
             chars: out_chars,
             furi: out_furi,
             kara: kara_line,
-            kara_syllables,
-            kara_furi,
+            kara_syllables: syls,
+            kara_furi: furi,
             syln,
             li,
             kara_ok: options.kara_ok,
             signature: sig,
         }
+    }
+}
+
+fn timed_unit(start: f64, end: f64, duration: f64, kdur: f64, i: i32) -> Unit {
+    Unit {
+        start,
+        end,
+        duration,
+        kdur,
+        mid: start + duration / 2.0,
+        rel_start: start,
+        rel_end: end,
+        i: f64::from(i),
+        ..Unit::default()
     }
 }
 
@@ -1224,10 +1107,50 @@ fn parse_prefix_i32(text: &str) -> i32 {
         })
 }
 
+fn parse_number_prefix(s: &str) -> f64 {
+    let text = s.trim();
+    if let Ok(v) = text.parse::<f64>() {
+        return v;
+    }
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    if matches!(bytes.first(), Some(b'+' | b'-')) {
+        end += 1;
+    }
+    let mut saw_digit = false;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        saw_digit = true;
+        end += 1;
+    }
+    if end < bytes.len() && bytes[end] == b'.' {
+        end += 1;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            saw_digit = true;
+            end += 1;
+        }
+    }
+    if saw_digit && end < bytes.len() && matches!(bytes[end], b'e' | b'E') {
+        let exp_start = end;
+        end += 1;
+        if end < bytes.len() && matches!(bytes[end], b'+' | b'-') {
+            end += 1;
+        }
+        let digit_start = end;
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end == digit_start {
+            end = exp_start;
+        }
+    }
+    if !saw_digit {
+        return 0.0;
+    }
+    text[..end].parse::<f64>().unwrap_or(0.0)
+}
+
 fn parse_field_f64(fields: &[String], at: usize) -> f64 {
-    let text = fields.get(at).map(|s| s.trim()).unwrap_or("");
-    let text = text.strip_prefix('+').unwrap_or(text);
-    text.parse::<f64>().unwrap_or(0.0)
+    fields.get(at).map_or(0.0, |s| parse_number_prefix(s))
 }
 
 fn parse_style_colour(fields: &[String], at: usize) -> StyleColour {
@@ -1338,7 +1261,7 @@ fn is_blank(text: &str, duration: f64, kara_ok: bool) -> bool {
     (duration <= 0.0 && !kara_ok) || is_blank_text(text)
 }
 
-pub(crate) fn is_blank_text(text: &str) -> bool {
+pub fn is_blank_text(text: &str) -> bool {
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
         let blank = match ch {
@@ -1354,52 +1277,6 @@ pub(crate) fn is_blank_text(text: &str) -> bool {
 }
 
 #[derive(Default)]
-struct Work {
-    has_text: bool,
-    text: String,
-    stripped: String,
-    space_stripped: String,
-    prespace: String,
-    postspace: String,
-    tag: String,
-    inline_fx: String,
-    highlights: Vec<Highlight>,
-    start: f64,
-    end: f64,
-    duration: f64,
-    kdur: f64,
-    i: i32,
-    furi: Vec<i32>,
-    width: f64,
-    height: f64,
-    pre_width: f64,
-    post_width: f64,
-    left: f64,
-    center: f64,
-    right: f64,
-}
-
-#[derive(Default)]
-struct FuriWork {
-    text: String,
-    tag: String,
-    inline_fx: String,
-    start: f64,
-    end: f64,
-    duration: f64,
-    kdur: f64,
-    i: i32,
-    highlight: usize,
-    is_break: bool,
-    spillback: bool,
-    width: f64,
-    height: f64,
-    left: f64,
-    center: f64,
-    right: f64,
-}
-
-#[derive(Default)]
 struct Group {
     basewidth: f64,
     furiwidth: f64,
@@ -1412,21 +1289,20 @@ struct Group {
     rightspill: Option<f64>,
 }
 
-fn furigana_layout(syls: &mut [Work], furi: &mut [FuriWork], mut line_width: f64) -> f64 {
+fn furigana_layout(syls: &mut [KaraSyllable], furi: &mut [KaraFuri], mut line_width: f64) -> f64 {
     let mut groups = vec![Group::default()];
     let mut last_had_furi = false;
     let mut lg = Group::default();
     for (s, syl) in syls.iter().enumerate() {
-        let syl_break = syl.furi.first().is_some_and(|&f| furi[f as usize].is_break);
+        let syl_break = syl.furi.first().is_some_and(|&f| furi[f].is_break);
         if (syl.furi.is_empty() || syl_break || !last_had_furi) && lg.basewidth > 0.0 {
             groups.push(lg);
             lg = Group::default();
             last_had_furi = false;
         }
-        lg.basewidth += syl.pre_width + syl.width + syl.post_width;
+        lg.basewidth = lg.basewidth + syl.prespace_width + syl.width + syl.postspace_width;
         lg.syls.push(s);
-        for &f in &syl.furi {
-            let fi = f as usize;
+        for &fi in &syl.furi {
             lg.furiwidth += furi[fi].width;
             lg.spillback = lg.spillback || furi[fi].spillback;
             lg.furi.push(fi);
@@ -1494,10 +1370,10 @@ fn furigana_layout(syls: &mut [Work], furi: &mut [FuriWork], mut line_width: f64
         let mut x = g.left;
         for &s in &g.syls {
             let syl = &mut syls[s];
-            syl.left = x + syl.pre_width;
+            syl.left = x + syl.prespace_width;
             syl.center = syl.left + syl.width / 2.0;
             syl.right = syl.left + syl.width;
-            x = syl.right + syl.post_width;
+            x = syl.right + syl.postspace_width;
         }
         if x > line_width {
             line_width = x;
@@ -1517,13 +1393,13 @@ fn furigana_layout(syls: &mut [Work], furi: &mut [FuriWork], mut line_width: f64
     line_width
 }
 
-fn basic_layout(syls: &mut [Work]) {
+fn basic_layout(syls: &mut [KaraSyllable]) {
     let mut curx = 0.0;
     for syl in syls {
-        syl.left = curx + syl.pre_width;
+        syl.left = curx + syl.prespace_width;
         syl.center = syl.left + syl.width / 2.0;
         syl.right = syl.left + syl.width;
-        curx += syl.pre_width + syl.width + syl.post_width;
+        curx = curx + syl.prespace_width + syl.width + syl.postspace_width;
     }
 }
 

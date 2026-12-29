@@ -1,6 +1,7 @@
 use crate::template_preview::template_kind_of;
 use hikari_document::SubtitleDocument;
 pub use hikari_node_effects::karaoke_layout::number_text;
+use hikari_subtitle::is_space;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -187,10 +188,6 @@ pub struct Evaluated {
     pub text: String,
 }
 
-fn is_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 fn is_variable_char(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_'
 }
@@ -222,25 +219,6 @@ pub fn lower(s: &str) -> String {
             out.push(c.to_ascii_lowercase());
         } else {
             out.push(c);
-        }
-    }
-    out
-}
-
-fn format_template(pattern: &str, args: &[&str]) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    let mut arg_idx = 0;
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 1 < bytes.len() && bytes[i + 1] == b's' && arg_idx < args.len() {
-            out.push_str(args[arg_idx]);
-            arg_idx += 1;
-            i += 2;
-        } else {
-            let ch = pattern[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
         }
     }
     out
@@ -568,9 +546,9 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
             self.problem(
                 3,
                 where_at,
-                format_template(
-                    "Failed reading this repeat-count to a number: %s\nIn %s: %s\nEffect field: %s\n",
-                    &[times, what, &entry.text, &entry.effect],
+                format!(
+                    "Failed reading this repeat-count to a number: {times}\nIn {what}: {}\nEffect field: {}\n",
+                    entry.text, entry.effect,
                 ),
             );
             self.pool[idx].loops = 1.0;
@@ -614,9 +592,9 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
                     self.problem(
                         3,
                         where_at,
-                        format_template(
-                            "Unknown modifier in code template: %s\nIn template code line: %s\nEffect field: %s\n",
-                            &[&m, &entry.text, &entry.effect],
+                        format!(
+                            "Unknown modifier in code template: {m}\nIn template code line: {}\nEffect field: {}\n",
+                            entry.text, entry.effect,
                         ),
                     );
                 }
@@ -680,9 +658,8 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
                     self.problem(
                         2,
                         where_at,
-                        format_template(
-                            "Unable to combine %s class templates with the %s class this template has\n",
-                            &[&m, current],
+                        format!(
+                            "Unable to combine {m} class templates with the {current} class this template has\n"
                         ),
                     );
                 } else {
@@ -712,13 +689,11 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
                             klass = Some(m);
                         }
                         Some(existing) if existing != m && !(existing == "char" && m == "syl") => {
-                            let existing_owned = existing.to_owned();
                             self.problem(
                                 2,
                                 where_at,
-                                format_template(
-                                    "Unable to combine %s class templates with the %s class this template has\n",
-                                    &[&m, &existing_owned],
+                                format!(
+                                    "Unable to combine {m} class templates with the {existing} class this template has\n"
                                 ),
                             );
                         }
@@ -729,18 +704,19 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
                 self.problem(
                     2,
                     where_at,
-                    format_template(
-                        "Unable to combine %s class templates with other template classes\n",
-                        &[&m],
-                    ),
+                    format!("Unable to combine {m} class templates with other template classes\n"),
                 );
             } else if unit_class(self.mode, &m) && self.pool[idx].isline {
-                let msg = if self.mode == Mode::KaraOK {
-                    "Unable to combine %s class template lines with line type classes\n"
+                let classes = if self.mode == Mode::KaraOK {
+                    "line type"
                 } else {
-                    "Unable to combine %s class template lines with line or pre-line classes\n"
+                    "line or pre-line"
                 };
-                self.problem(2, where_at, format_template(msg, &[&m]));
+                self.problem(
+                    2,
+                    where_at,
+                    format!("Unable to combine {m} class template lines with {classes} classes\n"),
+                );
             } else {
                 match m.as_str() {
                     "all" => self.pool[idx].style = None,
@@ -756,17 +732,17 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
                         let (name, after) = headtail(rest);
                         let value = if name.is_empty() {
                             let msg = match m.as_str() {
-                                "fx" => format_template(
-                                    "No fx name following fx modifier\nIn template line: %s\nEffect field: %s\n",
-                                    &[&entry.text, &entry.effect],
+                                "fx" => format!(
+                                    "No fx name following fx modifier\nIn template line: {}\nEffect field: {}\n",
+                                    entry.text, entry.effect,
                                 ),
-                                "fxgroup" => format_template(
-                                    "No fxgroup name following fxgroup modifier\nIn template linee: %s\nEffect field: %s\n",
-                                    &[&entry.text, &entry.effect],
+                                "fxgroup" => format!(
+                                    "No fxgroup name following fxgroup modifier\nIn template linee: {}\nEffect field: {}\n",
+                                    entry.text, entry.effect,
                                 ),
-                                _ => format_template(
-                                    "No style matching string following style modifier\nIn template line: %s\nEffect field: %s\n",
-                                    &[&entry.text, &entry.effect],
+                                _ => format!(
+                                    "No style matching string following style modifier\nIn template line: {}\nEffect field: {}\n",
+                                    entry.text, entry.effect,
                                 ),
                             };
                             self.problem(3, where_at, msg);
@@ -785,9 +761,9 @@ impl<F: Fn(&str) -> Option<f64>> Builder<F> {
                         self.problem(
                             3,
                             where_at,
-                            format_template(
-                                "Unknown modifier in template: %s\nIn template line: %s\nEffect field: %s\n",
-                                &[&m, &entry.text, &entry.effect],
+                            format!(
+                                "Unknown modifier in template: {m}\nIn template line: {}\nEffect field: {}\n",
+                                entry.text, entry.effect,
                             ),
                         );
                     }
@@ -871,7 +847,11 @@ pub fn value_text(v: &Value) -> String {
     }
 }
 
-fn replace_variables(s: &str, variables: &Variables) -> String {
+fn replace_variables(
+    s: &str,
+    variables: &Variables,
+    mut on_unknown: impl FnMut(usize, &str),
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut from = 0;
     while let Some((at, end)) = next_variable(s, from) {
@@ -880,6 +860,7 @@ fn replace_variables(s: &str, variables: &Variables) -> String {
         match variables.get(&name) {
             Some(value) => out.push_str(&value_text(value)),
             None => {
+                on_unknown(at + 1, &name);
                 out.push('$');
                 out.push_str(&name);
             }
@@ -996,31 +977,14 @@ where
 {
     let unchanged = |s: &str| s.to_owned();
     let expanded = if let Some(vars) = variables {
-        let mut out = String::with_capacity(text.len());
-        let mut from = 0;
-        while let Some((at, end)) = next_variable(text, from) {
-            out.push_str(&text[from..at]);
-            let name = lower(&text[at + 1..end]);
-            if let Some(value) = vars.get(&name) {
-                out.push_str(&value_text(value));
-            } else {
-                let pos = at + 1;
-                report(
-                    2,
-                    part_where(parts, where_at, pos, text.len(), &unchanged),
-                    part_at(parts, pos, name.len() + 1, text.len()),
-                    format_template(
-                        "Unknown variable name: %s\nIn karaoke template: %s\n",
-                        &[&name, text],
-                    ),
-                );
-                out.push('$');
-                out.push_str(&name);
-            }
-            from = end;
-        }
-        out.push_str(&text[from..]);
-        out
+        replace_variables(text, vars, |pos, name| {
+            report(
+                2,
+                part_where(parts, where_at, pos, text.len(), &unchanged),
+                part_at(parts, pos, name.len() + 1, text.len()),
+                format!("Unknown variable name: {name}\nIn karaoke template: {text}\n"),
+            );
+        })
     } else {
         text.to_owned()
     };
@@ -1057,7 +1021,7 @@ where
     };
 
     let convert_expanded = |s: &str| match variables {
-        Some(vars) => replace_variables(s, vars),
+        Some(vars) => replace_variables(s, vars, |_, _| {}),
         None => s.to_owned(),
     };
 
@@ -1091,16 +1055,19 @@ where
                     (Some(open), Some(shut)) => part_at(parts, open, shut - open + 1, text.len()),
                     _ => None,
                 };
-                let pattern = if evaluated.kind == EvaluatedKind::ParseError {
-                    "Error parsing expression: %s\nExpression producing error: %s\nTemplate with expression: %s\n"
+                let failed = if evaluated.kind == EvaluatedKind::ParseError {
+                    "Error parsing expression"
                 } else {
-                    "Runtime error in template expression: %s\nExpression producing error: %s\nTemplate with expression: %s\n"
+                    "Runtime error in template expression"
                 };
                 report(
                     2,
                     part_where(parts, where_at, pos, expanded.len(), &convert_expanded),
                     at,
-                    format_template(pattern, &[&evaluated.text, expression, text]),
+                    format!(
+                        "{failed}: {}\nExpression producing error: {expression}\nTemplate with expression: {text}\n",
+                        evaluated.text,
+                    ),
                 );
                 out.push('!');
                 out.push_str(expression);

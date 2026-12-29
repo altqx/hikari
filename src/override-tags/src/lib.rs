@@ -128,6 +128,22 @@ pub fn tokenize_bytes_into(bytes: &[u8], out: &mut Vec<Token>) {
     }
 }
 
+pub fn without_override_blocks(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < text.len() {
+        if text[i] == b'{'
+            && let Some(rel) = memchr::memchr(b'}', &text[i + 1..])
+        {
+            i += 2 + rel;
+            continue;
+        }
+        out.push(text[i]);
+        i += 1;
+    }
+    out
+}
+
 /// Tokenizes the interior of an override block or `\t(...)` tag section (spans relative to `content`).
 pub fn tokenize_block(content: &str) -> Vec<Token> {
     let mut out = Vec::new();
@@ -269,66 +285,6 @@ pub fn arguments_bytes(bytes: &[u8]) -> impl Iterator<Item = Span> + '_ {
 mod tests {
     use super::*;
 
-    fn tag_name_from_golden(s: &str) -> TagName {
-        match s {
-            "iclip" => TagName::Iclip,
-            "alpha" => TagName::Alpha,
-            "xbord" => TagName::Xbord,
-            "ybord" => TagName::Ybord,
-            "xshad" => TagName::Xshad,
-            "yshad" => TagName::Yshad,
-            "clip" => TagName::Clip,
-            "bord" => TagName::Bord,
-            "shad" => TagName::Shad,
-            "blur" => TagName::Blur,
-            "fscx" => TagName::Fscx,
-            "fscy" => TagName::Fscy,
-            "fade" => TagName::Fade,
-            "move" => TagName::Move,
-            "fsp" => TagName::Fsp,
-            "frx" => TagName::Frx,
-            "fry" => TagName::Fry,
-            "frz" => TagName::Frz,
-            "fax" => TagName::Fax,
-            "fay" => TagName::Fay,
-            "fad" => TagName::Fad,
-            "pos" => TagName::Pos,
-            "org" => TagName::Org,
-            "pbo" => TagName::Pbo,
-            "fs" => TagName::Fs,
-            "fr" => TagName::Fr,
-            "fn" => TagName::Fn,
-            "fe" => TagName::Fe,
-            "an" => TagName::An,
-            "be" => TagName::Be,
-            "kf" => TagName::Kf,
-            "ko" => TagName::Ko,
-            "kt" => TagName::Kt,
-            "1c" => TagName::C1,
-            "2c" => TagName::C2,
-            "3c" => TagName::C3,
-            "4c" => TagName::C4,
-            "1a" => TagName::A1,
-            "2a" => TagName::A2,
-            "3a" => TagName::A3,
-            "4a" => TagName::A4,
-            "b" => TagName::B,
-            "i" => TagName::I,
-            "u" => TagName::U,
-            "s" => TagName::S,
-            "a" => TagName::A,
-            "q" => TagName::Q,
-            "p" => TagName::P,
-            "r" => TagName::R,
-            "t" => TagName::T,
-            "k" => TagName::K,
-            "K" => TagName::CapitalK,
-            "c" => TagName::C,
-            "?" => TagName::Unknown,
-            other => panic!("unknown golden tag name: {other}"),
-        }
-    }
-
     fn describe_token(text: &str, token: Token) -> String {
         match token.kind {
             TokenKind::BlockOpen => String::from("O"),
@@ -382,12 +338,6 @@ mod tests {
             assert_eq!(rebuilt, input, "span partition failed for {input:?}");
             let actual: Vec<String> = tokens.iter().map(|&t| describe_token(input, t)).collect();
             assert_eq!(actual, expected, "token mismatch for {input:?}");
-            for token in &tokens {
-                if let TokenKind::Tag { name, .. } = token.kind {
-                    let sym = name.as_str().unwrap_or("?");
-                    assert_eq!(tag_name_from_golden(sym), name);
-                }
-            }
             cases += 1;
         }
         assert!(

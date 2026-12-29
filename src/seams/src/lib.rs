@@ -7,6 +7,7 @@ pub mod media_index;
 pub mod problems;
 pub mod sandbox;
 pub mod services;
+pub mod timebase;
 pub mod timeline;
 pub mod viewport;
 
@@ -37,6 +38,7 @@ pub use services::{
     SubtitleRenderCost, SubtitleRenderStatus, SubtitleRenderer, SubtitleRendererFactory,
     SubtitleSurface, TextExtents, TextMeasurePort, TextMeasureStyle, TextOutline, is_lua_node_type,
 };
+pub use timebase::LegacyTimebase;
 pub use timeline::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, MediaTimeline, Timecodes, VideoMetadata,
 };

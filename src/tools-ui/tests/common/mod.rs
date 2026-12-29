@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gpui::{App, AppContext as _, Entity};
+use gpui::{App, AppContext as _, Entity, TestAppContext};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentId, StagedOpen};
 use hikari_seams::{
@@ -15,7 +15,7 @@ use hikari_seams::{
 };
 use hikari_settings::Defaults;
 use hikari_shell::{
-    EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, MediaSessionEntity,
+    EditorFocusEntity, EditorFocusHandle, FramedView, I18nEntity, I18nHandle, MediaSessionEntity,
     MediaSessionHandle, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, ToastHandle, ToastHost, WorkspaceEntity, WorkspaceHandle,
     install_shell_globals,
@@ -158,6 +158,13 @@ pub fn setup_env(cx: &mut App, style_dir: PathBuf) -> TestEnv {
         problems,
         editor_focus,
     }
+}
+
+pub fn framed<V: 'static>(cx: &mut TestAppContext) -> FramedView<V> {
+    cx.windows()
+        .into_iter()
+        .find_map(|window| cx.update(|cx| FramedView::in_window(window, cx)))
+        .unwrap_or_else(|| panic!("no window shows {}", std::any::type_name::<V>()))
 }
 
 pub fn open_ass_in_workspace(

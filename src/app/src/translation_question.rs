@@ -15,6 +15,7 @@ use hikari_tools_ui::{translation_mode_available_for, turn_on_translation_mode};
 
 use crate::assistant_wiring::translation_mode_on_in;
 use crate::panels::in_shell_window;
+use crate::quick_open::document_in;
 
 const WIDTH: f32 = 360.0;
 const PADDING: f32 = 12.0;
@@ -58,11 +59,6 @@ pub(crate) fn ask_translation_mode(shell: WindowId, cx: &mut App) {
             cx.notify();
         });
     });
-}
-
-fn document_in(shell: WindowId, cx: &App) -> Option<DocumentId> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    workspace.active_in(shell)
 }
 
 #[cfg(test)]

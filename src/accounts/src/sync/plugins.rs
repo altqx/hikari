@@ -129,8 +129,7 @@ impl SyncKind for PluginsSyncKind {
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::path::Path;
 
     use hikari_plugin_protocol::registry::Source;
     use hikari_plugin_runtime::installer::Installer;
@@ -141,6 +140,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::sync::tests::temp_dir;
     use crate::sync::{
         ConflictChoice, ConflictResolution, MergePolicy, SyncConflict, apply_conflict_resolution,
         build_local_payload_with, merge_payloads,
@@ -150,18 +150,6 @@ mod tests {
         id: [11; 8],
         key: [22; 32],
     };
-
-    fn temp_dir(label: &str) -> PathBuf {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-accounts-plugins-sync-{label}-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn install_plugin(root: &Path, id: &str, name: &str, source: Source) -> Installer {
         let installer = Installer::new(plugin_folders_for_user_root(root), 1);

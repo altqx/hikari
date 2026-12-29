@@ -4,7 +4,7 @@ use hikari_i18n::{FluentArgs, I18n};
 const MILLISECONDS: &str = "automation-ms";
 const SECONDS: &str = "automation-s";
 
-fn text(i18n: &I18n, id: &str, count: Option<i64>, args: &[&str]) -> String {
+pub(crate) fn text(i18n: &I18n, id: &str, count: Option<i64>, args: &[&str]) -> String {
     let mut named = FluentArgs::new();
     if let Some(count) = count {
         named.set("count", count);

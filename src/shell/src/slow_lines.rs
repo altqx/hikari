@@ -2,13 +2,13 @@ use gpui::{App, AppContext, Context, Entity, EventEmitter, Global};
 use hikari_document::DocumentId;
 use hikari_hss::{HssId, format_hss_number};
 use hikari_hss_session::{GeneratedView, HssBinding, QuickerChange, QuickerWay, SlowSource};
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_subtitle::LineId;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use crate::{I18nHandle, LiteralMenuItem, MenuItem, WorkspaceHandle};
+use crate::{LiteralMenuItem, MenuItem, WorkspaceHandle, with_i18n};
 
 /// Shows a quicker way for a slow source in the picture, before anything is changed. Arguments:
 /// `line`, the source's id in the Document, and `way`, its place in [`SlowSource::ways`].
@@ -234,11 +234,4 @@ fn slow_line_detail(slow: &SlowSource, cx: &App) -> String {
     args.set("ms", slow.frame_ms.round());
     args.set("budget", slow.budget_ms.round());
     with_i18n(cx, |i18n| i18n.format("hss-slow-detail", &args))
-}
-
-fn with_i18n<R>(cx: &App, read: impl FnOnce(&I18n) -> R) -> R {
-    match cx.try_global::<I18nHandle>() {
-        Some(i18n) => read(i18n.0.read(cx).runtime()),
-        None => read(&I18n::bundled()),
-    }
 }

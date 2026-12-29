@@ -1,10 +1,54 @@
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use hikari_document::{DocumentSession, Selection, SubtitleDocument};
 use hikari_seams::{
     CompiledRegex, RegexCompileError, RegexEngine, RegexFlags, RegexMatch, RegexMatchError,
 };
+use hikari_subtitle::LineId;
 use regex::{Regex, RegexBuilder};
+
+pub fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("src")
+        .parent()
+        .expect("repo")
+        .to_path_buf()
+}
+
+pub fn load(text: &str) -> SubtitleDocument {
+    SubtitleDocument::new(load_ass(text.as_bytes()).document)
+}
+
+pub fn saved(document: &SubtitleDocument) -> String {
+    String::from_utf8(encode_ass(document.parts(), SaveOptions::default())).expect("utf8")
+}
+
+pub fn row_id(session: &DocumentSession, row: usize) -> LineId {
+    session.document().lines().nth(row).expect("row").id
+}
+
+pub fn select_rows(session: &mut DocumentSession, rows: &[usize], active: usize) {
+    let active = Some(row_id(session, active));
+    let selected = rows.iter().map(|&r| row_id(session, r)).collect();
+    session.set_selection(Selection {
+        active,
+        selected,
+        anchor: active,
+        extent: None,
+    });
+}
+
+pub fn texts(session: &DocumentSession) -> Vec<String> {
+    session
+        .document()
+        .lines()
+        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+        .collect()
+}
 
 pub struct TestRegexEngine;
 

@@ -3,7 +3,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
 
 use std::time::Instant;
 
@@ -11,10 +10,10 @@ use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
-    Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, FontWeight, Global,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, canvas, div, list, px, size,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, ParentElement as _, Pixels,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    canvas, div, list, px, size,
 };
 use hikari_ass::MAX_TEXT_IMPORT_SIZE;
 use hikari_dock::{
@@ -34,6 +33,7 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, ScrollBar, Tab, TabBar, ToolButton, label_height, over, rgba,
     with_opacity,
 };
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
     DocumentSessionEntity, EditedCaret, EditorFocusEntity, EmptyStateView, GeneratedLinesChanged,
@@ -102,12 +102,6 @@ pub(super) struct PillChipSpec {
     pub(super) count: Option<SharedString>,
     pub(super) on: bool,
     pub(super) dot: Option<Colour>,
-}
-
-pub(super) fn tabular_features() -> FontFeatures {
-    static TNUM: OnceLock<FontFeatures> = OnceLock::new();
-    TNUM.get_or_init(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-        .clone()
 }
 
 fn fix_menu_row(title: String, source_name: String, fix: usize) -> MenuItem {
@@ -1681,20 +1675,7 @@ impl ProblemsPanelView {
         let Some(line_id) = held.map(|held| held.problem.line) else {
             return false;
         };
-        session_entity.update(cx, |doc, cx| {
-            let mut selected = BTreeSet::new();
-            selected.insert(line_id);
-            doc.set_selection(
-                Selection {
-                    active: Some(line_id),
-                    selected,
-                    anchor: Some(line_id),
-                    extent: Some(line_id),
-                },
-                cx,
-            );
-        });
-        show_line_in_grid(document, line_id, cx);
+        self.select_line(line_id, cx);
         self.editor_focus.update(cx, |focus, cx| {
             focus.request(
                 Some(line_id),
@@ -2582,10 +2563,7 @@ impl ProblemsPanelView {
     }
 
     pub(crate) fn open_qc_import(&mut self, cx: &mut Context<Self>) {
-        let prompt = self
-            .tr("qc-notes-import-notes-file-f0b2023f", cx)
-            .to_string();
-        choose_notes_file(prompt, cx, |path, cx| {
+        choose_notes_file(cx, |path, cx| {
             if let Some(panel) = qc_notes_panel(cx) {
                 panel.update(cx, |p, cx| p.import_qc_file(&path, cx));
             }
@@ -2762,7 +2740,7 @@ impl ProblemsPanelView {
             .flex_wrap()
             .items_center()
             .gap(px(5.0))
-            .font_features(tabular_features())
+            .font_features(tabular_figures())
     }
 
     pub(super) fn pill_filter_chip(
@@ -2838,7 +2816,7 @@ impl ProblemsPanelView {
                         .rounded_full()
                         .when_some(count_bg, |pill, bg| pill.bg(bg))
                         .type_role(TypeRole::SMALL, cx)
-                        .font_features(tabular_features())
+                        .font_features(tabular_figures())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(count_ink)
                         .child(count),
@@ -3068,7 +3046,7 @@ impl ProblemsPanelView {
                 .pt(px(inset + 1.0))
                 .flex_none()
                 .type_role(TypeRole::SMALL, cx)
-                .font_features(tabular_features())
+                .font_features(tabular_figures())
                 .when(accent, |d| d.font_weight(FontWeight::MEDIUM))
                 .text_color(rgba(if accent { c.accent } else { c.muted }))
                 .whitespace_nowrap()
@@ -3113,7 +3091,7 @@ impl ProblemsPanelView {
                         row.child(
                             div()
                                 .py(px(inset))
-                                .font_features(tabular_features())
+                                .font_features(tabular_figures())
                                 .whitespace_nowrap()
                                 .child(entry.time_text.clone()),
                         )
@@ -3183,7 +3161,7 @@ impl ProblemsPanelView {
                                 .border_1()
                                 .border_color(rgba(line_border))
                                 .type_role(TypeRole::SMALL, cx)
-                                .font_features(tabular_features())
+                                .font_features(tabular_figures())
                                 .text_color(rgba(if chosen { c.text } else { c.muted }))
                                 .text_center()
                                 .whitespace_nowrap()
@@ -3200,7 +3178,7 @@ impl ProblemsPanelView {
                                 text.child(
                                     div()
                                         .type_role(TypeRole::SMALL, cx)
-                                        .font_features(tabular_features())
+                                        .font_features(tabular_figures())
                                         .text_color(rgba(c.muted))
                                         .child(entry.place.clone()),
                                 )
@@ -3237,7 +3215,7 @@ impl ProblemsPanelView {
                     .pb(px(4.0))
                     .px(px(6.0))
                     .type_role(TypeRole::SMALL_STRONG, cx)
-                    .font_features(tabular_features())
+                    .font_features(tabular_figures())
                     .text_color(rgba(muted))
                     .whitespace_nowrap()
                     .overflow_hidden()
@@ -3631,7 +3609,7 @@ impl Render for ProblemsPanelView {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .type_role(TypeRole::SMALL, cx)
-                            .font_features(tabular_features())
+                            .font_features(tabular_figures())
                             .text_color(rgba(c.muted))
                             .child(count),
                     )
@@ -3780,7 +3758,7 @@ impl Render for ProblemsPanelView {
                         div()
                             .id("qcNotesPosition")
                             .type_role(TypeRole::SMALL, cx)
-                            .font_features(tabular_features())
+                            .font_features(tabular_figures())
                             .text_color(rgba(c.muted))
                             .min_w_0()
                             .truncate()
@@ -4342,7 +4320,7 @@ actor: by hand
         let mut check = |session: &DocumentSession, settings: &ReadingProblemsSettings| {
             source.set_settings(settings.clone(), &mut store);
             let document = session.document();
-            let mut fresh = crate::with_bundled_i18n(|i18n| {
+            let mut fresh = hikari_i18n::with_bundled(|i18n| {
                 source.sync_with(&[(id, session)], &mut store, i18n);
                 reading_problems_of(
                     document.lines().map(|line| &**line),

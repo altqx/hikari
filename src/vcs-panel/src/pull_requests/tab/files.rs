@@ -21,7 +21,7 @@ use super::remark::{draft_id, thread_id};
 use super::view::{PullRequestView, Section};
 use crate::source_control::{
     Action, ChangesView, Flow, Remark, Remarks, ShownFile, Stop, Where, column, direction,
-    file_icon, filling, one_line, tr, tr_args,
+    file_icon, filling, focus_frame, one_line, tr, tr_args,
 };
 
 const GAP: f32 = 8.0;
@@ -381,15 +381,7 @@ impl PullRequestView {
             .border_color(rgba(c.line))
             .child(rows)
             .child(ScrollBar::vertical("requested-file-scroll", &self.files.scroll).at_edge())
-            .when(is_focused, |files| {
-                files.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border_1()
-                        .border_color(rgba(c.focus)),
-                )
-            });
+            .children(is_focused.then(|| focus_frame(cx)));
         div()
             .flex()
             .flex_row_for(direction(cx))

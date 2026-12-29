@@ -8,6 +8,8 @@ use hikari_vcs::{
     TrustMode, VcsPort as _, VcsProblem, branch_name_problem, starter_gitignore,
 };
 
+use crate::git_engine_tests::configure_repo_identity;
+
 pub(crate) struct Repo {
     pub(crate) root: PathBuf,
     pub(crate) engine: GitEngine,
@@ -23,14 +25,7 @@ impl Repo {
         let mut engine = crate::engine();
         engine.set_trust(TrustMode::Trusted);
         engine.init(&root, "main").unwrap();
-        for (key, value) in [
-            ("user.name", "Ana"),
-            ("user.email", "ana@example.com"),
-            ("commit.gpgSign", "false"),
-            ("core.autocrlf", "false"),
-        ] {
-            engine.config_set_local(&root, key, value).unwrap();
-        }
+        configure_repo_identity(&root);
         Self { root, engine }
     }
 
@@ -43,7 +38,7 @@ impl Repo {
             .args(args)
             .current_dir(&self.root)
             .status();
-        assert!(done.unwrap().success());
+        assert!(done.unwrap().success(), "{args:?}");
     }
 
     pub(crate) fn read(&self, name: &str) -> String {
@@ -53,6 +48,17 @@ impl Repo {
     pub(crate) fn commit(&self, names: &[&str]) {
         self.engine.stage_files(&self.root, names).unwrap();
         self.engine.commit(&self.root, "Work", false).unwrap();
+    }
+
+    pub(crate) fn commit_file(
+        &self,
+        name: &str,
+        contents: &(impl AsRef<[u8]> + ?Sized),
+        message: &str,
+    ) -> String {
+        fs::write(self.root.join(name), contents).unwrap();
+        self.engine.stage_files(&self.root, &[name]).unwrap();
+        self.engine.commit(&self.root, message, false).unwrap()
     }
 
     pub(crate) fn entry(&self, name: &str) -> Option<FileStatus> {

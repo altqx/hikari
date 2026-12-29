@@ -12,7 +12,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
-    Modality, dialog_body, dialog_window_handle, show_dialog_window,
+    Modality, dialog_body, dialog_window_handle, show_dialog_window, with_i18n,
 };
 
 use crate::controller::SpellingServiceEntity;
@@ -23,12 +23,7 @@ const LIST_WIDTH: f32 = 300.0;
 const LIST_HEIGHT: f32 = 200.0;
 
 fn tr(id: &str, cx: &App) -> String {
-    cx.global::<I18nHandle>()
-        .0
-        .read(cx)
-        .runtime()
-        .get(id)
-        .into_owned()
+    with_i18n(cx, |i18n| i18n.get(id).into_owned())
 }
 
 /// The "Words added to dictionary" window: finds and removes words of the user's own dictionary.

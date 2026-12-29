@@ -234,16 +234,9 @@ impl AudioLiveSettings {
         self.karaoke_kf_threshold_cs.saturating_mul(10)
     }
 
-    pub const fn effective_volume(&self) -> i32 {
+    pub fn effective_volume(&self) -> i32 {
         if self.link {
-            let z = self.vertical_zoom;
-            if z < 1 {
-                1
-            } else if z > 100 {
-                100
-            } else {
-                z
-            }
+            self.vertical_zoom.clamp(1, 100)
         } else {
             self.volume
         }

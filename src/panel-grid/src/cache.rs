@@ -1,11 +1,11 @@
 use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use gpui::ShapedLine;
 use hikari_grid_core::{GridColumn, GridTagsMode};
 use hikari_subtitle::LineId;
+use hikari_theme::lru::LruCache;
 
 pub const DEFAULT_SHAPE_CACHE_CAPACITY: usize = 1024;
 pub const DEFAULT_TEXT_SHAPE_CACHE_CAPACITY: usize = 512;
@@ -84,46 +84,27 @@ impl<'a> Borrow<dyn TextShapeKeyRef + 'a> for TextShapeKey {
     }
 }
 
-const NO_SLOT: usize = usize::MAX;
-
-struct TextCacheEntry {
-    key: TextShapeKey,
-    line: Arc<ShapedLine>,
-    newer: usize,
-    older: usize,
-}
+const MIN_CAPACITY: usize = 16;
 
 /// Hard-capped LRU cache keyed by rendered cell text and style so repeated metadata
 /// values (`"Default"`, `"0"`, timestamps, CPS) shape once across all rows.
 pub struct TextShapeCache {
-    capacity: usize,
-    entries: Vec<TextCacheEntry>,
-    index: HashMap<TextShapeKey, usize>,
-    newest: usize,
-    oldest: usize,
+    lines: LruCache<TextShapeKey, Arc<ShapedLine>>,
     pub hits: u64,
     pub misses: u64,
 }
 
 impl TextShapeCache {
     pub fn new(capacity: usize) -> Self {
-        let capacity = capacity.max(16);
         Self {
-            capacity,
-            entries: Vec::with_capacity(capacity.min(64)),
-            index: HashMap::with_capacity(capacity.min(64)),
-            newest: NO_SLOT,
-            oldest: NO_SLOT,
+            lines: LruCache::new(capacity.max(MIN_CAPACITY)),
             hits: 0,
             misses: 0,
         }
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
-        self.index.clear();
-        self.newest = NO_SLOT;
-        self.oldest = NO_SLOT;
+        self.lines.clear();
     }
 
     pub fn get_or_shape(
@@ -136,17 +117,11 @@ impl TextShapeCache {
         shape: impl FnOnce() -> ShapedLine,
     ) -> Arc<ShapedLine> {
         let lookup = (font_slot, ink_bits, room_bits, theme_gen, text);
-        if let Some(&slot) = self.index.get(&lookup as &dyn TextShapeKeyRef) {
+        if let Some(line) = self.lines.get(&lookup as &dyn TextShapeKeyRef) {
             self.hits += 1;
-            let line = Arc::clone(&self.entries[slot].line);
-            if slot != self.newest {
-                self.unlink(slot);
-                self.link_newest(slot);
-            }
-            return line;
+            return Arc::clone(line);
         }
         self.misses += 1;
-        let line = Arc::new(shape());
         let key = TextShapeKey {
             font_slot,
             ink_bits,
@@ -154,96 +129,41 @@ impl TextShapeCache {
             theme_gen,
             text: text.to_owned(),
         };
-        let entry = TextCacheEntry {
-            key: key.clone(),
-            line: Arc::clone(&line),
-            newer: NO_SLOT,
-            older: NO_SLOT,
-        };
-        let slot = if self.entries.len() < self.capacity {
-            self.entries.push(entry);
-            self.entries.len() - 1
-        } else {
-            let victim = self.oldest;
-            self.unlink(victim);
-            self.index.remove(&self.entries[victim].key);
-            self.entries[victim] = entry;
-            victim
-        };
-        self.index.insert(key, slot);
-        self.link_newest(slot);
-        line
-    }
-
-    fn unlink(&mut self, slot: usize) {
-        let TextCacheEntry { newer, older, .. } = self.entries[slot];
-        match newer {
-            NO_SLOT => self.newest = older,
-            newer => self.entries[newer].older = older,
-        }
-        match older {
-            NO_SLOT => self.oldest = newer,
-            older => self.entries[older].newer = newer,
-        }
-    }
-
-    fn link_newest(&mut self, slot: usize) {
-        self.entries[slot].newer = NO_SLOT;
-        self.entries[slot].older = self.newest;
-        match self.newest {
-            NO_SLOT => self.oldest = slot,
-            newest => self.entries[newest].newer = slot,
-        }
-        self.newest = slot;
+        Arc::clone(self.lines.insert(key, Arc::new(shape())))
     }
 }
 
-struct CacheEntry<K> {
-    key: K,
+struct CachedLine {
     line: Arc<ShapedLine>,
     truncated: bool,
-    newer: usize,
-    older: usize,
 }
 
 /// Hard-capped LRU cache of GPUI [`ShapedLine`]s keeping shaping memory O(viewport).
 pub struct ShapeCache<K = ShapeKey> {
-    capacity: usize,
-    entries: Vec<CacheEntry<K>>,
-    index: HashMap<K, usize>,
-    newest: usize,
-    oldest: usize,
+    lines: LruCache<K, CachedLine>,
     pub hits: u64,
     pub misses: u64,
 }
 
 impl<K: Copy + Eq + Hash> ShapeCache<K> {
     pub fn new(capacity: usize) -> Self {
-        let capacity = capacity.max(16);
         Self {
-            capacity,
-            entries: Vec::with_capacity(capacity),
-            index: HashMap::with_capacity(capacity),
-            newest: NO_SLOT,
-            oldest: NO_SLOT,
+            lines: LruCache::new(capacity.max(MIN_CAPACITY)),
             hits: 0,
             misses: 0,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.lines.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.lines.is_empty()
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
-        self.index.clear();
-        self.newest = NO_SLOT;
-        self.oldest = NO_SLOT;
+        self.lines.clear();
     }
 
     pub fn get_or_shape(&mut self, key: K, shape: impl FnOnce() -> ShapedLine) -> Arc<ShapedLine> {
@@ -258,79 +178,23 @@ impl<K: Copy + Eq + Hash> ShapeCache<K> {
         min_width: f32,
         shape: impl FnOnce() -> (ShapedLine, bool),
     ) -> Arc<ShapedLine> {
-        if let Some(&slot) = self.index.get(&key) {
-            let entry = &self.entries[slot];
-            if !entry.truncated || f32::from(entry.line.width) > min_width {
-                self.hits += 1;
-                let line = Arc::clone(&entry.line);
-                self.unlink(slot);
-                self.link_newest(slot);
-                return line;
-            }
-            self.misses += 1;
-            let (shaped, truncated) = shape();
-            let line = Arc::new(shaped);
-            self.entries[slot].line = Arc::clone(&line);
-            self.entries[slot].truncated = truncated;
-            self.unlink(slot);
-            self.link_newest(slot);
-            return line;
+        if let Some(cached) = self.lines.get(&key)
+            && (!cached.truncated || f32::from(cached.line.width) > min_width)
+        {
+            self.hits += 1;
+            return Arc::clone(&cached.line);
         }
         self.misses += 1;
         let (shaped, truncated) = shape();
-        self.insert_new(key, Arc::new(shaped), truncated)
+        let line = Arc::new(shaped);
+        let cached = CachedLine { line, truncated };
+        Arc::clone(&self.lines.insert(key, cached).line)
     }
 
     #[cfg(test)]
     pub(crate) fn peek(&self, key: &K) -> Option<(&Arc<ShapedLine>, bool)> {
-        self.index
-            .get(key)
-            .map(|&slot| (&self.entries[slot].line, self.entries[slot].truncated))
-    }
-
-    fn insert_new(&mut self, key: K, line: Arc<ShapedLine>, truncated: bool) -> Arc<ShapedLine> {
-        let entry = CacheEntry {
-            key,
-            line: Arc::clone(&line),
-            truncated,
-            newer: NO_SLOT,
-            older: NO_SLOT,
-        };
-        let slot = if self.entries.len() < self.capacity {
-            self.entries.push(entry);
-            self.entries.len() - 1
-        } else {
-            let victim = self.oldest;
-            self.unlink(victim);
-            self.index.remove(&self.entries[victim].key);
-            self.entries[victim] = entry;
-            victim
-        };
-        self.index.insert(key, slot);
-        self.link_newest(slot);
-        line
-    }
-
-    fn unlink(&mut self, slot: usize) {
-        let CacheEntry { newer, older, .. } = self.entries[slot];
-        match newer {
-            NO_SLOT => self.newest = older,
-            newer => self.entries[newer].older = older,
-        }
-        match older {
-            NO_SLOT => self.oldest = newer,
-            older => self.entries[older].newer = newer,
-        }
-    }
-
-    fn link_newest(&mut self, slot: usize) {
-        self.entries[slot].newer = NO_SLOT;
-        self.entries[slot].older = self.newest;
-        match self.newest {
-            NO_SLOT => self.oldest = slot,
-            newest => self.entries[newest].newer = slot,
-        }
-        self.newest = slot;
+        let cached = self.lines.peek(key)?;
+        Some((&cached.line, cached.truncated))
     }
 }
 

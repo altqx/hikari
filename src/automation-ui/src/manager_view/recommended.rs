@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
-    FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Render, ScrollHandle,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontWeight,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, ScrollHandle, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_automation::{RECOMMENDED_SCRIPT_SPECS, RecommendedScriptSpec};
@@ -12,9 +12,9 @@ use hikari_shell::controls::{
     focus_outline, rgba, tab_focused,
 };
 use hikari_shell::{
-    ContextMenuSpec, EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _, MenuItem,
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, ask_message,
-    panel_padding_px, program_direction, show_context_menu,
+    ContextMenuSpec, EmptyStateView, I18nEntity, LocaleDirectionExt as _, MenuItem, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, NoticeSeverity, ask_message, panel_padding_px,
+    program_direction, show_context_menu,
 };
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ use super::row_menu::{MenuAnchors, menu_anchor};
 use super::{format_text, section_row};
 use crate::packages::{PackageState, ScriptPackages};
 use crate::runtime::AutomationRuntime;
-use crate::widgets::{icon, small_px};
+use crate::widgets::{filter_input, icon, small_px};
 
 pub(super) enum RecommendedEvent {
     ShowScript(String),
@@ -55,27 +55,10 @@ impl RecommendedView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hint = |i18n: &Entity<I18nEntity>, cx: &App| {
-            SharedString::from(i18n.read(cx).get("automation-filter-scripts").into_owned())
-        };
-        let shown = hint(&i18n, cx);
-        let filter = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(shown)
-                .clean_on_escape()
-        });
+        let (filter, filter_hint) = filter_input("automation-filter-scripts", &i18n, window, cx);
         let subs = vec![
             cx.observe(&runtime, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &i18n,
-                window,
-                move |this, i18n, _: &LocaleChanged, window, cx| {
-                    let hint = hint(i18n, cx);
-                    this.filter
-                        .update(cx, |filter, cx| filter.set_placeholder(hint, window, cx));
-                    cx.notify();
-                },
-            ),
+            filter_hint,
             cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();

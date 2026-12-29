@@ -102,6 +102,7 @@ fn types_follow_get_type() {
         hotkey_window_of(FIRST_SCRIPT_HOTKEY_ID),
         HotkeyWindow::Global
     );
+    assert_eq!(hotkey_window_of(6000), HotkeyWindow::NodeGraph);
     assert_eq!(HotkeyWindow::Grid.display_name(), "Subtitles");
 }
 

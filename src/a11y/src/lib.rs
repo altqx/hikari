@@ -3,13 +3,13 @@
 pub mod controls;
 pub mod live_region;
 pub mod table;
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod text_runs;
 
 pub use controls::ControlA11yExt;
 pub use hikari_a11y_core as core;
-pub use live_region::{AnnouncementHost, AnnouncementHostHandle, LiveRegion};
+pub use live_region::{AnnouncementHost, AnnouncementHostHandle, LiveRegion, announce_polite};
 pub use table::{TableA11yAction, attach_virtual_table_a11y};
 pub use text_runs::TextRunsA11y;
 

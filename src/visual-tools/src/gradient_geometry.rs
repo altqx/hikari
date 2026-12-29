@@ -33,21 +33,21 @@ pub struct MaskFrame {
 const SNAP: f64 = 1e-6;
 const KAPPA: f64 = 0.552_284_749_8;
 
-fn add(a: Point, b: Point) -> Point {
+pub(crate) fn add(a: Point, b: Point) -> Point {
     Point {
         x: a.x + b.x,
         y: a.y + b.y,
     }
 }
 
-fn sub(a: Point, b: Point) -> Point {
+pub(crate) fn sub(a: Point, b: Point) -> Point {
     Point {
         x: a.x - b.x,
         y: a.y - b.y,
     }
 }
 
-fn mul(a: Point, k: f64) -> Point {
+pub(crate) fn mul(a: Point, k: f64) -> Point {
     Point {
         x: a.x * k,
         y: a.y * k,

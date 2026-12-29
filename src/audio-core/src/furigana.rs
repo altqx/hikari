@@ -25,7 +25,7 @@ pub struct FuriganaSyllable {
 // MUST KILL: step cap, past which a split that exists still reports none
 const SPLIT_STEPS: usize = 1usize << 22;
 
-fn code_point_at(s: &[u16], i: usize) -> (u32, usize) {
+pub(crate) fn code_point_at(s: &[u16], i: usize) -> (u32, usize) {
     let c = s[i];
     if (0xD800..0xDC00).contains(&c) && i + 1 < s.len() && (0xDC00..0xE000).contains(&s[i + 1]) {
         let cp = 0x10000 + ((u32::from(c) - 0xD800) << 10) + (u32::from(s[i + 1]) - 0xDC00);
@@ -46,7 +46,7 @@ fn has_kanji(s: &[u16]) -> bool {
     false
 }
 
-const fn is_small_kana(c: u16) -> bool {
+pub(crate) const fn is_small_kana(c: u16) -> bool {
     matches!(
         c,
         0x3041

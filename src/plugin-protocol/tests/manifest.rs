@@ -34,12 +34,12 @@ fn problem(json: &Value, api: i64) -> ManifestProblem {
 #[test]
 fn the_published_schema_stays_in_the_validators_subset() {
     let mut root: Value = serde_json::from_str(manifest_schema()).unwrap();
-    let defs = root["$defs"].clone();
+    let defs = root["$defs"].as_object().unwrap().clone();
     root.as_object_mut()
         .unwrap()
         .retain(|k, _| !k.starts_with('$'));
     assert_eq!(check_schema(&root, &defs), None);
-    for (name, def) in defs.as_object().unwrap() {
+    for (name, def) in &defs {
         assert_eq!(check_schema(def, &defs), None, "{name}");
     }
 }
@@ -73,7 +73,11 @@ fn every_field_reads() {
     });
     v["contributes"] = json!({
         "commands": [{"id": "greet", "title": "Greet"}],
-        "panels": [{"id": "board", "title": "Board"}, {"id": "notes", "title": "Notes", "area": "bottom"}],
+        "panels": [
+            {"id": "board", "title": "Board"},
+            {"id": "notes", "title": "Notes", "area": "bottom"},
+            {"id": "files", "title": "Files", "area": "left"}
+        ],
         "settings": [
             {"id": "loud", "title": "Loud", "type": "boolean", "default": false},
             {"id": "mode", "title": "Mode", "type": "choice",
@@ -102,6 +106,7 @@ fn every_field_reads() {
     assert_eq!(m.commands[0].title, "Greet");
     assert_eq!(m.panels[0].area, PanelArea::Right);
     assert_eq!(m.panels[1].area, PanelArea::Bottom);
+    assert_eq!(m.panels[2].area, PanelArea::Left);
     assert_eq!(m.settings.len(), 3);
 }
 
@@ -120,22 +125,6 @@ fn a_commands_palette_fields_read() {
     assert!(m.commands[0].palette);
     assert_eq!(m.commands[1].description, "");
     assert!(!m.commands[1].palette);
-}
-
-#[test]
-fn a_panel_docks_in_the_area_it_names() {
-    let mut v = minimal();
-    v["contributes"] = json!({"panels": [
-        {"id": "a", "title": "A", "area": "left"},
-        {"id": "b", "title": "B", "area": "right"},
-        {"id": "c", "title": "C", "area": "bottom"},
-        {"id": "d", "title": "D"}
-    ]});
-    let m = parse(&v, 1).unwrap();
-    assert_eq!(m.panels[0].area, PanelArea::Left);
-    assert_eq!(m.panels[1].area, PanelArea::Right);
-    assert_eq!(m.panels[2].area, PanelArea::Bottom);
-    assert_eq!(m.panels[3].area, PanelArea::Right);
 }
 
 #[test]

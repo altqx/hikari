@@ -3,6 +3,7 @@
 mod attachments;
 mod checked;
 mod chunked;
+pub mod colour_spaces;
 mod document;
 mod fxhash;
 mod history;
@@ -44,11 +45,11 @@ pub use records::{
     SubtitleFormat, TextEncoding,
 };
 pub use style::{
-    Colour, StyleValues, decode_style, decode_styles, parse_colour, style_count, style_raw_fields,
-    style_tag_value,
+    Colour, StyleValues, decode_style, decode_styles, is_space, parse_colour, read_catalog,
+    style_count, style_raw_fields, style_tag_value, write_catalog,
 };
 pub use time::{
-    CompactLexeme, DocumentTime, FrameRate, IntField, MICROS_PER_SECOND, Provenance, Rational,
-    TimeField, VideoFrameIndex,
+    CompactLexeme, DocumentTime, FrameRate, IntField, MICROS_PER_SECOND, MicroDvdTime, Provenance,
+    Rational, TimeField, VideoFrameIndex, gcd_u64, micro_dvd_field_time, micro_dvd_frame_time,
 };
 pub use timeline::{FrameTimeline, frame_offset};

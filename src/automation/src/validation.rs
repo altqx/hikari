@@ -1,7 +1,7 @@
 use crate::document_scripts::lexical_normalize_generic;
 use hikari_lua_protocol::{ScriptState, ScriptStatus};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MacroRef {
@@ -10,18 +10,10 @@ pub struct MacroRef {
 }
 
 fn normalized_path(raw: &str) -> String {
-    let path = Path::new(raw);
-    let abs: PathBuf = if path.is_relative() {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    } else {
-        path.to_path_buf()
-    };
-    if let Ok(canon) = fs::canonicalize(&abs) {
-        return lexical_normalize_generic(&canon.to_string_lossy());
-    }
-    lexical_normalize_generic(&abs.to_string_lossy())
+    let path = fs::canonicalize(raw)
+        .or_else(|_| std::path::absolute(raw))
+        .unwrap_or_else(|_| PathBuf::from(raw));
+    lexical_normalize_generic(&path.to_string_lossy())
 }
 
 pub fn dependency_validations(scripts: &[ScriptStatus], path: &str) -> Vec<MacroRef> {

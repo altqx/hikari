@@ -37,7 +37,7 @@ pub use audio_files::{
 pub use audio_karaoke::{
     AudioKaraoke, AudioKaraokeMarks, KaraokeLine, KaraokeMeasure, karaoke_grapheme_prefix,
     karaoke_keep_syllables, karaoke_keep_syllables_utf8, karaoke_label_measure, karaoke_letter_end,
-    karaoke_overlay, karaoke_rows_height, karaoke_shapes, karaoke_syllables_played, legacy_atoi,
+    karaoke_overlay, karaoke_rows_height, karaoke_shapes, karaoke_syllables_played,
     legacy_karaoke_zoom, legacy_text_extent,
 };
 pub use audio_settings::{
@@ -50,9 +50,9 @@ pub use box_player::{
     STRETCH_SEEK_WINDOW_MS, STRETCH_SEQUENCE_MS, SharedOutput, WANTED_LATENCY_MS,
 };
 pub use display_audio::{
-    AudioPeakBuckets, AudioPeaksState, AudioPeaksTooLong, AudioStore, DisplayAudio,
-    SharedAudioPeaks, WaveformColumns, audio_peaks, cached_audio_store, disk_audio_store,
-    legacy_waveform, ram_audio_store,
+    AudioPeaksState, AudioPeaksTooLong, AudioStore, DisplayAudio, SharedAudioPeaks,
+    WaveformColumns, audio_peaks, cached_audio_store, disk_audio_store, legacy_waveform,
+    ram_audio_store,
 };
 pub use furigana::{
     FuriganaRun, FuriganaSyllable, ReadingAnalyzer, ReadingWord, hiragana, is_kanji, morae,
@@ -101,8 +101,7 @@ pub use port::{
 };
 pub use scene::{
     AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
-    KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT, audio_cursor, legacy_ass_time,
-    legacy_dashes,
+    KARAOKE_ROW_HEIGHT, KaraokeOverlayFn, READINGS_ROW_HEIGHT, audio_cursor, legacy_dashes,
 };
 pub use spectrum::{
     SPECTRUM_BACKGROUND_DEFAULT, SPECTRUM_DOUBLE_LENGTH, SPECTRUM_ECHO_DEFAULT,
@@ -117,9 +116,9 @@ pub use timebase::AudioVideoFrame;
 pub use timing::{
     AudioAdjacent, AudioCommitOutcome, AudioCommitRequest, AudioFieldTime, AudioKaraokeMouse,
     AudioMouse, AudioMouseButton, AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTiming,
-    AudioTimingOptions, AudioTimingSelection, MicroDvdTime, commit_audio_times,
-    field_precision_time, legacy_add_lead, legacy_boundary_snap, legacy_field_time,
-    legacy_key_from_position_or_none, legacy_zero_it, micro_dvd_field_time, micro_dvd_frame_time,
+    AudioTimingOptions, AudioTimingSelection, commit_audio_times, field_precision_time,
+    legacy_add_lead, legacy_boundary_snap, legacy_field_time, legacy_key_from_position_or_none,
+    legacy_zero_it,
 };
 pub use view::{
     AudioLineSpan, AudioView, Scrollbar, legacy_inactive_lines, legacy_key_from_position,

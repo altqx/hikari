@@ -1,3 +1,4 @@
+use hikari_ass::ass_time_text;
 use hikari_subtitle::Line;
 use std::fmt::Write as _;
 
@@ -156,17 +157,6 @@ fn is_karaoke(block: &str) -> bool {
         || has_tag(block, "K", false)
 }
 
-fn format_clock(ms: i64) -> String {
-    let cs = ms.max(0) / 10;
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        cs / 360_000,
-        cs / 6_000 % 60,
-        cs / 100 % 60,
-        cs % 100
-    )
-}
-
 fn format_seconds(ms: i64) -> String {
     format!("{:.2}", (ms.max(0) as f64) / 1000.0)
 }
@@ -242,8 +232,8 @@ fn context(line: &Line, neighbours: &Neighbours) -> String {
     let _ = writeln!(
         out,
         "Time: {} to {} ({} s)",
-        format_clock(start_ms),
-        format_clock(end_ms),
+        ass_time_text(start_ms.max(0)),
+        ass_time_text(end_ms.max(0)),
         format_seconds(end_ms - start_ms)
     );
     if !neighbours.before.is_empty() {

@@ -23,7 +23,7 @@ use hikari_panel_grid::{
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, GeneratedLinesStore, I18nEntity, LiteralMenuItem,
+    CommandRegistry, DocumentSessionEntity, GeneratedLinesStore, I18nEntity, LiteralMenuItem,
     MediaSessionEntity, MediaSessionHandle, MenuItem, SettingsEntity, SettingsHandle,
     WorkspaceEntity, WorkspaceHandle, install_shell_globals, panel_menu_rows, show_line_in_grid,
 };
@@ -65,6 +65,17 @@ fn many_lines_doc_with_scroll(count: usize, scroll_position: Option<i32>) -> Sub
 
 fn many_lines_doc(count: usize) -> SubtitleDocument {
     many_lines_doc_with_scroll(count, None)
+}
+
+fn open_document(
+    document: SubtitleDocument,
+    cx: &mut gpui::App,
+) -> gpui::Entity<DocumentSessionEntity> {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    workspace.update(cx, |w, cx| w.create_unsaved(document, cx));
+    let session = workspace.read(cx).active_session_entity();
+    cx.set_global(WorkspaceHandle(workspace));
+    session.expect("active document")
 }
 
 #[gpui::test]
@@ -570,31 +581,22 @@ fn turning_translation_mode_off_hides_the_original_column_after_a_paste(cx: &mut
 #[gpui::test]
 fn frame_marks_follow_the_shown_frame_and_unsaved_times(cx: &mut TestAppContext) {
     let (session, media, panel, ids) = cx.update(|cx| {
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        ws.update(cx, |w, cx| {
-            w.create_unsaved(
-                load_doc(
-                    "[Script Info]\nScriptType: v4.00+\n\n\
-                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                     Dialogue: 0,0:00:00.13,0:00:00.60,Default,,0,0,0,,starts at the frame\n\
-                     Dialogue: 0,0:00:00.00,0:00:00.13,Default,,0,0,0,,ends at the frame\n\
-                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,later\n",
-                ),
-                cx,
-            )
-        });
-        let session = ws.read(cx).active_session_entity().expect("active document");
+        let session = open_document(
+            load_doc(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:00.13,0:00:00.60,Default,,0,0,0,,starts at the frame\n\
+                 Dialogue: 0,0:00:00.00,0:00:00.13,Default,,0,0,0,,ends at the frame\n\
+                 Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,later\n",
+            ),
+            cx,
+        );
         let ids: Vec<LineId> = session.read(cx).document().lines().map(|l| l.id).collect();
-        cx.set_global(WorkspaceHandle(ws));
         let media = cx.new(|_| MediaSessionEntity::new());
         media.update(cx, |media, cx| {
             media.update_timeline(
                 |timeline| {
-                    let timecodes = Timecodes::Cfr {
-                        fps_num: 24,
-                        fps_den: 1,
-                        frame_count: 240,
-                    };
+                    let timecodes = Timecodes::cfr(24, 1, 240);
                     timeline.set_video(None, VideoMetadata::default(), timecodes, Vec::new());
                     timeline.set_current_frame(Some(3));
                 },
@@ -649,27 +651,19 @@ fn show_video_frames_setting_switches_grid_start_and_end_columns(cx: &mut TestAp
     let (settings, media, panel) = cx.update(|cx| {
         let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
         cx.set_global(SettingsHandle(settings.clone()));
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        ws.update(cx, |w, cx| {
-            w.create_unsaved(
-                load_doc(
-                    "[Script Info]\nScriptType: v4.00+\n\n\
-                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one second\n",
-                ),
-                cx,
-            )
-        });
-        cx.set_global(WorkspaceHandle(ws));
+        open_document(
+            load_doc(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one second\n",
+            ),
+            cx,
+        );
         let media = cx.new(|_| MediaSessionEntity::new());
         media.update(cx, |media, cx| {
             media.update_timeline(
                 |timeline| {
-                    let timecodes = Timecodes::Cfr {
-                        fps_num: 24,
-                        fps_den: 1,
-                        frame_count: 240,
-                    };
+                    let timecodes = Timecodes::cfr(24, 1, 240);
                     timeline.set_video(None, VideoMetadata::default(), timecodes, Vec::new());
                 },
                 cx,
@@ -725,11 +719,7 @@ fn show_video_frames_setting_switches_grid_start_and_end_columns(cx: &mut TestAp
         media.update(cx, |media, cx| {
             media.update_timeline(
                 |timeline| {
-                    let timecodes = Timecodes::Cfr {
-                        fps_num: 24,
-                        fps_den: 1,
-                        frame_count: 240,
-                    };
+                    let timecodes = Timecodes::cfr(24, 1, 240);
                     timeline.set_video(None, VideoMetadata::default(), timecodes, Vec::new());
                 },
                 cx,
@@ -757,21 +747,15 @@ fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppConte
     let session = cx.update(|cx| {
         gpui_component::init(cx);
         install_shell_globals(cx);
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        ws.update(cx, |w, cx| {
-            w.create_unsaved(
-                load_doc(
-                    "[Script Info]\nScriptType: v4.00+\n\n\
-                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Old\n\
-                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened],0,0,0,,a\n",
-                ),
-                cx,
-            )
-        });
-        let session = ws.read(cx).active_session_entity().expect("active document");
-        cx.set_global(WorkspaceHandle(ws));
-        session
+        open_document(
+            load_doc(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Old\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened],0,0,0,,a\n",
+            ),
+            cx,
+        )
     });
     let (panel, cx) = cx.add_window_view(|_, cx| {
         let i18n = cx.new(|_| I18nEntity::bundled());
@@ -812,25 +796,20 @@ fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppConte
 #[gpui::test]
 fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext) {
     let (session, grid, _panel) = cx.update(|cx| {
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        ws.update(cx, |w, cx| {
-            w.create_unsaved(
-                load_doc(
-                    "[Script Info]\nScriptType: v4.00+\n\n\
-                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                     Dialogue: 0,0:00:00.00,0:00:01.00,Default,[hidden],0,0,0,,hidden\n\
-                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n\
-                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,group\n\
-                     Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_closed],0,0,0,,member\n\
-                     Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,fx,gen one\n\
-                     Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,fx,gen two\n\
-                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,last\n",
-                ),
-                cx,
-            )
-        });
-        let session = ws.read(cx).active_session_entity().expect("active document");
-        cx.set_global(WorkspaceHandle(ws));
+        let session = open_document(
+            load_doc(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:00.00,0:00:01.00,Default,[hidden],0,0,0,,hidden\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first\n\
+                 Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,group\n\
+                 Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_closed],0,0,0,,member\n\
+                 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,fx,gen one\n\
+                 Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,fx,gen two\n\
+                 Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,last\n",
+            ),
+            cx,
+        );
         let i18n = cx.new(|_| I18nEntity::bundled());
         let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let grid = panel.read(cx).grid().clone();
@@ -1252,29 +1231,20 @@ body:
 fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
     let (session, media, _panel) = cx.update(|cx| {
         install_shell_globals(cx);
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        ws.update(cx, |w, cx| {
-            w.create_unsaved(
-                load_doc(
-                    "[Script Info]\nScriptType: v4.00+\n\n\
-                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                     Dialogue: 0,0:00:00.90,0:00:01.90,Default,,0,0,0,,first\n\
-                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,second\n",
-                ),
-                cx,
-            )
-        });
-        let session = ws.read(cx).active_session_entity().expect("active document");
-        cx.set_global(WorkspaceHandle(ws));
+        let session = open_document(
+            load_doc(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:00.90,0:00:01.90,Default,,0,0,0,,first\n\
+                 Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,second\n",
+            ),
+            cx,
+        );
         let media = cx.new(|_| MediaSessionEntity::new());
         media.update(cx, |media, cx| {
             media.update_timeline(
                 |timeline| {
-                    let timecodes = Timecodes::Cfr {
-                        fps_num: 24,
-                        fps_den: 1,
-                        frame_count: 240,
-                    };
+                    let timecodes = Timecodes::cfr(24, 1, 240);
                     let video = VideoMetadata {
                         duration_ms: 10_000,
                         ..VideoMetadata::default()
@@ -1339,28 +1309,11 @@ fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
     assert_eq!(times(cx), [900, 1900], "one undo step");
     assert_eq!(saved_text(cx), "first", "one undo step");
 
-    let select_from_video = |cx: &mut TestAppContext| {
-        cx.read(|cx| {
-            let commands = cx.global::<CommandRegistry>();
-            commands.availability("GLOBAL_SELECT_FROM_VIDEO", cx)
-        })
-    };
-    assert_eq!(select_from_video(cx), CommandAvailability::Enabled);
-    run("GLOBAL_SELECT_FROM_VIDEO", cx);
-    let selected = cx.read(|cx| session.read(cx).selection().active);
-    assert_ne!(selected, Some(first));
-
-    session.update(cx, |s, cx| s.set_selection(Selection::single(first), cx));
     media.update(cx, |media, cx| {
         media.update_timeline(|timeline| timeline.set_current_frame(Some(239)), cx);
     });
     run("GRID_INSERT_BEFORE_WITH_VIDEO_FRAME", cx);
     assert_eq!(times(cx), [9950, 10_000], "the last frame has an end");
-
-    media.update(cx, |media, cx| {
-        media.update_timeline(|timeline| timeline.clear_video(), cx);
-    });
-    assert_ne!(select_from_video(cx), CommandAvailability::Enabled);
 }
 
 #[test]
@@ -1495,12 +1448,9 @@ fn filter_after_loading_hides_lines_of_opened_files_but_not_of_reloads(cx: &mut 
 fn hiding_the_selected_line_moves_on_to_the_next_one(cx: &mut TestAppContext) {
     let (session, _panel) = cx.update(|cx| {
         install_shell_globals(cx);
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        cx.set_global(WorkspaceHandle(workspace.clone()));
-        workspace.update(cx, |w, cx| w.create_unsaved(many_lines_doc(5), cx));
+        let session = open_document(many_lines_doc(5), cx);
         let i18n = cx.new(|_| I18nEntity::bundled());
         let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
-        let session = workspace.read(cx).active_session_entity().expect("active");
         (session, panel)
     });
     let ids: Vec<LineId> =
@@ -1549,10 +1499,7 @@ fn the_move_hotkey_shows_the_new_order_and_keeps_the_moved_line_active(cx: &mut 
     let session = cx.update(|cx| {
         gpui_component::init(cx);
         install_shell_globals(cx);
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        cx.set_global(WorkspaceHandle(workspace.clone()));
-        workspace.update(cx, |w, cx| w.create_unsaved(many_lines_doc(4), cx));
-        workspace.read(cx).active_session_entity().expect("active")
+        open_document(many_lines_doc(4), cx)
     });
     let (panel, cx) = cx.add_window_view(|_, cx| {
         let i18n = cx.new(|_| I18nEntity::bundled());
@@ -1611,15 +1558,11 @@ fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext
     }
     cx.update(|cx| {
         install_shell_globals(cx);
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        cx.set_global(WorkspaceHandle(workspace.clone()));
-        workspace.update(cx, |w, cx| {
-            let styled = "[Script Info]\nScriptType: v4.00+\n\n\
-                 [V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Sign,Arial,20\n\n\
-                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                 Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,a\n";
-            w.create_unsaved(load_doc(styled), cx);
-        });
+        let styled = "[Script Info]\nScriptType: v4.00+\n\n\
+             [V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Sign,Arial,20\n\n\
+             [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Sign,,0,0,0,,a\n";
+        open_document(load_doc(styled), cx);
         let i18n = cx.new(|_| I18nEntity::bundled());
         let _panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         for held in [true, false] {
@@ -1639,25 +1582,20 @@ fn clicking_group_disclosure_in_number_column_toggles_nested_groups_without_dupl
 ) {
     let (session, grid, _panel) = cx.update(|cx| {
         install_shell_globals(cx);
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        ws.update(cx, |w, cx| {
-            w.create_unsaved(
-                load_doc(
-                    "[Script Info]\nScriptType: v4.00+\n\n\
-                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Outer\n\
-                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_opened][tree_description],0,0,0,,Inner\n\
-                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened][tree_closed],0,0,0,,m1\n\
-                     Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_opened][tree_closed],0,0,0,,m2\n\
-                     Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,after\n\
-                     Dialogue: 0,0:00:04.00,0:00:05.00,Default,[hidden],0,0,0,,filtered\n\
-                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,end\n",
-                ),
-                cx,
-            )
-        });
-        let session = ws.read(cx).active_session_entity().expect("active document");
-        cx.set_global(WorkspaceHandle(ws));
+        let session = open_document(
+            load_doc(
+                "[Script Info]\nScriptType: v4.00+\n\n\
+                 [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Outer\n\
+                 Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_opened][tree_description],0,0,0,,Inner\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened][tree_closed],0,0,0,,m1\n\
+                 Dialogue: 0,0:00:02.00,0:00:03.00,Default,[tree_opened][tree_closed],0,0,0,,m2\n\
+                 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,after\n\
+                 Dialogue: 0,0:00:04.00,0:00:05.00,Default,[hidden],0,0,0,,filtered\n\
+                 Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,end\n",
+            ),
+            cx,
+        );
         let i18n = cx.new(|_| I18nEntity::bundled());
         let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let grid = panel.read(cx).grid().clone();

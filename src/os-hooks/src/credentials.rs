@@ -417,13 +417,7 @@ impl CredentialStore for FileKeyStore {
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -646,6 +640,7 @@ mod os_backend {
 #[cfg(windows)]
 mod os_backend {
     use super::{CredentialError, unseal_bytes};
+    use crate::wide::wide;
     use std::ptr;
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{
@@ -654,10 +649,7 @@ mod os_backend {
     };
 
     fn target_wide(service: &str, account: &str) -> Vec<u16> {
-        format!("{service}/{account}")
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect()
+        wide(format!("{service}/{account}"))
     }
 
     fn map_last_error() -> CredentialError {
@@ -708,7 +700,7 @@ mod os_backend {
 
     pub fn write_secret(service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
         let mut target = target_wide(service, account);
-        let mut user: Vec<u16> = account.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut user = wide(account);
         let mut blob = secret.as_bytes().to_vec();
         let blob_len = u32::try_from(blob.len())
             .map_err(|_| CredentialError::Other("secret too large".to_owned()))?;
@@ -768,12 +760,8 @@ impl QtCredentialStore {
 #[cfg(windows)]
 impl QtCredentialStore {
     fn target(service: &str, account: &str) -> Option<Vec<u16>> {
-        (service == APP_KEY_SERVICE).then(|| {
-            format!("ai-provider/{account}@HikariSub")
-                .encode_utf16()
-                .chain([0])
-                .collect()
-        })
+        (service == APP_KEY_SERVICE)
+            .then(|| crate::wide::wide(format!("ai-provider/{account}@HikariSub")))
     }
 }
 
@@ -1070,10 +1058,7 @@ mod local_only_tests {
             Some(secret)
         );
 
-        let target: Vec<u16> = format!("{service}/{account}")
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let target = crate::wide::wide(format!("{service}/{account}"));
         let mut cred: *mut CREDENTIALW = ptr::null_mut();
         // SAFETY: `target` is NUL-terminated UTF-16; `cred` is freed via CredFree on success.
         let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };

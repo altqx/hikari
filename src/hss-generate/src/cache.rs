@@ -44,7 +44,7 @@ type Lines = Vec<GeneratedAssLine>;
 type Made = Result<Option<Lines>, CompileError>;
 
 #[derive(Default)]
-struct Hasher(Sha256);
+pub(crate) struct Hasher(Sha256);
 
 impl Hasher {
     fn part(mut self, bytes: impl AsRef<[u8]>) -> Self {
@@ -54,16 +54,16 @@ impl Hasher {
         self
     }
 
-    fn parts<T: AsRef<[u8]>>(self, parts: impl IntoIterator<Item = T>) -> Self {
+    pub(crate) fn parts<T: AsRef<[u8]>>(self, parts: impl IntoIterator<Item = T>) -> Self {
         parts.into_iter().fold(self, Self::part)
     }
 
-    fn finish(self) -> Digest32 {
+    pub(crate) fn finish(self) -> Digest32 {
         self.0.finalize().into()
     }
 }
 
-fn hex(digest: &Digest32) -> String {
+pub(crate) fn hex(digest: &Digest32) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

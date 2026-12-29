@@ -104,7 +104,7 @@ function content(parts: Part[]): ContentBlock[] {
     });
 }
 
-function blocksText(response: unknown): string {
+export function blocksText(response: unknown): string {
     const blocks = Array.isArray(response) ? response : (response as { content?: unknown } | undefined)?.content;
     if (!Array.isArray(blocks))
         return typeof response === "string" ? response : "";

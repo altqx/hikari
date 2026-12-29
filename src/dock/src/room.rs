@@ -14,7 +14,7 @@ pub struct Reach {
 }
 
 impl Reach {
-    fn within(sizes: &[f32], mins: &[f32], index: usize) -> Self {
+    pub fn within(sizes: &[f32], mins: &[f32], index: usize) -> Self {
         let spare: f32 = sizes
             .iter()
             .zip(mins)
@@ -256,11 +256,7 @@ fn holds_node(node: &gpui_component::dock::PaneNode, target: NodeId) -> bool {
         }
 }
 
-pub(crate) fn node_rect(
-    node: &PaneNode,
-    target: NodeId,
-    room: Bounds<Pixels>,
-) -> Option<Bounds<Pixels>> {
+pub fn node_rect(node: &PaneNode, target: NodeId, room: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     if node.id() == target {
         return Some(room);
     }
@@ -302,7 +298,7 @@ pub fn shown_sizes(stored: &[Option<Pixels>], room: f32) -> Vec<f32> {
     scaled_to(&sizes, room)
 }
 
-fn resized_slot(sizes: &[f32], mins: &[f32], index: usize, extent: f32) -> Vec<f32> {
+pub fn resized_slot(sizes: &[f32], mins: &[f32], index: usize, extent: f32) -> Vec<f32> {
     let mut next = sizes.to_vec();
     let mut need = extent - sizes[index];
     next[index] = extent;

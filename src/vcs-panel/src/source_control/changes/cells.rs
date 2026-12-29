@@ -14,7 +14,8 @@ use hikari_vcs::{
 
 use super::super::panel::{direction, tnum};
 use super::super::text::{tr, tr_args};
-use super::rows::TextRow;
+use super::load::LineChanges;
+use super::rows::{Row, TextRow};
 
 const GLYPH_WIDTH: f32 = 14.0;
 const NUMBER_WIDTH: f32 = 84.0;
@@ -148,7 +149,37 @@ pub(in super::super) fn header(columns: &[Column], cx: &App) -> Div {
         .child(text_cell().child(tr(cx, "source-control-column-text")))
 }
 
-pub(in super::super) fn heading(name: &str, source_line: Option<usize>, cx: &App) -> Div {
+pub(in super::super) fn row(
+    base: Stateful<Div>,
+    row: &Row,
+    changes: &LineChanges,
+    columns: &[Column],
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let diff = changes.shown();
+    match row {
+        Row::Heading {
+            section,
+            source_line,
+        } => base
+            .items_center()
+            .child(heading(section, *source_line, cx)),
+        Row::Fold(hidden) => fold(base, hidden, "source-control-unchanged-lines", window, cx),
+        Row::Property(at) => property(base, &diff.properties[*at], cx),
+        Row::Style(at) => style(base, &diff.styles[*at], cx),
+        Row::Line(at) => {
+            let others = match changes {
+                LineChanges::Hss(changes) => changes.other_fields(*at).collect(),
+                LineChanges::Ass(_) => Vec::new(),
+            };
+            line(base, &diff.lines[*at], columns, &others, cx)
+        }
+        Row::Text(_) | Row::Remark(_) => base,
+    }
+}
+
+fn heading(name: &str, source_line: Option<usize>, cx: &App) -> Div {
     div()
         .flex()
         .flex_row_for(direction(cx))
@@ -198,11 +229,7 @@ fn change_glyph(kind: ChangeKind, cx: &App) -> Div {
     }
 }
 
-pub(in super::super) fn property(
-    base: Stateful<Div>,
-    diff: &PropertyDiff,
-    cx: &App,
-) -> Stateful<Div> {
+fn property(base: Stateful<Div>, diff: &PropertyDiff, cx: &App) -> Stateful<Div> {
     base.child(change_glyph(diff.kind, cx))
         .child(cell(160.0, cx).child(diff.key.clone()))
         .child(
@@ -212,7 +239,7 @@ pub(in super::super) fn property(
         )
 }
 
-pub(in super::super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -> Stateful<Div> {
+fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -> Stateful<Div> {
     let c = ControlColours::active(cx);
     let fields = diff.changed_fields.iter().map(|field| {
         div()
@@ -236,7 +263,7 @@ pub(in super::super) fn style(base: Stateful<Div>, diff: &StyleDiff, cx: &App) -
         .child(text_cell().children(fields))
 }
 
-pub(in super::super) fn line(
+fn line(
     base: Stateful<Div>,
     diff: &LineDiffRow,
     columns: &[Column],

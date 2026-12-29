@@ -1,6 +1,7 @@
+use crate::document::trim_blank;
 use crate::line::{Line, LineFields};
 use crate::parts::DocumentParts;
-use crate::records::{Record, Section, SectionKind, SourceSpan};
+use crate::records::{Record, Section, SectionKind};
 pub use libhss::types::{AttachmentKind, names_windows_device};
 use std::sync::Arc;
 
@@ -241,17 +242,7 @@ pub fn embedding_restricted(font: &[u8]) -> bool {
     false
 }
 
-fn record_span<L: LineFields>(record: &Record<L>) -> SourceSpan {
-    match record {
-        Record::Line(line) => line.span(),
-        Record::Style(r) => r.span,
-        Record::Property(r) => r.span,
-        Record::Format(r) => r.span,
-        Record::Opaque(r) => r.span,
-    }
-}
-
-fn record_text<'a, L: LineFields + Clone>(
+pub(crate) fn record_text<'a, L: LineFields + Clone>(
     document: &'a DocumentParts<L>,
     record: &'a Record<L>,
 ) -> &'a [u8] {
@@ -260,28 +251,12 @@ fn record_text<'a, L: LineFields + Clone>(
     {
         return inserted;
     }
-    let span = record_span(record);
+    let span = record.span();
     let bytes = &document.source;
     span.offset
         .checked_add(span.length)
         .and_then(|end| bytes.get(span.offset..end))
         .unwrap_or(&[])
-}
-
-fn trim_attachment_line(mut s: &[u8]) -> &[u8] {
-    while let [first, rest @ ..] = s {
-        if !matches!(first, b' ' | b'\t' | b'\r' | b'\n') {
-            break;
-        }
-        s = rest;
-    }
-    while let [rest @ .., last] = s {
-        if !matches!(last, b' ' | b'\t' | b'\r' | b'\n') {
-            break;
-        }
-        s = rest;
-    }
-    s
 }
 
 enum EmbeddedEvent<'a> {
@@ -341,6 +316,7 @@ fn append_bounded_encoded(data: &mut Vec<u8>, line: &[u8], overflowed: &mut bool
 
 fn each_attachment<L: LineFields + Clone>(
     document: &DocumentParts<L>,
+    graphics: bool,
     mut on_entry: impl FnMut(AttachmentKind, &[u8], &[u8]),
 ) {
     let mut kind: Option<AttachmentKind> = None;
@@ -360,9 +336,9 @@ fn each_attachment<L: LineFields + Clone>(
         data.clear();
         *overflowed = false;
     };
-    embedded_lines(document, true, |event| match event {
+    embedded_lines(document, graphics, |event| match event {
         EmbeddedEvent::Line(in_kind, text) => {
-            let line = trim_attachment_line(text);
+            let line = trim_blank(text);
             if line.is_empty() {
                 return;
             }
@@ -370,7 +346,7 @@ fn each_attachment<L: LineFields + Clone>(
             if let Some(rest) = line.strip_prefix(prefix) {
                 finish(&mut kind, &mut name, &mut data, &mut overflowed);
                 kind = Some(in_kind);
-                name.extend_from_slice(trim_attachment_line(rest));
+                name.extend_from_slice(trim_blank(rest));
             } else if kind.is_some() {
                 append_bounded_encoded(&mut data, line, &mut overflowed);
             }
@@ -389,48 +365,21 @@ fn decoded_size(encoded: usize) -> usize {
 
 pub fn attached_fonts<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachedFont> {
     let mut fonts = Vec::new();
-    let mut in_font = false;
-    let mut overflowed = false;
-    let mut name = Vec::new();
-    let mut data = Vec::new();
-    let mut finish =
-        |in_font: &mut bool, overflowed: &mut bool, name: &mut Vec<u8>, data: &mut Vec<u8>| {
-            if *in_font && !*overflowed {
-                let bytes = decode_ass_attachment(data);
-                if !bytes.is_empty() {
-                    fonts.push(AttachedFont {
-                        name: std::mem::take(name),
-                        bytes,
-                    });
-                }
-            }
-            *in_font = false;
-            *overflowed = false;
-            name.clear();
-            data.clear();
-        };
-    embedded_lines(document, false, |event| match event {
-        EmbeddedEvent::Line(_, text) => {
-            let line = trim_attachment_line(text);
-            if line.is_empty() {
-                return;
-            }
-            if let Some(rest) = line.strip_prefix(b"fontname:") {
-                finish(&mut in_font, &mut overflowed, &mut name, &mut data);
-                in_font = true;
-                name.extend_from_slice(trim_attachment_line(rest));
-            } else if in_font {
-                append_bounded_encoded(&mut data, line, &mut overflowed);
-            }
+    each_attachment(document, false, |_, name, data| {
+        let bytes = decode_ass_attachment(data);
+        if !bytes.is_empty() {
+            fonts.push(AttachedFont {
+                name: name.to_vec(),
+                bytes,
+            });
         }
-        EmbeddedEvent::End => finish(&mut in_font, &mut overflowed, &mut name, &mut data),
     });
     fonts
 }
 
 pub fn attachments<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachmentInfo> {
     let mut out = Vec::new();
-    each_attachment(document, |kind, name, data| {
+    each_attachment(document, true, |kind, name, data| {
         out.push(AttachmentInfo {
             kind,
             name: name.to_vec(),
@@ -450,7 +399,7 @@ pub struct AttachedFile {
 /// Every attachment, decoded, in document order.
 pub fn attached_files<L: LineFields + Clone>(document: &DocumentParts<L>) -> Vec<AttachedFile> {
     let mut out = Vec::new();
-    each_attachment(document, |kind, name, data| {
+    each_attachment(document, true, |kind, name, data| {
         out.push(AttachedFile {
             kind,
             name: name.to_vec(),
@@ -466,7 +415,7 @@ pub fn attachment_bytes<L: LineFields + Clone>(
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut at = 0usize;
-    each_attachment(document, |_, _, data| {
+    each_attachment(document, true, |_, _, data| {
         if at == index {
             bytes = decode_ass_attachment(data);
         }

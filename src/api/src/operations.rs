@@ -1,4 +1,4 @@
-use hikari_document::{DocumentId, DocumentSession};
+use hikari_document::{ContentId, DocumentId, DocumentSession, SubtitleDocument};
 use serde_json::{Map, Value, json};
 
 use crate::application_ops::{
@@ -237,6 +237,10 @@ pub(crate) fn can_see_document(caller: &Caller, docs: &dyn DocumentHost, id: Doc
     caller.all_documents || docs.editing_target() == Some(id) || caller.attached.contains(&id)
 }
 
+pub(crate) fn bool_param(params: &Value, key: &str, default: bool) -> bool {
+    params.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
 /// The Document a call names, else the editing target.
 pub(crate) fn target<'a>(
     host: &'a ApiHost<'_>,
@@ -252,6 +256,37 @@ pub(crate) fn target<'a>(
         .session(id)
         .ok_or_else(|| err(errors::NOT_FOUND, "No Document is open."))?;
     Ok((id, session))
+}
+
+pub(crate) fn finish_edit(
+    api: &mut Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    id: DocumentId,
+    name: &str,
+    before: Option<SubtitleDocument>,
+    previous: ContentId,
+) {
+    if let (Some(before), Some(review), Some(docs)) = (
+        before,
+        host.review.as_deref_mut(),
+        host.documents.as_deref(),
+    ) && let Some(session) = docs.session(id)
+    {
+        review.record_document_edit(
+            id,
+            &caller.id,
+            &caller.label,
+            name,
+            &before,
+            previous,
+            session,
+        );
+    }
+    if let Some(docs) = host.documents.as_deref_mut() {
+        docs.committed(id);
+    }
+    api.document_changed(host, id);
 }
 
 pub(crate) fn resolve_document(

@@ -37,39 +37,26 @@ for dir in "$@"; do
 done
 [ -s "$elves" ] || { echo "error: no ELF files under $*" >&2; exit 1; }
 
-top=$(tr '\n' '\0' < "$elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
-    sort -uV | tail -1)
-if [ -n "$top" ] && [ "$(printf '%s\n%s\n' "$top" "$min_glibc" | sort -V | tail -1)" != "$min_glibc" ]; then
-    echo "error: the payload needs GLIBC_$top, above the floor $min_glibc:" >&2
-    while IFS= read -r f; do
-        objdump -T "$f" 2>/dev/null | grep -q "GLIBC_$top" && echo "  $f" >&2
-    done < "$elves"
-    status=1
-fi
-echo "glibc ceiling: GLIBC_${top:-none} (floor $min_glibc)"
-
-if [ -s "$optional_elves" ]; then
-    addon_floor=2.35
-    addon_top=$(tr '\n' '\0' < "$optional_elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
+check_ceiling() {
+    list=$1 prefix=$2 floor=$3 label=$4
+    top=$(tr '\n' '\0' < "$list" | xargs -0 objdump -T 2>/dev/null | grep -o "${prefix}_[0-9.]*" | sed "s/${prefix}_//" |
         sort -uV | tail -1)
-    if [ -n "$addon_top" ] && [ "$(printf '%s\n%s\n' "$addon_top" "$addon_floor" | sort -V | tail -1)" != "$addon_floor" ]; then
-        echo "error: optional web view add-on needs GLIBC_$addon_top, above floor $addon_floor" >&2
-        status=1
-    fi
-    echo "optional web view add-on glibc ceiling: GLIBC_${addon_top:-none} (floor $addon_floor)"
-fi
-
-if [ -n "$max_glibcxx" ]; then
-    top_cxx=$(tr '\n' '\0' < "$elves" | xargs -0 objdump -T 2>/dev/null | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' |
-        sort -uV | tail -1)
-    if [ -n "$top_cxx" ] && [ "$(printf '%s\n%s\n' "$top_cxx" "$max_glibcxx" | sort -V | tail -1)" != "$max_glibcxx" ]; then
-        echo "error: the payload needs GLIBCXX_$top_cxx, above the floor $max_glibcxx:" >&2
+    if [ -n "$top" ] && [ "$(printf '%s\n%s\n' "$top" "$floor" | sort -V | tail -1)" != "$floor" ]; then
+        echo "error: the $label needs ${prefix}_$top, above the floor $floor:" >&2
         while IFS= read -r f; do
-            objdump -T "$f" 2>/dev/null | grep -q "GLIBCXX_$top_cxx" && echo "  $f" >&2
-        done < "$elves"
+            objdump -T "$f" 2>/dev/null | grep -q "${prefix}_$top" && echo "  $f" >&2
+        done < "$list"
         status=1
     fi
-    echo "libstdc++ ceiling: GLIBCXX_${top_cxx:-none} (floor $max_glibcxx)"
+    echo "$label ceiling: ${prefix}_${top:-none} (floor $floor)"
+}
+
+check_ceiling "$elves" GLIBC "$min_glibc" payload
+if [ -s "$optional_elves" ]; then
+    check_ceiling "$optional_elves" GLIBC 2.35 'optional web view add-on'
+fi
+if [ -n "$max_glibcxx" ]; then
+    check_ceiling "$elves" GLIBCXX "$max_glibcxx" payload
 fi
 
 cat "$elves" "$optional_elves" | while IFS= read -r f; do

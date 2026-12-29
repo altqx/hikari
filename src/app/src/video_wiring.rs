@@ -164,7 +164,7 @@ fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, String>
     Ok(bytes)
 }
 
-fn setting(id: &str, cx: &App) -> bool {
+pub(crate) fn setting_on(id: &str, cx: &App) -> bool {
     cx.try_global::<SettingsHandle>()
         .is_some_and(|settings| settings.0.read(cx).boolean(id, WindowId(0)))
 }
@@ -178,7 +178,7 @@ pub(crate) fn renderer_script<L: LineFields + Clone>(
 
 pub(crate) fn renderer_options(cx: &App) -> SaveOptions {
     SaveOptions {
-        hide_original_on_video: setting(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
+        hide_original_on_video: setting_on(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, cx),
         renderer: true,
     }
 }
@@ -710,16 +710,13 @@ fn select_line_in(
                 .as_ref()
                 .is_none_or(|lines| lines.contains(&line))
         };
-        if let Some(line) = line_at_video_time(
+        line_at_video_time(
             session.document(),
             shown,
             to_i32(time_ms),
             to_i32(length_ms),
-        ) {
-            session.set_selection(Selection::single(line), cx);
-            return true;
-        }
-        false
+        )
+        .is_some_and(|line| session.set_selection(Selection::single(line), cx))
     })
 }
 
@@ -781,13 +778,19 @@ fn open_video_and_wait(path: &Path, cx: &mut App) -> Result<VideoSourceMeta, Str
 }
 
 pub fn follow_hardware_setting(switch: Arc<AtomicBool>, cx: &mut App) {
-    switch.store(setting(ids::VIDEO_HARDWARE_DECODING, cx), Ordering::Relaxed);
+    switch.store(
+        setting_on(ids::VIDEO_HARDWARE_DECODING, cx),
+        Ordering::Relaxed,
+    );
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
     cx.subscribe(&settings, move |_, event: &SettingsChanged, cx| {
         if event.full_reload || event.changed_ids.contains(&ids::VIDEO_HARDWARE_DECODING) {
-            switch.store(setting(ids::VIDEO_HARDWARE_DECODING, cx), Ordering::Relaxed);
+            switch.store(
+                setting_on(ids::VIDEO_HARDWARE_DECODING, cx),
+                Ordering::Relaxed,
+            );
         }
     })
     .detach();
@@ -1147,20 +1150,41 @@ mod tests {
         }
     }
 
+    fn install_shell_and_media(cx: &mut App) {
+        hikari_shell::install_shell_globals(cx);
+        let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+        cx.set_global(MediaSessionHandle(media));
+    }
+
+    fn install_video(decoders: impl VideoDecoderFactory, cx: &mut App) {
+        install_video_wiring(
+            cx,
+            Arc::new(decoders),
+            Arc::new(RecordingSubtitleFactory {
+                scripts: Arc::default(),
+                created: Arc::default(),
+            }),
+        );
+    }
+
+    fn install_tabs_with_video(
+        decoders: impl VideoDecoderFactory,
+        cx: &mut App,
+    ) -> Entity<hikari_shell::WorkspaceEntity> {
+        install_shell_and_media(cx);
+        let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        crate::tab_media::install(cx);
+        install_video(decoders, cx);
+        crate::media_tabs::install_media_tabs(cx);
+        workspace
+    }
+
     #[gpui::test]
     fn only_the_last_video_asked_for_is_shown(cx: &mut gpui::TestAppContext) {
         let live = cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
-            install_video_wiring(
-                cx,
-                Arc::new(NamedDummyFactory),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
+            install_shell_and_media(cx);
+            install_video(NamedDummyFactory, cx);
             live_video(cx).expect("a video source")
         });
         let shown: Rc<RefCell<Vec<&str>>> = Rc::default();
@@ -1198,20 +1222,7 @@ mod tests {
     #[gpui::test]
     fn each_tab_shows_its_own_video_where_it_was_left(cx: &mut gpui::TestAppContext) {
         let (live, workspace) = cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
-            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            install_video_wiring(
-                cx,
-                Arc::new(NamedDummyFactory),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
-            crate::media_tabs::install_media_tabs(cx);
+            let workspace = install_tabs_with_video(NamedDummyFactory, cx);
             (live_video(cx).expect("a video source"), workspace)
         });
         let open = |path: &'static str, cx: &mut App| {
@@ -1278,21 +1289,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (live, workspace) = cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
-            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            crate::tab_media::install(cx);
-            install_video_wiring(
-                cx,
-                Arc::new(NamedDummyFactory),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
-            crate::media_tabs::install_media_tabs(cx);
+            let workspace = install_tabs_with_video(NamedDummyFactory, cx);
             let catalogs = cx.new(|cx| {
                 let service = Arc::new(FallbackFontService);
                 let name = format!("hikari-import-fonts-{}", std::process::id());
@@ -1375,20 +1372,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let live = cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
-            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace));
-            install_video_wiring(
-                cx,
-                Arc::new(AskingFactory),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
-            crate::media_tabs::install_media_tabs(cx);
+            install_tabs_with_video(AskingFactory, cx);
             live_video(cx).expect("a video source")
         });
         let old = media_path(PathBuf::from("/v/one-track.mkv"));
@@ -1472,27 +1456,11 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let opened_tracks: Arc<Mutex<Vec<Option<i32>>>> = Arc::default();
-        let workspace = cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
-            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            crate::tab_media::install(cx);
-            install_video_wiring(
-                cx,
-                Arc::new(RecordingTrackFactory {
-                    tracks: vec![1, 2],
-                    opened_tracks: Arc::clone(&opened_tracks),
-                }),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
-            crate::media_tabs::install_media_tabs(cx);
-            workspace
-        });
+        let decoders = RecordingTrackFactory {
+            tracks: vec![1, 2],
+            opened_tracks: Arc::clone(&opened_tracks),
+        };
+        let workspace = cx.update(|cx| install_tabs_with_video(decoders, cx));
         let tab_a = workspace.update(cx, |ws, cx| ws.create_new(cx));
         let tab_b = workspace.update(cx, |ws, cx| ws.create_new(cx));
         let tab_c = workspace.update(cx, |ws, cx| ws.create_new(cx));
@@ -1576,25 +1544,12 @@ mod tests {
         .expect("write ass");
 
         let opened_tracks: Arc<Mutex<Vec<Option<i32>>>> = Arc::default();
+        let decoders = RecordingTrackFactory {
+            tracks: vec![1, 2],
+            opened_tracks: Arc::clone(&opened_tracks),
+        };
         cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
-            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            crate::tab_media::install(cx);
-            install_video_wiring(
-                cx,
-                Arc::new(RecordingTrackFactory {
-                    tracks: vec![1, 2],
-                    opened_tracks: Arc::clone(&opened_tracks),
-                }),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
-            crate::media_tabs::install_media_tabs(cx);
+            let workspace = install_tabs_with_video(decoders, cx);
             crate::media_association::install_media_association(cx);
 
             open_subtitle_file(&ass, cx).expect("open ass");
@@ -1640,7 +1595,7 @@ mod tests {
         let opened = Arc::new(AtomicUsize::new(0));
         let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
         cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
+            install_shell_and_media(cx);
             let settings = cx.new(|_| hikari_shell::SettingsEntity::in_memory(Defaults::default()));
             settings.update(cx, |settings, cx| {
                 for (id, value) in [
@@ -1655,18 +1610,9 @@ mod tests {
                 }
             });
             cx.set_global(SettingsHandle(settings));
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
             cx.set_global(WorkspaceHandle(workspace.clone()));
             crate::window_media::install(cx);
-            install_video_wiring(
-                cx,
-                Arc::new(CountingFactory(Arc::clone(&opened))),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
+            install_video(CountingFactory(Arc::clone(&opened)), cx);
             crate::media_tabs::install_media_tabs(cx);
         });
         let [first, second] = [0, 1].map(|_| {
@@ -1722,19 +1668,10 @@ mod tests {
     fn each_window_has_its_own_video_and_one_plays_at_a_time(cx: &mut gpui::TestAppContext) {
         let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
         cx.update(|cx| {
-            hikari_shell::install_shell_globals(cx);
-            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
-            cx.set_global(MediaSessionHandle(media));
+            install_shell_and_media(cx);
             cx.set_global(WorkspaceHandle(workspace.clone()));
             window_media::install(cx);
-            install_video_wiring(
-                cx,
-                Arc::new(NamedDummyFactory),
-                Arc::new(RecordingSubtitleFactory {
-                    scripts: Arc::default(),
-                    created: Arc::default(),
-                }),
-            );
+            install_video(NamedDummyFactory, cx);
         });
         let windows = [0, 1, 2].map(|_| cx.add_window(|_, _| gpui::Empty));
         let [first, second, third] = windows.map(|window| {

@@ -8,6 +8,7 @@ mod document_ops;
 mod effects_ops;
 pub mod events;
 mod file_ops;
+pub mod flac_cut;
 pub mod folder;
 pub mod folder_skills;
 mod font_ops;
@@ -35,6 +36,10 @@ pub mod registry;
 pub mod schema;
 pub mod skill_check;
 mod skill_ops;
+#[cfg(test)]
+mod test_dir;
+#[cfg(test)]
+mod test_hosts;
 mod timing_ops;
 mod translation_ops;
 mod typeset_ops;
@@ -50,7 +55,8 @@ pub use clip_store::{
 };
 pub use events::{ApiEvent, EventBus, EventCallback};
 pub use file_ops::{
-    RegularReadError, check_write_place, read_regular_file_bounded, read_regular_file_prefix,
+    RegularReadError, check_write_place, open_regular_file_checked, read_regular_file_bounded,
+    read_regular_file_prefix,
 };
 pub use folder::{
     AI_EXCLUDE_DEFAULTS, FolderEntries, FolderEntry, MAX_FOLDER_ENTRIES, excluded_path,
@@ -98,10 +104,7 @@ pub use registry::{
     API_VERSION, Access, Api, ApiError, ApiResult, Caller, EventSpec, GrantedFile, GrantedFolder,
     OperationSpec, PROJECT_FOLDER_HANDLE, Registry, errors, fail, fail_with,
 };
-pub use schema::{
-    JsonParseError, MAX_JSON_DEPTH, SchemaFailure, check_schema, json_eq, parse_strict_json,
-    validate,
-};
+pub use schema::{JsonParseError, SchemaFailure, check_schema, parse_strict_json, validate};
 pub use skill_check::{
     MAX_SKILL_DESCRIPTION, SkillCheck, SkillProblem, SkillText, check_skill, parse_skill,
 };

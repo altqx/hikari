@@ -358,8 +358,7 @@ impl VideoPanelView {
         }
         self.context_menu_open = open;
         if !open && self.fullscreen {
-            self.fullscreen_bar_awake = true;
-            self.restart_fullscreen_idle_timer(cx);
+            self.wake_fullscreen_bar(cx);
         }
         cx.notify();
     }

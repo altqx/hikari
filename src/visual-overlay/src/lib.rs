@@ -101,3 +101,20 @@ pub fn register(cx: &mut App) {
     register_commands(cx);
     chrome::install_chrome_factory(cx);
 }
+
+#[cfg(test)]
+fn open_test_shell(cx: &mut App) -> gpui::Entity<hikari_shell::WorkspaceEntity> {
+    use gpui::AppContext as _;
+    use hikari_shell::{
+        MediaSessionEntity, MediaSessionHandle, WorkspaceEntity, WorkspaceHandle,
+        install_shell_globals,
+    };
+
+    install_shell_globals(cx);
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    cx.set_global(WorkspaceHandle(workspace.clone()));
+    let media = cx.new(|_| MediaSessionEntity::new());
+    cx.set_global(MediaSessionHandle(media));
+    register(cx);
+    workspace
+}

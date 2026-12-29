@@ -7,7 +7,7 @@ use hikari_subtitle::SubtitleFormat;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-fn dict(words: &[&str]) -> impl FnMut(&str) -> bool {
+pub(crate) fn dict(words: &[&str]) -> impl FnMut(&str) -> bool {
     let set: BTreeSet<String> = words.iter().map(|s| (*s).to_owned()).collect();
     move |w: &str| set.contains(w)
 }

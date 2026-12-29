@@ -1,5 +1,5 @@
 import { ErrorCode, type Scope } from "../protocol";
-import { RpcError } from "../rpc";
+import { isObject, RpcError } from "../rpc";
 import type { LineFieldName, SwarmScope } from "../swarm/types";
 import type { OperationName, Operations } from "../tools/api.gen";
 import type { HikariCalls } from "../tools/toolset";
@@ -18,10 +18,6 @@ interface OwnLines {
 }
 
 const kReads = new Set<string>(["lines.get", "lines.list", "lines.find"]);
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isStale(error: unknown): boolean {
     return error instanceof RpcError && error.code === ErrorCode.hikariApi && isObject(error.data)

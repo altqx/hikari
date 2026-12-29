@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Window};
 use hikari_document::DocumentId;
-use hikari_grid_core::LineComparison as GridLineComparison;
+use hikari_grid_core::LineComparison;
 use hikari_panel_grid::set_grid_comparison;
 use hikari_panel_reference::{COMPARE_WITH_REFERENCE_COMMAND_ID, ReferenceComparison};
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, I18nHandle, LiteralMenuItem, MenuItem, SettingsHandle, TabId,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, shell_window_of, update_context_menu,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, set_setting, shell_window_of,
+    update_context_menu,
 };
 use hikari_tools::subtitle_comparison::{
     ComparedDocument, SubtitleComparison, common_styles, compare_by,
@@ -35,7 +36,7 @@ const MAIN: WindowId = WindowId(0);
 struct Comparison {
     model: SubtitleComparison,
     watched: Vec<Subscription>,
-    tables: HashMap<DocumentId, Arc<[GridLineComparison]>>,
+    tables: HashMap<DocumentId, Arc<[LineComparison]>>,
     disk_compare: Option<(DocumentId, PathBuf)>,
     replaced: Option<DocumentId>,
 }
@@ -70,14 +71,6 @@ fn compare_type(cx: &App) -> i32 {
         .map_or(0, |s| s.0.read(cx).integer(TYPE, MAIN) as i32)
 }
 
-fn set_setting(id: &str, value: SettingValue, cx: &mut App) {
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-        settings.update(cx, |s, cx| {
-            let _ = s.set(id, value, cx);
-        });
-    }
-}
-
 fn compared<'a>(entity: &'a DocumentSessionEntity) -> ComparedDocument<'a> {
     let document = entity.document();
     ComparedDocument {
@@ -89,21 +82,10 @@ fn compared<'a>(entity: &'a DocumentSessionEntity) -> ComparedDocument<'a> {
 
 fn publish(cx: &mut App) {
     let model = &cx.global::<Comparison>().model;
-    let tables: HashMap<DocumentId, Arc<[GridLineComparison]>> = model
+    let tables: HashMap<DocumentId, Arc<[LineComparison]>> = model
         .tabled()
         .into_iter()
-        .filter_map(|id| {
-            let rows = model
-                .table(id)?
-                .iter()
-                .map(|r| GridLineComparison {
-                    matched_row: r.matched_row,
-                    differences: r.differences,
-                    marks: r.marks.clone(),
-                })
-                .collect();
-            Some((DocumentId(id), rows))
-        })
+        .filter_map(|id| Some((DocumentId(id), model.table(id)?.into())))
         .collect();
     cx.update_global::<Comparison, _>(|c, _| c.tables = tables.clone());
     set_grid_comparison(tables, cx);
@@ -227,7 +209,7 @@ impl ReferenceComparison for Comparison {
         }
     }
 
-    fn table(&self, document: DocumentId) -> Option<&[GridLineComparison]> {
+    fn table(&self, document: DocumentId) -> Option<&[LineComparison]> {
         self.tables.get(&document).map(|rows| &**rows)
     }
 }

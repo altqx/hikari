@@ -1,10 +1,7 @@
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-
-pub const MAX_FOLDER_ENTRIES: usize = 4096;
-const MAX_RELATIVE_BYTES: usize = 1024;
-const FORBIDDEN_CHARS: &str = "\\:*?\"<>|";
+pub use hikari_plugin_protocol::grants::{
+    FolderEntries, FolderEntry, MAX_FOLDER_ENTRIES, folder_entries, path_inside,
+    reserved_on_windows, weakly_canonical,
+};
 
 pub const AI_EXCLUDE_DEFAULTS: &[&str] = &[
     ".hikari/credentials.toml",
@@ -13,115 +10,6 @@ pub const AI_EXCLUDE_DEFAULTS: &[&str] = &[
     ".git/",
     ".hikari/project.local.toml",
 ];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FolderEntry {
-    pub name: String,
-    pub folder: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FolderEntries {
-    pub entries: Vec<FolderEntry>,
-    pub truncated: bool,
-}
-
-pub fn reserved_on_windows(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part);
-    let lower = stem.to_ascii_lowercase();
-    if matches!(lower.as_str(), "con" | "prn" | "aux" | "nul") {
-        return true;
-    }
-    let bytes = lower.as_bytes();
-    bytes.len() == 4
-        && (bytes.starts_with(b"com") || bytes.starts_with(b"lpt"))
-        && (b'1'..=b'9').contains(&bytes[3])
-}
-
-fn good_name(part: &str) -> bool {
-    !part.is_empty()
-        && part != "."
-        && part != ".."
-        && part.len() <= 255
-        && !part
-            .bytes()
-            .any(|b| b < 0x20 || b == 0x7F || FORBIDDEN_CHARS.as_bytes().contains(&b))
-        && !part.ends_with('.')
-        && !part.ends_with(' ')
-        && !reserved_on_windows(part)
-}
-
-fn in_quotes(s: &str) -> String {
-    format!("\u{201C}{s}\u{201D}")
-}
-
-fn within(root: &Path, real: &Path) -> bool {
-    real.starts_with(root)
-}
-
-pub fn weakly_canonical(path: &Path) -> io::Result<PathBuf> {
-    if let Ok(canon) = fs::canonicalize(path) {
-        return Ok(canon);
-    }
-    let mut existing = path.to_path_buf();
-    let mut missing = Vec::new();
-    while !existing.exists() {
-        let Some(name) = existing.file_name() else {
-            break;
-        };
-        missing.push(name.to_os_string());
-        if !existing.pop() {
-            break;
-        }
-    }
-    let mut resolved = fs::canonicalize(&existing)?;
-    for part in missing.into_iter().rev() {
-        resolved.push(part);
-    }
-    Ok(resolved)
-}
-
-/// Resolves `relative` inside `folder`, refusing traversal, Windows-reserved names, and escaping symlinks.
-pub fn path_inside(folder: &Path, relative: &str) -> Result<PathBuf, String> {
-    if relative.len() > MAX_RELATIVE_BYTES {
-        return Err(format!(
-            "the path is longer than {MAX_RELATIVE_BYTES} bytes"
-        ));
-    }
-    let root = fs::canonicalize(folder).map_err(|_| "the folder isn't there".to_owned())?;
-    let mut target = root.clone();
-    let mut rest = relative;
-    while !rest.is_empty() {
-        let (part, next) = match rest.find('/') {
-            Some(slash) => {
-                let tail = &rest[slash + 1..];
-                if tail.is_empty() {
-                    return Err(format!("{} ends with a slash", in_quotes(relative)));
-                }
-                (&rest[..slash], Some(tail))
-            }
-            None => (rest, None),
-        };
-        if !good_name(part) {
-            return Err(format!(
-                "{} has a part HikariSub refuses: {}",
-                in_quotes(relative),
-                in_quotes(part)
-            ));
-        }
-        target.push(part);
-        match next {
-            Some(tail) => rest = tail,
-            None => break,
-        }
-    }
-    let real = weakly_canonical(&target)
-        .map_err(|_| format!("{} can't be followed", in_quotes(relative)))?;
-    if !within(&root, &real) {
-        return Err(format!("{} leads outside the folder", in_quotes(relative)));
-    }
-    Ok(real)
-}
 
 /// `*` and `?` stay inside one `/`-separated segment; `**` crosses segments, and `**/` also matches
 /// no folder at all; ASCII case-insensitive.
@@ -226,48 +114,11 @@ pub fn excluded_path(relative: &str, folder: bool, globs: &[String]) -> bool {
     false
 }
 
-/// Lists up to `MAX_FOLDER_ENTRIES` UTF-8 entries inside `real`, omitting escaping symlinks.
-pub fn folder_entries(root: &Path, real: &Path) -> Option<FolderEntries> {
-    let canonical_root = fs::canonicalize(root).ok()?;
-    let read_dir = fs::read_dir(real).ok()?;
-    let mut out = FolderEntries::default();
-    for entry_res in read_dir {
-        let Ok(entry) = entry_res else {
-            break;
-        };
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        let is_dir = if ft.is_symlink() {
-            let Ok(target) = weakly_canonical(&entry.path()) else {
-                continue;
-            };
-            if !within(&canonical_root, &target) {
-                continue;
-            }
-            target.is_dir()
-        } else {
-            ft.is_dir()
-        };
-        if out.entries.len() == MAX_FOLDER_ENTRIES {
-            out.truncated = true;
-            break;
-        }
-        out.entries.push(FolderEntry {
-            name,
-            folder: is_dir,
-        });
-    }
-    out.entries.sort_by(|a, b| a.name.cmp(&b.name));
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -294,7 +145,7 @@ mod tests {
         }
 
         #[cfg(unix)]
-        fn symlink(&self, target: &Path, at: &Path) -> bool {
+        fn symlink(&self, target: &std::path::Path, at: &std::path::Path) -> bool {
             std::os::unix::fs::symlink(target, at).is_ok()
         }
     }

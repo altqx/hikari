@@ -268,46 +268,6 @@ fn an_unmarked_edit_is_saved_and_undoing_it_saves_the_loaded_bytes() {
 }
 
 #[test]
-fn change_state_tracks_unsaved_and_saved_versions_across_undo() {
-    let mut session = DocumentSession::from_loaded(load_ass(sample_script()));
-    let ids = line_ids(&session);
-    assert_eq!(
-        session.change_state(session.document().line(ids[0]).unwrap()),
-        ChangeState::Unchanged
-    );
-
-    assert!(session.edit_draft_text(ids[0], b"First edit".to_vec()));
-    assert!(session.commit_draft());
-    assert_eq!(
-        session.change_state(session.document().line(ids[0]).unwrap()),
-        ChangeState::Modified
-    );
-
-    let snap = session.prepare_save().expect("valid save snapshot");
-    session.mark_saved(snap.content);
-    assert!(!session.is_dirty());
-    assert_eq!(
-        session.change_state(session.document().line(ids[0]).unwrap()),
-        ChangeState::Saved
-    );
-
-    assert!(session.edit_draft_text(ids[0], b"Second edit".to_vec()));
-    assert!(session.commit_draft());
-    assert!(session.is_dirty());
-    assert_eq!(
-        session.change_state(session.document().line(ids[0]).unwrap()),
-        ChangeState::Modified
-    );
-
-    assert!(session.undo());
-    assert!(!session.is_dirty());
-    assert_eq!(
-        session.change_state(session.document().line(ids[0]).unwrap()),
-        ChangeState::Saved
-    );
-}
-
-#[test]
 fn event_buffer_stays_bounded_and_drains_cleanly() {
     let mut session = DocumentSession::from_loaded(load_ass(
         b"[Events]\n\

@@ -115,28 +115,22 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(document) = self.active_session.clone() else {
-            return false;
-        };
-        let state = &mut self.state;
-        let caret = document.update(cx, |document, cx| {
-            document.update_session(cx, |session| {
-                let line = session.selection().active?;
-                let caret = replace_grammar(
-                    session,
-                    line,
-                    role == EditorTextRole::Translation,
-                    &fix.checked,
-                    fix.mark.checked.start,
-                    fix.mark.checked.end,
-                    replacement,
-                )
-                .ok()?;
-                state.reload_from_session(session);
-                Some(state.shown_span(session, role, caret..caret).start)
-            })
+        let caret = self.edit_session(cx, |state, session| {
+            let line = session.selection().active?;
+            let caret = replace_grammar(
+                session,
+                line,
+                role == EditorTextRole::Translation,
+                &fix.checked,
+                fix.mark.checked.start,
+                fix.mark.checked.end,
+                replacement,
+            )
+            .ok()?;
+            state.reload_from_session(session);
+            Some(state.shown_span(session, role, caret..caret).start)
         });
-        let Some(caret) = caret else {
+        let Some(Some(caret)) = caret else {
             return false;
         };
         self.show_fixed_text(role, cx);

@@ -460,7 +460,7 @@ fn arrange_lines(
     };
 
     for row in own_rows {
-        match row {
+        let (line_id, enclosing, opened) = match row {
             OwnRow::GroupHeader {
                 line_id,
                 id,
@@ -481,46 +481,31 @@ fn arrange_lines(
                     dropped_own_headers.insert(line_id);
                     continue;
                 }
-                let current = document.line(line_id)?;
-                let style = text(&current.style);
-                let target_chain = expand_enclosing(&enclosing, &new_groups);
-                enter_target(
-                    &target_chain,
-                    &style,
-                    &mut out_stack,
-                    &mut had_included_headers,
-                    &mut order,
-                    &mut new_origins,
-                );
-                if let Some(markers) = updated_markers(current, &enclosing, &target_chain) {
-                    marker_updates.push((line_id, markers, true));
-                }
-                order.push(Arranged::Keep(line_id));
-                new_origins.push(None);
-                out_stack.push(match id {
+                let opened = match id {
                     Some(gid) => OutGroup::ById(gid),
                     None => OutGroup::NewOwn(line_id),
-                });
+                };
+                (line_id, enclosing, Some(opened))
             }
-            OwnRow::Line { line_id, enclosing } => {
-                let current = document.line(line_id)?;
-                let style = text(&current.style);
-                let target_chain = expand_enclosing(&enclosing, &new_groups);
-                enter_target(
-                    &target_chain,
-                    &style,
-                    &mut out_stack,
-                    &mut had_included_headers,
-                    &mut order,
-                    &mut new_origins,
-                );
-                if let Some(markers) = updated_markers(current, &enclosing, &target_chain) {
-                    marker_updates.push((line_id, markers, false));
-                }
-                order.push(Arranged::Keep(line_id));
-                new_origins.push(None);
-            }
+            OwnRow::Line { line_id, enclosing } => (line_id, enclosing, None),
+        };
+        let current = document.line(line_id)?;
+        let style = text(&current.style);
+        let target_chain = expand_enclosing(&enclosing, &new_groups);
+        enter_target(
+            &target_chain,
+            &style,
+            &mut out_stack,
+            &mut had_included_headers,
+            &mut order,
+            &mut new_origins,
+        );
+        if let Some(markers) = updated_markers(current, &enclosing, &target_chain) {
+            marker_updates.push((line_id, markers, opened.is_some()));
         }
+        order.push(Arranged::Keep(line_id));
+        new_origins.push(None);
+        out_stack.extend(opened);
     }
 
     let gone: HashSet<LineId> = had_included_headers

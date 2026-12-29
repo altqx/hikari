@@ -1,45 +1,15 @@
+use crate::support::{MemConfig, MemKeys};
 use hikari_ai::ApiCaller;
 use hikari_ai::http_relay::{HttpRelay, provider_targets};
-use hikari_ai::providers::{
-    Config, ConfigStore, KeyError, KeyStore, Preset, Provider, Providers, preset_provider,
-};
+use hikari_ai::providers::{Preset, Provider, Providers, preset_provider};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use serde_json::json;
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
-
-#[derive(Default)]
-struct MemConfig(Config);
-impl ConfigStore for MemConfig {
-    fn load(&self) -> Config {
-        self.0.clone()
-    }
-    fn save(&mut self, config: &Config) -> bool {
-        self.0 = config.clone();
-        true
-    }
-}
-
-#[derive(Default)]
-struct MemKeys(HashMap<String, String>);
-impl KeyStore for MemKeys {
-    fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        self.0.get(id).cloned().ok_or(KeyError::NotFound)
-    }
-    fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-        self.0.insert(id.to_owned(), key.to_owned());
-        Ok(())
-    }
-    fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-        self.0.remove(id);
-        Ok(())
-    }
-}
 
 fn spawn_one_shot_http(
     handler: impl FnOnce(String, TcpStream) + Send + 'static,

@@ -7,6 +7,8 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use hikari_theme::{TypeRole, UiFontStyled as _};
+use jiff::civil::Date;
+use jiff::{SignedDuration, Span};
 
 use hikari_a11y::ControlA11yExt;
 
@@ -775,7 +777,7 @@ fn open_message_window(
     });
 }
 
-fn message_icon_role(
+pub(crate) fn message_icon_role(
     role: &str,
     size: f32,
     ink: hikari_theme::Colour,
@@ -991,83 +993,57 @@ pub struct CalendarDate {
     pub day: u8,
 }
 
+const UNIX_EPOCH: Date = Date::constant(1970, 1, 1);
+
+impl From<Date> for CalendarDate {
+    fn from(date: Date) -> Self {
+        Self {
+            year: i32::from(date.year()),
+            month: date.month() as u8,
+            day: date.day() as u8,
+        }
+    }
+}
+
 impl CalendarDate {
     pub fn new(year: i32, month: u8, day: u8) -> Option<Self> {
-        if !(1..=12).contains(&month) {
-            return None;
-        }
-        let max_day = days_in_month(year, month);
-        if day < 1 || day > max_day {
-            return None;
-        }
-        Some(Self { year, month, day })
+        Self { year, month, day }.checked_civil().map(Self::from)
+    }
+
+    fn checked_civil(self) -> Option<Date> {
+        let year = i16::try_from(self.year).ok()?;
+        let month = i8::try_from(self.month).ok()?;
+        let day = i8::try_from(self.day).ok()?;
+        Date::new(year, month, day).ok()
+    }
+
+    fn civil(self) -> Date {
+        self.checked_civil().unwrap_or(UNIX_EPOCH)
+    }
+
+    pub fn to_days(self) -> i64 {
+        self.civil().duration_since(UNIX_EPOCH).as_hours() / 24
     }
 
     pub fn add_days(self, delta: i64) -> Self {
-        let days = civil_to_days(self.year, self.month, self.day) + delta;
-        let (year, month, day) = days_to_civil(days);
-        Self { year, month, day }
+        let delta = SignedDuration::from_hours(24 * delta);
+        self.civil().saturating_add(delta).into()
     }
 
     /// Day of the week, 0 for Sunday.
     pub fn weekday(self) -> u8 {
-        (civil_to_days(self.year, self.month, self.day) + 4).rem_euclid(7) as u8
+        self.civil().weekday().to_sunday_zero_offset() as u8
     }
 
     /// Moves `months` calendar months earlier, clamping day to the target month's end.
     pub fn back_months(self, months: u32) -> Self {
-        let total = self.year * 12 + (self.month as i32 - 1) - months as i32;
-        let year = total.div_euclid(12);
-        let month = (total.rem_euclid(12) + 1) as u8;
-        let day = self.day.min(days_in_month(year, month));
-        Self { year, month, day }
+        let months = Span::new().months(months);
+        self.civil().saturating_sub(months).into()
     }
 
     /// Moves `months` calendar months later, clamping day to the target month's end.
     pub fn forward_months(self, months: u32) -> Self {
-        let total = self.year * 12 + (self.month as i32 - 1) + months as i32;
-        let year = total.div_euclid(12);
-        let month = (total.rem_euclid(12) + 1) as u8;
-        let day = self.day.min(days_in_month(year, month));
-        Self { year, month, day }
+        let months = Span::new().months(months);
+        self.civil().saturating_add(months).into()
     }
-}
-
-pub const fn is_leap_year(year: i32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-pub const fn days_in_month(year: i32, month: u8) -> u8 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-fn civil_to_days(year: i32, month: u8, day: u8) -> i64 {
-    let y = i64::from(year) - if month <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = (y - era * 400) as u64;
-    let m = u64::from(month);
-    let d = u64::from(day);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
-}
-
-fn days_to_civil(z: i64) -> (i32, u8, u8) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = (y + if m <= 2 { 1 } else { 0 }) as i32;
-    (year, m as u8, d as u8)
 }

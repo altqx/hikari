@@ -282,16 +282,6 @@ fn elided(text: impl Into<SharedString>) -> Div {
 }
 
 impl SettingsPanelView {
-    fn keys_tr(&self, id: &str, cx: &App) -> SharedString {
-        self.i18n.read(cx).get(id).into_owned().into()
-    }
-
-    fn keys_tr1(&self, id: &str, arg: impl Into<String>, cx: &App) -> SharedString {
-        let mut args = FluentArgs::new();
-        args.set("arg1", arg.into());
-        self.i18n.read(cx).format(id, &args).into()
-    }
-
     fn keys_page(
         &mut self,
         window: &mut Window,
@@ -336,7 +326,7 @@ impl SettingsPanelView {
     ) -> Entity<InputState> {
         let key = field.key(&row.id);
         let stored = field.stored(row);
-        let placeholder = self.keys_tr("project-none", cx);
+        let placeholder = self.tr("project-none", cx);
         if let Some(existing) =
             self.row_input_with_placeholder(&key, stored, &placeholder, window, cx)
         {
@@ -407,13 +397,13 @@ impl SettingsPanelView {
 
     fn used_text(&self, row: &KeyRow, cx: &App) -> SharedString {
         match row.used {
-            KeyUsed::Environment => self.keys_tr1("project-from", row.from.clone(), cx),
-            KeyUsed::File => self.keys_tr("project-from-the-credentials-file", cx),
-            KeyUsed::Untrusted => self.keys_tr("project-yours-project-not-trusted", cx),
-            KeyUsed::NoFile => self.keys_tr("project-no-credentials-file-uses-yours", cx),
-            KeyUsed::NotFound => self.keys_tr("project-not-found-uses-yours", cx),
-            KeyUsed::NoKey => self.keys_tr("project-needs-no-key", cx),
-            KeyUsed::Yours => self.keys_tr("project-uses-yours", cx),
+            KeyUsed::Environment => self.tr_with("project-from", &row.from, cx),
+            KeyUsed::File => self.tr("project-from-the-credentials-file", cx),
+            KeyUsed::Untrusted => self.tr("project-yours-project-not-trusted", cx),
+            KeyUsed::NoFile => self.tr("project-no-credentials-file-uses-yours", cx),
+            KeyUsed::NotFound => self.tr("project-not-found-uses-yours", cx),
+            KeyUsed::NoKey => self.tr("project-needs-no-key", cx),
+            KeyUsed::Yours => self.tr("project-uses-yours", cx),
         }
     }
 
@@ -427,15 +417,15 @@ impl SettingsPanelView {
         let mut column = div().w_full().flex().flex_col().gap(px(10.0));
 
         if !state.values_found.is_empty() {
-            let text = self.keys_tr1(
+            let text = self.tr_with(
                 "project-project-toml-holds-an-ai-088e0148",
-                state.values_found.join(", "),
+                &state.values_found.join(", "),
                 cx,
             );
             let root = project.root.clone();
             let action = Button::new(
                 "projectAiKeysMove",
-                self.keys_tr("project-move-to-credentials-file", cx),
+                self.tr("project-move-to-credentials-file", cx),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !move_keys_to_credentials(&root) {
@@ -454,10 +444,10 @@ impl SettingsPanelView {
         }
 
         if !project.trusted {
-            let text = self.keys_tr1("project-isn-t-trusted-so-its", project.name.clone(), cx);
+            let text = self.tr_with("project-isn-t-trusted-so-its", &project.name, cx);
             let action = Button::new(
                 "projectAiKeysTrust",
-                self.keys_tr("project-trust-folder-ask", cx),
+                self.tr("project-trust-folder-ask", cx),
             )
             .icon("trust")
             .on_click(cx.listener(|_, _, window, cx| {
@@ -474,7 +464,7 @@ impl SettingsPanelView {
                     div()
                         .w_full()
                         .text_color(rgba(c.muted))
-                        .child(self.keys_tr("project-a-key-from-this-machine", cx)),
+                        .child(self.tr("project-a-key-from-this-machine", cx)),
                 )
                 .child(self.render_keys_table(&state, window, cx))
                 .children(self.render_credentials_file(&project.root, &state, cx))
@@ -495,7 +485,7 @@ impl SettingsPanelView {
                 .line_height(line)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgba(c.muted))
-                .child(self.keys_tr(id, cx))
+                .child(self.tr(id, cx))
         };
         let dir = program_direction(cx);
         let columns = || {
@@ -539,7 +529,7 @@ impl SettingsPanelView {
                 ToolButton::new(
                     ElementId::Name(format!("projectAiKeyUseYours_{}", row.id).into()),
                     "restore-default",
-                    self.keys_tr("project-use-yours", cx),
+                    self.tr("project-use-yours", cx),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.use_yours(&id, cx)))
             });
@@ -558,11 +548,7 @@ impl SettingsPanelView {
                                 ElementId::Name(format!("projectAiKeyEnv_{}", row.id).into()),
                                 &env,
                             )
-                            .aria_label(self.keys_tr1(
-                                "project-environment-variable-for",
-                                label.clone(),
-                                cx,
-                            ))
+                            .aria_label(self.tr_with("project-environment-variable-for", label, cx))
                             .disabled(!editable),
                         ),
                     )
@@ -572,11 +558,7 @@ impl SettingsPanelView {
                                 ElementId::Name(format!("projectAiKeyEntry_{}", row.id).into()),
                                 &entry,
                             )
-                            .aria_label(self.keys_tr1(
-                                "project-credentials-entry-for",
-                                label.clone(),
-                                cx,
-                            ))
+                            .aria_label(self.tr_with("project-credentials-entry-for", label, cx))
                             .disabled(!editable),
                         ),
                     )
@@ -624,10 +606,10 @@ impl SettingsPanelView {
                 div()
                     .flex_none()
                     .w(px(ENTRY_WIDTH))
-                    .child(self.keys_tr("project-credentials-file", cx)),
+                    .child(self.tr("project-credentials-file", cx)),
             )
             .child(
-                elided(self.keys_tr1(status, ".hikari/credentials.toml", cx))
+                elided(self.tr_with(status, ".hikari/credentials.toml", cx))
                     .flex_1()
                     .text_color(rgba(c.muted)),
             );
@@ -638,16 +620,13 @@ impl SettingsPanelView {
             );
             return vec![
                 row.child(
-                    Button::new(
-                        "projectCredentialsOpen",
-                        self.keys_tr("project-open-file", cx),
-                    )
-                    .on_click(move |_, _, cx| cx.open_with_system(&open)),
+                    Button::new("projectCredentialsOpen", self.tr("project-open-file", cx))
+                        .on_click(move |_, _, cx| cx.open_with_system(&open)),
                 )
                 .child(
                     Button::new(
                         "projectCredentialsReveal",
-                        self.keys_tr("project-show-in-folder", cx),
+                        self.tr("project-show-in-folder", cx),
                     )
                     .icon("show-in-folder")
                     .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
@@ -660,7 +639,7 @@ impl SettingsPanelView {
             row.child(
                 Button::new(
                     "projectCredentialsCreate",
-                    self.keys_tr("project-create-credentials-file", cx),
+                    self.tr("project-create-credentials-file", cx),
                 )
                 .icon("add")
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -676,7 +655,7 @@ impl SettingsPanelView {
             div()
                 .w_full()
                 .text_color(rgba(c.muted))
-                .child(self.keys_tr("project-creates-the-file-and-hikari", cx)),
+                .child(self.tr("project-creates-the-file-and-hikari", cx)),
         ]
     }
 }

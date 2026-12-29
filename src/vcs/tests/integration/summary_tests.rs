@@ -1,7 +1,4 @@
-use std::fs;
-use std::path::Path;
-
-use hikari_vcs::TrustMode;
+use crate::guards_tests::Repo;
 
 const HEAD: &str = "[Script Info]\nTitle: One\n\n[Events]\n\
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
@@ -16,33 +13,19 @@ fn episode(lines: impl IntoIterator<Item = (u32, &'static str)>) -> String {
 
 #[test]
 fn the_next_commit_is_told_per_line_without_the_files_kept_from_ai() {
-    let folder = format!("summary-{}", std::process::id());
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
-    fs::create_dir_all(&folder).unwrap();
-    let mut engine = crate::engine();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&folder, "main").unwrap();
-    for (key, value) in [
-        ("user.name", "Ana"),
-        ("user.email", "ana@example.com"),
-        ("commit.gpgSign", "false"),
-        ("core.autocrlf", "false"),
-    ] {
-        engine.config_set_local(&folder, key, value).unwrap();
-    }
-    let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+    let repo = Repo::new();
+    let Repo { root, engine } = &repo;
+    let write = |name: &str, text: &str| repo.write(name, text);
     let summary = || {
-        let status = engine.status(&folder).unwrap();
-        let told = engine.summarise_next_commit(&folder, &status, |path| path == "secret.txt");
+        let status = engine.status(root).unwrap();
+        let told = engine.summarise_next_commit(root, &status, |path| path == "secret.txt");
         told.unwrap()
     };
 
     let names = ["One", "Two", "Three", "Four", "Five"];
     write("ep01.ass", &episode((1..).zip(names)));
     write("notes.txt", "a\nb\n");
-    let files = ["ep01.ass", "notes.txt"];
-    engine.stage_files(&folder, &files).unwrap();
-    engine.commit(&folder, "First", false).unwrap();
+    repo.commit(&["ep01.ass", "notes.txt"]);
 
     let mut lines: Vec<_> = (3..).zip(names).collect();
     lines[4] = (5, "Five!");
@@ -67,8 +50,7 @@ fn the_next_commit_is_told_per_line_without_the_files_kept_from_ai() {
     );
 
     write("notes.txt", "a\nc\n");
-    engine.stage_files(&folder, &["notes.txt"]).unwrap();
+    engine.stage_files(root, &["notes.txt"]).unwrap();
     let told = summary();
     assert_eq!(told.text, "notes.txt: changed\n  -2 b\n  +2 c\n");
-    fs::remove_dir_all(&folder).unwrap();
 }

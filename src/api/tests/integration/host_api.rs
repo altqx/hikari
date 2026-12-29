@@ -1,96 +1,18 @@
 use std::collections::HashMap;
-use std::fs;
 #[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs;
 
 #[cfg(unix)]
-use hikari_api::{
-    AiReviewHost, AppPlaces, FileHost, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
-};
+use hikari_api::{AiReviewHost, StagedFile};
 use hikari_api::{
     Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginHost, PluginReview,
     PluginRun, PluginState, SkillOrigin, StatusItemChange, StatusItemSet, errors, is_skill_name,
 };
-#[cfg(unix)]
-use serde_json::Value;
 use serde_json::json;
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hikari-api-test-{tag}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn write(&self, rel: &str, content: &str) -> PathBuf {
-        let p = self.path.join(rel);
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(&p, content).unwrap();
-        p
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
+use crate::support::TempDir;
 #[cfg(unix)]
-struct DiskFiles;
-
-#[cfg(unix)]
-impl FileHost for DiskFiles {
-    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-        let mut bytes = fs::read(path).ok()?;
-        bytes.truncate(at_most);
-        Some(bytes)
-    }
-
-    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        if let Some(parent) = Path::new(path).parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(path, bytes).is_ok()
-    }
-
-    fn app_places(&self) -> AppPlaces {
-        AppPlaces::default()
-    }
-}
-
-#[cfg(unix)]
-struct ExcludeSetting(Value);
-
-#[cfg(unix)]
-impl SettingsHost for ExcludeSetting {
-    fn list(&self) -> Vec<SettingInfo> {
-        vec![SettingInfo {
-            key: "ai.exclude".to_owned(),
-            value: self.0.clone(),
-            ..Default::default()
-        }]
-    }
-
-    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-        Err(SettingRefusal::Refused)
-    }
-
-    fn open(&mut self, _setting: &str, _project: bool) {}
-}
+use crate::support::{DiskFiles, ExcludeSetting};
 
 struct FakePlugins {
     list: Vec<PluginState>,
@@ -169,7 +91,7 @@ fn ai_folder_links_count_as_the_file_behind_them() {
         project: dir.path.to_string_lossy().into_owned(),
         ..Default::default()
     };
-    let mut files = DiskFiles;
+    let mut files = DiskFiles::default();
     let mut settings = ExcludeSetting(json!(["drafts/"]));
     let mut review = NamedInReview::default();
     let mut host = ApiHost {

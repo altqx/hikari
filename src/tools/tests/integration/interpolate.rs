@@ -1,6 +1,5 @@
 use hikari_subtitle::StyleValues;
 use hikari_tools::interpolate::{LineIn, Options, Problem, plan};
-use hikari_tools::tag_lerp as lerp;
 
 fn run_lines(texts: &[&str]) -> Vec<LineIn> {
     texts
@@ -17,38 +16,6 @@ fn run_lines(texts: &[&str]) -> Vec<LineIn> {
 
 fn planned_texts(lines: &[LineIn], options: &Options) -> Vec<String> {
     plan(lines, options).expect("valid plan").texts
-}
-
-#[test]
-fn parses_lerps_and_formats_point_by_point() {
-    let a = lerp::parse_drawing("(m 0 0 l 100 0 100 100)").unwrap();
-    let b = lerp::parse_drawing("(m 10 0 l 110 0 110 100)").unwrap();
-    assert_eq!(a.shape, "m##l####");
-    let mid = lerp::lerp_drawing(&a, &b, 0.5).unwrap();
-    assert_eq!(
-        lerp::format_drawing("clip", &mid),
-        "\\clip(m 5 0 l 105 0 105 100)"
-    );
-}
-
-#[test]
-fn keeps_the_scale_and_rounds_to_whole_points() {
-    let d = lerp::parse_drawing("(2,m 0 0 l 10.6 -3.2)").unwrap();
-    assert_eq!(d.scale, 2);
-    assert_eq!(
-        lerp::format_drawing("iclip", &d),
-        "\\iclip(2,m 0 0 l 11 -3)"
-    );
-}
-
-#[test]
-fn refuses_different_shapes_and_scales() {
-    let square = lerp::parse_drawing("(m 0 0 l 10 0 10 10)").unwrap();
-    let triangle = lerp::parse_drawing("(m 0 0 l 10 0)").unwrap();
-    let scaled = lerp::parse_drawing("(2,m 0 0 l 10 0 10 10)").unwrap();
-    assert!(lerp::lerp_drawing(&square, &triangle, 0.5).is_none());
-    assert!(lerp::lerp_drawing(&square, &scaled, 0.5).is_none());
-    assert!(lerp::parse_drawing("(0,0,10,10)").is_none());
 }
 
 #[test]

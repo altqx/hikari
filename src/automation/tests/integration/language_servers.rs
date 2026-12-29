@@ -450,94 +450,30 @@ fn a_quick_fix_stays_in_its_line_and_out_of_blanked_tags() {
             text: "good".to_owned()
         }]
     );
-    assert!(
-        fix(
-            &action(vec![change(0, 3, 0, 4, "x")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 3, 0, 4, "x")], uri),
-            0,
-            TagHandling::Keep
-        )
-        .is_some()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 10, 0, 10, "!")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_some()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 11, 0, 11, "!")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 7, 1, 0, "")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(2, 4, 2, 7, "good")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 7, 0, 10, "a\nb")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 7, 0, 16, "good")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 7, 0, 10, "good")], "other"),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(1, 0, 1, 0, "x")], uri),
-            1,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
-    assert!(
-        fix(
-            &action(vec![change(0, 7, 0, 9, "x"), change(0, 8, 0, 10, "y")], uri),
-            0,
-            TagHandling::Blank
-        )
-        .is_none()
-    );
+    let overlapping = vec![change(0, 7, 0, 9, "x"), change(0, 8, 0, 10, "y")];
+    let (blank, keep) = (TagHandling::Blank, TagHandling::Keep);
+    let cases = [
+        (vec![change(0, 3, 0, 4, "x")], uri, 0, blank, false),
+        (vec![change(0, 3, 0, 4, "x")], uri, 0, keep, true),
+        (vec![change(0, 10, 0, 10, "!")], uri, 0, blank, true),
+        (vec![change(0, 11, 0, 11, "!")], uri, 0, blank, false),
+        (vec![change(0, 7, 1, 0, "")], uri, 0, blank, false),
+        (vec![change(2, 4, 2, 7, "good")], uri, 0, blank, false),
+        (vec![change(0, 7, 0, 10, "a\nb")], uri, 0, blank, false),
+        (vec![change(0, 7, 0, 16, "good")], uri, 0, blank, false),
+        (vec![change(0, 7, 0, 10, "good")], "other", 0, blank, false),
+        (vec![change(1, 0, 1, 0, "x")], uri, 1, blank, false),
+        (overlapping, uri, 0, blank, false),
+    ];
+    for (edits, target_uri, line, tags, accepted) in cases {
+        let action = action(edits, target_uri);
+        let fixed = fix(&action, line, tags);
+        assert_eq!(
+            fixed.is_some(),
+            accepted,
+            "{action} in line {line}, {tags:?}"
+        );
+    }
 
     let mut with_cmd = action(vec![change(0, 7, 0, 10, "good")], uri);
     with_cmd

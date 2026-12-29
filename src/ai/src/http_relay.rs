@@ -5,6 +5,8 @@ use crate::providers::{
 };
 use crate::sidecar_host::{AiSidecarHost, SidecarRequest, rpc};
 use hikari_api::clip_store::{ClipStore, MAX_SINGLE_CLIP_BYTES, is_valid_clip_id};
+use hikari_api::{RegularReadError, open_regular_file_checked};
+use hikari_base64::percent;
 use hikari_net_sys::{SystemProxy, system_proxy_for};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
@@ -290,40 +292,12 @@ pub fn key_safe_over_plain_http(address: IpAddr, local: &[IpAddr]) -> bool {
 }
 
 fn has_dot_segments(raw_path: &str) -> bool {
-    let decoded = percent_decode_path(raw_path);
+    let decoded = percent::decode_lossy(raw_path);
     decoded.contains('\\')
         || decoded.contains("/../")
         || decoded.ends_with("/..")
         || decoded.contains("/./")
         || decoded.ends_with("/.")
-}
-
-fn percent_decode_path(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn raw_path_part(raw_url: &str) -> &str {
@@ -719,29 +693,15 @@ impl HttpRelay {
                 },
                 None => None,
             };
-            let prefix = match params.get("bodyPrefix").filter(|v| !v.is_null()) {
-                Some(v) => {
-                    let Some(b64) = v.as_str() else {
-                        return invalid("bodyPrefix must be base64", exchange);
-                    };
-                    let Some(decoded) = hikari_base64::decode(b64.as_bytes()) else {
-                        return invalid("bodyPrefix must be base64", exchange);
-                    };
-                    decoded
-                }
-                None => Vec::new(),
+            let decoded = |key: &str| match params.get(key).filter(|v| !v.is_null()) {
+                Some(v) => hikari_base64::decode(v.as_str()?.as_bytes()),
+                None => Some(Vec::new()),
             };
-            let suffix = match params.get("bodySuffix").filter(|v| !v.is_null()) {
-                Some(v) => {
-                    let Some(b64) = v.as_str() else {
-                        return invalid("bodySuffix must be base64", exchange);
-                    };
-                    let Some(decoded) = hikari_base64::decode(b64.as_bytes()) else {
-                        return invalid("bodySuffix must be base64", exchange);
-                    };
-                    decoded
-                }
-                None => Vec::new(),
+            let Some(prefix) = decoded("bodyPrefix") else {
+                return invalid("bodyPrefix must be base64", exchange);
+            };
+            let Some(suffix) = decoded("bodySuffix") else {
+                return invalid("bodySuffix must be base64", exchange);
             };
             Some(BodyFileSpec {
                 handle: handle.to_owned(),
@@ -1128,51 +1088,6 @@ impl RequestBody {
     }
 }
 
-fn open_body_file_nofollow(path: &std::path::Path) -> std::io::Result<File> {
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        #[cfg(all(
-            target_os = "linux",
-            any(
-                target_arch = "x86_64",
-                target_arch = "x86",
-                target_arch = "riscv64",
-                target_arch = "s390x"
-            )
-        ))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x20000 | 0x800;
-        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x8000 | 0x800;
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-        const NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
-        #[cfg(not(any(
-            all(
-                target_os = "linux",
-                any(
-                    target_arch = "x86_64",
-                    target_arch = "x86",
-                    target_arch = "riscv64",
-                    target_arch = "s390x",
-                    target_arch = "aarch64",
-                    target_arch = "arm"
-                )
-            ),
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "freebsd"
-        )))]
-        const NOFOLLOW_NONBLOCK: i32 = 0;
-
-        if NOFOLLOW_NONBLOCK != 0 {
-            opts.custom_flags(NOFOLLOW_NONBLOCK);
-        }
-    }
-    opts.open(path)
-}
-
 fn prepare_streamed_body_file(
     resolver: &dyn Fn(&str) -> Result<ResolvedBodyFile, AiError>,
     spec: BodyFileSpec,
@@ -1182,14 +1097,15 @@ fn prepare_streamed_body_file(
         return Err(rejected("invalid bodyFileHandle"));
     }
     let resolved = resolver(&spec.handle)?;
-    let sym_meta =
-        fs::symlink_metadata(&resolved.path).map_err(|_| rejected("clip file unavailable"))?;
-    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
-        return Err(rejected(
-            "bodyFileHandle must reference a regular confined file",
-        ));
-    }
-    let actual_size = sym_meta.len();
+    let (mut file, meta) = open_regular_file_checked(&resolved.path).map_err(|why| {
+        rejected(match why {
+            RegularReadError::Symlink | RegularReadError::NotRegularFile => {
+                "bodyFileHandle must reference a regular confined file"
+            }
+            _ => "clip file unavailable",
+        })
+    })?;
+    let actual_size = meta.len();
     if actual_size > max_upload_bytes || resolved.size > max_upload_bytes {
         return Err(rejected(format!(
             "bodyFileHandle size {actual_size} exceeds upload cap {max_upload_bytes}"
@@ -1211,21 +1127,6 @@ fn prepare_streamed_body_file(
         return Err(rejected(format!(
             "upload size {total} exceeds cap {max_upload_bytes}"
         )));
-    }
-    let mut file = open_body_file_nofollow(&resolved.path)
-        .map_err(|_| rejected("could not open clip file"))?;
-    let opened_meta = file
-        .metadata()
-        .map_err(|_| rejected("clip file metadata unavailable"))?;
-    if !opened_meta.file_type().is_file() || opened_meta.len() < spec.offset + length {
-        return Err(rejected("clip file changed during open"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        if opened_meta.dev() != sym_meta.dev() || opened_meta.ino() != sym_meta.ino() {
-            return Err(rejected("clip file replaced during open"));
-        }
     }
     if spec.offset > 0 {
         file.seek(SeekFrom::Start(spec.offset))
@@ -1584,38 +1485,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{Config, KeyError};
-    use std::collections::HashMap;
+    use crate::providers::tests::{FakeKeys, MemoryConfigs};
+    use hikari_api::clip_store::ClipCommit;
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
-
-    #[derive(Default)]
-    struct MemConfig(Config);
-    impl ConfigStore for MemConfig {
-        fn load(&self) -> Config {
-            self.0.clone()
-        }
-        fn save(&mut self, config: &Config) -> bool {
-            self.0 = config.clone();
-            true
-        }
-    }
-
-    #[derive(Default)]
-    struct MemKeys(HashMap<String, String>);
-    impl KeyStore for MemKeys {
-        fn read(&mut self, id: &str) -> Result<String, KeyError> {
-            self.0.get(id).cloned().ok_or(KeyError::NotFound)
-        }
-        fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-            self.0.insert(id.to_owned(), key.to_owned());
-            Ok(())
-        }
-        fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-            self.0.remove(id);
-            Ok(())
-        }
-    }
 
     struct RelayOutcome {
         status: Option<i64>,
@@ -1684,41 +1557,9 @@ mod tests {
     fn spawn_one_shot_http(
         handler: impl FnOnce(String, TcpStream) + Send + 'static,
     ) -> (u16, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().unwrap().port();
-        let handle = thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = Vec::new();
-                let mut tmp = [0u8; 4096];
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-                loop {
-                    match stream.read(&mut tmp) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            buf.extend_from_slice(&tmp[..n]);
-                            if let Some(head_end) = find_header_end(&buf) {
-                                let head = String::from_utf8_lossy(&buf[..head_end]);
-                                let cl = head
-                                    .lines()
-                                    .find_map(|l| {
-                                        let (k, v) = l.split_once(':')?;
-                                        k.eq_ignore_ascii_case("content-length")
-                                            .then(|| v.trim().parse::<usize>().ok())
-                                            .flatten()
-                                    })
-                                    .unwrap_or(0);
-                                if buf.len() >= head_end + cl {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                let raw = String::from_utf8_lossy(&buf).into_owned();
-                handler(raw, stream);
-            }
-        });
-        (port, handle)
+        spawn_one_shot_http_raw(move |raw, stream| {
+            handler(String::from_utf8_lossy(&raw).into_owned(), stream);
+        })
     }
 
     #[test]
@@ -2126,8 +1967,8 @@ mod tests {
     #[test]
     fn http_relay_unknown_target_fails_with_kind() {
         let providers = Arc::new(Mutex::new(Providers::new(
-            MemConfig::default(),
-            MemKeys::default(),
+            MemoryConfigs::default(),
+            FakeKeys::default(),
         )));
         let relay = HttpRelay::with_system_network(provider_targets(providers));
         let out = run_relay(
@@ -2195,10 +2036,19 @@ mod tests {
         (port, handle)
     }
 
+    fn plain_clip(extension: &str, mime_type: &str, duration_ms: i64) -> ClipCommit {
+        ClipCommit {
+            extension: extension.to_owned(),
+            mime_type: mime_type.to_owned(),
+            duration_ms,
+            renderer: None,
+            width: None,
+            height: None,
+        }
+    }
+
     #[test]
     fn body_file_handle_streams_confined_clip_bytes_and_multipart_over_loopback() {
-        use hikari_api::clip_store::ClipCommit;
-
         let dir = temp_clip_dir("stream");
         let store = ClipStore::with_limit(dir.clone(), 4 * 1024 * 1024);
         let payload: Vec<u8> = (0..(150 * 1024)).map(|i| (i % 251) as u8).collect();
@@ -2304,8 +2154,6 @@ mod tests {
 
     #[test]
     fn body_file_handle_rejects_raw_paths_traversal_symlinks_excluded_and_oversized() {
-        use hikari_api::clip_store::ClipCommit;
-
         let dir = temp_clip_dir("security");
         let outside = temp_clip_dir("outside");
         let secret_file = outside.join("secret.mp4");
@@ -2313,17 +2161,7 @@ mod tests {
 
         let store = ClipStore::with_limit(dir.clone(), 4096);
         let big = store
-            .put_bytes(
-                &[0x42u8; 256],
-                ClipCommit {
-                    extension: "wav".to_owned(),
-                    mime_type: "audio/wav".to_owned(),
-                    duration_ms: 1000,
-                    renderer: None,
-                    width: None,
-                    height: None,
-                },
-            )
+            .put_bytes(&[0x42u8; 256], plain_clip("wav", "audio/wav", 1000))
             .unwrap();
 
         let base = Url::parse("http://127.0.0.1:1/v1").unwrap();
@@ -2424,17 +2262,7 @@ mod tests {
         }
 
         let small = store
-            .put_bytes(
-                b"ok",
-                ClipCommit {
-                    extension: "wav".to_owned(),
-                    mime_type: "audio/wav".to_owned(),
-                    duration_ms: 100,
-                    renderer: None,
-                    width: None,
-                    height: None,
-                },
-            )
+            .put_bytes(b"ok", plain_clip("wav", "audio/wav", 100))
             .unwrap();
         let base_ex = base.clone();
         let excluded_relay = HttpRelay::with_system_network(Arc::new(move |_| {
@@ -2461,22 +2289,10 @@ mod tests {
 
     #[test]
     fn relay_blocks_raw_dot_segments_narrowed_upload_prefix_methods_and_non_provider_targets() {
-        use hikari_api::clip_store::ClipCommit;
-
         let dir = temp_clip_dir("adr0029");
         let store = ClipStore::with_limit(dir.clone(), 4096);
         let clip = store
-            .put_bytes(
-                b"clip-bytes",
-                ClipCommit {
-                    extension: "mp4".to_owned(),
-                    mime_type: "video/mp4".to_owned(),
-                    duration_ms: 500,
-                    renderer: None,
-                    width: None,
-                    height: None,
-                },
-            )
+            .put_bytes(b"clip-bytes", plain_clip("mp4", "video/mp4", 500))
             .unwrap();
 
         let mut gemini = crate::providers::preset_provider(Preset::Gemini, "gem", "Gemini");
@@ -2525,7 +2341,7 @@ mod tests {
         }
 
         let reg = Url::parse("http://127.0.0.1:1").unwrap();
-        let search_keys = Arc::new(Mutex::new(SearchKeys::new(MemKeys::default())));
+        let search_keys = Arc::new(Mutex::new(SearchKeys::new(FakeKeys::default())));
         let targets = with_search_targets(
             with_registry_targets(
                 Arc::new(|_| Err(AiError::with_detail(ErrorKind::Rejected, "unknown"))),
@@ -2570,7 +2386,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn open_body_file_nofollow_rejects_symlinks_and_fifos_without_blocking() {
+    fn body_files_reject_symlinks_and_fifos_without_blocking() {
         use std::os::unix::fs::symlink;
         use std::process::Command;
 
@@ -2587,12 +2403,8 @@ mod tests {
             .expect("mkfifo available on unix");
         assert!(status.success());
 
-        assert!(open_body_file_nofollow(&link).is_err());
-
-        let fifo_opened = open_body_file_nofollow(&fifo);
-        if let Ok(file) = fifo_opened {
-            assert!(!file.metadata().unwrap().file_type().is_file());
-        }
+        assert!(open_regular_file_checked(&link).is_err());
+        assert!(open_regular_file_checked(&fifo).is_err());
 
         let fifo_resolver: BodyFileResolver = Arc::new({
             let fifo = fifo.clone();

@@ -1,3 +1,4 @@
+use crate::TempDir;
 use hikari_settings::{
     Defaults, FileStorage, FileStore, HotkeyOverride, OldAppFolders, SETTING_DEFINITIONS,
     SettingDisposition, SettingValue, SettingsFile, SettingsStorage, UserFolder, UserFolderEnv,
@@ -6,36 +7,6 @@ use hikari_settings::{
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-settings-test-{}-{}-{n}",
-            std::process::id(),
-            tag
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 #[test]
 fn ids_match_every_definition_one_to_one() {

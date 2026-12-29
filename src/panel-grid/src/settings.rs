@@ -101,8 +101,8 @@ pub struct GridPreferences {
     pub tags_swap_character: String,
     pub cps_warning: i32,
     pub cps_error: i32,
-    pub line_length: usize,
-    pub max_lines: usize,
+    pub line_length: i32,
+    pub max_lines: i32,
     pub show_original: bool,
     pub show_frames: bool,
     pub mark_current_frame: bool,
@@ -167,20 +167,17 @@ pub fn filter_opened_file(window: WindowId, session: &mut DocumentSession, cx: &
 impl GridPreferences {
     pub fn from_settings(settings: &SettingsEntity, window: WindowId) -> Self {
         let bits = |id| settings.integer(id, window).clamp(0, u32::MAX as i64) as u32;
+        let limit = |id| settings.integer(id, window).clamp(1, i32::MAX as i64) as i32;
         Self {
             auto_hide_columns: settings.boolean(ids::GRID_AUTO_HIDE_COLUMNS, window),
             fold_generated: settings.boolean(ids::GRID_FOLD_GENERATED, window),
             hide_columns: bits(ids::GRID_HIDE_COLUMNS),
             tags_mode: grid_tags_mode_from_i64(settings.integer(ids::GRID_TAGS_MODE, window)),
             tags_swap_character: settings.text(ids::GRID_TAGS_SWAP_CHARACTER, window),
-            cps_warning: settings
-                .integer(ids::GRID_CPS_WARNING, window)
-                .clamp(1, i32::MAX as i64) as i32,
-            cps_error: settings
-                .integer(ids::GRID_CPS_ERROR, window)
-                .clamp(1, i32::MAX as i64) as i32,
-            line_length: settings.integer(ids::GRID_LINE_LENGTH, window).max(1) as usize,
-            max_lines: settings.integer(ids::GRID_MAX_LINES, window).max(1) as usize,
+            cps_warning: limit(ids::GRID_CPS_WARNING),
+            cps_error: limit(ids::GRID_CPS_ERROR),
+            line_length: limit(ids::GRID_LINE_LENGTH),
+            max_lines: limit(ids::GRID_MAX_LINES),
             show_original: settings.boolean(ids::TRANSLATION_SHOW_ORIGINAL, window),
             show_frames: settings.boolean(ids::EDITOR_TIMES_TO_FRAMES_SWITCH, window),
             mark_current_frame: settings.boolean(ids::GRID_MARK_CURRENT_FRAME, window),

@@ -45,10 +45,19 @@ impl LuaNodeHelperOptions {
                 StartRefusal::Sandbox(why) => format!(
                     "the Lua helper wasn't started, because HikariSub can't sandbox it on this computer: {why}"
                 ),
-                StartRefusal::Spawn(_) => "the Lua helper stopped".to_owned(),
+                StartRefusal::Spawn(_) => HELPER_STOPPED.to_owned(),
             },
             stops_run: true,
         })
+    }
+}
+
+const HELPER_STOPPED: &str = "the Lua helper stopped";
+
+fn run_stopped(message: &str) -> NodeFailure {
+    NodeFailure {
+        message: message.to_owned(),
+        stops_run: true,
     }
 }
 
@@ -120,17 +129,11 @@ impl Inner {
                     }
                     HostEvent::Refused(_) => {
                         self.stop_host();
-                        Err(NodeFailure {
-                            message: "the Lua helper is from another version".to_owned(),
-                            stops_run: true,
-                        })
+                        Err(run_stopped("the Lua helper is from another version"))
                     }
                     HostEvent::Lost => {
                         self.stop_host();
-                        Err(NodeFailure {
-                            message: "the Lua helper stopped".to_owned(),
-                            stops_run: true,
-                        })
+                        Err(run_stopped(HELPER_STOPPED))
                     }
                 };
             }
@@ -138,10 +141,7 @@ impl Inner {
             if remaining.is_zero() {
                 drop(guard);
                 self.stop_host();
-                return Err(NodeFailure {
-                    message: "the Lua helper stopped".to_owned(),
-                    stops_run: true,
-                });
+                return Err(run_stopped(HELPER_STOPPED));
             }
             let (g, _) = self
                 .lifecycle
@@ -172,10 +172,7 @@ impl Inner {
 
         let req_id = {
             let Some(host) = &self.host else {
-                return Err(NodeFailure {
-                    message: "the Lua helper stopped".to_owned(),
-                    stops_run: true,
-                });
+                return Err(run_stopped(HELPER_STOPPED));
             };
             host.request(
                 run_id,
@@ -198,10 +195,7 @@ impl Inner {
 
         let Ok(_req_id) = req_id else {
             self.stop_host();
-            return Err(NodeFailure {
-                message: "the Lua helper could not take the batch".to_owned(),
-                stops_run: true,
-            });
+            return Err(run_stopped("the Lua helper could not take the batch"));
         };
 
         let limit = self
@@ -245,18 +239,12 @@ impl Inner {
         match event_result {
             Err(_) => {
                 self.stop_host();
-                Err(NodeFailure {
-                    message: "the Lua helper stopped".to_owned(),
-                    stops_run: true,
-                })
+                Err(run_stopped(HELPER_STOPPED))
             }
             Ok(event) => match event.outcome {
                 Outcome::Ok => decode_node_rows(&event.payload, &call.outputs).ok_or_else(|| {
                     self.stop_host();
-                    NodeFailure {
-                        message: "the Lua helper returned malformed rows".to_owned(),
-                        stops_run: true,
-                    }
+                    run_stopped("the Lua helper returned malformed rows")
                 }),
                 Outcome::Failed | Outcome::InvalidInput | Outcome::Unsupported => {
                     let message = String::from_utf8_lossy(&event.payload).into_owned();
@@ -271,10 +259,7 @@ impl Inner {
                 }
                 Outcome::Cancelled => {
                     self.stop_host();
-                    Err(NodeFailure {
-                        message: "cancelled".to_owned(),
-                        stops_run: true,
-                    })
+                    Err(run_stopped("cancelled"))
                 }
             },
         }

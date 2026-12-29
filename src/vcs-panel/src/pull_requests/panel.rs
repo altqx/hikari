@@ -20,7 +20,7 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ContextMenuSpec, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, MenuItem, PanelDescriptor, PanelRegistration, active_theme,
-    panel_padding_px, shell_window_of, show_context_menu,
+    panel_padding_px, record_bounds, shell_window_of, show_context_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::hosts::overview::{PullRequestRow, ReviewState};
@@ -34,7 +34,7 @@ use super::tab::open_pull_request;
 use crate::accounts::{connect_host, sign_in_to};
 use crate::source_control::{
     Actions, GitState, ListFocus, SourceControl, age, buttons, column, direction, filling,
-    measured, needs_git, one_line, reason_of, tnum, tr, tr_args, tr_name,
+    needs_git, one_line, reason_of, tnum, tr, tr_args, tr_name,
 };
 
 pub const PANEL_PULL_REQUESTS: &str = "PullRequests";
@@ -481,7 +481,7 @@ impl PullRequestsPanelView {
             .min_h_0()
             .track_focus(&self.focus.list)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(measured(&self.list_bounds))
+            .child(record_bounds(&self.list_bounds))
             .child(list)
             .child(ScrollBar::vertical("pull-request-scroll", &self.scroll).at_edge())
     }

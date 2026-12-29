@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    Along as _, App, AppContext as _, Axis, Bounds, CursorStyle, DragMoveEvent, EmptyView, Entity,
-    EntityId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
-    Size, StatefulInteractiveElement as _, Styled as _, div, point, px, size,
+    Along as _, App, AppContext as _, Axis, Bounds, CursorStyle, Div, DragMoveEvent, EmptyView,
+    Entity, EntityId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, Size, StatefulInteractiveElement as _, Styled as _, div, point, px, size,
 };
 use gpui_component::dock::{NodeId, PaneNode, PaneRef, PanelId};
 
@@ -228,6 +228,38 @@ fn set_sizes(
     });
 }
 
+fn covering(at: Bounds<Pixels>, corner: Point<Pixels>) -> Div {
+    let at = at - corner;
+    div()
+        .absolute()
+        .left(at.origin.x)
+        .top(at.origin.y)
+        .w(at.size.width)
+        .h(at.size.height)
+}
+
+fn drag_surface(
+    area: &Entity<DockArea>,
+    lines: impl Iterator<Item = impl IntoElement>,
+    handles: impl Iterator<Item = impl IntoElement>,
+) -> Div {
+    let area = area.clone();
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .children(lines)
+        .children(handles)
+        .on_drag_move(move |moved: &DragMoveEvent<BorderDrag>, window, cx| {
+            let drag = moved.drag(cx);
+            if drag.area != area.entity_id() {
+                return;
+            }
+            let (sizes, cursor) = drag.compute(moved.event.position);
+            apply_drag(sizes, cursor, &area, window, cx);
+        })
+}
+
 pub(crate) fn border_layer(
     area: &Entity<DockArea>,
     least: &HashMap<PanelId, Size<Pixels>>,
@@ -240,20 +272,11 @@ pub(crate) fn border_layer(
     let mut found = Vec::new();
     borders(tree.root(), middle_bounds(dock), least, &mut found);
     let corner = dock.bounds().origin;
-    let covering = |at: Bounds<Pixels>| {
-        let at = at - corner;
-        div()
-            .absolute()
-            .left(at.origin.x)
-            .top(at.origin.y)
-            .w(at.size.width)
-            .h(at.size.height)
-    };
 
     let crossings = crossings(&found);
     let lines = found.into_iter().enumerate().map(|(ix, border)| {
         let area = area.clone();
-        covering(border.reach())
+        covering(border.reach(), corner)
             .id(("hikari-border", ix))
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 if event.click_count == 2 {
@@ -272,29 +295,16 @@ pub(crate) fn border_layer(
                 borders,
                 cursor: CursorStyle::AllScroll,
             };
-            covering(Bounds::new(at, size(px(0.0), px(0.0))).dilate(REACH))
-                .id(("hikari-border-crossing", ix))
-                .occlude()
-                .cursor(CursorStyle::AllScroll)
-                .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView))
+            covering(
+                Bounds::new(at, size(px(0.0), px(0.0))).dilate(REACH),
+                corner,
+            )
+            .id(("hikari-border-crossing", ix))
+            .occlude()
+            .cursor(CursorStyle::AllScroll)
+            .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView))
         });
-    let moved_area = area.clone();
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .children(lines)
-            .children(handles)
-            .on_drag_move(move |moved: &DragMoveEvent<BorderDrag>, window, cx| {
-                let drag = moved.drag(cx);
-                if drag.area != moved_area.entity_id() {
-                    return;
-                }
-                let (sizes, cursor) = drag.compute(moved.event.position);
-                apply_drag(sizes, cursor, &moved_area, window, cx);
-            }),
-    )
+    Some(drag_surface(area, lines, handles))
 }
 
 pub(crate) fn exposed_border_layer(
@@ -321,15 +331,6 @@ pub(crate) fn exposed_border_layer(
     if found.is_empty() {
         return None;
     }
-    let covering = |at: Bounds<Pixels>| {
-        let at = at - corner;
-        div()
-            .absolute()
-            .left(at.origin.x)
-            .top(at.origin.y)
-            .w(at.size.width)
-            .h(at.size.height)
-    };
 
     let crossings = crossings(&found);
     let lines = found.into_iter().enumerate().map(|(ix, border)| {
@@ -347,7 +348,7 @@ pub(crate) fn exposed_border_layer(
             borders: vec![border.clone()],
             cursor,
         };
-        covering(border.band())
+        covering(border.band(), corner)
             .id(("hikari-exposed-border", ix))
             .occlude()
             .cursor(cursor)
@@ -381,31 +382,18 @@ pub(crate) fn exposed_border_layer(
                 borders,
                 cursor: CursorStyle::AllScroll,
             };
-            covering(Bounds::new(at, size(px(0.0), px(0.0))).dilate(REACH))
-                .id(("hikari-exposed-border-crossing", ix))
-                .occlude()
-                .cursor(CursorStyle::AllScroll)
-                .on_drag(drag, move |drag, _, window, cx| {
-                    let (sizes, cursor) = drag.compute(window.mouse_position());
-                    apply_drag(sizes, cursor, &area_for_drag, window, cx);
-                    cx.new(|_| EmptyView)
-                })
+            covering(
+                Bounds::new(at, size(px(0.0), px(0.0))).dilate(REACH),
+                corner,
+            )
+            .id(("hikari-exposed-border-crossing", ix))
+            .occlude()
+            .cursor(CursorStyle::AllScroll)
+            .on_drag(drag, move |drag, _, window, cx| {
+                let (sizes, cursor) = drag.compute(window.mouse_position());
+                apply_drag(sizes, cursor, &area_for_drag, window, cx);
+                cx.new(|_| EmptyView)
+            })
         });
-    let moved_area = area.clone();
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .children(lines)
-            .children(handles)
-            .on_drag_move(move |moved: &DragMoveEvent<BorderDrag>, window, cx| {
-                let drag = moved.drag(cx);
-                if drag.area != moved_area.entity_id() {
-                    return;
-                }
-                let (sizes, cursor) = drag.compute(moved.event.position);
-                apply_drag(sizes, cursor, &moved_area, window, cx);
-            }),
-    )
+    Some(drag_surface(area, lines, handles))
 }

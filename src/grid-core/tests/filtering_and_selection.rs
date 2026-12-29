@@ -4,17 +4,14 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+use common::{load, select};
+use hikari_document::{DocumentSession, Selection};
 use hikari_grid_core::{
     FilterSettings, GridColumn, GridSelection, HiddenBlockKind, LineFilterModel, LineTableModel,
-    MadeRow, MadeRun, ShownRow, filter_by, filter_lines, hidden_block_after, hide_selected_lines,
-    is_filtered, toggle_hidden_block,
+    MadeRow, MadeRun, ShownRow, filter_by, filter_lines, hide_selected_lines, is_filtered,
+    toggle_hidden_block,
 };
 use hikari_subtitle::{LineId, LineVisibility, SharedLine};
-
-fn load(text: &str) -> SubtitleDocument {
-    common::load(text)
-}
 
 const FOUR: &str = "\
 [V4+ Styles]
@@ -39,15 +36,6 @@ fn hidden_str(session: &DocumentSession) -> String {
             LineVisibility::VisibleBlock => 'b',
         })
         .collect()
-}
-
-fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
-    session.set_selection(Selection {
-        active: Some(active),
-        selected: lines.iter().copied().collect(),
-        anchor: Some(active),
-        extent: None,
-    });
 }
 
 #[test]
@@ -106,20 +94,14 @@ fn hidden_blocks_open_and_close_from_the_line_before_them() {
     select(&mut session, &[b, c], b);
     hide_selected_lines(&mut session, None).expect("hide b,c");
     assert_eq!(hidden_str(&session), "vhhv");
-    assert_eq!(
-        hidden_block_after(session.document(), 0),
-        HiddenBlockKind::Hidden
-    );
-    assert_eq!(
-        hidden_block_after(session.document(), 3),
-        HiddenBlockKind::None
-    );
+    let mut model = LineTableModel::new();
+    model.set_document(session.document(), None);
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
+    assert_eq!(model.block_mark(3), HiddenBlockKind::None);
     toggle_hidden_block(&mut session, 0).expect("open block");
     assert_eq!(hidden_str(&session), "vbbv");
-    assert_eq!(
-        hidden_block_after(session.document(), 0),
-        HiddenBlockKind::Revealed
-    );
+    model.set_document(session.document(), None);
+    assert_eq!(model.block_mark(0), HiddenBlockKind::Revealed);
     assert!(is_filtered(session.document()));
     toggle_hidden_block(&mut session, 0).expect("close block");
     assert_eq!(hidden_str(&session), "vhhv");
@@ -127,10 +109,8 @@ fn hidden_blocks_open_and_close_from_the_line_before_them() {
     select(&mut session, &[d], d);
     hide_selected_lines(&mut session, None).expect("hide d");
     assert_eq!(hidden_str(&session), "vbbh");
-    assert_eq!(
-        hidden_block_after(session.document(), 2),
-        HiddenBlockKind::Hidden
-    );
+    model.set_document(session.document(), None);
+    assert_eq!(model.block_mark(2), HiddenBlockKind::Hidden);
 }
 
 #[test]
@@ -367,10 +347,6 @@ fn collapsed_groups_do_not_produce_filter_hidden_block_marks_and_count_members()
     assert_eq!(model.group_member_count(5), 1);
     for row in 0..model.row_count() {
         assert_eq!(model.block_mark(row), HiddenBlockKind::None);
-        assert_eq!(
-            hidden_block_after(&grouped_only, row as isize),
-            HiddenBlockKind::None
-        );
     }
 
     let mixed = load(
@@ -388,9 +364,7 @@ fn collapsed_groups_do_not_produce_filter_hidden_block_marks_and_count_members()
     assert_eq!(model.header_block(), HiddenBlockKind::Hidden);
     assert!(model.group_closed(1));
     assert_eq!(model.block_mark(1), HiddenBlockKind::None);
-    assert_eq!(hidden_block_after(&mixed, 1), HiddenBlockKind::None);
     assert_eq!(model.block_mark(3), HiddenBlockKind::Hidden);
-    assert_eq!(hidden_block_after(&mixed, 3), HiddenBlockKind::Hidden);
 
     let adjacent = load(
         "[Events]\n\
@@ -407,33 +381,17 @@ fn collapsed_groups_do_not_produce_filter_hidden_block_marks_and_count_members()
     assert!(model.is_filtered());
     assert!(model.group_closed(0));
     assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
-    assert_eq!(
-        hidden_block_after(session.document(), 0),
-        HiddenBlockKind::Hidden
-    );
 
     toggle_hidden_block(&mut session, 0).expect("reveal adjacent filter block");
     assert_eq!(hidden_str(&session), "vhhbbv");
     model.set_document(session.document(), None);
     assert!(model.group_closed(0));
     assert_eq!(model.block_mark(0), HiddenBlockKind::Revealed);
-    assert_eq!(
-        hidden_block_after(session.document(), 0),
-        HiddenBlockKind::Revealed
-    );
     assert_eq!(model.block_mark(3), HiddenBlockKind::None);
-    assert_eq!(
-        hidden_block_after(session.document(), 3),
-        HiddenBlockKind::None
-    );
 
     toggle_hidden_block(&mut session, 0).expect("re-hide adjacent filter block");
     assert_eq!(hidden_str(&session), "vhhhhv");
     model.set_document(session.document(), None);
     assert!(model.group_closed(0));
     assert_eq!(model.block_mark(0), HiddenBlockKind::Hidden);
-    assert_eq!(
-        hidden_block_after(session.document(), 0),
-        HiddenBlockKind::Hidden
-    );
 }

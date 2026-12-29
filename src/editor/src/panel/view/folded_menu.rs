@@ -15,7 +15,7 @@ const ALIGNMENT: &str = "editor.folded.alignment";
 const TAG_BUTTON: &str = "editor.folded.tagButton";
 const ADD_TAG_BUTTON: &str = "editor.folded.addTagButton";
 
-const TRANSLATION_TOOLS: [(&str, &str, &str, &str); 3] = [
+pub(super) const TRANSLATION_TOOLS: [(&str, &str, &str, &str); 3] = [
     (
         "pasteAllToTranslation",
         "paste-translation",
@@ -125,13 +125,9 @@ impl EditorPanel {
             let mut rows: Vec<MenuItem> = (0..self.tag_buttons.count())
                 .filter_map(|index| Some((index, self.tag_buttons.button(index)?)))
                 .map(|(index, button)| {
-                    let name = if button.name.is_empty() {
-                        &button.tag
-                    } else {
-                        &button.name
-                    };
+                    let name = tag_button_accessible_name(button).to_owned();
                     let action = format!("EDITBOX_TAG_BUTTON{}", index + 1);
-                    row(TAG_BUTTON, &button.icon, name.clone().into(), &action)
+                    row(TAG_BUTTON, &button.icon, name.into(), &action)
                         .args(json!(index))
                         .into()
                 })

@@ -1,4 +1,4 @@
-use crate::attachments::{AttachmentKind, encode_ass_attachment};
+use crate::attachments::{AttachmentKind, encode_ass_attachment, record_text};
 use crate::chunked::{ChunkSet, Chunked};
 use crate::fxhash::{FxBuildHasher, FxHashMap, FxHashSet};
 use crate::line::{Line, LineFields, LineId, SharedLine, same_line};
@@ -8,6 +8,7 @@ use crate::records::{
     OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
     SubtitleFormat,
 };
+use crate::style::trim;
 use crate::time::FrameRate;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -155,22 +156,12 @@ fn header_end<L: Clone>(section: &Section<L>) -> usize {
     section.header_span.as_ref().map_or(0, span_end)
 }
 
-fn record_span<L: LineFields>(record: &Record<L>) -> SourceSpan {
-    match record {
-        Record::Line(line) => line.span(),
-        Record::Style(r) => r.span,
-        Record::Property(r) => r.span,
-        Record::Format(r) => r.span,
-        Record::Opaque(r) => r.span,
-    }
-}
-
 fn end_of_record<L: LineFields + Clone>(section: &Section<L>, count: usize) -> usize {
     section
         .records
         .iter()
         .take(count)
-        .map(|r| span_end(&record_span(r)))
+        .map(|r| span_end(&r.span()))
         .fold(header_end(section), usize::max)
 }
 
@@ -203,13 +194,6 @@ fn is_project_garbage<L: Clone>(section: &Section<L>) -> bool {
         && section
             .header
             .eq_ignore_ascii_case(b"[aegisub project garbage]")
-}
-
-fn trim(s: &[u8]) -> &[u8] {
-    let space = |c: &u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c);
-    let start = s.iter().position(|c| !space(c)).unwrap_or(s.len());
-    let end = s.iter().rposition(|c| !space(c)).map_or(start, |i| i + 1);
-    &s[start..end.max(start)]
 }
 
 fn new_section<L: Clone>(kind: SectionKind, header: &[u8]) -> Section<L> {
@@ -783,7 +767,7 @@ impl<L: LinePayload> Document<L> {
                 (None, Some((s, r))) => sections[s]
                     .records
                     .get(r)
-                    .map(record_span)
+                    .map(Record::span)
                     .unwrap_or_default(),
                 (None, None) => SourceSpan::default(),
             }
@@ -1131,14 +1115,7 @@ impl<L: LinePayload> Document<L> {
             }
         };
         let section = &self.parts.sections[s];
-        let at = section
-            .records
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| self.garbage_property(r).is_some())
-            .map(|(i, _)| i + 1)
-            .last()
-            .unwrap_or(0);
+        let at = last_index_where(&section.records, |r| self.garbage_property(r).is_some());
         let offset = end_of_record(section, at);
         self.parts.sections[s].records.insert(
             at,
@@ -1416,19 +1393,8 @@ impl<L: LinePayload> Document<L> {
         true
     }
 
-    fn record_text<'a>(&'a self, record: &'a Record<L>) -> &'a [u8] {
-        if let Record::Opaque(OpaqueRecord {
-            inserted: Some(text),
-            ..
-        }) = record
-        {
-            return text;
-        }
-        self.source_of(&record_span(record))
-    }
-
     fn blank_record(&self, record: &Record<L>) -> bool {
-        trim_blank(self.record_text(record)).is_empty()
+        trim_blank(record_text(&self.parts, record)).is_empty()
     }
 
     fn merge_continuations(&mut self) {
@@ -1534,7 +1500,7 @@ impl<L: LinePayload> Document<L> {
             let header = std::iter::once(section.header.as_slice())
                 .filter(|_| section.continues_attachment());
             count += header
-                .chain(section.records.iter().map(|r| self.record_text(r)))
+                .chain(section.records.iter().map(|r| record_text(&self.parts, r)))
                 .filter(|text| trim_blank(text).starts_with(kind.entry_prefix()))
                 .count();
         }
@@ -1553,7 +1519,9 @@ impl<L: LinePayload> Document<L> {
             let starts: Vec<usize> = records
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| trim_blank(self.record_text(r)).starts_with(kind.entry_prefix()))
+                .filter(|(_, r)| {
+                    trim_blank(record_text(&self.parts, r)).starts_with(kind.entry_prefix())
+                })
                 .map(|(r, _)| r)
                 .collect();
             if index >= seen + starts.len() {
@@ -1581,7 +1549,7 @@ impl<L: LinePayload> Document<L> {
     }
 }
 
-fn trim_blank(s: &[u8]) -> &[u8] {
+pub(crate) fn trim_blank(s: &[u8]) -> &[u8] {
     let blank = |c: &u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n');
     let start = s.iter().position(|c| !blank(c)).unwrap_or(s.len());
     let end = s.iter().rposition(|c| !blank(c)).map_or(start, |i| i + 1);

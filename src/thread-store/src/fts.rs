@@ -1,3 +1,4 @@
+use hikari_document::atomic_write;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -240,7 +241,7 @@ fn parse_query_clauses(query: &str) -> Vec<QueryClause> {
     clauses
 }
 
-fn clip_chars(text: &str, max_chars: usize) -> String {
+pub(crate) fn clip_chars(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
     let mut prev_space = false;
     let mut count = 0usize;
@@ -509,7 +510,7 @@ impl FtsIndex {
             docs,
         };
         if let Ok(bytes) = serde_json::to_vec(&cache)
-            && crate::atomic_write(&folder.join(FTS_FILE), &bytes).is_ok()
+            && atomic_write(&folder.join(FTS_FILE), &bytes, None).is_ok()
         {
             self.dirty = false;
         }

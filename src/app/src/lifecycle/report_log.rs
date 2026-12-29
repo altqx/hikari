@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui::{App, Global};
 use hikari_crash_report::{LogSeverity as ReportSeverity, Window};
+use hikari_grid_core::folds::without_override_blocks;
 use hikari_panel_workspace::{LogEntry, LogSeverity, watch_app_log};
 use hikari_shell::{WorkspaceChanged, WorkspaceEntity, WorkspaceHandle};
 
@@ -103,28 +104,14 @@ fn texts(workspace: &WorkspaceEntity, cx: &App) -> Vec<String> {
     for line in sessions.flat_map(|session| session.document().lines()) {
         for body in [line.text.as_slice(), line.translation()] {
             let text = String::from_utf8_lossy(body).into_owned();
-            let plain = without_tags(&text);
-            if plain != text {
-                texts.push(plain);
+            let plain = without_override_blocks(text.as_bytes());
+            if plain != text.as_bytes() {
+                texts.push(String::from_utf8_lossy(&plain).into_owned());
             }
             texts.push(text);
         }
     }
     texts
-}
-
-fn without_tags(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find('{') {
-        let Some(close) = rest[open..].find('}') else {
-            break;
-        };
-        plain.push_str(&rest[..open]);
-        rest = &rest[open + close + 1..];
-    }
-    plain.push_str(rest);
-    plain
 }
 
 struct ReportLog {

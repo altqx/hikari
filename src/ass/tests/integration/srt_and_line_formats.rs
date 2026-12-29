@@ -1,5 +1,4 @@
-use std::path::PathBuf;
-
+use super::ass_load_save::{approved_fixture, read_repo_file};
 use hikari_ass::{
     apply_frame_rate, encode_line_format, encode_srt, load_line_formats, load_srt,
     srt_time_milliseconds, srt_time_text,
@@ -8,23 +7,6 @@ use hikari_subtitle::{Document, DocumentTime, FrameRate, Provenance, SharedLine,
 
 const LF_SRT: &[u8] =
     b"1\n00:00:01,000 --> 00:00:02,500\nHello\nworld\n\n2\n00:00:03,000 --> 00:00:04,000\nSecond\n";
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src/")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
-}
-
-fn read_repo_file(rel: &str) -> Vec<u8> {
-    std::fs::read(repo_root().join(rel)).unwrap_or_else(|e| panic!("read {rel}: {e}"))
-}
-
-fn approved_fixture(name: &str) -> Vec<u8> {
-    read_repo_file(&format!("docs/fixtures/approved-departures/inputs/{name}"))
-}
 
 #[test]
 fn srt_load_cues_numbers_times_and_joined_text() {

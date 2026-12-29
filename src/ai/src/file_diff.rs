@@ -30,25 +30,6 @@ pub struct FileDiff {
     pub shown: Vec<FileDiffLine>,
 }
 
-fn lines_of(mut text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    while !text.is_empty() {
-        match text.find('\n') {
-            Some(end) => {
-                let line = text[..end].strip_suffix('\r').unwrap_or(&text[..end]);
-                out.push(line);
-                text = &text[end + 1..];
-            }
-            None => {
-                let line = text.strip_suffix('\r').unwrap_or(text);
-                out.push(line);
-                break;
-            }
-        }
-    }
-    out
-}
-
 fn edit_script(a: &[&str], b: &[&str]) -> Option<Vec<FileDiffKind>> {
     let n = a.len() as isize;
     let m = b.len() as isize;
@@ -132,8 +113,8 @@ pub fn file_diff(before: Option<&[u8]>, after: &[u8], context: usize) -> FileDif
     else {
         return out;
     };
-    let a = lines_of(old_str);
-    let b = lines_of(after_str);
+    let a: Vec<&str> = old_str.lines().collect();
+    let b: Vec<&str> = after_str.lines().collect();
     let Some(script) = edit_script(&a, &b) else {
         return out;
     };

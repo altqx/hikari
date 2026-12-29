@@ -172,8 +172,7 @@ local function hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
   return hk_seed_core(scope, gl, gh, nseed, nid, kind, ol, syl1, ch1, furi1, loops)
 end
 
-function hk_rand_e(scope, gl, gh, nseed, nid, e, lo, hi, step)
-  local l, h = hk_seed_core(scope, gl, gh, nseed, nid, e.kind, e.ol, e.syl + 1, e.ch + 1, e.furi + 1, e.loops)
+local function hk_rand_draw(lo, hi, step, l, h)
   local u = unit64(l, h)
   if step > 0 then
     local steps = floor((hi - lo) / step)
@@ -182,8 +181,7 @@ function hk_rand_e(scope, gl, gh, nseed, nid, e, lo, hi, step)
   return lo + u * (hi - lo)
 end
 
-function hk_particle_e(scope, gl, gh, nseed, nid, e, idx, area, w, ht)
-  local l, h = hk_seed_core(scope, gl, gh, nseed, nid, e.kind, e.ol, e.syl + 1, e.ch + 1, e.furi + 1, e.loops)
+local function hk_particle_draw(idx, area, w, ht, l, h)
   local jl, jh = i64(idx)
   l, h = mix64(l, h, jl, jh)
   local al, ah = mix64(l, h, 1, 0)
@@ -198,6 +196,14 @@ function hk_particle_e(scope, gl, gh, nseed, nid, e, idx, area, w, ht)
     ox, oy = (a - 0.5) * w, (bv - 0.5) * ht
   end
   return floor(ox * 1000 + 0.5) / 1000, floor(oy * 1000 + 0.5) / 1000, unit64(rl, rh)
+end
+
+function hk_rand_e(scope, gl, gh, nseed, nid, e, lo, hi, step)
+  return hk_rand_draw(lo, hi, step, hk_seed_core(scope, gl, gh, nseed, nid, e.kind, e.ol, e.syl + 1, e.ch + 1, e.furi + 1, e.loops))
+end
+
+function hk_particle_e(scope, gl, gh, nseed, nid, e, idx, area, w, ht)
+  return hk_particle_draw(idx, area, w, ht, hk_seed_core(scope, gl, gh, nseed, nid, e.kind, e.ol, e.syl + 1, e.ch + 1, e.furi + 1, e.loops))
 end
 
 function hk_round_cs(ms)
@@ -220,32 +226,10 @@ function hk_hl(b, s)
 end
 
 function hk_rand(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops, lo, hi, step)
-  local l, h = hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
-  local u = unit64(l, h)
-  if step > 0 then
-    local steps = floor((hi - lo) / step)
-    return lo + floor(u * (steps + 1)) * step
-  end
-  return lo + u * (hi - lo)
+  return hk_rand_draw(lo, hi, step, hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops))
 end
 
 function hk_particle(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops, idx, area, w, ht, part)
-  local l, h = hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops)
-  local jl, jh = i64(idx)
-  l, h = mix64(l, h, jl, jh)
-  if part == 3 then
-    local rl, rh = mix64(l, h, 3, 0)
-    return unit64(rl, rh)
-  end
-  local al, ah = mix64(l, h, 1, 0)
-  local bl, bh = mix64(l, h, 2, 0)
-  local a, bv = unit64(al, ah), unit64(bl, bh)
-  local v
-  if area == 1 then
-    local r, turn = sqrt(a), 2 * pi * bv
-    v = part == 1 and (w / 2 * r * cos(turn)) or (ht / 2 * r * sin(turn))
-  else
-    v = part == 1 and ((a - 0.5) * w) or ((bv - 0.5) * ht)
-  end
-  return floor(v * 1000 + 0.5) / 1000
+  local ox, oy, rnd = hk_particle_draw(idx, area, w, ht, hk_seed(scope, gl, gh, nseed, nid, kind, ol, b, s, sl, loops))
+  return part == 3 and rnd or part == 1 and ox or oy
 end

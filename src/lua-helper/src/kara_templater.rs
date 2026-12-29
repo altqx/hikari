@@ -1,7 +1,8 @@
-use crate::dialog::value_as_string;
+use crate::dialog::{value_as_number, value_as_string};
 use crate::karaskel_tables::{
-    Head, HelperLayoutMeasurer, drop_added_furigana, lay_line, push_karaskel_head,
-    push_karaskel_line, staged_layout,
+    Head, HelperLayoutMeasurer, cancelled, copy_table, debug_out, drop_added_furigana, lay_line,
+    number_field as field_number, push_karaskel_head, push_karaskel_line, staged_layout,
+    string_field as field_string,
 };
 use crate::runtime::{SharedState, lift_plain, wrap_plain};
 use crate::subs::{
@@ -9,7 +10,7 @@ use crate::subs::{
     slow_error,
 };
 use hikari_automation::karaoke_layout::{
-    CharSplit, KaraOkUnits, KaraUnit, Layout, chars_of, is_blank_text,
+    CharSplit, KaraOkUnits, KaraUnit, Layout, chars_of, is_blank_text, kara_ok_units,
 };
 use hikari_automation::karaoke_templates::{
     At, DEFAULT_LUA_TIMEOUT, Evaluated, EvaluatedKind, LUA_TIMEOUT_MS_KEY, MAX_LUA_TIMEOUT,
@@ -58,26 +59,6 @@ fn lua_error_text(err: &Error) -> String {
     }
 }
 
-fn value_as_number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Integer(i) => Some(*i as f64),
-        Value::Number(f) => Some(*f),
-        Value::String(s) => s.to_string_lossy().trim().parse::<f64>().ok(),
-        _ => None,
-    }
-}
-
-fn field_number(table: &Table, name: &str) -> Result<f64> {
-    let v: Value = table.get(name)?;
-    value_as_number(&v).ok_or_else(|| {
-        Error::runtime(format!(
-            "attempt to perform arithmetic on field '{}' (a {} value)",
-            name,
-            v.type_name()
-        ))
-    })
-}
-
 fn field_kt_value(table: &Table, name: &str) -> Result<Option<KtValue>> {
     let v: Value = table.get(name)?;
     Ok(match v {
@@ -99,20 +80,6 @@ fn field_concatenated(table: &Table, name: &str) -> Result<String> {
     })
 }
 
-fn field_string(table: &Table, name: &str) -> Result<String> {
-    let v: Value = table.get(name)?;
-    Ok(value_as_string(&v).unwrap_or_default())
-}
-
-fn copy_table(lua: &Lua, source: &Table) -> Result<Table> {
-    let out = lua.create_table()?;
-    for pair in source.pairs::<Value, Value>() {
-        let (k, v) = pair?;
-        out.set(k, v)?;
-    }
-    Ok(out)
-}
-
 fn lua_tostring(lua: &Lua, v: &Value) -> Result<String> {
     let tostring: Function = lua.globals().get("tostring")?;
     let res: Value = tostring.call(v.clone())?;
@@ -124,13 +91,6 @@ fn gettext(lua: &Lua, text: &str) -> Result<String> {
     let f: Function = aegisub.get("gettext")?;
     let res: Value = f.call(text)?;
     Ok(value_as_string(&res).unwrap_or_else(|| text.to_owned()))
-}
-
-fn debug_out(lua: &Lua, level: i32, text: &str) -> Result<()> {
-    let aegisub: Table = lua.globals().get("aegisub")?;
-    let debug: Table = aegisub.get("debug")?;
-    let out: Function = debug.get("out")?;
-    out.call::<()>((i64::from(level), text))
 }
 
 fn progress_set(lua: &Lua, percent: f64) -> Result<()> {
@@ -145,13 +105,6 @@ fn progress_task(lua: &Lua, task: &str) -> Result<()> {
     let progress: Table = aegisub.get("progress")?;
     let f: Function = progress.get("task")?;
     f.call::<()>(task)
-}
-
-fn cancelled(lua: &Lua) -> Result<bool> {
-    let aegisub: Table = lua.globals().get("aegisub")?;
-    let progress: Table = aegisub.get("progress")?;
-    let f: Function = progress.get("is_cancelled")?;
-    f.call::<bool>(())
 }
 
 fn set_undo_point(lua: &Lua) -> Result<()> {
@@ -669,19 +622,6 @@ fn json_number(x: f64) -> String {
     out
 }
 
-fn trim_ascii_whitespace(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
-        start += 1;
-    }
-    let mut end = bytes.len();
-    while end > start && bytes[end - 1].is_ascii_whitespace() {
-        end -= 1;
-    }
-    &s[start..end]
-}
-
 fn line_key(l: &MacroDialogueLine) -> String {
     format!(
         "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
@@ -690,13 +630,13 @@ fn line_key(l: &MacroDialogueLine) -> String {
         l.start_ms,
         l.end_ms,
         l.style,
-        trim_ascii_whitespace(&l.actor),
+        l.actor.trim_ascii(),
         l.margin_l,
         l.margin_r,
         l.margin_v,
-        trim_ascii_whitespace(&l.effect),
-        trim_ascii_whitespace(&l.text),
-        trim_ascii_whitespace(&l.translation),
+        l.effect.trim_ascii(),
+        l.text.trim_ascii(),
+        l.translation.trim_ascii(),
     )
 }
 
@@ -1154,7 +1094,7 @@ impl<'a> Run<'a> {
             let _ = writeln!(message, "{kind} Line: {number}");
         }
         message.push('\n');
-        debug_out(self.lua, level, &message)
+        debug_out(self.lua, i64::from(level), &message)
     }
 
     fn spend(&mut self, t: &TemplateRef, since: Instant, generated: i32) {
@@ -1170,31 +1110,29 @@ impl<'a> Run<'a> {
         self.shared.subs.staged.borrow().size() as i32
     }
 
-    fn dialogue_at(&self, index: i32) -> Option<MacroDialogueLine> {
+    fn read_dialogue<T>(
+        &self,
+        index: i32,
+        read: impl FnOnce(&MacroDialogueLine) -> T,
+    ) -> Option<T> {
         let staged = self.shared.subs.staged.borrow();
         let first = (staged.lists.info.len() + staged.lists.styles.len()) as i32 + 1;
         if index < first || index >= first + staged.dialogue_len() as i32 {
             return None;
         }
-        Some(staged.dialogue((index - first) as usize).clone())
+        Some(read(staged.dialogue((index - first) as usize)))
+    }
+
+    fn dialogue_at(&self, index: i32) -> Option<MacroDialogueLine> {
+        self.read_dialogue(index, MacroDialogueLine::clone)
     }
 
     fn is_karaoke_at(&self, index: i32) -> bool {
-        let staged = self.shared.subs.staged.borrow();
-        let first = (staged.lists.info.len() + staged.lists.styles.len()) as i32 + 1;
-        if index < first || index >= first + staged.dialogue_len() as i32 {
-            return false;
-        }
-        is_karaoke(staged.dialogue((index - first) as usize))
+        self.read_dialogue(index, is_karaoke).unwrap_or(false)
     }
 
     fn is_generated_at(&self, index: i32) -> bool {
-        let staged = self.shared.subs.staged.borrow();
-        let first = (staged.lists.info.len() + staged.lists.styles.len()) as i32 + 1;
-        if index < first || index >= first + staged.dialogue_len() as i32 {
-            return false;
-        }
-        is_generated(staged.dialogue((index - first) as usize))
+        self.read_dialogue(index, is_generated).unwrap_or(false)
     }
 
     fn collect_head(&mut self) -> Result<()> {
@@ -2341,7 +2279,8 @@ impl<'a> Run<'a> {
                     CharSplit::Graphemes
                 };
                 let mut measurer = HelperLayoutMeasurer::new(self.shared);
-                let units = self.layout.as_ref().expect("layout created").kara_ok_units(
+                let units = kara_ok_units(
+                    self.layout.as_ref().expect("layout created"),
                     &layout_line,
                     split,
                     &mut measurer,
@@ -2932,14 +2871,15 @@ pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {
         Ok(false)
     })?;
 
-    shared.register_builtin_macro(
+    shared.register_macro(
         lua,
         gettext(lua, "Apply karaoke template")?,
         gettext(lua, "Applies karaoke effects from templates")?,
         apply_all,
         Some(validate_all),
+        None,
     )?;
-    shared.register_builtin_macro(
+    shared.register_macro(
         lua,
         gettext(lua, "Apply karaoke template to selected lines")?,
         gettext(
@@ -2948,9 +2888,10 @@ pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {
         )?,
         apply_selected,
         Some(validate_selected),
+        None,
     )?;
     // MUST KILL: the name stays English so Export as and Export Filters lines find it in every language.
-    shared.register_builtin_filter(
+    shared.register_filter(
         lua,
         "Karaoke template".to_owned(),
         gettext(
@@ -2959,6 +2900,7 @@ pub(crate) fn load(lua: &Lua, shared: &SharedState) -> Result<()> {
         )?,
         2000,
         apply_on_export,
+        None,
     )?;
     Ok(())
 }

@@ -1,7 +1,8 @@
 use crate::center_times::centered_time;
 use crate::retime::{US_PER_MS, micro_dvd_frame, micro_dvd_rate, ms_of, zero_it};
-use crate::timebase::LegacyTimebase;
+use hikari_ass::legacy::atoi_saturating;
 use hikari_document::{Command, CommandRefusal, DocumentSession};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{
     DocumentTime, LineId, Record, SectionKind, SharedLine, SubtitleFormat, TimeField,
 };
@@ -615,7 +616,7 @@ pub fn plan_shift(
     let doc = session.document();
     let empty_tb = LegacyTimebase::default();
     let timebase = context.timebase.unwrap_or(&empty_tb);
-    let exact = timebase.is_exact();
+    let exact = timebase.exact();
     if s.by_frames && !exact {
         return Err(ShiftProblem::NoExactTimebase.into());
     }
@@ -1273,31 +1274,6 @@ pub fn shift_profile_name(text: &str) -> &str {
         .map_or(text, |(name, _)| name)
 }
 
-fn c_atoi_str(s: &str) -> i32 {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
-        i += 1;
-    }
-    let mut sign = 1_i64;
-    if i < bytes.len() {
-        if bytes[i] == b'-' {
-            sign = -1;
-            i += 1;
-        } else if bytes[i] == b'+' {
-            i += 1;
-        }
-    }
-    let mut value = 0_i64;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        value = value
-            .saturating_mul(10)
-            .saturating_add(i64::from(bytes[i] - b'0'));
-        i += 1;
-    }
-    (value * sign).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
 pub fn apply_shift_profile(text: &str, mut s: ShiftTimesSettings) -> ShiftTimesSettings {
     let Some((_, values)) = text.split_once(SHIFT_PROFILE_VALUES) else {
         return s;
@@ -1305,7 +1281,7 @@ pub fn apply_shift_profile(text: &str, mut s: ShiftTimesSettings) -> ShiftTimesS
     let (before_styles, from_styles) = values.split_once(" StylesText: ").unwrap_or((values, ""));
     let mut fields = before_styles.split(' ').step_by(2);
     if let Some(v) = fields.next() {
-        s.time_ms = c_atoi_str(v);
+        s.time_ms = atoi_saturating(v.as_bytes());
     }
     if let Some(v) = fields.next() {
         s.forward = v == "1";
@@ -1326,7 +1302,7 @@ pub fn apply_shift_profile(text: &str, mut s: ShiftTimesSettings) -> ShiftTimesS
         s.move_to_audio_time = v == "1";
     }
     if let Some(v) = fields.next() {
-        s.which_lines = c_atoi_str(v);
+        s.which_lines = atoi_saturating(v.as_bytes());
     }
     let Some((styles, after_styles)) = from_styles.rsplit_once(" WhichTimes: ") else {
         return s;
@@ -1334,10 +1310,10 @@ pub fn apply_shift_profile(text: &str, mut s: ShiftTimesSettings) -> ShiftTimesS
     s.styles = styles.as_bytes().to_vec();
     let mut fields = after_styles.split(' ').step_by(2);
     if let Some(v) = fields.next() {
-        s.which_times = c_atoi_str(v);
+        s.which_times = atoi_saturating(v.as_bytes());
     }
     if let Some(v) = fields.next() {
-        s.correct_end_times = c_atoi_str(v);
+        s.correct_end_times = atoi_saturating(v.as_bytes());
     }
     s
 }

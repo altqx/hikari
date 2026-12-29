@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 
 import { sendRelayRequest, uploadRawFileHandle } from "../http";
 import { prefixTexts, sortedTools, usage } from "./cache";
@@ -118,22 +119,6 @@ function videoMetadataOf(part: VideoPart): Json | undefined {
     };
 }
 
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted)
-        return Promise.reject(signal.reason ?? new ProviderError("cancelled"));
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-            signal?.removeEventListener("abort", onAbort);
-            resolve();
-        }, ms);
-        const onAbort = () => {
-            clearTimeout(timer);
-            reject(signal?.reason ?? new ProviderError("cancelled"));
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-    });
-}
-
 function uploadEndpoint(baseUrl: string): string {
     const parsed = new URL(baseUrl);
     const cleanPath = parsed.pathname.replace(/^\/+|\/+$/g, "");
@@ -214,7 +199,7 @@ async function uploadGeminiMedia(
     uploadedFiles.push(name);
 
     const now = options.now ?? Date.now;
-    const sleep = options.sleep ?? defaultSleep;
+    const sleep = options.sleep ?? ((ms: number, abort?: AbortSignal) => setTimeout(ms, undefined, { signal: abort }));
     const deadline = now() + kGeminiPollTimeoutMs;
     const apiBase = options.config.baseUrl.replace(/\/+$/, "");
     while (state === "PROCESSING") {

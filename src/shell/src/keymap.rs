@@ -10,6 +10,7 @@ use hikari_hotkeys::{
     HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand, SavedScriptBinding,
     ScriptShortcutRegistry, UnusableMacro, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey,
     default_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict, same_chord,
+    split_accel_parts,
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{AutomationHotkey, HotkeyOverride, ids};
@@ -22,10 +23,10 @@ use crate::seams_adapters::I18nHandle;
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CustomShortcutKind, EDITOR_ORDER,
     FIRST_SCRIPT_HOTKEY_ID, GLOBAL_CLOSE_WINDOW_ID, GLOBAL_ORDER, GRID_FIRST_ID, GRID_ORDER,
-    HOTKEY_ACTIONS, HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_SYMBOLS_BY_ID, HOTKEY_WINDOWS,
-    HotkeyActionDef, HotkeyCapture, HotkeyDefaultDef, HotkeyKey, HotkeyWindow, LegacyMacroBinding,
-    LegacyScriptImport, MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID, NODE_GRAPH_ORDER,
-    ScriptCommandEntry, VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable, alias_of_legacy_name,
+    HOTKEY_ACTIONS, HOTKEY_FTL_IDS, HOTKEY_NAMES, HOTKEY_WINDOWS, HotkeyActionDef, HotkeyCapture,
+    HotkeyDefaultDef, HotkeyKey, HotkeyWindow, LegacyMacroBinding, LegacyScriptImport,
+    MAIN_DEFAULTS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID, NODE_GRAPH_ORDER, ScriptCommandEntry,
+    VIDEO_ORDER, VIDEO_PLAY_PAUSE_ID, accel_of_portable, alias_of_legacy_name,
     audio_default_hotkeys, display_shortcut, hotkey_actions, hotkey_ftl_id, hotkey_id_of,
     hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_ai_command_id,
     is_retired_hotkey, legacy_name_of, main_default_hotkeys, parse_legacy_script_hotkeys,
@@ -118,34 +119,6 @@ impl NormalizedKey {
             bytes,
         })
     }
-}
-
-fn split_accel_parts(accel: &str) -> (bool, bool, bool, bool, &str) {
-    let mut alt = false;
-    let mut ctrl = false;
-    let mut shift = false;
-    let mut meta = false;
-    let mut rest = accel.trim();
-
-    loop {
-        if let Some(after) = rest.strip_prefix("Alt-") {
-            alt = true;
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("Ctrl-") {
-            ctrl = true;
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("Shift-") {
-            shift = true;
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("Meta-") {
-            meta = true;
-            rest = after;
-        } else {
-            break;
-        }
-    }
-
-    (alt, ctrl, shift, meta, rest)
 }
 
 fn accel_key_to_gpui(key: &str) -> Option<String> {
@@ -571,21 +544,6 @@ impl Keymap {
         self.rebuild_dispatch();
     }
 
-    pub fn apply_automation_hotkeys(&mut self, macros: &[AutomationHotkey]) {
-        for m in macros {
-            let window =
-                HotkeyWindow::from_toml_table_name(&m.window).unwrap_or(HotkeyWindow::Global);
-            let action = format!("{SCRIPT_ACTION}{}", m.id);
-            let normalized = normalize_hotkey_accel(&m.shortcut);
-            if normalized.is_empty() {
-                self.remove_raw(window, &action);
-            } else {
-                self.insert_raw(window, &action, &normalized);
-            }
-        }
-        self.rebuild_dispatch();
-    }
-
     /// Replaces every `automation:*` binding atomically (dropping stale entries and empty-shortcut clear tombstones).
     pub fn replace_automation_hotkeys(&mut self, macros: &[AutomationHotkey]) {
         self.bindings
@@ -627,7 +585,8 @@ impl Keymap {
         self.rebuild_dispatch();
     }
 
-    /// The shortcut `ks` has in `scope` itself.
+    /// The command `scope` itself binds to `ks`, without falling back to
+    /// [`HotkeyWindow::Global`].
     pub fn own_shortcut(&self, scope: HotkeyWindow, ks: &Keystroke) -> Option<&str> {
         let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
         self.dispatch.get(&(scope, key)).map(String::as_str)
@@ -695,13 +654,6 @@ impl Keymap {
                     .filter(|action| shared(window, action))
             })
             .map(String::as_str)
-    }
-
-    /// The command `scope` itself binds to `ks`, without falling back to
-    /// [`HotkeyWindow::Global`].
-    pub fn resolve_in_scope(&self, scope: HotkeyWindow, ks: &Keystroke) -> Option<&str> {
-        let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
-        self.dispatch.get(&(scope, key)).map(String::as_str)
     }
 
     pub fn shortcut_for(&self, action: &str, preferred: Option<HotkeyWindow>) -> Option<&str> {
@@ -1178,44 +1130,7 @@ impl KeymapEntity {
         }
         self.scripts.resolve(&self.hotkey_map);
         self.rebuild_keymap_from_hotkey_map();
-
-        if let Some(settings) = self.settings.clone() {
-            let mut touched: BTreeSet<HotkeyKey> = BTreeSet::new();
-            touched.extend(before.keys().copied());
-            touched.extend(self.hotkey_map.keys().copied());
-            let mut changes = Vec::new();
-            for key in touched {
-                let prev = before.get(&key).map(|h| h.accel.as_str()).unwrap_or("");
-                let next = self
-                    .hotkey_map
-                    .get(&key)
-                    .map(|h| h.accel.as_str())
-                    .unwrap_or("");
-                if prev == next {
-                    continue;
-                }
-                let action = hotkey_symbol(key.id)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| key.id.to_string());
-                let def = default_hotkey(key);
-                let override_value = if next == def {
-                    None
-                } else {
-                    Some(next.to_owned())
-                };
-                changes.push((
-                    key.window.toml_table_name().to_owned(),
-                    action,
-                    override_value,
-                ));
-            }
-            if !changes.is_empty() {
-                settings.update(cx, |s, cx| {
-                    let _ = s.apply_hotkey_overrides(&changes, cx);
-                });
-            }
-        }
-
+        self.persist_hotkey_map_diff(&before, cx);
         self.emit_changed(cx);
         result
     }

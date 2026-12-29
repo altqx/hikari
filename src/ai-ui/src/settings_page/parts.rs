@@ -7,20 +7,16 @@ use gpui::{
 };
 use hikari_ai::settings_controller::DownloadState;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Button, ControlColours, ICON, ProgressBar, icon_element, rgba};
-use hikari_shell::{I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme};
+use hikari_shell::controls::{
+    Button, ControlColours, ICON, ProgressBar, ToolButton, icon_element, rgba,
+};
+use hikari_shell::{LayoutDirection, LocaleDirectionExt as _, active_theme, program_direction};
 
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) const BOX_RADIUS: f32 = 2.0;
 const STATUS_DOT: f32 = 8.0;
 pub(super) const NOTE_INSET: f32 = 24.0;
-
-pub(super) fn direction(cx: &App) -> LayoutDirection {
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).direction())
-        .unwrap_or(LayoutDirection::Ltr)
-}
 
 pub(super) fn tr_arg(cx: &App, id: &str, arg: &str) -> SharedString {
     let mut args = FluentArgs::new();
@@ -45,7 +41,7 @@ pub(super) fn tr_count(cx: &App, id: &str, count: usize) -> SharedString {
 pub(super) fn row(cx: &App) -> Div {
     div()
         .flex()
-        .flex_row_for(direction(cx))
+        .flex_row_for(program_direction(cx))
         .items_center()
         .gap(px(8.0))
         .w_full()
@@ -53,7 +49,7 @@ pub(super) fn row(cx: &App) -> Div {
 
 pub(super) fn indented(left: f32, cx: &App) -> Div {
     let text = div().w_full();
-    match direction(cx) {
+    match program_direction(cx) {
         LayoutDirection::Ltr => text.pl(px(left)),
         LayoutDirection::Rtl => text.pr(px(left)),
     }
@@ -94,6 +90,29 @@ pub(super) fn section(
                 .children(trailing),
         )
         .child(rows.flex().flex_col().w_full().gap(px(8.0)))
+}
+
+pub(super) fn edit_button(id: impl Into<ElementId>, cx: &App) -> ToolButton {
+    ToolButton::new(id, "edit", tr_cx(cx, "options-edit-62ea6522"))
+}
+
+pub(super) fn delete_button(id: impl Into<ElementId>, cx: &App) -> ToolButton {
+    ToolButton::new(id, "delete", tr_cx(cx, "options-delete"))
+}
+
+pub(super) fn form_box(title: SharedString, cx: &App) -> Div {
+    let c = ControlColours::active(cx);
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(8.0))
+        .p(px(11.0))
+        .bg(rgba(c.panel))
+        .border_1()
+        .border_color(rgba(c.accent))
+        .rounded(px(BOX_RADIUS))
+        .child(div().font_weight(FontWeight::BOLD).child(title))
 }
 
 pub(super) fn form_row(
@@ -214,9 +233,11 @@ pub(super) fn download_notice(
         .child(div().child(text));
     if download.active {
         let received = (download.received as f64 / 1_000_000.0).round() as u64;
-        let mut args = FluentArgs::new();
-        args.set("arg1", received.to_string());
-        args.set("arg2", megabytes(download.size).to_string());
+        let of_size = tr_args(
+            cx,
+            "options-of-mb",
+            &[&received.to_string(), &megabytes(download.size).to_string()],
+        );
         let fraction = download.received as f32 / download.size.max(1) as f32;
         column = column.child(
             row(cx)
@@ -225,11 +246,7 @@ pub(super) fn download_notice(
                         .w(px(180.0))
                         .child(ProgressBar::new("aiDownloadNoticeProgress", Some(fraction))),
                 )
-                .child(div().text_color(rgba(c.muted)).child(tr_fmt_cx(
-                    cx,
-                    "options-of-mb",
-                    &args,
-                ))),
+                .child(div().text_color(rgba(c.muted)).child(of_size)),
         );
     }
     if !buttons.is_empty() {

@@ -1,59 +1,10 @@
+use crate::TempDir;
 use hikari_settings::{
     Defaults, FileStorage, FileStore, SettingsStorage, ids, write_file_atomically,
 };
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-settings-store-test-{tag}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        if let Ok(entries) = fs::read_dir(&self.path) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if let Ok(meta) = fs::symlink_metadata(&p)
-                    && meta.is_file()
-                {
-                    let mut perms = meta.permissions();
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        perms.set_mode(0o600);
-                    }
-                    #[cfg(windows)]
-                    {
-                        #[allow(clippy::permissions_set_readonly_false)]
-                        perms.set_readonly(false);
-                    }
-                    let _ = fs::set_permissions(&p, perms);
-                }
-            }
-        }
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn a_file_that_cannot_be_written_is_written_later() {
@@ -106,69 +57,45 @@ fn a_hikari_ini_that_cannot_be_read_is_not_converted() {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         fs::write(&ini, "[profile]\naudio.volume=70\n").unwrap();
         fs::set_permissions(&ini, fs::Permissions::from_mode(0o000)).unwrap();
         if fs::File::open(&ini).is_ok() {
-            fs::set_permissions(&ini, fs::Permissions::from_mode(0o600)).unwrap();
             return;
         }
-        {
-            let mut storage = FileStorage::open(tmp.path());
-            assert!(!storage.converted());
-            assert_eq!(storage.problems().len(), 1);
-            assert_eq!(
-                storage.problems()[0]
-                    .file
-                    .file_name()
-                    .and_then(|n| n.to_str()),
-                Some("hikari.ini")
-            );
-            let delay = hikari_settings::find_setting(ids::AUDIO_DELAY).unwrap();
-            storage.write(delay, hikari_settings::SettingValue::Int(5));
-            assert!(!storage.flush());
-        }
-        assert!(!file.exists());
-        assert!(!tmp.path().join("hikari.ini.old").exists());
-
-        fs::set_permissions(&ini, fs::Permissions::from_mode(0o600)).unwrap();
-        let again = FileStorage::open(tmp.path());
-        assert!(again.converted());
-        let vol = hikari_settings::find_setting(ids::AUDIO_VOLUME).unwrap();
-        assert_eq!(
-            again.read(vol),
-            Some(hikari_settings::SettingValue::Int(70))
-        );
     }
     #[cfg(not(unix))]
-    {
-        fs::create_dir_all(&ini).unwrap();
-        {
-            let mut storage = FileStorage::open(tmp.path());
-            assert!(!storage.converted());
-            assert_eq!(storage.problems().len(), 1);
-            assert_eq!(
-                storage.problems()[0]
-                    .file
-                    .file_name()
-                    .and_then(|n| n.to_str()),
-                Some("hikari.ini")
-            );
-            let delay = hikari_settings::find_setting(ids::AUDIO_DELAY).unwrap();
-            storage.write(delay, hikari_settings::SettingValue::Int(5));
-            assert!(!storage.flush());
-        }
-        assert!(!file.exists());
-        assert!(!tmp.path().join("hikari.ini.old").exists());
+    fs::create_dir_all(&ini).unwrap();
 
+    {
+        let mut storage = FileStorage::open(tmp.path());
+        assert!(!storage.converted());
+        assert_eq!(storage.problems().len(), 1);
+        assert_eq!(
+            storage.problems()[0]
+                .file
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some("hikari.ini")
+        );
+        let delay = hikari_settings::find_setting(ids::AUDIO_DELAY).unwrap();
+        storage.write(delay, hikari_settings::SettingValue::Int(5));
+        assert!(!storage.flush());
+    }
+    assert!(!file.exists());
+    assert!(!tmp.path().join("hikari.ini.old").exists());
+
+    #[cfg(unix)]
+    fs::set_permissions(&ini, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(not(unix))]
+    {
         fs::remove_dir_all(&ini).unwrap();
         fs::write(&ini, "[profile]\naudio.volume=70\n").unwrap();
-        let again = FileStorage::open(tmp.path());
-        assert!(again.converted());
-        let vol = hikari_settings::find_setting(ids::AUDIO_VOLUME).unwrap();
-        assert_eq!(
-            again.read(vol),
-            Some(hikari_settings::SettingValue::Int(70))
-        );
     }
+    let again = FileStorage::open(tmp.path());
+    assert!(again.converted());
+    let vol = hikari_settings::find_setting(ids::AUDIO_VOLUME).unwrap();
+    assert_eq!(
+        again.read(vol),
+        Some(hikari_settings::SettingValue::Int(70))
+    );
 }

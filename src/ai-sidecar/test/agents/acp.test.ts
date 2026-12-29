@@ -1,56 +1,31 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 
-import { whileTurnRuns } from "../../src/agent/session";
 import { AcpSession, hikariTool } from "../../src/agents/acp";
-import { McpServer } from "../../src/mcp/server";
 import type { SessionUpdate } from "../../src/protocol";
-import { HikariApi, sessionCalls } from "../../src/sidecar";
 import { Skills } from "../../src/skills/skills";
 import type { OperationName } from "../../src/tools/api.gen";
-import type { HikariCalls } from "../../src/tools/toolset";
 import { kMySkill, mySkillAnswers } from "../skills/my_skill";
-import { qtLink } from "./qt_link";
+import { closeServers, fakeCalls, kToken, logReader, qtLink, script, toolsChannel } from "./qt_link";
 
 const kFake = join(import.meta.dir, "..", "fixtures", "fake-acp.ts");
-const kToken = "t".repeat(64);
-const servers: { stop(force?: boolean): unknown }[] = [];
 
-afterEach(() => {
-    for (const server of servers.splice(0))
-        server.stop(true);
-});
+afterEach(closeServers);
 
 function harness(answers: Partial<Record<OperationName, unknown>> = {}, env: Record<string, string> = {},
     system = "Be brief.", child?: ReturnType<typeof qtLink>, model = "") {
     const log = join(mkdtempSync(join(tmpdir(), "fake-acp-")), "log");
-    const calls: { operation: string; params: unknown }[] = [];
+    const { calls, fake } = fakeCalls(answers);
     const updates: SessionUpdate[] = [];
     const spawned: string[] = [];
     let session: AcpSession | undefined;
     const params = { sessionId: "t1", agent: "acp:fake" as const, model: { providerId: "", model }, system,
         ...(child ? { task: { parent: "p1", taskId: "k1", scope: { document: 1, lines: [1] } } } : {}) };
-    const fake: HikariCalls = {
-        call: (operation, p) => {
-            if (!operation.startsWith("skills."))
-                calls.push({ operation, params: p });
-            const answer = answers[operation];
-            return Promise.resolve((typeof answer === "function" ? answer(p) : answer) as never);
-        },
-    };
-    const mcp = new McpServer(() => whileTurnRuns(child ? sessionCalls(new HikariApi(child.peer, undefined, "t1"), params) : fake,
-        () => session), { name: "hikarisub", title: "HikariSub", version: "test" });
-    const channel = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
-        if (request.headers.get("authorization") !== `Bearer ${kToken}`)
-            return new Response("Unauthorized", { status: 401 });
-        const answer = await mcp.message("channel:t1", await request.text());
-        return new Response(answer.reply ?? null, { status: answer.status });
-    } });
-    servers.push(channel);
+    const channel = toolsChannel(params, fake, child, () => session);
     const acp = session = new AcpSession("t1", params, {
         spawn: (id) => {
             spawned.push(id);
@@ -73,10 +48,7 @@ function harness(answers: Partial<Record<OperationName, unknown>> = {}, env: Rec
         version: "test",
         skills: new Skills(fake, []),
     });
-    const script = (s: unknown) => [{ type: "text" as const, text: typeof s === "string" ? s : JSON.stringify(s) }];
-    const logged = (method: string) => readFileSync(log, "utf8").split("\n").filter((l) => l.startsWith(`${method} `))
-        .map((l) => JSON.parse(l.slice(method.length + 1)) as unknown);
-    return { session: acp, calls, updates, spawned, script, logged };
+    return { session: acp, calls, updates, spawned, script, logged: logReader(log) };
 }
 
 describe("an ACP agent", () => {

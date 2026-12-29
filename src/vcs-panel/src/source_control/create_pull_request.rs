@@ -4,16 +4,13 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use hikari_shell::controls::{CheckBox, ComboBox, ControlColours, FieldError, TextArea, rgba};
-use hikari_shell::{
-    DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LogNoticeRequest, LogSeverity,
-    command_window, post_notice,
-};
+use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, command_window, post_notice};
 use hikari_vcs::hosts::{CreatePullRequest, CreatedPullRequest, parse_remote_url};
 use hikari_vcs::{VcsCommit, VcsFailure, VcsProblem};
 
 use super::actions::Actions;
 use super::flow::{Action, Flow, Stop, ask, reason_of, say};
-use super::questions::{Accepted, GO, accept_on_enter, button, labelled};
+use super::questions::{Accepted, form, labelled};
 use super::service::Repository;
 use super::sync::{PUSH, push};
 use super::text::{tr, tr_args};
@@ -172,31 +169,17 @@ fn dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> DialogSpec {
-    accept_on_enter(fields, DIALOG, window, cx);
     let title = by_kind(
         at.instance.kind,
         "source-control-pr-create-title",
         "source-control-mr-create-title",
     );
-    let state = fields.clone();
-    DialogSpec::new(DIALOG, title)
-        .body(fields.clone())
-        .buttons(vec![
-            button(
-                GO,
-                "source-control-pr-create-now",
-                DialogButtonRole::Primary,
-            ),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: !state.read(cx).title.read(cx).value().trim().is_empty(),
-            })
-        })
-        .default_button(GO)
-        .initial_focus(fields.read(cx).title.read(cx).focus_handle(cx))
+    let spec = DialogSpec::new(DIALOG, title)
+        .initial_focus(fields.read(cx).title.read(cx).focus_handle(cx));
+    let accept = "source-control-pr-create-now";
+    let can_accept =
+        |fields: &DraftFields, cx: &App| !fields.title.read(cx).value().trim().is_empty();
+    form(spec, fields, accept, can_accept, window, cx)
 }
 
 struct Plan {

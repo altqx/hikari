@@ -19,7 +19,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -49,89 +48,6 @@ impl KeyStore for MemKeys {
     fn remove(&mut self, id: &str) -> Result<(), KeyError> {
         self.0.remove(id);
         Ok(())
-    }
-}
-
-fn run_fake_sidecar() {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut out = io::BufWriter::new(stdout.lock());
-    let mut reader = BufReader::new(stdin.lock());
-    let mut line = String::new();
-
-    loop {
-        line.clear();
-        let Ok(n) = reader.read_line(&mut line) else {
-            break;
-        };
-        if n == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        let Some(method) = msg.get("method").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(id) = msg.get("id") else {
-            continue;
-        };
-        let params = msg.get("params").cloned().unwrap_or(Value::Null);
-
-        let reply = match method {
-            "initialize" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": 1,
-                    "requiredApiVersion": 1,
-                    "version": "1.0.0-bench",
-                    "versions": { "runtime": "rust-bench" }
-                }
-            }),
-            "_hikari/providers.set" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": null
-            }),
-            "_hikari/translate" => {
-                let lines = params
-                    .get("lines")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                let mut out_lines = Vec::with_capacity(lines.len());
-                for item in &lines {
-                    let key = item.get("key").and_then(Value::as_u64).unwrap_or(0);
-                    let text = item.get("text").and_then(Value::as_str).unwrap_or("");
-                    out_lines.push(json!({
-                        "key": key,
-                        "text": text.to_uppercase(),
-                        "review": "approved",
-                        "issues": []
-                    }));
-                }
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": { "lines": out_lines }
-                })
-            }
-            _ => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": null
-            }),
-        };
-
-        let wire = serde_json::to_string(&reply).expect("serialize");
-        let _ = out.write_all(wire.as_bytes());
-        let _ = out.write_all(b"\n");
-        let _ = out.flush();
     }
 }
 
@@ -220,10 +136,8 @@ fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> 
         .unwrap()
         .assign(Role::Translator, ModelRef::new("or", "inline-upper"));
 
-    let self_exe = env::current_exe().expect("current_exe");
     let opts = SidecarOptions {
-        program: self_exe,
-        arguments: vec!["--fake-sidecar".to_owned()],
+        program: PathBuf::from(env!("CARGO_BIN_EXE_fake_ai_sidecar")),
         working_directory: Some(dir.join("work")),
         handshake_ms: 10_000,
         max_message_bytes: 128 << 20,
@@ -321,11 +235,6 @@ fn bench_translate(name: &'static str, line_count: usize, iterations: usize) -> 
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.iter().any(|a| a == "--fake-sidecar") {
-        run_fake_sidecar();
-        return;
-    }
-
     let mut report_path: Option<PathBuf> = None;
     let mut only: Option<String> = None;
     let mut i = 1;

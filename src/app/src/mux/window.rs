@@ -28,12 +28,14 @@ use hikari_matroska::mux::{
     ChapterSourceChoice, MayReplace, MkvToolNixTools, MuxAttachmentPlan, MuxError, MuxPlan,
     MuxSource, MuxTrackPlan, OutputTokens, TrackType, TypedName,
 };
+use hikari_mkv_panel::chapters::chapter_rows;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{ComboBox, FooterRole, ProgressBar, RadioButton, TextField};
 use hikari_shell::{
     CommandRegistry, DocumentSessionEntity, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, LogSeverity, OpenFileRequest, SaveFileRequest, WorkspaceHandle,
-    active_settings_window, ask_before_close, dialog_text_size, log_notice, video_filters,
+    active_settings_window, ask_before_close, dialog_text_size, file_name, log_notice,
+    video_filters,
 };
 use serde_json::Value;
 
@@ -43,7 +45,6 @@ use super::fonts::{
     is_ticked, unchecked,
 };
 use super::hashes::input_hash;
-use super::hss::chapter_count;
 use super::in_place_view::EditQuestion;
 use super::languages::language_box_with_recent;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
@@ -1471,7 +1472,7 @@ impl MuxWindow {
                 }
                 ChapterSourceChoice::Hss => {
                     let hss = self.script.hss.as_ref();
-                    let count = hss.map_or(0, |hss| chapter_count(&hss.chapters)) as i64;
+                    let count = hss.map_or(0, |hss| chapter_rows(&hss.chapters).len()) as i64;
                     tr_count(cx, "matroska-mux-chapters-from-hss", count, &[])
                 }
                 ChapterSourceChoice::None => tr(cx, "matroska-mux-no-chapters"),
@@ -2154,11 +2155,11 @@ impl MuxWindow {
                 let files = replaces.files.iter().map(|agreed| agreed.file.clone());
                 let files: Vec<PathBuf> = files.collect();
                 let exists = |file: &PathBuf| {
-                    let file = text::name(file);
+                    let file = file_name(file);
                     tr_args(cx, "matroska-mux-error-output-exists", &[("file", file)])
                 };
                 let (question, lines) = if let Some(first) = queued.first() {
-                    let args = [("file", text::name(&first.file))];
+                    let args = [("file", file_name(&first.file))];
                     let question = match queued.as_slice() {
                         [one] if !one.has_other_parts => {
                             tr_args(cx, "matroska-mux-output-is-queued", &args)
@@ -2167,10 +2168,10 @@ impl MuxWindow {
                     };
                     let names = queued.iter().map(|output| match output.has_other_parts {
                         true => {
-                            let args = [("file", text::name(&output.file))];
+                            let args = [("file", file_name(&output.file))];
                             tr_args(cx, "matroska-mux-part-and-others", &args)
                         }
-                        false => text::name(&output.file).into(),
+                        false => file_name(&output.file).into(),
                     });
                     let names = names.filter(|_| queued.len() > 1 || first.has_other_parts);
                     (question, names.chain(files.iter().map(exists)).collect())
@@ -2195,17 +2196,17 @@ impl MuxWindow {
             ),
             (Stage::Finished(outcome), _) => finished(outcome, cx),
             (Stage::AskingToEditInPlace(question), _) => {
-                let args = [("file", text::name(&question.video))];
+                let args = [("file", file_name(&question.video))];
                 let heading = tr_args(cx, "matroska-mux-edit-in-place-question", &args);
                 ("notice-warning", p.raw_warning, heading, question.lines(cx))
             }
             (Stage::EditingInPlace { .. }, _) => {
-                let args = [("file", text::name(&self.video.as_ref()?.file))];
+                let args = [("file", file_name(&self.video.as_ref()?.file))];
                 let heading = tr_args(cx, "matroska-mux-editing-in-place", &args);
                 ("mux", p.raw_accent, heading, Vec::new())
             }
             (Stage::EditedInPlace(outcome), _) => {
-                let args = [("file", text::name(&outcome.final_output))];
+                let args = [("file", file_name(&outcome.final_output))];
                 let (role, colour, heading) = match outcome.state() {
                     MuxJobState::Failed => (
                         "notice-error",
@@ -2337,6 +2338,10 @@ impl MuxWindow {
             )
             .into_any_element()
         };
+        let cancel = |id: &'static str| {
+            plain_button(id, tr(cx, "matroska-cancel"), true, cx, act(Self::escape))
+                .into_any_element()
+        };
         let (primary, other) = match &self.stage {
             Stage::Editing if self.tools.is_none() && self.problem.is_some() => (
                 primary_button(
@@ -2380,14 +2385,7 @@ impl MuxWindow {
                     cx,
                     act(|this, _, cx| this.edit_in_place(cx)),
                 ),
-                plain_button(
-                    "mux-keep-video",
-                    tr(cx, "matroska-cancel"),
-                    true,
-                    cx,
-                    act(Self::escape),
-                )
-                .into_any_element(),
+                cancel("mux-keep-video"),
             ),
             Stage::EditedInPlace(_) => (
                 primary_button(
@@ -2407,14 +2405,7 @@ impl MuxWindow {
                     cx,
                     act(|this, _, cx| this.save_template(cx)),
                 ),
-                plain_button(
-                    "mux-template-cancel",
-                    tr(cx, "matroska-cancel"),
-                    true,
-                    cx,
-                    act(Self::escape),
-                )
-                .into_any_element(),
+                cancel("mux-template-cancel"),
             ),
             Stage::Exporting(parts) => (
                 primary_button(
@@ -2424,14 +2415,7 @@ impl MuxWindow {
                     cx,
                     act(Self::choose_export),
                 ),
-                plain_button(
-                    "mux-export-cancel",
-                    tr(cx, "matroska-cancel"),
-                    true,
-                    cx,
-                    act(Self::escape),
-                )
-                .into_any_element(),
+                cancel("mux-export-cancel"),
             ),
             Stage::Exported(exported) => return self.exported_buttons(exported, cx),
             Stage::AskingToReplaceExport { .. } => (
@@ -2442,14 +2426,7 @@ impl MuxWindow {
                     cx,
                     act(Self::replace_export),
                 ),
-                plain_button(
-                    "mux-export-keep-old",
-                    tr(cx, "matroska-cancel"),
-                    true,
-                    cx,
-                    act(Self::escape),
-                )
-                .into_any_element(),
+                cancel("mux-export-keep-old"),
             ),
             Stage::AskingToReplace { .. } => (
                 primary_button(
@@ -2459,14 +2436,7 @@ impl MuxWindow {
                     cx,
                     act(Self::replace),
                 ),
-                plain_button(
-                    "mux-keep-old",
-                    tr(cx, "matroska-cancel"),
-                    true,
-                    cx,
-                    act(Self::escape),
-                )
-                .into_any_element(),
+                cancel("mux-keep-old"),
             ),
             Stage::Running { asking_to_stop, .. } if *asking_to_stop => (
                 primary_button(
@@ -2486,16 +2456,7 @@ impl MuxWindow {
                 .into_any_element(),
             ),
             Stage::Running { .. } | Stage::WritingExport { .. } | Stage::EditingInPlace { .. } => {
-                return vec![
-                    plain_button(
-                        "mux-cancel",
-                        tr(cx, "matroska-cancel"),
-                        true,
-                        cx,
-                        act(Self::escape),
-                    )
-                    .into_any_element(),
-                ];
+                return vec![cancel("mux-cancel")];
             }
             Stage::Finished(outcome) => {
                 let file = match &outcome.partial_output {
@@ -2607,7 +2568,7 @@ fn finished(
 ) {
     let p = palette(cx);
     let heading = |id: &str| {
-        let file = text::name(&outcome.final_output);
+        let file = file_name(&outcome.final_output);
         tr_args(cx, id, &[("file", file)])
     };
     let notes = text::notes_of(outcome, cx);

@@ -10,11 +10,11 @@ use hikari_hss_session::{HssBinding, NameOnDisk, OpenBlock};
 use hikari_subtitle::{DocumentTime, SavePlace};
 use serde_json::{Value, json};
 
-use crate::file_ops::{load_confined_subtitle_document, may_read};
+use crate::file_ops::{load_confined_subtitle_document, may_read, path_instead_of_document};
 use crate::host::ApiHost;
 use crate::hss_patch_ops::ConfinedIncludeResolver;
 use crate::operations::target;
-use crate::registry::{Api, ApiError, ApiResult, Caller, err_with, errors, fail_with};
+use crate::registry::{Api, ApiError, ApiResult, Caller, err_with, errors};
 
 const MAX_FIELD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HSS_SOURCE_BYTES: usize = 4 * 1024 * 1024;
@@ -128,26 +128,9 @@ pub(crate) fn op_blocks_list(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    let has_doc = params.get("document").is_some();
-    let path_param = params.get("path").and_then(Value::as_str);
-    let folder_param = params.get("folder").and_then(Value::as_str);
-    if has_doc && path_param.is_some() {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Provide either document or path, not both.",
-            json!({ "pointer": "" }),
-        );
-    }
-    if folder_param.is_some() && path_param.is_none() {
-        return fail_with(
-            errors::INVALID_PARAMS,
-            "Parameter /folder: folder is only used with path.",
-            json!({ "pointer": "/folder" }),
-        );
-    }
-    if let Some(raw_path) = path_param {
+    if let Some((path, folder)) = path_instead_of_document(params)? {
         let (doc, file) =
-            load_confined_subtitle_document(api, host, caller, raw_path, folder_param, "/path")?;
+            load_confined_subtitle_document(api, host, caller, path, folder, "/path")?;
         let (total, blocks) =
             collect_blocks(api, host, caller, None, &doc, file.real.parent(), params)?;
         return Ok(json!({
@@ -442,93 +425,12 @@ pub(crate) fn op_hss_inspect(
 mod tests {
     use std::fmt::Write as _;
     use std::fs;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    use hikari_ass::load_ass;
-    use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
     use hikari_hss::MAX_INCLUDED_FILES;
-    use hikari_hss_session::open_hss;
 
     use super::*;
-    use crate::host::{DocumentHost, ProjectHost, ProjectState, WorkspaceDocument};
-    use crate::kept_files::ProjectList;
-
-    struct OneDoc {
-        id: DocumentId,
-        path: Option<String>,
-        session: DocumentSession,
-    }
-
-    impl DocumentHost for OneDoc {
-        fn documents(&self) -> Vec<WorkspaceDocument> {
-            vec![WorkspaceDocument {
-                id: self.id,
-                title: "ep01.hss".to_owned(),
-                path: self.path.clone(),
-                plugin_format: None,
-            }]
-        }
-        fn editing_target(&self) -> Option<DocumentId> {
-            Some(self.id)
-        }
-        fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-            (document == self.id).then_some(&self.session)
-        }
-        fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-            (document == self.id).then_some(&mut self.session)
-        }
-        fn select(&mut self, _document: DocumentId, _selection: Selection) -> bool {
-            true
-        }
-        fn committed(&mut self, _document: DocumentId) {}
-    }
-
-    struct StubProject {
-        root: String,
-    }
-
-    impl ProjectHost for StubProject {
-        fn project(&self) -> Option<ProjectState> {
-            Some(ProjectState {
-                name: "show".to_owned(),
-                root: self.root.clone(),
-                trusted: true,
-            })
-        }
-        fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
-            self.project()
-        }
-        fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
-            ProjectList::NoProject
-        }
-        fn unreadable_settings(&self, settings_file: &Path) -> String {
-            format!("unreadable: {}", settings_file.display())
-        }
-    }
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(label: &str) -> Self {
-            let stamp = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let dir = std::env::temp_dir().join(format!(
-                "hikari-hss-inspect-{label}-{}-{stamp}",
-                std::process::id()
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_dir::TempDir;
+    use crate::test_hosts::{DiskFiles, SingleDocHost, StaticProjectHost};
 
     fn ai_caller() -> Caller {
         Caller {
@@ -555,12 +457,7 @@ mod tests {
             "body:\n",
             "  {\"format\": 1, \"nodes\": [{\"id\": \"n1\", \"type\": \"no.such.node\"}], \"wires\": []}\n",
         );
-        let doc = SubtitleDocument::new(open_hss(hss_text.as_bytes(), None).document);
-        let mut docs = OneDoc {
-            id: DocumentId(1),
-            path: None,
-            session: DocumentSession::new(doc, false),
-        };
+        let mut docs = SingleDocHost::hss(hss_text);
         let api = Api::new();
         let host = ApiHost {
             documents: Some(&mut docs),
@@ -585,14 +482,7 @@ mod tests {
         }));
         assert!(diags.iter().any(|d| d["kind"] == "graph_problem"));
 
-        let ass = SubtitleDocument::new(
-            load_ass(b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n").document,
-        );
-        let mut ass_docs = OneDoc {
-            id: DocumentId(2),
-            path: None,
-            session: DocumentSession::new(ass, false),
-        };
+        let mut ass_docs = SingleDocHost::ass();
         let ass_host = ApiHost {
             documents: Some(&mut ass_docs),
             ..ApiHost::default()
@@ -634,15 +524,9 @@ mod tests {
                  [style Default]\nfont: 48 Arial\n\n\
                  @k3m5x2qa 1 2\nstyle: Default\n> Hi\n"
             );
-            let doc = SubtitleDocument::new(open_hss(text.as_bytes(), None).document);
-            let mut docs = OneDoc {
-                id: DocumentId(1),
-                path: Some(doc_path.to_string_lossy().into_owned()),
-                session: DocumentSession::new(doc, false),
-            };
-            let project = StubProject {
-                root: show.to_string_lossy().into_owned(),
-            };
+            let mut docs = SingleDocHost::hss(&text);
+            docs.path = Some(doc_path.to_string_lossy().into_owned());
+            let project = StaticProjectHost { root: show.clone() };
             let host = ApiHost {
                 documents: Some(&mut docs),
                 project: Some(&project),
@@ -742,12 +626,7 @@ mod tests {
             "  {\"format\": 1, \"nodes\": [{\"id\": \"bad\", \"type\": \"no.such.node\"}], \"wires\": []}\n",
         ));
 
-        let doc = SubtitleDocument::new(open_hss(hss_text.as_bytes(), None).document);
-        let mut docs = OneDoc {
-            id: DocumentId(1),
-            path: None,
-            session: DocumentSession::new(doc, false),
-        };
+        let mut docs = SingleDocHost::hss(&hss_text);
         let api = Api::new();
         let host = ApiHost {
             documents: Some(&mut docs),
@@ -787,26 +666,11 @@ style: Default
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside.join("leak.hss"), show.join("link.hss")).unwrap();
 
-        struct DiskFiles;
-        impl crate::host::FileHost for DiskFiles {
-            fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-                Some(fs::read(path).ok()?.into_iter().take(at_most).collect())
-            }
-            fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-                false
-            }
-            fn app_places(&self) -> crate::AppPlaces {
-                crate::AppPlaces::default()
-            }
-        }
-
         let mut api = Api::new();
         api.grant_folder("ai:test", &show.to_string_lossy(), false);
         let mut caller = ai_caller();
         caller.project = show.to_string_lossy().into_owned();
-        let project = StubProject {
-            root: show.to_string_lossy().into_owned(),
-        };
+        let project = StaticProjectHost { root: show.clone() };
         let mut files = DiskFiles;
         let host = ApiHost {
             project: Some(&project),

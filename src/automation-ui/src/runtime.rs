@@ -28,6 +28,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, LocaleChanged, SettingsChanged,
     SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_settings_window, document_project,
+    tr_args, with_i18n,
 };
 
 use crate::dialog_memory::{
@@ -769,10 +770,7 @@ impl AutomationRuntime {
 
     /// Reloads scripts changed on disk and checks which macros can run, as the Automation menu opens.
     pub fn menu_opened(&mut self, cx: &mut Context<Self>) {
-        let has_document = cx
-            .try_global::<SharedSessionHandle>()
-            .is_some_and(|h| h.0.read(cx).active_session().is_some());
-        if !has_document {
+        if active_session(cx).is_none() {
             return;
         }
         self.read_scripts_for_menu(cx);
@@ -780,10 +778,7 @@ impl AutomationRuntime {
     }
 
     fn start_checks(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = cx
-            .try_global::<SharedSessionHandle>()
-            .and_then(|h| h.0.read(cx).active_session())
-        else {
+        let Some(session) = active_session(cx) else {
             return;
         };
         let (snapshot, serial, revision) = {
@@ -1190,17 +1185,6 @@ fn limit_megabytes() -> String {
     (MAX_PAYLOAD >> 20).to_string()
 }
 
-fn tr_args(cx: &App, id: &str, args: &[(&str, String)]) -> String {
-    let Some(i18n) = cx.try_global::<I18nHandle>() else {
-        return id.to_owned();
-    };
-    let mut fluent = hikari_i18n::FluentArgs::new();
-    for (k, v) in args {
-        fluent.set(*k, v.clone());
-    }
-    i18n.0.read(cx).runtime().format(id, &fluent)
-}
-
 fn names_match(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
@@ -1210,9 +1194,7 @@ fn names_match(a: &str, b: &str) -> bool {
 }
 
 fn tr(cx: &App, id: &str) -> String {
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).get(id).into_owned())
-        .unwrap_or_else(|| hikari_i18n::I18n::bundled().get(id).into_owned())
+    with_i18n(cx, |i18n| i18n.get(id).into_owned())
 }
 
 fn follow_language(i18n: &Entity<I18nEntity>, cx: &App) {

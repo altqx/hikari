@@ -14,6 +14,8 @@ pub struct KaraokeReportTemplate {
 pub struct KaraokeReportIssue {
     pub line: i32,
     pub message: String,
+    pub start: usize,
+    pub length: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -35,6 +37,7 @@ pub fn read_karaoke_report(text: &str) -> Option<KaraokeReport> {
     let report = serde_json::from_str::<JsonValue>(text).ok()?;
     let number = |of: &JsonValue, key: &str| of[key].as_f64().unwrap_or_default();
     let integer = |of: &JsonValue, key: &str| of[key].as_i64().unwrap_or_default() as i32;
+    let count = |of: &JsonValue, key: &str| of[key].as_i64().unwrap_or_default().max(0) as usize;
     let string = |of: &JsonValue, key: &str| of[key].as_str().unwrap_or_default().to_owned();
     let entries = |key: &str| report[key].as_array().into_iter().flatten();
     if report["report"] != "karaoke-templater" || report["version"].as_i64() != Some(1) {
@@ -61,6 +64,8 @@ pub fn read_karaoke_report(text: &str) -> Option<KaraokeReport> {
             .map(|issue| KaraokeReportIssue {
                 line: integer(issue, "line"),
                 message: string(issue, "message"),
+                start: count(issue, "start"),
+                length: count(issue, "length"),
             })
             .collect(),
     })

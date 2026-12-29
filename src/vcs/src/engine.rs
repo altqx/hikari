@@ -512,7 +512,11 @@ impl GitEngine {
     /// A repository inside this one that isn't a submodule doesn't show, nor does the temporary
     /// file of a save.
     pub fn status(&self, repo: &Path) -> Result<RepoStatus, VcsFailure> {
-        let args = svec(&[
+        self.status_showing(repo, &[])
+    }
+
+    fn status_showing(&self, repo: &Path, also: &[&str]) -> Result<RepoStatus, VcsFailure> {
+        let mut args = svec(&[
             "status",
             "--porcelain=v2",
             "--branch",
@@ -520,6 +524,7 @@ impl GitEngine {
             "--untracked-files=all",
             "--ignore-submodules=dirty",
         ]);
+        args.extend(svec(also));
         let mut git = self.clone();
         git.limits.timeout_ms = self.limits.all_files_timeout_ms;
         let out = if self.trust == TrustMode::Trusted {
@@ -539,36 +544,8 @@ impl GitEngine {
     /// Reads working-tree status including matching ignored entries for `folder`, returning
     /// the folder prefix relative to the repository root (empty or ending with `/`) and status.
     pub fn status_with_ignored(&self, folder: &Path) -> Result<(String, RepoStatus), VcsFailure> {
-        let place_out = self.run_untrusted(
-            folder,
-            &svec(&["rev-parse", "--show-toplevel", "--show-prefix"]),
-            self.limits.list_bytes,
-            b"",
-        )?;
-        let (root, prefix) = parse_place(&place_out, folder)?;
-        let repo = PathBuf::from(&root);
-        let args = svec(&[
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=all",
-            "--ignored=matching",
-            "--ignore-submodules=dirty",
-        ]);
-        let mut git = self.clone();
-        git.limits.timeout_ms = self.limits.all_files_timeout_ms;
-        let out = if self.trust == TrustMode::Trusted {
-            git.run_trusted(&repo, &args, b"", TimeLimit::Read)?
-        } else {
-            git.run_untrusted_on_files(&repo, &args, self.limits.list_bytes)?
-        };
-        check_output(&out, &repo)?;
-        let mut status = parse_porcelain_v2_z(&out.stdout);
-        status.entries.retain(|entry| {
-            entry.kind != FileStatusKind::Untracked
-                || !(entry.path.ends_with('/') || is_temporary_file(&entry.path))
-        });
+        let (root, prefix) = self.find_place(folder)?;
+        let status = self.status_showing(Path::new(&root), &["--ignored=matching"])?;
         Ok((prefix, status))
     }
 
@@ -734,14 +711,7 @@ impl GitEngine {
         mode: &str,
         bytes: &[u8],
     ) -> Result<String, VcsFailure> {
-        let hashed = self.run_trusted(
-            repo,
-            &svec(&["hash-object", "-w", "--stdin"]),
-            bytes,
-            TimeLimit::Write,
-        )?;
-        check_output(&hashed, repo)?;
-        let oid = String::from_utf8_lossy(&hashed.stdout).trim().to_owned();
+        let oid = self.store(repo, &[], bytes)?;
         let cacheinfo = format!("{mode},{oid},{rel_path}");
         self.write(
             repo,
@@ -1177,18 +1147,32 @@ impl GitEngine {
         })
         .unwrap_or_default()
     }
+
+    fn find_place(&self, folder: &Path) -> Result<(String, String), VcsFailure> {
+        let args = svec(&["rev-parse", "--show-toplevel", "--show-prefix"]);
+        let out = self.run_untrusted(folder, &args, self.limits.list_bytes, b"")?;
+        check_output(&out, folder)?;
+        let found = split_lines(&out.stdout);
+        if found.is_empty() {
+            let display = native_separators(&folder.to_string_lossy());
+            return Err(VcsFailure::new(
+                VcsProblem::NoRepository,
+                format!("{display} isn't in a git work tree."),
+            ));
+        }
+        let root = String::from_utf8_lossy(found[0]).into_owned();
+        let prefix = found
+            .get(1)
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .unwrap_or_default();
+        Ok((root, prefix))
+    }
 }
 
 impl VcsPort for GitEngine {
     fn refs(&self, at: &str, commits: usize) -> Result<VcsRefs, VcsFailure> {
         let folder = Path::new(at);
-        let place_out = self.run_untrusted(
-            folder,
-            &svec(&["rev-parse", "--show-toplevel", "--show-prefix"]),
-            self.limits.list_bytes,
-            b"",
-        )?;
-        let (root, prefix) = parse_place(&place_out, folder)?;
+        let (root, prefix) = self.find_place(folder)?;
         let root_path = PathBuf::from(&root);
 
         let head_out = self.run_untrusted(
@@ -1237,26 +1221,7 @@ impl VcsPort for GitEngine {
         let commit_list = if head_commit.is_empty() {
             Vec::new()
         } else {
-            let log_out = self.run_untrusted(
-                &root_path,
-                &svec(&[
-                    "log",
-                    "--no-show-signature",
-                    "--no-notes",
-                    "--no-decorate",
-                    "--no-color",
-                    "--encoding=UTF-8",
-                    "-n",
-                    &commits.to_string(),
-                    "--format=%H%x00%an%x00%ct%x00%s",
-                    &head_commit,
-                    "--",
-                ]),
-                self.limits.list_bytes,
-                b"",
-            )?;
-            check_output(&log_out, folder)?;
-            parse_commits(&log_out.stdout)
+            self.log_with(&root_path, commits, &[&head_commit])?
         };
 
         Ok(VcsRefs {
@@ -1279,13 +1244,7 @@ impl VcsPort for GitEngine {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
 
-        let place_out = self.run_untrusted(
-            folder,
-            &svec(&["rev-parse", "--show-toplevel", "--show-prefix"]),
-            self.limits.list_bytes,
-            b"",
-        )?;
-        let (root, prefix) = parse_place(&place_out, folder)?;
+        let (root, prefix) = self.find_place(folder)?;
         let root_path = PathBuf::from(&root);
         let rel_path = format!("{prefix}{name}");
         if rel_path.contains('\n') {
@@ -1493,24 +1452,6 @@ pub(crate) fn split_lines(out: &[u8]) -> Vec<&[u8]> {
         lines.pop();
     }
     lines
-}
-
-fn parse_place(o: &GitCommandOutput, folder: &Path) -> Result<(String, String), VcsFailure> {
-    check_output(o, folder)?;
-    let found = split_lines(&o.stdout);
-    if found.is_empty() {
-        let display = native_separators(&folder.to_string_lossy());
-        return Err(VcsFailure::new(
-            VcsProblem::NoRepository,
-            format!("{display} isn't in a git work tree."),
-        ));
-    }
-    let root = String::from_utf8_lossy(found[0]).into_owned();
-    let prefix = found
-        .get(1)
-        .map(|p| String::from_utf8_lossy(p).into_owned())
-        .unwrap_or_default();
-    Ok((root, prefix))
 }
 
 fn parse_refs(out: &[u8], peel: bool) -> Vec<VcsRef> {

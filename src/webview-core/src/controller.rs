@@ -128,7 +128,6 @@ pub struct WebViewPanelSession {
     theme: ThemeTokens,
     locale: String,
     settings: Value,
-    shown: bool,
 }
 
 impl WebViewPanelSession {
@@ -171,7 +170,6 @@ impl WebViewPanelSession {
             theme,
             locale: locale.into(),
             settings: Value::Object(Default::default()),
-            shown: false,
         }
     }
 
@@ -217,10 +215,6 @@ impl WebViewPanelSession {
         self.current_view == Some(number)
     }
 
-    pub fn is_shown(&self) -> bool {
-        self.shown
-    }
-
     pub fn is_parked(&self) -> bool {
         self.parked
     }
@@ -240,7 +234,6 @@ impl WebViewPanelSession {
         data_folder: &Path,
         bridge: &dyn PluginApiBridge,
     ) -> Option<ViewRequest> {
-        self.shown = true;
         self.last_bounds = Some(bounds);
         let check_runs = self.check.is_some() && self.limits.is_none();
         if self.handle.is_some() || self.requested.is_some() || check_runs {
@@ -793,6 +786,7 @@ impl WebViewPanelSession {
 mod tests {
     use super::*;
     use crate::backend::{FakeWebViewBackend, WebViewCallbacks};
+    use crate::temp_dir;
 
     use hikari_plugin_protocol::{PanelArea, TrustTier};
     use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
@@ -848,14 +842,6 @@ mod tests {
         }
     }
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hikari-webview-ctrl-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn changed_theme() -> ThemeTokens {
         ThemeTokens {
             accent: "#2563eb".into(),
@@ -897,7 +883,7 @@ mod tests {
 
     #[test]
     fn a_plugin_page_opens_only_after_the_limits_check() {
-        let base = temp_dir("limits");
+        let base = temp_dir("ctrl-limits");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
         let backend = FakeWebViewBackend::with_unchecked_limits(false);
         let bridge = TestBridge::default();
@@ -953,7 +939,7 @@ mod tests {
 
     #[test]
     fn a_web_view_that_comes_too_late_never_opens() {
-        let base = temp_dir("late");
+        let base = temp_dir("ctrl-late");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
         let backend = FakeWebViewBackend::new(false);
         let bridge = TestBridge::default();
@@ -983,7 +969,7 @@ mod tests {
 
     #[test]
     fn a_page_that_changed_during_the_check_gets_its_own_web_view() {
-        let base = temp_dir("changed");
+        let base = temp_dir("ctrl-changed");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
         let backend = FakeWebViewBackend::with_unchecked_limits(false);
         let bridge = TestBridge::default();
@@ -1005,7 +991,7 @@ mod tests {
 
     #[test]
     fn a_page_gets_messages_and_its_place_once_it_has_loaded() {
-        let base = temp_dir("opened");
+        let base = temp_dir("ctrl-opened");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
         let backend = FakeWebViewBackend::with_unchecked_limits(false);
         let bridge = TestBridge::default();
@@ -1051,7 +1037,7 @@ mod tests {
 
     #[test]
     fn only_the_page_that_asked_hears_the_answer() {
-        let base = temp_dir("answers");
+        let base = temp_dir("ctrl-answers");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
         let backend = FakeWebViewBackend::new(false);
         let bridge = TestBridge::default();
@@ -1081,7 +1067,7 @@ mod tests {
 
     #[test]
     fn non_full_trust_plugin_is_refused_without_creating_handle() {
-        let base = temp_dir("restricted");
+        let base = temp_dir("ctrl-restricted");
         std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
         let backend = FakeWebViewBackend::new(false);
         let bridge = TestBridge::default();

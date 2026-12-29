@@ -1,7 +1,5 @@
-use crate::tiers::{
-    ClashChoice, EditHistory, Renamed, Renames, Tier, TierMark, TieredItem, items_in, mark_hidden,
-    same_name_ignoring_case, send_to_other_tier, tier_end,
-};
+use crate::format::{is_blank, strtok};
+use crate::tiers::{EditableItem, EditionSteps, Tier, TierMark, TieredEdition, TieredItem};
 use crate::transform::parse_drawing_tags;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,73 +37,8 @@ impl TieredItem for ShapePreset {
     }
 }
 
-fn is_blank(c: char) -> bool {
-    c == ' ' || ('\t'..='\r').contains(&c)
-}
-
-fn strtok(text: &str, delimiter: char) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        while i < bytes.len() && text[i..].starts_with(delimiter) {
-            i += delimiter.len_utf8();
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let start = i;
-        while i < bytes.len() && !text[i..].starts_with(delimiter) {
-            i += text[i..].chars().next().map_or(1, char::len_utf8);
-        }
-        out.push(&text[start..i]);
-    }
-    out
-}
-
 fn trim_start_blank(text: &str) -> &str {
     text.trim_start_matches(is_blank)
-}
-
-fn to_long(text: &str) -> Option<i64> {
-    let s = trim_start_blank(text);
-    let mut chars = s.chars().peekable();
-    let mut negative = false;
-    if let Some(&sign) = chars.peek()
-        && (sign == '+' || sign == '-')
-    {
-        negative = sign == '-';
-        chars.next();
-    }
-    let mut any = false;
-    let mut magnitude: u128 = 0;
-    let limit: u128 = if negative {
-        (i64::MAX as u128) + 1
-    } else {
-        i64::MAX as u128
-    };
-    for c in chars {
-        if !c.is_ascii_digit() {
-            return None;
-        }
-        any = true;
-        magnitude = magnitude * 10 + u128::from((c as u8) - b'0');
-        if magnitude > limit {
-            return None;
-        }
-    }
-    if !any {
-        return None;
-    }
-    if negative {
-        if magnitude == (i64::MAX as u128) + 1 {
-            Some(i64::MIN)
-        } else {
-            Some(-(magnitude as i64))
-        }
-    } else {
-        Some(magnitude as i64)
-    }
 }
 
 pub fn default_shape_presets_text() -> &'static str {
@@ -132,10 +65,10 @@ pub fn parse_shape_presets(text: &str) -> Vec<ShapePreset> {
         if parts.len() < 4 {
             continue;
         }
-        let Some(mode_val) = to_long(trim_start_blank(parts[2])) else {
+        let Ok(mode_val) = trim_start_blank(parts[2]).parse::<i64>() else {
             continue;
         };
-        let Some(scaling_val) = to_long(trim_start_blank(parts[3])) else {
+        let Ok(scaling_val) = trim_start_blank(parts[3]).parse::<i64>() else {
             continue;
         };
         shapes.push(ShapePreset {
@@ -157,14 +90,6 @@ pub fn shape_list_choices(presets: &[ShapePreset]) -> Vec<String> {
     }
     list.push("Edit".to_owned());
     list
-}
-
-fn clamped_selection(selection: i32, size: usize) -> i32 {
-    if selection < 0 || selection >= size as i32 {
-        0
-    } else {
-        selection
-    }
 }
 
 fn last_drawing(line_text: &str) -> Option<String> {
@@ -206,52 +131,49 @@ pub enum ShapeNameCheck {
     Separator,
 }
 
-#[derive(Clone, Debug)]
-pub struct ShapesEdition {
-    history: EditHistory<ShapePreset>,
-    empty_fallback: ShapePreset,
+impl EditableItem for ShapePreset {
+    const STEPS: EditionSteps = EditionSteps {
+        duplicate: ShapesStep::DuplicateShape as i32,
+        delete: ShapesStep::DeleteShape as i32,
+        restore_defaults: ShapesStep::RestoreDefaults as i32,
+        undo_all: ShapesStep::UndoAll as i32,
+        copy_to_tier: ShapesStep::CopyToTier as i32,
+        move_to_tier: ShapesStep::MoveToTier as i32,
+    };
+
+    fn copy_stem(name: &str, suffix: &str) -> String {
+        let suffix_len = suffix.encode_utf16().count();
+        let mut stem = name.to_owned();
+        if stem.encode_utf16().count() + suffix_len > ShapesEdition::NAME_MAX_LENGTH {
+            let keep = ShapesEdition::NAME_MAX_LENGTH
+                .saturating_sub(suffix_len)
+                .max(1);
+            let mut utf16 = 0usize;
+            let mut cut = 0usize;
+            for (idx, c) in stem.char_indices() {
+                let w = c.len_utf16();
+                if utf16 + w > keep {
+                    break;
+                }
+                utf16 += w;
+                cut = idx + c.len_utf8();
+            }
+            stem.truncate(cut);
+            while stem.chars().count() > 1 && stem.chars().last().is_some_and(is_blank) {
+                stem.pop();
+            }
+        }
+        stem
+    }
 }
+
+pub type ShapesEdition = TieredEdition<ShapePreset>;
 
 impl ShapesEdition {
     pub const NAME_MAX_LENGTH: usize = 20;
 
-    pub fn new(presets: Vec<ShapePreset>, selection: i32) -> Self {
-        let sel = clamped_selection(selection, presets.len());
-        Self {
-            history: EditHistory::new(presets, sel),
-            empty_fallback: ShapePreset::default(),
-        }
-    }
-
     pub fn presets(&self) -> &[ShapePreset] {
-        self.history.items()
-    }
-
-    pub const fn selection(&self) -> i32 {
-        self.history.selection()
-    }
-
-    pub fn current(&self) -> &ShapePreset {
-        let i = self.selection();
-        if i >= 0 && (i as usize) < self.presets().len() {
-            &self.presets()[i as usize]
-        } else {
-            &self.empty_fallback
-        }
-    }
-
-    pub fn select(&mut self, index: i32) {
-        if index >= 0 && (index as usize) < self.presets().len() {
-            self.history.select(index);
-        }
-    }
-
-    pub fn end_typing(&mut self) {
-        self.history.end_merge();
-    }
-
-    pub fn read_only(&self) -> bool {
-        self.current().mark.hidden
+        self.items()
     }
 
     pub fn set_name(&mut self, name: &str, taken: Option<&mut String>) -> ShapeNameCheck {
@@ -261,25 +183,13 @@ impl ShapesEdition {
         if name.contains([';', '\r', '\n']) {
             return ShapeNameCheck::Separator;
         }
-        let cur_tier = self.current().mark.tier;
-        for (i, preset) in self.presets().iter().enumerate() {
-            if i as i32 != self.selection()
-                && preset.mark.tier == cur_tier
-                && same_name_ignoring_case(&preset.name, name)
-            {
-                if let Some(out) = taken {
-                    *out = preset.name.clone();
-                }
-                return ShapeNameCheck::Taken;
+        if let Some(other) = self.other_named(name) {
+            if let Some(out) = taken {
+                *out = self.presets()[other].name.clone();
             }
+            return ShapeNameCheck::Taken;
         }
-        let mut p = self.current().clone();
-        let renamed = vec![Renamed {
-            from: p.name.clone(),
-            to: name.to_owned(),
-        }];
-        p.name = name.to_owned();
-        self.edit(p, ShapesStep::Rename, "name".to_owned(), renamed);
+        self.rename(name, ShapesStep::Rename as i32);
         ShapeNameCheck::Ok
     }
 
@@ -294,7 +204,7 @@ impl ShapesEdition {
         }
         let mut p = self.current().clone();
         p.shape = text;
-        self.edit(p, ShapesStep::EditDrawing, "shape".to_owned(), Vec::new());
+        self.edit(p, ShapesStep::EditDrawing as i32, "shape", Vec::new());
         true
     }
 
@@ -304,7 +214,7 @@ impl ShapesEdition {
         }
         let mut p = self.current().clone();
         p.mode = mode;
-        self.edit(p, ShapesStep::ChangeScaling, String::new(), Vec::new());
+        self.edit(p, ShapesStep::ChangeScaling as i32, "", Vec::new());
     }
 
     pub fn add_shape(&mut self, line_text: &str, tier: Tier) {
@@ -319,87 +229,7 @@ impl ShapesEdition {
                 hidden: false,
             },
         };
-        let mut items = self.presets().to_vec();
-        let at = tier_end(&items, tier);
-        items.insert(at, p);
-        self.change(
-            items,
-            at as i32,
-            ShapesStep::NewShape,
-            String::new(),
-            Vec::new(),
-        );
-    }
-
-    pub fn send_to_other_tier(
-        &mut self,
-        move_item: bool,
-        clash: &ClashChoice,
-        new_name: &str,
-    ) -> bool {
-        let sel = self.selection();
-        if sel < 0 || (sel as usize) >= self.presets().len() {
-            return false;
-        }
-        let mut items = self.presets().to_vec();
-        let Some(at) = send_to_other_tier(
-            &mut items,
-            sel as usize,
-            clash,
-            new_name,
-            move_item,
-            same_name_ignoring_case,
-        ) else {
-            return false;
-        };
-        let step = if move_item {
-            ShapesStep::MoveToTier
-        } else {
-            ShapesStep::CopyToTier
-        };
-        self.change(items, at as i32, step, String::new(), Vec::new());
-        true
-    }
-
-    pub fn duplicate(&mut self) {
-        if self.presets().is_empty() {
-            return;
-        }
-        let mut p = self.current().clone();
-        p.name = self.free_name(&p.name, true, p.mark.tier);
-        p.mark.hidden = false;
-        let mut items = self.presets().to_vec();
-        let at = (self.selection() + 1) as usize;
-        items.insert(at, p);
-        self.change(
-            items,
-            at as i32,
-            ShapesStep::DuplicateShape,
-            String::new(),
-            Vec::new(),
-        );
-    }
-
-    pub fn can_remove(&self) -> bool {
-        self.presets().len() > 1
-    }
-
-    pub fn remove(&mut self) -> bool {
-        if !self.can_remove() {
-            return false;
-        }
-        let mut items = self.presets().to_vec();
-        let at = self.selection() as usize;
-        items.remove(at);
-        let next = at.min(items.len() - 1) as i32;
-        self.change(
-            items,
-            next,
-            ShapesStep::DeleteShape,
-            String::new(),
-            Vec::new(),
-        );
-        true
+        self.add(p, ShapesStep::NewShape as i32);
     }
 
     pub fn take_from_line(&mut self, line_text: &str) -> bool {
@@ -408,180 +238,15 @@ impl ShapesEdition {
         };
         let mut p = self.current().clone();
         p.shape = shape;
-        self.edit(p, ShapesStep::TakeFromLine, String::new(), Vec::new());
+        self.edit(p, ShapesStep::TakeFromLine as i32, "", Vec::new());
         true
     }
 
     pub fn replace_named(&mut self, name: &str) {
-        let mut items = self.presets().to_vec();
-        let mut at = self.selection();
-        if at < 0 || (at as usize) >= items.len() || name.is_empty() || self.read_only() {
-            return;
-        }
-        let cur_tier = items[at as usize].mark.tier;
-        if let Some(i) = items.iter().enumerate().position(|(idx, item)| {
-            idx as i32 != at
-                && item.mark.tier == cur_tier
-                && same_name_ignoring_case(&item.name, name)
-        }) {
-            items.remove(i);
-            if (i as i32) < at {
-                at -= 1;
-            }
-        }
-        let renamed = vec![Renamed {
-            from: items[at as usize].name.clone(),
-            to: name.to_owned(),
-        }];
-        items[at as usize].name = name.to_owned();
-        self.change(items, at, ShapesStep::ReplaceShape, String::new(), renamed);
+        self.replace_other_named(name, ShapesStep::ReplaceShape as i32);
     }
 
-    pub fn restore_defaults(&mut self, mut mine: Vec<ShapePreset>) {
-        let mut defaults = items_in(self.presets(), Tier::Project);
-        for p in &mut mine {
-            p.mark = TierMark::default();
-        }
-        defaults.extend(mine);
-        mark_hidden(&mut defaults, same_name_ignoring_case);
-        let name = self.current().name.clone();
-        let mut choice = if (self.selection() as usize) < defaults.len() {
-            self.selection()
-        } else {
-            0
-        };
-        if !defaults.is_empty() && defaults[choice as usize].name != name {
-            choice = 0;
-            if let Some(i) = defaults.iter().position(|p| p.name == name) {
-                choice = i as i32;
-            }
-        }
-        if defaults == self.presets() {
-            return;
-        }
-        self.change(
-            defaults,
-            choice,
-            ShapesStep::RestoreDefaults,
-            String::new(),
-            Vec::new(),
-        );
-    }
-
-    pub fn undo_all(&mut self) -> bool {
-        self.history.undo_all(ShapesStep::UndoAll as i32)
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
-    }
-
-    pub fn undo_step(&self) -> i32 {
-        self.history.undo_step()
-    }
-
-    pub fn redo_step(&self) -> i32 {
-        self.history.redo_step()
-    }
-
-    pub fn undo(&mut self) -> bool {
-        self.history.undo()
-    }
-
-    pub fn redo(&mut self) -> bool {
-        self.history.redo()
-    }
-
-    pub fn renamed(&self) -> &[Renamed] {
-        self.history.renamed()
-    }
-
-    pub const fn revision(&self) -> u64 {
-        self.history.revision()
-    }
-
-    fn change(
-        &mut self,
-        mut items: Vec<ShapePreset>,
-        selection: i32,
-        step: ShapesStep,
-        merge_key: String,
-        renamed: Renames,
-    ) {
-        mark_hidden(&mut items, same_name_ignoring_case);
-        self.history
-            .change(items, selection, step as i32, merge_key, renamed);
-    }
-
-    fn taken_in_tier(&self, name: &str, tier: Tier, except: i32) -> bool {
-        self.presets().iter().enumerate().any(|(i, p)| {
-            i as i32 != except && p.mark.tier == tier && same_name_ignoring_case(&p.name, name)
-        })
-    }
-
-    fn edit(
-        &mut self,
-        preset: ShapePreset,
-        step: ShapesStep,
-        mut merge_key: String,
-        renamed: Renames,
-    ) {
-        let i = self.selection();
-        if i < 0
-            || (i as usize) >= self.presets().len()
-            || self.presets()[i as usize] == preset
-            || self.read_only()
-        {
-            return;
-        }
-        let mut items = self.presets().to_vec();
-        items[i as usize] = preset;
-        if !merge_key.is_empty() {
-            merge_key.push(':');
-            merge_key.push_str(&i.to_string());
-        }
-        self.change(items, i, step, merge_key, renamed);
-    }
-
-    fn free_name(&self, base: &str, copy: bool, tier: Tier) -> String {
-        for n in 1.. {
-            let mut suffix = if copy {
-                String::from(" copy")
-            } else {
-                String::new()
-            };
-            if n > 1 {
-                suffix.push(' ');
-                suffix.push_str(&n.to_string());
-            }
-            let suffix_len = suffix.encode_utf16().count();
-            let mut stem = base.to_owned();
-            if copy && stem.encode_utf16().count() + suffix_len > Self::NAME_MAX_LENGTH {
-                let keep = Self::NAME_MAX_LENGTH.saturating_sub(suffix_len).max(1);
-                let mut utf16 = 0usize;
-                let mut cut = 0usize;
-                for (idx, c) in stem.char_indices() {
-                    let w = c.len_utf16();
-                    if utf16 + w > keep {
-                        break;
-                    }
-                    utf16 += w;
-                    cut = idx + c.len_utf8();
-                }
-                stem.truncate(cut);
-                while stem.chars().count() > 1 && stem.chars().last().is_some_and(is_blank) {
-                    stem.pop();
-                }
-            }
-            let name = format!("{stem}{suffix}");
-            if !self.taken_in_tier(&name, tier, -1) {
-                return name;
-            }
-        }
-        unreachable!()
+    pub fn restore_defaults(&mut self, mine: Vec<ShapePreset>) {
+        self.restore(mine);
     }
 }

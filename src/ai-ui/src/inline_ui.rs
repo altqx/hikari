@@ -21,7 +21,7 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     BODY_TEXT, Button, CheckBox, ControlColours, EditableComboBox, FieldLook, FooterRole,
     HkTooltip as _, ProgressBar, ScrollBar, ToolButton, control_focus, control_scope, field_frame,
-    footer_order, rgba, tab_focused,
+    footer_buttons, rgba, tab_focused, theme_icon, tinted_icon,
 };
 use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
@@ -30,10 +30,10 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 
-use crate::agent_panel::compute_word_diff_runs;
 use crate::direction::{flow_row, padded};
+use crate::review_strip::diff_text;
 use crate::translation_run::TranslationFailures;
-use crate::widgets::{ICON_PX, icon, themed_icon, tnum};
+use crate::widgets::{ICON_PX, tnum};
 use crate::{tr_cx, tr_fmt_cx};
 
 pub const INLINE_AI_OVERLAY_ID: &str = "inline-ai-box";
@@ -225,33 +225,6 @@ pub fn open_ai_settings(window: Option<&mut Window>, cx: &mut App) {
     );
 }
 
-fn diff_label(before: &str, after: &str, cx: &App) -> gpui::StyledText {
-    let roles = active_theme(cx).roles;
-    let (text, runs) = compute_word_diff_runs(before, after);
-    let highlights = runs.into_iter().filter_map(|(range, kind)| match kind {
-        crate::review_strip::DiffRun::Same => None,
-        crate::review_strip::DiffRun::Removed => Some((
-            range,
-            gpui::HighlightStyle {
-                color: Some(colour_to_rgba(roles.danger()).into()),
-                strikethrough: Some(gpui::StrikethroughStyle {
-                    thickness: px(1.0),
-                    color: Some(colour_to_rgba(roles.danger()).into()),
-                }),
-                ..gpui::HighlightStyle::default()
-            },
-        )),
-        crate::review_strip::DiffRun::Added => Some((
-            range,
-            gpui::HighlightStyle {
-                background_color: Some(colour_to_rgba(roles.success().with_alpha(56)).into()),
-                ..gpui::HighlightStyle::default()
-            },
-        )),
-    });
-    gpui::StyledText::new(text).with_highlights(highlights.collect::<Vec<_>>())
-}
-
 pub(crate) struct InlineAiBarView {
     controller: InlineAiController,
     layer: Entity<InlineAiLayer>,
@@ -386,7 +359,7 @@ impl InlineAiBarView {
                 flow_row(cx)
                     .items_center()
                     .gap(px(8.0))
-                    .child(themed_icon("ai-assistant", ICON_PX, window, cx))
+                    .child(theme_icon("ai-assistant", ICON_PX, true, window, cx))
                     .child(
                         div()
                             .id("inlineAiProgressText")
@@ -424,9 +397,9 @@ impl InlineAiBarView {
         let roles = active_theme(cx).roles;
         let icon_el = if notice.warns() {
             let ink = roles.warning();
-            icon("notice-warning", ICON_PX, ink, ink, window, cx)
+            tinted_icon("notice-warning", ICON_PX, ink, ink, window, cx)
         } else {
-            themed_icon("notice-info", ICON_PX, window, cx)
+            theme_icon("notice-info", ICON_PX, true, window, cx)
         };
         let mut actions = flow_row(cx).items_center().gap(px(8.0));
         if !notice.failed.is_empty() {
@@ -505,7 +478,12 @@ impl InlineAiBarView {
                 &line,
             )));
         } else {
-            text = text.child(diff_label(&row.before, &row.after, cx));
+            text = text.child(diff_text(
+                &row.before,
+                &row.after,
+                roles.danger(),
+                roles.success(),
+            ));
             if row.needs_review {
                 let mut issues = FluentArgs::new();
                 issues.set("arg1", row.issues.join(" "));
@@ -588,7 +566,7 @@ impl InlineAiBarView {
             .m(px(10.0))
             .items_center()
             .gap(px(8.0))
-            .child(themed_icon("ai-assistant", ICON_PX, window, cx))
+            .child(theme_icon("ai-assistant", ICON_PX, true, window, cx))
             .child(
                 div()
                     .min_w_0()
@@ -1315,7 +1293,7 @@ impl InlineAiBoxView {
                 flow_row(cx)
                     .items_center()
                     .gap(px(6.0))
-                    .child(themed_icon("ai-assistant", 14.0, window, cx))
+                    .child(theme_icon("ai-assistant", 14.0, true, window, cx))
                     .child(
                         div()
                             .id("inlineAiModel")
@@ -1404,22 +1382,19 @@ impl DialogContent for InlineAiBoxView {
             self.verb(cx)
         };
         let can_run = self.can_run(cx);
-        let buttons = [
-            Button::new("inlineAiCancel", tr_cx(cx, "inline-ai-cancel"))
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                .into_any_element(),
-            Button::new("inlineAiRun", run_label)
-                .primary()
-                .disabled(!can_run)
-                .track_focus(&self.run_focus)
-                .on_click(cx.listener(|this, _, _, cx| this.run(cx)))
-                .into_any_element(),
-        ];
-        let mut slots: Vec<Option<AnyElement>> = buttons.into_iter().map(Some).collect();
-        footer_order(&[FooterRole::Reject, FooterRole::Accept])
-            .into_iter()
-            .filter_map(|i| slots[i].take())
-            .collect()
+        let cancel = Button::new("inlineAiCancel", tr_cx(cx, "inline-ai-cancel"))
+            .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+            .into_any_element();
+        let run = Button::new("inlineAiRun", run_label)
+            .primary()
+            .disabled(!can_run)
+            .track_focus(&self.run_focus)
+            .on_click(cx.listener(|this, _, _, cx| this.run(cx)))
+            .into_any_element();
+        footer_buttons(vec![
+            (FooterRole::Reject, cancel),
+            (FooterRole::Accept, run),
+        ])
     }
 }
 
@@ -1653,16 +1628,12 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use gpui::VisualTestContext;
-        use hikari_ai::config_store::JsonConfigStore;
-        use hikari_ai::features::{AiFeaturePorts, AiFeatures};
         use hikari_ai::inline_controller::{InlineDocumentHost, InlineLineEdit};
-        use hikari_ai::providers::{Model, Preset, preset_provider};
         use hikari_ass::load_ass;
         use hikari_document::{LineId, SubtitleDocument};
-        use hikari_settings::{Defaults, ids as setting_ids};
-        use hikari_shell::{DialogHost, SettingsEntity, ensure_theme_initialized};
+        use hikari_shell::{DialogHost, ensure_theme_initialized};
 
-        use crate::settings_bridge::new_ai_settings_store;
+        use crate::settings_bridge::tests::ready_features;
 
         struct CostlyDocHost {
             script: String,
@@ -1727,34 +1698,7 @@ mod tests {
         let cfg_path = cfg_dir.join("providers.json");
         let _ = std::fs::remove_file(&cfg_path);
 
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
-        let store = cx.read(|cx| new_ai_settings_store(settings.read(cx)));
-        store
-            .lock()
-            .expect("settings")
-            .set(setting_ids::AI_OFF, false)
-            .expect("ai on");
-        let ports = AiFeaturePorts {
-            config_store: Some(Arc::new(move || {
-                Box::new(JsonConfigStore::new(cfg_path.clone()))
-            })),
-            ..AiFeaturePorts::default()
-        };
-        let features = AiFeatures::new(Arc::clone(&store), ports);
-        if let Some(providers) = features.providers() {
-            let mut provider = preset_provider(Preset::OpenAI, "openai", "OpenAI");
-            provider.needs_key = false;
-            provider.models.push(Model {
-                id: "gpt-test".to_owned(),
-                name: "GPT Test".to_owned(),
-                ..Model::default()
-            });
-            providers
-                .lock()
-                .expect("providers")
-                .add(provider, "")
-                .expect("add provider");
-        }
+        let (features, store) = ready_features(cfg_path, cx);
         let controller = InlineAiController::new(features, store, host);
         let catch_up: CatchUp = Rc::new(|_| {});
 

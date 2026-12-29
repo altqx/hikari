@@ -17,11 +17,11 @@ use hikari_fonts::{
 use crate::ass_ffi::{
     ASS_FONT_DIAGNOSTICS_VERSION, ASS_FONT_STAGE_DEFAULT_FAMILY, ASS_FONT_STAGE_DEFAULT_PATH,
     ASS_FONT_STAGE_FALLBACK, ASS_FONT_STAGE_REQUESTED, ASS_FONTPROVIDER_AUTODETECT,
-    ASS_FONTPROVIDER_NONE, AssFontDiagnostics, AssFontSelection, AssLibrary, HikariFontMsgCtx,
-    ass_add_font, ass_free_track, ass_library_done, ass_library_init, ass_read_memory,
-    ass_render_frame, ass_renderer_done, ass_renderer_init, ass_set_font_diagnostics,
-    ass_set_fonts, ass_set_frame_size, hikari_font_render_frame_rgba, hikari_font_set_message_cb,
-    hikari_font_track_event_count, hikari_font_track_event_midpoint,
+    ASS_FONTPROVIDER_NONE, AssFontDiagnostics, AssFontSelection, AssLibrary, AssRenderer,
+    HikariFontMsgCtx, ass_add_font, ass_free_track, ass_library_done, ass_library_init,
+    ass_read_memory, ass_render_frame, ass_renderer_done, ass_renderer_init,
+    ass_set_font_diagnostics, ass_set_fonts, ass_set_frame_size, hikari_font_render_frame_rgba,
+    hikari_font_set_message_cb, hikari_font_track_event_count, hikari_font_track_event_midpoint,
 };
 
 const FRAME_WIDTH: i32 = 640;
@@ -238,16 +238,24 @@ fn collect_face(col: &mut FontCollection, face: &ResolvedFace, bytes: &[u8]) {
     add_unique(&mut col.fonts[idx].roles, role);
 }
 
-unsafe extern "C" fn on_selected(data: *mut c_void, raw: *const AssFontSelection) {
+unsafe fn with_diag_state(data: *mut c_void, update: impl FnOnce(&mut DiagState)) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if data.is_null() || raw.is_null() {
+        if data.is_null() {
             return;
         }
-        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
+        // SAFETY: the caller passes the live `RefCell<DiagState>` owned by `DiagSession`.
         let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
-        let Ok(mut st) = cell.try_borrow_mut() else {
+        if let Ok(mut st) = cell.try_borrow_mut() {
+            update(&mut st);
+        }
+    }));
+}
+
+unsafe extern "C" fn on_selected(data: *mut c_void, raw: *const AssFontSelection) {
+    let update = |st: &mut DiagState| {
+        if raw.is_null() {
             return;
-        };
+        }
         // SAFETY: `raw` is non-null and guaranteed valid by libass for the duration of the callback.
         let s = unsafe { &*raw };
         if s.uid >= 0 && st.uid_to_face.contains_key(&s.uid) {
@@ -329,7 +337,9 @@ unsafe extern "C" fn on_selected(data: *mut c_void, raw: *const AssFontSelection
         } else {
             request.requested_family_found = true;
         }
-    }));
+    };
+    // SAFETY: `data` is the state that `DiagSession` registered with this callback.
+    unsafe { with_diag_state(data, update) };
 }
 
 #[allow(clippy::useless_conversion)]
@@ -346,15 +356,7 @@ unsafe extern "C" fn on_face_opened(
     n_coords: c_int,
     coords: *const c_double,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if data.is_null() {
-            return;
-        }
-        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
-        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
-        let Ok(mut st) = cell.try_borrow_mut() else {
-            return;
-        };
+    let update = |st: &mut DiagState| {
         let Some(&idx) = st.uid_to_face.get(&uid) else {
             return;
         };
@@ -381,7 +383,9 @@ unsafe extern "C" fn on_face_opened(
                 }
             }
         }
-    }));
+    };
+    // SAFETY: `data` is the state that `DiagSession` registered with this callback.
+    unsafe { with_diag_state(data, update) };
 }
 
 unsafe extern "C" fn on_glyph_simulated(
@@ -391,21 +395,15 @@ unsafe extern "C" fn on_glyph_simulated(
     embolden: c_int,
     italicize: c_int,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if data.is_null() {
-            return;
-        }
-        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
-        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
-        let Ok(mut st) = cell.try_borrow_mut() else {
-            return;
-        };
+    let update = |st: &mut DiagState| {
         let Some(&idx) = st.uid_to_face.get(&uid) else {
             return;
         };
         st.report.faces[idx].emboldened |= embolden != 0;
         st.report.faces[idx].italicized |= italicize != 0;
-    }));
+    };
+    // SAFETY: `data` is the state that `DiagSession` registered with this callback.
+    unsafe { with_diag_state(data, update) };
 }
 
 unsafe extern "C" fn on_glyph_missing(
@@ -415,15 +413,7 @@ unsafe extern "C" fn on_glyph_missing(
     _bold: c_uint,
     _italic: c_uint,
 ) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if data.is_null() {
-            return;
-        }
-        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
-        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
-        let Ok(mut st) = cell.try_borrow_mut() else {
-            return;
-        };
+    let update = |st: &mut DiagState| {
         if let Some(col) = st.collection.as_mut() {
             add_unique(&mut col.missing_glyphs, code);
             return;
@@ -432,26 +422,25 @@ unsafe extern "C" fn on_glyph_missing(
         if let Some(req) = st.report.requests.get_mut(current) {
             add_unique(&mut req.missing_glyphs, code);
         }
-    }));
+    };
+    // SAFETY: `data` is the state that `DiagSession` registered with this callback.
+    unsafe { with_diag_state(data, update) };
 }
 
 unsafe extern "C" fn on_message(data: *mut c_void, msg: *const c_char, len: usize) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if data.is_null() || msg.is_null() {
+    let update = |st: &mut DiagState| {
+        if msg.is_null() {
             return;
         }
-        // SAFETY: `data` points to the live `RefCell<DiagState>` owned by `DiagSession`.
-        let cell = unsafe { &*data.cast::<RefCell<DiagState>>() };
-        let Ok(mut st) = cell.try_borrow_mut() else {
-            return;
-        };
         // SAFETY: shim passes valid UTF-8/ASCII bytes of length `len`.
         let slice = unsafe { slice::from_raw_parts(msg.cast::<u8>(), len) };
         let text = String::from_utf8_lossy(slice);
         if let Some(rest) = text.strip_prefix("Using font provider ") {
             st.report.provider = rest.trim_end_matches(['\r', '\n']).to_owned();
         }
-    }));
+    };
+    // SAFETY: `data` is the state that `DiagSession` registered with this callback.
+    unsafe { with_diag_state(data, update) };
 }
 
 fn escape_text(text: &str) -> String {
@@ -471,60 +460,46 @@ fn add_memory_fonts(
     environment: &FontServiceEnvironment,
     session: Option<&DiagSession>,
 ) {
-    for att in &environment.attachments {
-        let Ok(len) = c_int::try_from(att.bytes.len()) else {
+    let attachments = environment.attachments.iter().map(|font| (font, false));
+    let externals = environment.external_fonts.iter().map(|font| (font, true));
+    for (font, external) in attachments.chain(externals) {
+        let Ok(len) = c_int::try_from(font.bytes.len()) else {
             continue;
         };
-        if let Ok(cname) = CString::new(att.name.as_str()) {
-            // SAFETY: `lib` is valid, `cname` is NUL-terminated, and `att.bytes` is readable for `len` bytes.
+        if let Ok(cname) = CString::new(font.name.as_str()) {
+            // SAFETY: `lib` is valid, `cname` is NUL-terminated, and `font.bytes` is readable for `len` bytes.
             unsafe {
                 ass_add_font(
                     lib,
                     cname.as_ptr(),
-                    att.bytes.as_ptr().cast::<c_char>(),
+                    font.bytes.as_ptr().cast::<c_char>(),
                     len,
                 );
             }
             if let Some(session) = session {
-                let hash = sha256_hex(&att.bytes);
-                session.with_state(|st| st.attachments.push((att.name.clone(), hash)));
-            }
-        }
-    }
-    for ext in &environment.external_fonts {
-        let Ok(len) = c_int::try_from(ext.bytes.len()) else {
-            continue;
-        };
-        if let Ok(cname) = CString::new(ext.name.as_str()) {
-            // SAFETY: `lib` is valid, `cname` is NUL-terminated, and `ext.bytes` is readable for `len` bytes.
-            unsafe {
-                ass_add_font(
-                    lib,
-                    cname.as_ptr(),
-                    ext.bytes.as_ptr().cast::<c_char>(),
-                    len,
-                );
-            }
-            if let Some(session) = session {
-                let hash = sha256_hex(&ext.bytes);
-                session.with_state(|st| st.externals.push((ext.name.clone(), hash)));
+                let entry = (font.name.clone(), sha256_hex(&font.bytes));
+                session.with_state(|st| {
+                    if external {
+                        st.externals.push(entry);
+                    } else {
+                        st.attachments.push(entry);
+                    }
+                });
             }
         }
     }
 }
 
-fn frame_hashes(
+fn open_renderer(
     lib: *mut AssLibrary,
-    script: &[u8],
     environment: &FontServiceEnvironment,
-    cancel: Option<&AtomicBool>,
-) -> Result<Vec<String>, FontError> {
+) -> Result<*mut AssRenderer, FontError> {
     // SAFETY: `lib` is a valid AssLibrary handle.
     let renderer = unsafe { ass_renderer_init(lib) };
     if renderer.is_null() {
         return Err(FontError::RendererUnavailable);
     }
-    let default_family_c = if environment.default_family.is_empty() {
+    let default_family = if environment.default_family.is_empty() {
         None
     } else {
         CString::new(environment.default_family.as_str()).ok()
@@ -534,20 +509,28 @@ fn frame_hashes(
     } else {
         ASS_FONTPROVIDER_NONE
     };
-    // SAFETY: `renderer` is valid and `default_family_c` lives past `ass_set_fonts`.
+    // SAFETY: `renderer` is valid and `default_family` lives past `ass_set_fonts`.
     unsafe {
         ass_set_frame_size(renderer, FRAME_WIDTH, FRAME_HEIGHT);
         ass_set_fonts(
             renderer,
             ptr::null(),
-            default_family_c
-                .as_ref()
-                .map_or(ptr::null(), |c| c.as_ptr()),
+            default_family.as_ref().map_or(ptr::null(), |c| c.as_ptr()),
             provider,
             ptr::null(),
             1,
         );
     }
+    Ok(renderer)
+}
+
+fn frame_hashes(
+    lib: *mut AssLibrary,
+    script: &[u8],
+    environment: &FontServiceEnvironment,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<String>, FontError> {
+    let renderer = open_renderer(lib, environment)?;
     let mut buffer = script.to_vec();
     // SAFETY: `lib` is valid and `buffer` is valid for `buffer.len()` bytes.
     let track = unsafe {
@@ -635,17 +618,6 @@ pub fn resolve(
     })?;
     add_memory_fonts(session.lib, environment, Some(&session));
 
-    let default_family_c = if environment.default_family.is_empty() {
-        None
-    } else {
-        CString::new(environment.default_family.as_str()).ok()
-    };
-    let provider = if environment.system_fonts {
-        ASS_FONTPROVIDER_AUTODETECT
-    } else {
-        ASS_FONTPROVIDER_NONE
-    };
-
     for (i, request) in requests.iter().enumerate() {
         session.with_state(|st| {
             st.report.requests.push(RequestReport {
@@ -657,25 +629,7 @@ pub fn resolve(
         });
 
         // A fresh renderer per request: libass's font cache would hide repeated selections.
-        // SAFETY: `session.lib` is valid.
-        let renderer = unsafe { ass_renderer_init(session.lib) };
-        if renderer.is_null() {
-            return Err(FontError::RendererUnavailable);
-        }
-        // SAFETY: `renderer` is valid and `default_family_c` outlives the call.
-        unsafe {
-            ass_set_frame_size(renderer, FRAME_WIDTH, FRAME_HEIGHT);
-            ass_set_fonts(
-                renderer,
-                ptr::null(),
-                default_family_c
-                    .as_ref()
-                    .map_or(ptr::null(), |c| c.as_ptr()),
-                provider,
-                ptr::null(),
-                1,
-            );
-        }
+        let renderer = open_renderer(session.lib, environment)?;
         let script = format!(
             "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \

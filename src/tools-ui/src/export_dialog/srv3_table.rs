@@ -21,12 +21,14 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ColourPickerOptions, ColourPopover, ColourPopoverEvent, I18nHandle, LayoutDirection,
     LocaleDirectionExt as _, TypeRole, UiFontStyled as _, colour_to_rgba, program_direction,
+    record_bounds,
 };
 use hikari_subtitle::decode_styles;
 
+use super::before_export::text as t;
 use super::{ExportDialogView, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, format_hex_rgb};
 use crate::qt_controls::{CONTROL_HEIGHT, POPUP_RADIUS, RADIUS, icon, role_px};
-use crate::shift_parts::{BoundsCell, record_bounds};
+use crate::shift_parts::BoundsCell;
 
 const SHADOW_WIDTH: f32 = 220.0;
 const KARAOKE_WIDTH: f32 = 62.0;
@@ -164,10 +166,6 @@ pub(super) fn rows_of(
             }
         })
         .collect()
-}
-
-fn t(key: &str, cx: &App) -> SharedString {
-    crate::with_app_i18n(cx, |i| i.get(key).into_owned()).into()
 }
 
 fn t_for(key: &str, value: impl Into<FluentValue<'static>>, cx: &App) -> SharedString {

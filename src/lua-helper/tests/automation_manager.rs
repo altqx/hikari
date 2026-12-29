@@ -1,3 +1,6 @@
+mod common;
+
+use common::{TempDir, dialogue_texts, fixture, helper_path, include_dir, repo_root, wait_until};
 use hikari_automation::{
     AliasProblem, AutomationExportFilterRunner, AutomationManager, AutomationServiceRouter,
     LoadPermission, RunOutcome, ScriptHostEvent, ScriptHostState, content_sha256,
@@ -11,41 +14,12 @@ use hikari_tools::export_steps::{
     run_export_steps,
 };
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WAIT_FOR_CANCEL: i32 = 4;
 const COUNT_MACRO: i32 = 2;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
-}
-
-fn helper_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))
-}
-
-fn include_dir() -> String {
-    repo_root()
-        .join("Automation/automation/Include")
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn fixture(name: &str) -> String {
-    repo_root()
-        .join("tests/backends/lua-fixtures")
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
-}
 
 fn edgeblur_script() -> String {
     repo_root()
@@ -76,36 +50,12 @@ impl TextMeasurePort for FixedMeasure {
     }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "hikari-b10-mgr-{}-{}-{id}",
-        std::process::id(),
-        tag
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
-
 fn status_of(manager: &AutomationManager, path: &str) -> ScriptStatus {
     manager
         .scripts()
         .into_iter()
         .find(|s| s.path == path)
         .unwrap_or_default()
-}
-
-fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if pred() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    pred()
 }
 
 fn wait_settled(manager: &AutomationManager, path: &str) -> bool {
@@ -281,7 +231,8 @@ fn reload_is_visible_and_runs_the_top_level_again() {
 
 #[test]
 fn only_a_reload_refused_a_changed_include_keeps_the_version_that_worked() {
-    let folder = std::fs::canonicalize(temp_dir("refused-include")).unwrap();
+    let dir = TempDir::new("refused-include");
+    let folder = std::fs::canonicalize(dir.path()).unwrap();
     let main = "aegisub.register_macro('Above', '', function() end)
 include('part.lua')
 aegisub.register_macro(name, '', function() end)
@@ -349,7 +300,6 @@ aegisub.register_macro(name, '', function() end)
     assert_eq!(status.state, ScriptState::LoadFailed);
     assert!(status.error.contains("part.lua"), "{}", status.error);
     assert!(status.info.macros.is_empty());
-    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[test]
@@ -393,11 +343,11 @@ fn one_macro_runs_application_wide() {
 
 #[test]
 fn every_script_runs_in_its_own_process() {
-    let dir = temp_dir("cost");
+    let dir = TempDir::new("cost");
     let mut manager = AutomationManager::new(helper_path(), include_dir());
     let mut paths = Vec::new();
     for i in 0..6 {
-        let p = dir.join(format!("script{i}.lua"));
+        let p = dir.join(&format!("script{i}.lua"));
         std::fs::write(&p, "aegisub.register_macro('Macro', '', function() end)\n").unwrap();
         let s = p.to_string_lossy().into_owned();
         manager.load(&s);
@@ -413,7 +363,6 @@ fn every_script_runs_in_its_own_process() {
         pids.insert(pid);
     }
     assert_eq!(pids.len(), paths.len());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -547,7 +496,6 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
     use hikari_ass::load_ass;
     use hikari_automation::{AutomationMacroExecutor, MacroSelector};
     use hikari_document::{DocumentSession, SubtitleDocument};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let measure_calls = Arc::new(AtomicUsize::new(0));
     let executor = AutomationMacroExecutor::new(helper_path(), include_dir()).with_text_measure(
@@ -556,7 +504,7 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
         })),
     );
 
-    let dir = temp_dir("macro-executor");
+    let dir = TempDir::new("macro-executor");
     let macro_script = dir.join("touch_all.lua");
     std::fs::write(
         &macro_script,
@@ -602,19 +550,12 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
     assert_eq!(first.lines_before, 2);
     assert_eq!(first.lines_after, 2);
     assert_eq!(executor.cached_host_count(), 1);
-    let texts: Vec<String> = session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect();
-    assert_eq!(texts, vec!["[v1]Line one", "[v1]Line two"]);
+    assert_eq!(
+        dialogue_texts(&session),
+        vec!["[v1]Line one", "[v1]Line two"]
+    );
     assert!(session.undo());
-    let undone: Vec<String> = session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect();
-    assert_eq!(undone, vec!["Line one", "Line two"]);
+    assert_eq!(dialogue_texts(&session), vec!["Line one", "Line two"]);
 
     std::fs::write(
         &macro_script,
@@ -638,24 +579,14 @@ fn macro_executor_runs_macro_caches_host_evicts_on_edit_and_applies_karaoke_temp
         .expect("reloaded macro run after file length change");
     assert_eq!(second.lines_after, 2);
     assert_eq!(executor.cached_host_count(), 1);
-    let updated: Vec<String> = session
-        .document()
-        .lines()
-        .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-        .collect();
     assert_eq!(
-        updated,
+        dialogue_texts(&session),
         vec!["[v2-updated]Line one", "[v2-updated]Line two"]
     );
 
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let templater = repo_root.join("tests/backends/karaoke-corpus/kara-templater-hikari.lua");
-    let ke4_bytes = std::fs::read(repo_root.join("tests/backends/karaoke-corpus/ke4.ass")).unwrap();
+    let corpus = repo_root().join("tests/backends/karaoke-corpus");
+    let templater = corpus.join("kara-templater-hikari.lua");
+    let ke4_bytes = std::fs::read(corpus.join("ke4.ass")).unwrap();
     let mut karaoke_session =
         DocumentSession::new(SubtitleDocument::new(load_ass(&ke4_bytes).document), false);
 
@@ -692,7 +623,7 @@ fn automation_workflow_runs_bundled_macro_dialog_cancel_and_helper_loss() {
     };
     use hikari_document::{DocumentSession, Selection, SubtitleDocument};
     use hikari_lua_protocol::{DialogResult, DialogValue};
-    use std::collections::{BTreeSet, VecDeque};
+    use std::collections::VecDeque;
     use std::sync::mpsc;
 
     struct WorkflowGuard(AutomationManager);

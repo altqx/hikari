@@ -143,12 +143,6 @@ test("Lines the reviewer never approves keep the best attempt, need review and a
     expect(provider.of("You translate").filter((c) => c.payload.LINES[0].id === 4)).toHaveLength(2);
 });
 
-test("a coherence fix that drops a marker is refused", async () => {
-    const result = (await run()).result as TranslateResult;
-    expect(provider.of("You check")).toHaveLength(1);
-    expect(lineOf(result, 1).text).toBe("⟦1⟧Morning, Sora.");
-});
-
 test("without a project folder a pre-pass seeds the run's reference from the Lines, inventing nothing", async () => {
     project = null;
     const result = (await run()).result as TranslateResult;
@@ -173,7 +167,7 @@ test("the Project's source language names the pair in every prompt", async () =>
     await run({ sourceLanguage: "Japanese" });
     for (const call of provider.calls)
         expect(call.system.split("\n")[0]).toContain("from Japanese into English");
-    expect(provider.of("You check").length).toBeGreaterThan(0);
+    expect(provider.of("You check")).toHaveLength(1);
 });
 
 test("without a source language the prompts name only the target, so the models detect the source", async () => {

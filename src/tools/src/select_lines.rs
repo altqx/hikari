@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
+use hikari_ass::clipboard_rows::{clipboard_rows, raw_time_text};
 use hikari_document::{Command, CommandRefusal, DocumentSession};
 use hikari_seams::RegexEngine;
 use hikari_subtitle::{DocumentTime, Line, LineId, SharedLine, SubtitleFormat, TimeField};
 
-use crate::raw_dialogue::{clipboard_rows_unnumbered, raw_time_field};
 use crate::wx_regex::compile_wx_regex;
 
 const K_CONTAINS: i32 = 1;
@@ -244,20 +244,12 @@ pub fn styles_pattern(styles: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-fn ascii_fold(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_uppercase() {
-                c.to_ascii_lowercase()
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
 fn translation_mode(session: &DocumentSession) -> bool {
     session.document().script_info(b"TLMode") == Some(b"Yes")
+}
+
+fn raw_time_field(time: &TimeField, frame: Option<i64>, format: SubtitleFormat) -> Vec<u8> {
+    raw_time_text(time.value.microseconds() / 1000, frame, format)
 }
 
 fn field_text(line: &Line, field: SelectField, format: SubtitleFormat, tl_mode: bool) -> Vec<u8> {
@@ -309,7 +301,7 @@ pub fn select_lines(
 ) -> Result<SelectLinesResult, CommandRefusal> {
     let lower = |s: &str| match fold {
         Some(f) => f(s),
-        None => ascii_fold(s),
+        None => s.to_ascii_lowercase(),
     };
     let tl = translation_mode(session);
     let format = session.document().parts().format;
@@ -431,7 +423,7 @@ pub fn select_lines(
 
     let action = settings.action;
     if matches!(action, SelectAction::Copy | SelectAction::Cut) {
-        result.clipboard = Some(clipboard_rows_unnumbered(session.document(), &acted, tl));
+        result.clipboard = Some(clipboard_rows(session.document(), &acted, tl, false));
     }
 
     let active_row = selection

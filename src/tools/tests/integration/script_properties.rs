@@ -1,4 +1,5 @@
-use hikari_ass::{SaveOptions, encode_ass, load_ass};
+use crate::common::{load, saved};
+use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_settings::{MemoryStorage, Settings};
 use hikari_subtitle::SubtitleFormat;
@@ -24,20 +25,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a
 ";
 
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
 fn session_from(text: &str) -> DocumentSession {
     DocumentSession::new(load(text), false)
-}
-
-fn saved(session: &DocumentSession) -> String {
-    String::from_utf8(encode_ass(
-        session.document().parts(),
-        SaveOptions::default(),
-    ))
-    .expect("utf8")
 }
 
 #[test]
@@ -83,7 +72,7 @@ fn only_changed_fields_are_written_as_one_step() {
         session.history_steps().last().unwrap().name,
         b"Changing the subtitle header"
     );
-    let file = saved(&session);
+    let file = saved(session.document());
     assert!(
         file.contains("PlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0\n"),
         "{file}"
@@ -93,7 +82,7 @@ fn only_changed_fields_are_written_as_one_step() {
         "{file}"
     );
     assert!(session.undo());
-    assert_eq!(saved(&session), FULL);
+    assert_eq!(saved(session.document()), FULL);
 }
 
 #[test]
@@ -250,7 +239,7 @@ fn reading_limits_save_in_the_same_step_and_use_my_settings_removes_them() {
     apply_script_properties(&mut session, &p, edits, false).expect("clear");
     assert_eq!(session.history_size(), steps + 2);
     assert!(script_reading_limits(session.document()).is_empty());
-    assert!(!saved(&session).contains("Hikari "));
+    assert!(!saved(session.document()).contains("Hikari "));
 
     apply_script_properties(&mut session, &p, edits, false).expect("noop");
     assert_eq!(session.history_size(), steps + 2);

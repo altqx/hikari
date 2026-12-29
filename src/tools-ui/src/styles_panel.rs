@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -11,7 +10,6 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use hikari_document::Command;
-use hikari_hss_session::HssBinding;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{
     ScrollBar, TextField, ToolButton, focus_as_tab, tab_focused, when_in_view,
@@ -30,10 +28,9 @@ use serde_json::json;
 use crate::select_lines_dialog::select_lines_with_style;
 use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
 use crate::style_manager_window::StyleManagerEditing;
-use crate::style_row::{
-    RowData, RowMarks, StyleRowOptions, included_file_label, missing_font, style_row,
-};
+use crate::style_row::{RowData, RowMarks, StyleRowOptions, document_rows, style_row};
 use crate::style_rows::StyleRows;
+use crate::style_use::StyleUse;
 use crate::styles_panel_actions::MenuPlace;
 
 const STEP_TOGGLE_MIN_WIDTH: f32 = 160.0;
@@ -49,6 +46,7 @@ pub struct StylesPanelView {
     filter_text: String,
     preview_text: String,
     pub(crate) rows: Vec<RowData>,
+    style_use: StyleUse,
     pub(crate) available: bool,
     pub(crate) stepping: bool,
     pub(crate) more_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -144,6 +142,7 @@ impl StylesPanelView {
             filter_text: String::new(),
             preview_text,
             rows: Vec::new(),
+            style_use: StyleUse::default(),
             available: false,
             stepping: false,
             more_bounds: Rc::default(),
@@ -288,57 +287,26 @@ impl StylesPanelView {
 
     fn reload(&mut self, retargeted: bool, cx: &mut Context<Self>) {
         let prev_len = self.rows.len();
-        let (next_rows, available, has_selected_lines, active_line_style) =
-            match self.active_session(cx) {
-                Some(session_entity) => {
-                    let (styles, counts, included_files, has_selected, active_style) = {
-                        let session = session_entity.read(cx).session();
-                        let styles = document_styles(session);
-                        let mut counts: HashMap<Vec<u8>, usize> = HashMap::new();
-                        let mut included_files: HashMap<Vec<u8>, String> = HashMap::new();
-                        if let Some(ref list) = styles {
-                            for line in session.document().lines() {
-                                *counts.entry(line.style.to_vec()).or_default() += 1;
-                            }
-                            if let Some(binding) = HssBinding::of(session.document()) {
-                                for style in list {
-                                    if let Some(file) =
-                                        binding.included_style_file(session.document(), &style.name)
-                                    {
-                                        included_files
-                                            .insert(style.name.clone(), included_file_label(file));
-                                    }
-                                }
-                            }
-                        }
-                        let selection = session.selection();
-                        let has_selected = !selection.selected.is_empty();
-                        let active_style = selection
-                            .active
-                            .and_then(|id| session.document().line(id))
-                            .map(|line| line.style.to_vec());
-                        (styles, counts, included_files, has_selected, active_style)
-                    };
-                    match styles {
-                        Some(styles) => {
-                            let rows = styles
-                                .into_iter()
-                                .map(|style| RowData {
-                                    lines: Some(counts.get(&style.name).copied().unwrap_or(0)),
-                                    missing: missing_font(&style, cx),
-                                    missing_extra_font: None,
-                                    cloud_fonts: Vec::new(),
-                                    included_from: included_files.get(&style.name).cloned(),
-                                    style,
-                                })
-                                .collect();
-                            (rows, true, has_selected, active_style)
-                        }
-                        None => (Vec::new(), false, has_selected, active_style),
-                    }
-                }
-                None => (Vec::new(), false, false, None),
-            };
+        let (rows, has_selected_lines, active_line_style) = match self.active_session(cx) {
+            Some(session_entity) => {
+                let session = session_entity.read(cx).session();
+                self.style_use.follow(Some(session.document()));
+                let selection = session.selection();
+                let has_selected = !selection.selected.is_empty();
+                let active_style = selection
+                    .active
+                    .and_then(|id| session.document().line(id))
+                    .map(|line| line.style.to_vec());
+                let rows = document_rows(&session_entity, &self.style_use, cx);
+                (rows, has_selected, active_style)
+            }
+            None => {
+                self.style_use.follow(None);
+                (None, false, None)
+            }
+        };
+        let available = rows.is_some();
+        let next_rows = rows.unwrap_or_default();
 
         let next_names: Vec<String> = next_rows
             .iter()

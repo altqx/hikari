@@ -1,6 +1,6 @@
 [package]
 name = "hikari-base64"
-description = "RFC 4648 base64 encoder and decoder for the Hikari API"
+description = "RFC 4648 base64 encoder and decoder, and percent-decoding"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

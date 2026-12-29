@@ -26,7 +26,7 @@ mod tooltip;
 pub use busy_ring::busy_ring;
 pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, ToolFill, drawn_button,
-    drawn_button_with_focus, icon_element, theme_icon, tinted_icon,
+    drawn_button_with_focus, icon_element, push_button, theme_icon, tinted_icon,
 };
 pub use choice_list::{ChoiceDetail, ChoiceSearch};
 pub use date_picker::{
@@ -54,7 +54,7 @@ pub use popover::{Popover, PopoverHandler, note_open_popover};
 pub(crate) use popover::{popover_backdrop, popover_is_open, popover_panel};
 pub use quick_frame::QuickPlace;
 pub(crate) use quick_frame::{announce, give_key_to_quick_input, quick_input_is_open};
-pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
+pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions, matched_text};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
     BusyIcon, EdgeScrollBar, ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider,
@@ -63,14 +63,15 @@ pub use range::{
 pub use selectable_text::{SelectableText, TextSelection, text_index_at};
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,
-    paint_chevron, paint_fold_arrow, pressed_button_colour, qt_uniform_cells, rgba, text_width,
-    with_opacity,
+    RADIUS, add_circle, body_text, button_height, darker, focus_outline, label_height, over,
+    paint_check_mark, paint_chevron, paint_fold_arrow, pressed_button_colour, qt_uniform_cells,
+    rgba, text_width, with_opacity,
 };
 pub use surface::{
-    DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
-    frame, list_surface, popover_surface, row_focus_frame, toast_surface,
+    DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, floating_surface, footer_buttons,
+    footer_order, footer_order_in, frame, popover_surface, row_focus_frame,
 };
+pub(crate) use switch::lerp_colour;
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};

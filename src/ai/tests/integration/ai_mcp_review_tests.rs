@@ -1,3 +1,4 @@
+use crate::support::temp_dir;
 use hikari_ai::ai_review::{ReviewChange, ReviewTarget};
 use hikari_ai::mcp_server::{McpBridgeClient, McpEndpoint, McpServer, new_mcp_token};
 use hikari_ai::review_controller::ReviewController;
@@ -9,8 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const DOC_ID: DocumentId = DocumentId(1);
 const EPISODE_ASS: &[u8] = concat!(
@@ -21,8 +21,6 @@ const EPISODE_ASS: &[u8] = concat!(
     "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,first\n",
 )
 .as_bytes();
-
-static HARNESS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct LiveReviewApi {
     session: Mutex<DocumentSession>,
@@ -35,6 +33,10 @@ impl LiveReviewApi {
             session: Mutex::new(DocumentSession::from_loaded(load_ass(EPISODE_ASS))),
             review,
         }
+    }
+
+    fn session(&self) -> MutexGuard<'_, DocumentSession> {
+        self.session.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -74,7 +76,7 @@ impl AiApiHost for LiveReviewApi {
             parsed_edits.push((LineId(line_id), text.as_bytes().to_vec()));
         }
 
-        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = self.session();
         let before = session.document().clone();
         let previous = session.content_id();
         let command_label = if caller.reviewed && !caller.label.is_empty() {
@@ -130,13 +132,7 @@ struct McpReviewHarness {
 
 impl McpReviewHarness {
     fn new(tag: &str) -> Self {
-        let seq = HARNESS_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let work_dir = std::env::temp_dir().join(format!(
-            "hikari-ai-mcp-review-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&work_dir);
-        fs::create_dir_all(&work_dir).expect("create work dir");
+        let work_dir = temp_dir(tag);
 
         let review = Arc::new(ReviewController::new());
         let api = Arc::new(LiveReviewApi::new(Arc::clone(&review)));
@@ -186,7 +182,7 @@ impl McpReviewHarness {
 
     fn agent_writes(&mut self, text: &str) -> bool {
         let (revision, first_line_id) = {
-            let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
+            let session = self.api.session();
             let first = session.document().lines().next().expect("first line").id.0;
             (session.revision(), first)
         };
@@ -227,26 +223,24 @@ impl McpReviewHarness {
     }
 
     fn text_at(&self, row: usize) -> String {
-        let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
+        let session = self.api.session();
         let line = session.document().lines().nth(row).expect("row exists");
         String::from_utf8(line.text.clone()).expect("utf8 line")
     }
 
     fn last_step_name(&self) -> String {
-        let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
+        let session = self.api.session();
         let cursor = session.history_cursor();
         let bytes = session.step_name(cursor).expect("step name");
         String::from_utf8(bytes.to_vec()).expect("utf8 step name")
     }
 
     fn history_size(&self) -> usize {
-        let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
-        session.history_size()
+        self.api.session().history_size()
     }
 
     fn waiting(&self) -> usize {
-        let session = self.api.session.lock().unwrap_or_else(|e| e.into_inner());
-        self.review.waiting(DOC_ID, &session)
+        self.review.waiting(DOC_ID, &self.api.session())
     }
 
     fn only_change(&self) -> ReviewChange {
@@ -284,16 +278,9 @@ fn a_claude_code_edit_waits_in_the_review_panel_until_kept() {
         change: Some(change.id),
         ..ReviewTarget::default()
     };
-    {
-        let session = harness
-            .api
-            .session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        harness
-            .review
-            .with_review_mut(|review| review.keep(DOC_ID, &session, target));
-    }
+    harness
+        .review
+        .with_review_mut(|review| review.keep(DOC_ID, &harness.api.session(), target));
     assert_eq!(harness.waiting(), 0);
     assert_eq!(harness.history_size(), steps);
     assert_eq!(harness.text_at(0), "changed by Claude Code");
@@ -310,17 +297,10 @@ fn undo_in_the_review_panel_puts_the_line_back_as_one_step() {
     };
     let steps = harness.history_size();
 
-    let undone = {
-        let mut session = harness
-            .api
-            .session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        harness
-            .review
-            .with_review_mut(|review| review.undo(DOC_ID, &mut session, target, false))
-            .expect("undo review change")
-    };
+    let undone = harness
+        .review
+        .with_review_mut(|review| review.undo(DOC_ID, &mut harness.api.session(), target, false))
+        .expect("undo review change");
     assert!(undone);
     assert_eq!(harness.text_at(0), "first");
     assert_eq!(harness.history_size(), steps + 1);

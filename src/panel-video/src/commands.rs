@@ -90,16 +90,18 @@ pub fn register_video_commands(cx: &mut App) {
     })
     .detach();
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler("VIDEO_PLAY_PAUSE", |_args, window, cx| {
-            let panel = panel_for(window.as_deref(), cx);
-            with_video("VIDEO_PLAY_PAUSE", panel, cx, |view, cx| {
-                let playing = view.update(cx, |v, cx| {
-                    v.toggle_play_pause_opt(window, cx);
-                    v.is_playing()
-                });
-                Ok(json!({ "playing": playing }))
-            })
-        });
+        for id in ["VIDEO_PLAY_PAUSE", "GLOBAL_PLAY_PAUSE"] {
+            reg.register_handler(id, move |_args, window, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
+                    let playing = view.update(cx, |v, cx| {
+                        v.toggle_play_pause_opt(window, cx);
+                        v.is_playing()
+                    });
+                    Ok(json!({ "playing": playing }))
+                })
+            });
+        }
 
         reg.register_handler("GLOBAL_PLAY_ACTUAL_LINE", |_args, window, cx| {
             let panel = panel_for(window.as_deref(), cx);
@@ -117,37 +119,23 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_NEXT_FRAME", |_args, window, cx| {
-            let panel = panel_for(window.as_deref(), cx);
-            let by_key = window.is_some();
-            with_video("GLOBAL_NEXT_FRAME", panel, cx, |view, cx| {
-                let frame = view.update(cx, |v, cx| {
-                    if by_key {
-                        v.step_by_key(1, cx);
-                    } else {
-                        v.step_frame(1, cx);
-                    }
-                    v.current_frame()
-                });
-                Ok(json!({ "frame": frame }))
-            })
-        });
-
-        reg.register_handler("GLOBAL_PREVIOUS_FRAME", |_args, window, cx| {
-            let panel = panel_for(window.as_deref(), cx);
-            let by_key = window.is_some();
-            with_video("GLOBAL_PREVIOUS_FRAME", panel, cx, |view, cx| {
-                let frame = view.update(cx, |v, cx| {
-                    if by_key {
-                        v.step_by_key(-1, cx);
-                    } else {
-                        v.step_frame(-1, cx);
-                    }
-                    v.current_frame()
-                });
-                Ok(json!({ "frame": frame }))
-            })
-        });
+        for (id, delta) in [("GLOBAL_NEXT_FRAME", 1), ("GLOBAL_PREVIOUS_FRAME", -1)] {
+            reg.register_handler(id, move |_args, window, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                let by_key = window.is_some();
+                with_video(id, panel, cx, |view, cx| {
+                    let frame = view.update(cx, |v, cx| {
+                        if by_key {
+                            v.step_by_key(delta, cx);
+                        } else {
+                            v.step_frame(delta, cx);
+                        }
+                        v.current_frame()
+                    });
+                    Ok(json!({ "frame": frame }))
+                })
+            });
+        }
 
         for (id, delta_ms) in [
             ("VIDEO_5_SECONDS_FORWARD", 5_000i64),
@@ -228,17 +216,6 @@ pub fn register_video_commands(cx: &mut App) {
         });
         reg.set_checked("GLOBAL_VIDEO_ZOOM", |cx| {
             active_video_panel(cx).is_some_and(|v| v.read(cx).is_zoom_mode(cx))
-        });
-
-        reg.register_handler("GLOBAL_PLAY_PAUSE", |_args, window, cx| {
-            let panel = panel_for(window.as_deref(), cx);
-            with_video("GLOBAL_PLAY_PAUSE", panel, cx, |view, cx| {
-                let playing = view.update(cx, |v, cx| {
-                    v.toggle_play_pause_opt(window, cx);
-                    v.is_playing()
-                });
-                Ok(json!({ "playing": playing }))
-            })
         });
 
         reg.register_handler("VIDEO_ASPECT_RATIO", |args, window, cx| {
@@ -392,27 +369,18 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_IN", |_args, window, cx| {
-            let panel = panel_for(window.as_deref(), cx);
-            with_video("GLOBAL_VIDEO_ZOOM_IN", panel, cx, |view, cx| {
-                let zoom = view.update(cx, |v, cx| {
-                    v.zoom_step(1, cx);
-                    v.zoom()
-                });
-                Ok(json!({ "zoom": zoom }))
-            })
-        });
-
-        reg.register_handler("GLOBAL_VIDEO_ZOOM_OUT", |_args, window, cx| {
-            let panel = panel_for(window.as_deref(), cx);
-            with_video("GLOBAL_VIDEO_ZOOM_OUT", panel, cx, |view, cx| {
-                let zoom = view.update(cx, |v, cx| {
-                    v.zoom_step(-1, cx);
-                    v.zoom()
-                });
-                Ok(json!({ "zoom": zoom }))
-            })
-        });
+        for (id, direction) in [("GLOBAL_VIDEO_ZOOM_IN", 1), ("GLOBAL_VIDEO_ZOOM_OUT", -1)] {
+            reg.register_handler(id, move |_args, window, cx| {
+                let panel = panel_for(window.as_deref(), cx);
+                with_video(id, panel, cx, |view, cx| {
+                    let zoom = view.update(cx, |v, cx| {
+                        v.zoom_step(direction, cx);
+                        v.zoom()
+                    });
+                    Ok(json!({ "zoom": zoom }))
+                })
+            });
+        }
         for id in NEEDS_VIDEO {
             reg.set_availability(id, |cx| {
                 if video_loaded(cx) {

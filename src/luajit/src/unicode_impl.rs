@@ -109,12 +109,19 @@ pub(crate) unsafe extern "C" fn grapheme_end_utf8(
 }
 
 #[cfg(feature = "vcpkg")]
-unsafe fn read_input_lossy<'a>(ptr: *const c_char) -> Option<std::borrow::Cow<'a, str>> {
-    if ptr.is_null() {
-        return None;
+unsafe fn convert(
+    str_ptr: *const c_char,
+    err_out: *mut *mut c_char,
+    map: fn(&str) -> String,
+) -> *mut c_char {
+    if str_ptr.is_null() {
+        // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
+        unsafe { write_err(err_out, "null string") };
+        return std::ptr::null_mut();
     }
     // SAFETY: Lua's `aegisub.unicode` passes a NUL-terminated C string.
-    Some(unsafe { CStr::from_ptr(ptr) }.to_string_lossy())
+    let text = unsafe { CStr::from_ptr(str_ptr) }.to_string_lossy();
+    dup_str(&map(&text))
 }
 
 #[cfg(feature = "vcpkg")]
@@ -122,13 +129,8 @@ pub(crate) unsafe extern "C" fn to_upper(
     str_ptr: *const c_char,
     err_out: *mut *mut c_char,
 ) -> *mut c_char {
-    // SAFETY: `str_ptr` is a NUL-terminated C string from Lua FFI.
-    let Some(text) = (unsafe { read_input_lossy(str_ptr) }) else {
-        // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-        unsafe { write_err(err_out, "null string") };
-        return std::ptr::null_mut();
-    };
-    dup_str(&text.to_uppercase())
+    // SAFETY: `str_ptr` and `err_out` come from Lua FFI `aegisub/unicode.moon`.
+    unsafe { convert(str_ptr, err_out, str::to_uppercase) }
 }
 
 #[cfg(feature = "vcpkg")]
@@ -136,13 +138,8 @@ pub(crate) unsafe extern "C" fn to_lower(
     str_ptr: *const c_char,
     err_out: *mut *mut c_char,
 ) -> *mut c_char {
-    // SAFETY: `str_ptr` is a NUL-terminated C string from Lua FFI.
-    let Some(text) = (unsafe { read_input_lossy(str_ptr) }) else {
-        // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-        unsafe { write_err(err_out, "null string") };
-        return std::ptr::null_mut();
-    };
-    dup_str(&text.to_lowercase())
+    // SAFETY: `str_ptr` and `err_out` come from Lua FFI `aegisub/unicode.moon`.
+    unsafe { convert(str_ptr, err_out, str::to_lowercase) }
 }
 
 #[cfg(feature = "vcpkg")]
@@ -150,11 +147,6 @@ pub(crate) unsafe extern "C" fn to_fold_case(
     str_ptr: *const c_char,
     err_out: *mut *mut c_char,
 ) -> *mut c_char {
-    // SAFETY: `str_ptr` is a NUL-terminated C string from Lua FFI.
-    let Some(text) = (unsafe { read_input_lossy(str_ptr) }) else {
-        // SAFETY: `err_out` is a Lua FFI `char *[1]` output slot.
-        unsafe { write_err(err_out, "null string") };
-        return std::ptr::null_mut();
-    };
-    dup_str(&fold_case_str(&text))
+    // SAFETY: `str_ptr` and `err_out` come from Lua FFI `aegisub/unicode.moon`.
+    unsafe { convert(str_ptr, err_out, fold_case_str) }
 }

@@ -3,7 +3,7 @@ use hikari_document::{Selection, SubtitleDocument};
 use hikari_lua_protocol::{
     HostService, MacroDialogueLine, MacroResult, MacroSnapshot, MacroStyleLine,
 };
-use hikari_subtitle::{Line, LineId, Record, SharedLine};
+use hikari_subtitle::{Line, LineId, Record, SharedLine, is_space};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,29 +12,16 @@ pub enum TemplateKind {
     Code,
 }
 
-fn is_lua_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 fn first_word_lower(effect: &[u8]) -> Vec<u8> {
     let end = effect
         .iter()
-        .position(|&b| is_lua_space(b))
+        .position(|&b| is_space(b))
         .unwrap_or(effect.len());
     effect[..end].iter().map(u8::to_ascii_lowercase).collect()
 }
 
 fn trim_lua_spaces(s: &str) -> &str {
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() && is_lua_space(bytes[start]) {
-        start += 1;
-    }
-    let mut end = bytes.len();
-    while end > start && is_lua_space(bytes[end - 1]) {
-        end -= 1;
-    }
-    &s[start..end]
+    s.trim_matches(|c: char| u8::try_from(c).is_ok_and(is_space))
 }
 
 fn line_key(line: &MacroDialogueLine) -> String {

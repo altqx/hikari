@@ -9,11 +9,12 @@ use hikari_automation::karaoke_templates::{
     mode_of_line, too_many_lines_template,
 };
 use hikari_automation::{
-    InsertOrigin, KaraokeTemplaterPort, PreviewRun, SharedLuaTrust, TemplateKind,
-    TemplatePreviewWindow, is_karaoke_line, line_of_macro, macro_line_of, macro_snapshot_of,
-    template_holds_lua, template_kind_of, template_owners, template_owners_snapshot,
-    template_preview_document, template_preview_line_of, template_preview_lines,
-    template_preview_snapshot, template_preview_styles, template_preview_window,
+    InsertOrigin, KaraokeReportTemplate, KaraokeTemplaterPort, PreviewRun, SharedLuaTrust,
+    TemplateKind, TemplatePreviewWindow, is_karaoke_line, line_of_macro, macro_line_of,
+    macro_snapshot_of, read_karaoke_report, template_holds_lua, template_kind_of, template_owners,
+    template_owners_snapshot, template_preview_document, template_preview_line_of,
+    template_preview_lines, template_preview_snapshot, template_preview_styles,
+    template_preview_window,
 };
 use hikari_dock::DockPanelMeta;
 use hikari_document::{Command, DocumentSession, Selection, SessionSerial, SubtitleDocument};
@@ -23,6 +24,7 @@ use hikari_lua_protocol::{MacroDialogueLine, MacroSnapshot, MacroStyleLine};
 use hikari_subtitle::{IntField, Line, LineFields, LineId, Record, SharedLine};
 
 use crate::runtime::MediaAnswers;
+use crate::script_dialog::{self, sync_active_i18n};
 use crate::template_presets::{
     BUILTIN_PRESETS, EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
     TemplateCompletion, VALUE_SEPARATOR, char_range, compute_completions, effect_in_mode,
@@ -33,22 +35,9 @@ use crate::template_presets::{
 pub const PANEL_TEMPLATE_EDITOR: &str = "hikari.templateEditor";
 pub const TEMPLATE_EDITOR_FOLD_WIDTH: f32 = 520.0;
 
-thread_local! {
-    static TEMPLATE_I18N: RefCell<Option<I18n>> = const { RefCell::new(None) };
-}
-
 fn with_i18n<R>(language: &str, pseudo: Pseudo, f: impl FnOnce(&I18n) -> R) -> R {
-    TEMPLATE_I18N.with(|cell| {
-        let mut guard = cell.borrow_mut();
-        let i18n = guard.get_or_insert_with(I18n::bundled);
-        if i18n.language() != language {
-            let _ = i18n.set_language(language);
-        }
-        if i18n.pseudo() != pseudo {
-            i18n.set_pseudo(pseudo);
-        }
-        f(i18n)
-    })
+    sync_active_i18n(language, pseudo);
+    script_dialog::with_i18n(f)
 }
 
 pub fn template_editor_panel_meta(i18n: &I18n) -> DockPanelMeta {
@@ -116,6 +105,15 @@ struct TemplateStats {
     seconds: f64,
 }
 
+impl TemplateStats {
+    fn of(template: &KaraokeReportTemplate) -> Self {
+        Self {
+            generated: template.generated,
+            seconds: template.seconds,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct PendingEdit {
     line: LineId,
@@ -172,10 +170,12 @@ fn is_generated_fx_line(line: &Line) -> bool {
     !line.comment && line.effect == b"fx"
 }
 
-fn parse_report(report: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let val: serde_json::Value = serde_json::from_str(report).ok()?;
-    let obj = val.as_object()?;
-    (obj.get("report").and_then(|v| v.as_str()) == Some("karaoke-templater")).then(|| obj.clone())
+fn shown_bytes(line: &Line) -> &[u8] {
+    if line.translation().is_empty() {
+        &line.text
+    } else {
+        line.translation()
+    }
 }
 
 /// An ASS line ends at a line break, so each one becomes a space.
@@ -560,11 +560,6 @@ impl TemplateEditorController {
                     .as_ref()
                     .and_then(|o| o.issue.as_ref())
                     .is_some_and(|i| i.line == line.id);
-            let text_bytes = if record.translation().is_empty() {
-                record.text.as_slice()
-            } else {
-                record.translation()
-            };
             out.push(TemplateListRow {
                 id: line.id,
                 number: number_of(id, session),
@@ -572,7 +567,7 @@ impl TemplateEditorController {
                 effect: String::from_utf8_lossy(&record.effect).into_owned(),
                 style: String::from_utf8_lossy(&record.style).into_owned(),
                 actor: String::from_utf8_lossy(&record.actor).into_owned(),
-                text: String::from_utf8_lossy(text_bytes).into_owned(),
+                text: String::from_utf8_lossy(shown_bytes(&record)).into_owned(),
                 generated: stats.map_or(-1, |st| st.generated),
                 seconds: stats.map_or(-1.0, |st| st.seconds),
                 changed,
@@ -623,14 +618,7 @@ impl TemplateEditorController {
 
     pub fn text(&self, session: &DocumentSession) -> String {
         self.current_record(session)
-            .map(|r| {
-                let bytes = if r.translation().is_empty() {
-                    r.text.as_slice()
-                } else {
-                    r.translation()
-                };
-                String::from_utf8_lossy(bytes).into_owned()
-            })
+            .map(|r| String::from_utf8_lossy(shown_bytes(&r)).into_owned())
             .unwrap_or_default()
     }
 
@@ -714,14 +702,7 @@ impl TemplateEditorController {
 
     pub fn source_text(&self, session: &DocumentSession) -> String {
         self.source_record(session)
-            .map(|r| {
-                let bytes = if r.translation().is_empty() {
-                    r.text.as_slice()
-                } else {
-                    r.translation()
-                };
-                strip_ass_tags_plain(bytes)
-            })
+            .map(|r| strip_ass_tags_plain(shown_bytes(&r)))
             .unwrap_or_default()
     }
 
@@ -748,17 +729,12 @@ impl TemplateEditorController {
             .skip(rows.start)
             .map(|(k, l)| {
                 let (start_ms, end_ms) = line_ms(l);
-                let text_bytes = if l.translation().is_empty() {
-                    l.text.as_slice()
-                } else {
-                    l.translation()
-                };
                 PreviewLineRow {
                     layer: l.layer.value,
                     start: ass_time_text(start_ms.max(0)),
                     end: ass_time_text(end_ms.max(0)),
                     style: String::from_utf8_lossy(&l.style).into_owned(),
-                    text: String::from_utf8_lossy(text_bytes).into_owned(),
+                    text: String::from_utf8_lossy(shown_bytes(l)).into_owned(),
                     own: self.own.get(k).copied().unwrap_or(false),
                 }
             })
@@ -1265,7 +1241,7 @@ impl TemplateEditorController {
             self.applied_elsewhere.insert(key, report.to_owned());
             return;
         }
-        let Some(obj) = parse_report(report) else {
+        let Some(report) = read_karaoke_report(report) else {
             return;
         };
         let (lines_snapshot, rev) = {
@@ -1273,43 +1249,28 @@ impl TemplateEditorController {
             (v, session.revision())
         };
         self.stats.clear();
-        if let Some(arr) = obj.get("templates").and_then(|v| v.as_array()) {
-            for item in arr {
-                let number = item.get("line").and_then(|v| v.as_i64()).unwrap_or(0);
-                if number >= 1 && (number as usize) <= lines_snapshot.len() {
-                    let line_id = lines_snapshot[(number as usize) - 1].id;
-                    self.stats.insert(
-                        line_id,
-                        TemplateStats {
-                            generated: item.get("generated").and_then(|v| v.as_i64()).unwrap_or(0)
-                                as i32,
-                            seconds: item.get("seconds").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                        },
-                    );
-                }
+        for template in &report.templates {
+            let number = template.line;
+            if number >= 1 && (number as usize) <= lines_snapshot.len() {
+                let line_id = lines_snapshot[(number as usize) - 1].id;
+                self.stats.insert(line_id, TemplateStats::of(template));
             }
         }
         self.last_apply = Some(TemplateApplySummary {
-            lines: obj.get("generated").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-            karaoke_lines: obj
-                .get("karaoke_lines")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0) as i32,
-            seconds: obj.get("seconds").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            problems: obj.get("problems").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+            lines: report.generated,
+            karaoke_lines: report.karaoke_lines,
+            seconds: report.seconds,
+            problems: report.problems,
         });
         self.outcome = None;
-        if let Some(issues) = obj.get("issues").and_then(|v| v.as_array())
-            && let Some(first) = issues.first()
-        {
-            let number = first.get("line").and_then(|v| v.as_i64()).unwrap_or(0);
+        if let Some(first) = report.issues.first() {
+            let number = first.line;
             if number >= 1 && (number as usize) <= lines_snapshot.len() {
                 let line = &lines_snapshot[(number as usize) - 1];
-                let raw_msg = first.get("message").and_then(|v| v.as_str()).unwrap_or("");
-                let (code_line, said) = lua_message(raw_msg);
+                let (code_line, said) = lua_message(&first.message);
                 let is_code = template_kind_of(line) == Some(TemplateKind::Code);
                 let effect_str = String::from_utf8_lossy(&line.effect).into_owned();
-                let more = issues.len().saturating_sub(1);
+                let more = report.issues.len().saturating_sub(1);
                 let text = with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
                     let where_str = if is_code && code_line > 0 {
                         let mut args = FluentArgs::new();
@@ -1334,16 +1295,6 @@ impl TemplateEditorController {
                         i18n.format("template-editor-templates-applied-with-problems", &args)
                     }
                 });
-                let start = first
-                    .get("start")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0)
-                    .max(0) as usize;
-                let length = first
-                    .get("length")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0)
-                    .max(0) as usize;
                 self.outcome = Some(TemplateApplyOutcome {
                     text,
                     line: Some(line.id),
@@ -1351,8 +1302,8 @@ impl TemplateEditorController {
                     issue: Some(TemplateIssue {
                         line: line.id,
                         message: said,
-                        start,
-                        length,
+                        start: first.start,
+                        length: first.length,
                     }),
                     code_line: if is_code { code_line } else { 0 },
                 });
@@ -1361,7 +1312,7 @@ impl TemplateEditorController {
                 }
             }
         }
-        if obj.get("mode").and_then(|v| v.as_str()) != Some("selected") {
+        if !report.selected {
             self.take_baseline(session);
         }
         self.apply_revision = rev;
@@ -1757,16 +1708,9 @@ impl TemplateEditorController {
         if source.is_some() {
             self.last_source = source;
         }
-        self.stop_runs();
-        self.preview = None;
-        self.own.clear();
-        self.issues.clear();
-        self.run_error.clear();
-        self.preview_kept = false;
+        self.clear_preview();
         self.preview_seconds = 0.0;
         self.values.clear();
-        self.preview_snapshot_key.clear();
-        self.video_changed_count += 1;
         self.schedule_preview(session);
     }
 
@@ -1808,22 +1752,34 @@ impl TemplateEditorController {
         };
         self.stop_runs();
         self.owners_asked = Some(revision);
-        let generation = self.generation;
-        let inbox = Rc::clone(&self.inbox);
-        let Some(templater) = self.templater.clone() else {
+        let kind = PreviewInboxKind::Owners { key, revision };
+        if !self.ask_templater(&snapshot, self.generation, kind) {
+            return false;
+        }
+        self.drain_preview_inbox(session);
+        true
+    }
+
+    fn ask_templater(
+        &self,
+        snapshot: &MacroSnapshot,
+        generation: u64,
+        kind: PreviewInboxKind,
+    ) -> bool {
+        let Some(templater) = &self.templater else {
             return false;
         };
+        let inbox = Rc::clone(&self.inbox);
         templater.borrow_mut().preview(
-            &snapshot,
+            snapshot,
             Box::new(move |run| {
                 inbox.borrow_mut().push(PreviewInboxItem {
                     generation,
-                    kind: PreviewInboxKind::Owners { key, revision },
+                    kind,
                     run,
                 });
             }),
         );
-        self.drain_preview_inbox(session);
         true
     }
 
@@ -1953,23 +1909,12 @@ impl TemplateEditorController {
             };
             sel.selected.insert(source);
             let whole = macro_snapshot_of(session.document(), &sel);
-            let whole_clone = whole.clone();
-            let inbox = Rc::clone(&self.inbox);
-            if let Some(templater) = self.templater.clone() {
-                templater.borrow_mut().preview(
-                    &whole,
-                    Box::new(move |run| {
-                        inbox.borrow_mut().push(PreviewInboxItem {
-                            generation,
-                            kind: PreviewInboxKind::Match {
-                                whole: whole_clone,
-                                source,
-                                generated,
-                            },
-                            run,
-                        });
-                    }),
-                );
+            let kind = PreviewInboxKind::Match {
+                whole: whole.clone(),
+                source,
+                generated,
+            };
+            if self.ask_templater(&whole, generation, kind) {
                 self.drain_preview_inbox(session);
             }
             return;
@@ -1985,21 +1930,10 @@ impl TemplateEditorController {
         let Some(snapshot) = self.preview_snapshot.clone() else {
             return;
         };
-        let snapshot_clone = snapshot.clone();
-        let inbox = Rc::clone(&self.inbox);
-        if let Some(templater) = self.templater.clone() {
-            templater.borrow_mut().preview(
-                &snapshot,
-                Box::new(move |run| {
-                    inbox.borrow_mut().push(PreviewInboxItem {
-                        generation,
-                        kind: PreviewInboxKind::Main {
-                            snapshot: snapshot_clone,
-                        },
-                        run,
-                    });
-                }),
-            );
+        let kind = PreviewInboxKind::Main {
+            snapshot: snapshot.clone(),
+        };
+        if self.ask_templater(&snapshot, generation, kind) {
             self.drain_preview_inbox(session);
         }
     }
@@ -2018,66 +1952,30 @@ impl TemplateEditorController {
         self.run_error.clear();
         let mut worked = false;
         if let Some(result) = preview.result {
-            if let Some(report) = parse_report(&result.report) {
+            if let Some(report) = read_karaoke_report(&result.report) {
                 self.stats.clear();
-                if let Some(arr) = report.get("templates").and_then(|v| v.as_array()) {
-                    for item in arr {
-                        let line_num =
-                            item.get("line").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                        if let Some(id) = template_preview_line_of(&snapshot, line_num) {
-                            self.stats.insert(
-                                id,
-                                TemplateStats {
-                                    generated: item
-                                        .get("generated")
-                                        .and_then(|v| v.as_i64())
-                                        .unwrap_or(0)
-                                        as i32,
-                                    seconds: item
-                                        .get("seconds")
-                                        .and_then(|v| v.as_f64())
-                                        .unwrap_or(0.0),
-                                },
-                            );
-                        }
+                for template in &report.templates {
+                    if let Some(id) = template_preview_line_of(&snapshot, template.line) {
+                        self.stats.insert(id, TemplateStats::of(template));
                     }
                 }
-                if let Some(arr) = report.get("issues").and_then(|v| v.as_array()) {
-                    for item in arr {
-                        let line_num =
-                            item.get("line").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                        if let Some(id) = template_preview_line_of(&snapshot, line_num) {
-                            self.issues.push(TemplateIssue {
-                                line: id,
-                                message: item
-                                    .get("message")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_owned(),
-                                start: item
-                                    .get("start")
-                                    .and_then(|v| v.as_i64())
-                                    .unwrap_or(0)
-                                    .max(0) as usize,
-                                length: item
-                                    .get("length")
-                                    .and_then(|v| v.as_i64())
-                                    .unwrap_or(0)
-                                    .max(0) as usize,
-                            });
-                        }
+                for issue in report.issues {
+                    if let Some(id) = template_preview_line_of(&snapshot, issue.line) {
+                        self.issues.push(TemplateIssue {
+                            line: id,
+                            message: issue.message,
+                            start: issue.start,
+                            length: issue.length,
+                        });
                     }
                 }
-                worked = report.get("problems").and_then(|v| v.as_i64()).unwrap_or(0) == 0;
+                worked = report.problems == 0;
                 if worked {
                     let lines = template_preview_lines(&result, source);
                     self.own = vec![false; lines.len()];
                     self.preview = Some(lines);
                     self.preview_styles = template_preview_styles(&snapshot, &result);
-                    self.preview_seconds = report
-                        .get("seconds")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
+                    self.preview_seconds = report.seconds;
                 }
             }
         } else {
@@ -2118,19 +2016,7 @@ impl TemplateEditorController {
         } else {
             without.dialogues[pos] = hikari_automation::template_placeholder();
         }
-        let inbox = Rc::clone(&self.inbox);
-        if let Some(templater) = self.templater.clone() {
-            templater.borrow_mut().preview(
-                &without,
-                Box::new(move |run| {
-                    inbox.borrow_mut().push(PreviewInboxItem {
-                        generation,
-                        kind: PreviewInboxKind::Without,
-                        run,
-                    });
-                }),
-            );
-        }
+        self.ask_templater(&without, generation, PreviewInboxKind::Without);
     }
 
     fn handle_mark_own(&mut self, generation: u64, without: PreviewRun, session: &DocumentSession) {
@@ -2215,18 +2101,8 @@ impl TemplateEditorController {
         }
         snapshot.dialogues.push(probe);
         self.running = true;
-        let inbox = Rc::clone(&self.inbox);
-        if let Some(templater) = self.templater.clone() {
-            templater.borrow_mut().preview(
-                &snapshot,
-                Box::new(move |run| {
-                    inbox.borrow_mut().push(PreviewInboxItem {
-                        generation,
-                        kind: PreviewInboxKind::Values { source: source_id },
-                        run,
-                    });
-                }),
-            );
+        let kind = PreviewInboxKind::Values { source: source_id };
+        if self.ask_templater(&snapshot, generation, kind) {
             self.drain_preview_inbox(session);
         }
     }
@@ -2305,12 +2181,7 @@ impl TemplateEditorController {
                     {
                         let lines = template_preview_lines(&result, source);
                         if let Some(first) = lines.first() {
-                            let written = if first.translation().is_empty() {
-                                first.text.as_slice()
-                            } else {
-                                first.translation()
-                            };
-                            let text = String::from_utf8_lossy(written);
+                            let text = String::from_utf8_lossy(shown_bytes(first));
                             let parts: Vec<&str> = text.split(VALUE_SEPARATOR).collect();
                             self.values.clear();
                             for (var, val) in TEMPLATE_VARIABLES.iter().zip(parts.iter()) {
@@ -2529,7 +2400,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
         ctrl.refresh(&mut session);
         let document = session.serial();
         ctrl.applied(
-            r#"{"report":"karaoke-templater","generated":1}"#,
+            r#"{"report":"karaoke-templater","version":1,"generated":1}"#,
             Some(document),
             &mut session,
         );

@@ -27,6 +27,7 @@ use hikari_seams::{
     AudioPeaksError as SeamPeaksError, AudioPeaksPort as _, SubtitleRendererFactory,
 };
 use hikari_shell::{generated_lines, picture_shows_generated_lines, unseen_generated_sources};
+use hikari_subtitle::gcd_u64;
 use hikari_video::sources::is_dummy_video;
 
 use super::ports::AppCell;
@@ -134,24 +135,25 @@ impl OpenVideo {
         fps_num: u32,
         fps_den: u32,
     ) -> Vec<(u64, i64)> {
-        let Ok(total) = u64::try_from(self.meta.frame_count) else {
-            return Vec::new();
-        };
-        if total == 0 {
+        if self.meta.frame_count <= 0 {
             return Vec::new();
         }
         sample_frame_grid(start_ms, end_ms, fps_num, fps_den, |pts_ms| {
-            let (mut low, mut high) = (0u64, total);
-            while low < high {
-                let mid = low + (high - low) / 2;
-                if self.start_ms(mid)? <= pts_ms {
-                    low = mid + 1;
-                } else {
-                    high = mid;
-                }
-            }
-            Some(low.saturating_sub(1))
+            self.frame_at_ms(pts_ms)
         })
+    }
+
+    fn frame_at_ms(&self, ms: i64) -> Option<u64> {
+        let (mut low, mut high) = (0, u64::try_from(self.meta.frame_count).ok()?);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.start_ms(middle)? <= ms {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Some(low.saturating_sub(1))
     }
 
     fn start_ms(&self, frame: u64) -> Option<i64> {
@@ -265,11 +267,7 @@ impl MediaHost for MediaPort<'_> {
 
     fn video_aspect(&self) -> (u32, u32) {
         let (width, height) = self.video_size();
-        let (mut divisor, mut rest) = (width, height);
-        while rest != 0 {
-            (divisor, rest) = (rest, divisor % rest);
-        }
-        let divisor = divisor.max(1);
+        let divisor = gcd_u64(width.into(), height.into()).max(1) as u32;
         (width / divisor, height / divisor)
     }
 
@@ -306,9 +304,7 @@ impl MediaHost for MediaPort<'_> {
     }
 
     fn subtitle_renderer(&self) -> Option<String> {
-        self.video
-            .as_ref()
-            .map(|video| video.live.active_subtitle_provider_name())
+        self.video.as_ref().map(OpenVideo::subtitle_provider)
     }
 
     fn media_streams(&self) -> Vec<MediaStreamInfo> {
@@ -339,17 +335,7 @@ impl MediaHost for MediaPort<'_> {
     }
 
     fn frame_from_ms(&self, ms: i64) -> Option<u64> {
-        let video = self.video.as_ref()?;
-        let (mut low, mut high) = (0, u64::try_from(video.meta.frame_count).ok()?);
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if video.start_ms(middle)? <= ms {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        Some(low.saturating_sub(1))
+        self.video.as_ref()?.frame_at_ms(ms)
     }
 
     fn ms_from_frame(&self, frame: u64) -> Option<i64> {
@@ -411,14 +397,7 @@ impl MediaHost for MediaPort<'_> {
     }
 
     fn audio_info(&self) -> Option<AudioInfo> {
-        let audio = self.audio.as_ref()?.audio()?;
-        let rate = i64::from(audio.sample_rate());
-        (rate > 0).then(|| AudioInfo {
-            ready: audio.finished(),
-            duration_ms: audio.sample_count() * 1000 / rate,
-            sample_rate: rate,
-            channels: audio.channels(),
-        })
+        AudioInfo::of(self.audio.as_ref()?)
     }
 
     fn audio_peaks(
@@ -428,18 +407,7 @@ impl MediaHost for MediaPort<'_> {
         buckets: usize,
     ) -> Result<AudioPeaks, AudioPeaksError> {
         let audio = self.audio.as_ref().ok_or(AudioPeaksError::Unavailable)?;
-        audio
-            .peaks(start_ms, end_ms, buckets)
-            .map(|peaks| AudioPeaks {
-                min: peaks.min,
-                max: peaks.max,
-            })
-            .map_err(|error| match error {
-                SeamPeaksError::NoAudio => AudioPeaksError::Unavailable,
-                SeamPeaksError::Loading | SeamPeaksError::TooLongWhileLoading => {
-                    AudioPeaksError::Loading
-                }
-            })
+        AudioPeaks::of(audio, start_ms, end_ms, buckets)
     }
 
     fn audio_rms_db(&self, start_ms: i64, end_ms: i64, buckets: usize) -> Option<Vec<f64>> {

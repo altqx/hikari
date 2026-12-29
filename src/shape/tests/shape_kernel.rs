@@ -220,21 +220,6 @@ fn yutils_leaves_numbers_lua_reads_differently_to_the_lua() {
     );
 }
 
-#[test]
-fn geometry_reads_lines_curves_and_splines() {
-    let square = read_drawing(b"m 0 0 l 10 0 10 10 0 10", 0.25);
-    assert_eq!(square.len(), 1);
-    assert_eq!(square[0].len(), 4);
-    let curve = read_drawing(b"m 0 0 b 0 -10 10 -10 10 0", 0.1);
-    assert_eq!(curve.len(), 1);
-    assert!(curve[0].len() > 4);
-    assert_eq!(curve[0].last(), Some(&Point { x: 10.0, y: 0.0 }));
-    let spline = read_drawing(b"m 0 0 s 10 0 10 10 0 10 c", 0.25);
-    assert_eq!(spline.len(), 1);
-    assert!(spline[0].len() > 4);
-    assert!(read_drawing(b"l 5 5 10 10", 0.25).is_empty());
-}
-
 fn area(contours: &[Vec<Point>]) -> f64 {
     let mut a = 0.0;
     for c in contours {

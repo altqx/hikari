@@ -1,5 +1,7 @@
 use gpui::{App, Global, Pixels, px};
-use gpui_component::dock::{DockArea, DockPlacement, NodeId, PaneNode, PaneRef, PanelId};
+use gpui_component::dock::{DockArea, NodeId, PaneNode, PaneRef, PanelId};
+
+use crate::panel::REGIONS;
 
 struct SpaceSharing(fn(&str) -> &'static [&'static str]);
 
@@ -27,14 +29,7 @@ pub(crate) fn sizes_without(
             .any(|view| shares_with.contains(&view.panel_name(cx))),
         PaneRef::Split { .. } => false,
     };
-    [
-        DockPlacement::Center,
-        DockPlacement::Left,
-        DockPlacement::Right,
-        DockPlacement::Bottom,
-    ]
-    .into_iter()
-    .find_map(|placement| {
+    let (split, sizes) = REGIONS.into_iter().find_map(|placement| {
         let mut left = None;
         area.layout(placement)?.root().walk(&mut |node| {
             let PaneRef::Split {
@@ -57,8 +52,8 @@ pub(crate) fn sizes_without(
                 .map(|sizes| (node.id(), give_to_neighbours(sizes, at, before, after)));
         });
         left
-    })
-    .map(|(split, sizes)| (split, sizes.into_iter().map(px).collect()))
+    })?;
+    Some((split, sizes.into_iter().map(px).collect()))
 }
 
 fn give_to_neighbours(

@@ -35,17 +35,9 @@ pub fn try_new_renderer() -> Option<Box<dyn hikari_video::subtitle_render::Subti
     None
 }
 
-/// Summary returned by [`probe_fork_dependency_load`] when verifying the altqx libass fork.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ForkDependencyProbe {
-    pub library_version: i32,
-    pub atlas_pages: u32,
-    pub atlas_instances: usize,
-}
-
 /// Verifies the linked altqx libass fork exposes the version, atlas packing, in-place
 /// event-modification tracking, and atlas reset extensions HikariSub requires.
-pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
+pub fn probe_fork_dependency_load() -> Result<(), String> {
     #[cfg(not(feature = "vcpkg"))]
     {
         Err("hikari-libass/vcpkg feature is disabled".to_owned())
@@ -137,10 +129,6 @@ pub fn probe_fork_dependency_load() -> Result<ForkDependencyProbe, String> {
                 "ass_frame_atlas_dirty_bands non-empty after reset: {bands_after_reset:?}"
             ));
         }
-        Ok(ForkDependencyProbe {
-            library_version: version,
-            atlas_pages,
-            atlas_instances,
-        })
+        Ok(())
     }
 }

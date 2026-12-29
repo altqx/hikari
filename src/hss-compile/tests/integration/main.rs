@@ -274,17 +274,7 @@ fn an_open_file_compiles_with_its_unsaved_edits_and_fonts() {
 
     let compiled = compile_document(
         &document,
-        &CompileJob {
-            file: &file,
-            project: Some(&project.0),
-            output: &project.0.join("ep/ep.ass"),
-            target: ASS,
-            forced_only: false,
-            no_sdh: false,
-            app_version: "test",
-            export: ExportOptions::default(),
-            generators: &NoLines,
-        },
+        &project.job(&file, &project.0.join("ep/ep.ass"), ASS),
     );
     let text = String::from_utf8(compiled.unwrap().bytes).unwrap();
     for wanted in ["Goodbye", "Shared", "fontname: a.ttf", "fontname: new.ttf"] {
@@ -335,21 +325,15 @@ style: Default
         line.map(|line| line.text.clone())
     };
     let shown: Vec<_> = document.lines().map(|line| line.id).collect();
+    let output = project.0.join("ep/ep.srt");
     let made = |chosen: &[LineId]| {
         let export = ExportOptions {
             lines: Some(chosen.iter().copied().collect()),
             ..ExportOptions::default()
         };
         let job = CompileJob {
-            file: &file,
-            project: Some(&project.0),
-            output: &project.0.join("ep/ep.srt"),
-            target: Target::Export(ExportFormat::Srt),
-            forced_only: false,
-            no_sdh: false,
-            app_version: "test",
             export,
-            generators: &NoLines,
+            ..project.job(&file, &output, Target::Export(ExportFormat::Srt))
         };
         export_source(&document, &job).unwrap()
     };
@@ -411,23 +395,18 @@ translation: Light
         (kanji, true),
         (translation, true),
     ];
+    let output = project.0.join("ep/ep.ass");
+    let target = Target::Ass {
+        include_sources: true,
+        embed_fonts: false,
+    };
     for (chosen, has_karaoke_source) in cases {
         let job = CompileJob {
-            file: &file,
-            project: Some(&project.0),
-            output: &project.0.join("ep/ep.ass"),
-            target: Target::Ass {
-                include_sources: true,
-                embed_fonts: false,
-            },
-            forced_only: false,
-            no_sdh: false,
-            app_version: "test",
             export: ExportOptions {
                 lines: Some([chosen].into()),
                 ..ExportOptions::default()
             },
-            generators: &NoLines,
+            ..project.job(&file, &output, target)
         };
         let source = export_source(&document, &job).unwrap();
         let written = source.options.lines.unwrap();
@@ -480,15 +459,8 @@ fn a_try_shows_what_taking_its_seed_makes_and_leaves_the_file_alone() {
         },
     };
     let job = CompileJob {
-        file: &file,
-        project: Some(&project.0),
-        output: &file,
-        target: Target::Export(ExportFormat::Ass),
-        forced_only: false,
-        no_sdh: false,
-        app_version: "test",
-        export: ExportOptions::default(),
         generators: &generators,
+        ..project.job(&file, &file, Target::Export(ExportFormat::Ass))
     };
     let first = document.lines().next().unwrap().id;
     let reroll = Reroll::of(&document, first).expect("the graph has a seed");

@@ -29,7 +29,7 @@ use super::answer::{self, answer_text, has_inline_citations};
 use super::batch_edit_card::parse_batch_edit_item;
 use super::component::ComponentDownload;
 use super::diff_card::ChangeCardState;
-use super::items::TAG_SOURCES;
+use super::items::{TAG_SOURCES, b, s};
 use super::popups::PopupAnchors;
 use super::visual_review::parse_burned_clip_item;
 use super::{AgentPanelView, TimelineAction, TimelineActionCb};
@@ -50,7 +50,7 @@ pub enum TimelineRow {
 }
 
 pub fn is_groupable_read_tool(item: &Value) -> bool {
-    if str_of(item, "kind") != "tool" || str_of(item, "status") == "failed" {
+    if s(item, "kind") != "tool" || s(item, "status") == "failed" {
         return false;
     }
     if parse_batch_edit_item(item).is_some() || parse_burned_clip_item(item).is_some() {
@@ -59,7 +59,7 @@ pub fn is_groupable_read_tool(item: &Value) -> bool {
     if let Some(read) = item.get("read").and_then(Value::as_bool) {
         return read;
     }
-    let tool = str_of(item, "tool");
+    let tool = s(item, "tool");
     tool.starts_with("read_")
         || tool.starts_with("get_")
         || tool.starts_with("find_")
@@ -92,8 +92,8 @@ pub fn build_timeline_rows(
         if tail_index == Some(index) || pending_dock.contains(&index) {
             continue;
         }
-        let kind = str_of(item, "kind");
-        if kind == "proposal" && str_of(item, "status") == "applied" {
+        let kind = s(item, "kind");
+        if kind == "proposal" && s(item, "status") == "applied" {
             continue;
         }
         if !matches!(
@@ -142,7 +142,7 @@ pub(super) fn money_text(v: f64) -> String {
     format!("${v:.2}")
 }
 
-fn short_time(ms: i64) -> String {
+pub(super) fn short_time(ms: i64) -> String {
     let Ok(ms) = u64::try_from(ms) else {
         return String::new();
     };
@@ -151,14 +151,6 @@ fn short_time(ms: i64) -> String {
     };
     let zoned = ts.to_zoned_datetime(TimeZone::system());
     format!("{:02}:{:02}", zoned.hour(), zoned.minute())
-}
-
-pub(super) fn str_of<'a>(item: &'a Value, key: &str) -> &'a str {
-    item.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-fn flag(item: &Value, key: &str) -> bool {
-    item.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
 pub(super) fn link_button(
@@ -247,7 +239,7 @@ pub struct TimelineView {
     pub(super) expanded: BTreeSet<(usize, u32)>,
     pub(super) copied_code_block: Option<(usize, usize)>,
     has_restore_checkpoint: bool,
-    pub(super) timeline_action_cb: Option<TimelineActionCb>,
+    timeline_action_cb: Option<TimelineActionCb>,
     pub(super) clip_store: Option<ClipStore>,
     pub(super) clip_meta_cache: HashMap<String, Option<ClipMetadata>>,
     pub(super) change_card_states: HashMap<usize, ChangeCardState>,
@@ -535,7 +527,7 @@ impl TimelineView {
                 let Some(item) = self.cached_items.get(index).cloned() else {
                     return div().into_any_element();
                 };
-                match str_of(&item, "kind") {
+                match s(&item, "kind") {
                     "user" => self.render_user_item(index, &item, window, cx),
                     "text" => {
                         self.render_text_item(index, &item, index == last && running, window, cx)
@@ -587,10 +579,10 @@ impl TimelineView {
         let roles = active_theme(cx).roles;
         let muted = colour_to_rgba(roles.muted());
         let rtl = program_direction(cx).is_rtl();
-        let brief = flag(item, "brief");
-        let results = flag(item, "results");
+        let brief = b(item, "brief");
+        let results = b(item, "results");
         let from_agent = brief || results;
-        let mut text = str_of(item, "text").to_owned();
+        let mut text = s(item, "text").to_owned();
         if results {
             text = match text.split_once('\n') {
                 Some((_, rest)) => rest.trim_start_matches('\n').to_owned(),
@@ -633,7 +625,7 @@ impl TimelineView {
         column = column.child(bubble);
         if !brief {
             let mut meta = String::new();
-            if flag(item, "steered") {
+            if b(item, "steered") {
                 meta.push_str(&tr_cx(cx, "agent-steered"));
                 meta.push_str(" · ");
             }
@@ -653,9 +645,9 @@ impl TimelineView {
                     .on_click(cx.listener(
                         move |this, _: &ClickEvent, window, cx| {
                             let panel = this.panel.clone();
-                            window.defer(cx, move |window, cx| {
+                            window.defer(cx, move |_, cx| {
                                 let _ = panel.update(cx, |panel, cx| {
-                                    panel.open_rewind_for_review_turn(turn, window, cx);
+                                    panel.open_rewind_bar(Some(turn), cx);
                                 });
                             });
                         },
@@ -690,7 +682,7 @@ impl TimelineView {
         let body = if has_inline_citations(item) {
             self.render_answer_text(index, answer_text(item, streaming), cx)
         } else {
-            self.render_markdown_answer(index, str_of(item, "text"), streaming, window, cx)
+            self.render_markdown_answer(index, s(item, "text"), streaming, window, cx)
         };
         let mut answer = div()
             .id(("agentAnswer", index))
@@ -700,7 +692,7 @@ impl TimelineView {
             .gap(px(6.0))
             .child(body)
             .children(
-                Some(str_of(item, "searchSuggestions"))
+                Some(s(item, "searchSuggestions"))
                     .filter(|html| !html.is_empty())
                     .and_then(|html| self.render_search_suggestions(index, html, cx)),
             );
@@ -738,7 +730,7 @@ impl TimelineView {
             citations.len().min(SOURCES_SHOWN)
         };
         for (row, citation) in citations.iter().take(shown).enumerate() {
-            let url = str_of(citation, "url").to_owned();
+            let url = s(citation, "url").to_owned();
             let number = citation
                 .get("index")
                 .and_then(Value::as_u64)
@@ -772,7 +764,7 @@ impl TimelineView {
                                 row as u64,
                             ),
                             "open-link",
-                            SharedString::from(str_of(citation, "title").to_owned()),
+                            SharedString::from(s(citation, "title").to_owned()),
                             window,
                             cx,
                         )

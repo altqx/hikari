@@ -2,8 +2,10 @@ use crate::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder, VideoFrame,
 };
+use hikari_ass::legacy::atoi;
 use hikari_seams::{Timecodes, VideoMetadata};
-use std::cmp::Ordering;
+use hikari_subtitle::colour_spaces::{hsl_to_rgb, rgb_to_hsl};
+use hikari_subtitle::gcd_u64;
 use std::sync::Arc;
 
 pub const VIDEO_EXTENSIONS: [&str; 18] = [
@@ -21,96 +23,6 @@ pub fn is_next_file_video(path: &str) -> bool {
         None => path,
     };
     is_video_extension(&ext.to_ascii_lowercase())
-}
-
-fn next_code_point(bytes: &[u8], i: &mut usize) -> u32 {
-    let lead = bytes[*i];
-    let len = if lead < 0x80 {
-        1
-    } else if (lead >> 5) == 0x6 {
-        2
-    } else if (lead >> 4) == 0xE {
-        3
-    } else if (lead >> 3) == 0x1E {
-        4
-    } else {
-        0
-    };
-    if len > 1 && *i + len <= bytes.len() {
-        let mut c = u32::from(lead & (0x7F >> len));
-        let mut valid = true;
-        for k in 1..len {
-            let next = bytes[*i + k];
-            valid &= (next & 0xC0) == 0x80;
-            c = (c << 6) | u32::from(next & 0x3F);
-        }
-        if valid {
-            *i += len;
-            return c;
-        }
-    }
-    *i += 1;
-    u32::from(lead)
-}
-
-pub fn natural_name_compare(a: &str, b: &str) -> Ordering {
-    natural_name_compare_with(a, b, |c| {
-        if (b'A' as u32..=b'Z' as u32).contains(&c) {
-            c + (b'a' as u32 - b'A' as u32)
-        } else {
-            c
-        }
-    })
-}
-
-pub fn natural_name_compare_with(a: &str, b: &str, mut lower: impl FnMut(u32) -> u32) -> Ordering {
-    let ab = a.as_bytes();
-    let bb = b.as_bytes();
-    let (mut i, mut j) = (0usize, 0usize);
-    while i < ab.len() && j < bb.len() {
-        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
-            let mut end_a = i;
-            while end_a < ab.len() && ab[end_a].is_ascii_digit() {
-                end_a += 1;
-            }
-            let mut end_b = j;
-            while end_b < bb.len() && bb[end_b].is_ascii_digit() {
-                end_b += 1;
-            }
-            while i < end_a && ab[i] == b'0' {
-                i += 1;
-            }
-            while j < end_b && bb[j] == b'0' {
-                j += 1;
-            }
-            let len_ord = (end_a - i).cmp(&(end_b - j));
-            if len_ord != Ordering::Equal {
-                return len_ord;
-            }
-            let dig_ord = ab[i..end_a].cmp(&bb[j..end_b]);
-            if dig_ord != Ordering::Equal {
-                return dig_ord;
-            }
-            i = end_a;
-            j = end_b;
-            continue;
-        }
-        let ca = lower(next_code_point(ab, &mut i));
-        let cb = lower(next_code_point(bb, &mut j));
-        if ca != cb {
-            return ca.cmp(&cb);
-        }
-    }
-    let left_a = i < ab.len();
-    let left_b = j < bb.len();
-    if left_a != left_b {
-        return if left_a {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        };
-    }
-    ab.cmp(bb)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,8 +48,7 @@ impl NextFileWalker {
         current: &str,
         next: bool,
     ) -> NextFileStep {
-        if let Some(mut files) = listing {
-            files.sort_by(|x, y| natural_name_compare(x, y));
+        if let Some(files) = listing {
             self.files = files;
         }
         let count = self.files.len();
@@ -274,34 +185,16 @@ pub fn dummy_video_text(
     ))
 }
 
-fn c_atoi(s: &str) -> i32 {
-    let trimmed = s.trim_start();
-    let (neg, rest) = if let Some(r) = trimmed.strip_prefix('-') {
-        (true, r)
-    } else if let Some(r) = trimmed.strip_prefix('+') {
-        (false, r)
-    } else {
-        (false, trimmed)
-    };
-    let mut acc: i64 = 0;
-    for b in rest.bytes() {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.saturating_mul(10).saturating_add(i64::from(b - b'0'));
-    }
-    if neg { (-acc) as i32 } else { acc as i32 }
-}
-
 pub fn parse_dummy_video(text: &str) -> Option<DummyVideo> {
     let tokens: Vec<&str> = text.split(':').collect();
     if tokens.len() < 9 {
         return None;
     }
+    let number = |i: usize| atoi(tokens[i].as_bytes()) as i32;
     let rate = parse_dummy_frame_rate(tokens[1])?;
-    let frames = c_atoi(tokens[2]).min(DUMMY_VIDEO_FRAME_LIMIT);
-    let width = c_atoi(tokens[3]);
-    let height = c_atoi(tokens[4]);
+    let frames = number(2).min(DUMMY_VIDEO_FRAME_LIMIT);
+    let width = number(3);
+    let height = number(4);
     if frames < 1 || width <= 0 || height <= 0 {
         return None;
     }
@@ -310,9 +203,9 @@ pub fn parse_dummy_video(text: &str) -> Option<DummyVideo> {
         frames,
         width,
         height,
-        red: c_atoi(tokens[5]) as u8,
-        green: c_atoi(tokens[6]) as u8,
-        blue: c_atoi(tokens[7]) as u8,
+        red: number(5) as u8,
+        green: number(6) as u8,
+        blue: number(7) as u8,
         pattern: tokens[8] == "c",
     })
 }
@@ -329,101 +222,6 @@ pub fn dummy_video_drawn_size(video: &DummyVideo) -> (i32, i32) {
     )
 }
 
-fn clip_colour(v: i32) -> u8 {
-    v.clamp(0, 255) as u8
-}
-
-fn rgb_to_hsl(r_in: i32, g_in: i32, b_in: i32) -> (u8, u8, u8) {
-    let (r, g, b) = (
-        r_in as f32 / 255.0,
-        g_in as f32 / 255.0,
-        b_in as f32 / 255.0,
-    );
-    let max_rgb = r.max(g).max(b);
-    let min_rgb = r.min(g).min(b);
-    let l = (min_rgb + max_rgb) / 2.0;
-    let (mut h, s) = if (min_rgb - max_rgb).abs() == 0.0 {
-        (0.0_f32, 0.0_f32)
-    } else {
-        let s = if l < 0.5 {
-            (max_rgb - min_rgb) / (max_rgb + min_rgb)
-        } else {
-            (max_rgb - min_rgb) / (2.0 - max_rgb - min_rgb)
-        };
-        let h = if r == max_rgb {
-            (g - b) / (max_rgb - min_rgb)
-        } else if g == max_rgb {
-            (b - r) / (max_rgb - min_rgb) + 2.0
-        } else {
-            (r - g) / (max_rgb - min_rgb) + 4.0
-        };
-        (h, s)
-    };
-    if h < 0.0 {
-        h += 6.0;
-    }
-    if h >= 6.0 {
-        h -= 6.0;
-    }
-    (
-        clip_colour((h * 256.0 / 6.0) as i32),
-        clip_colour((s * 255.0) as i32),
-        clip_colour((l * 255.0) as i32),
-    )
-}
-
-fn hsl_to_rgb(h_in: u8, s_in: u8, l_in: u8) -> (u8, u8, u8) {
-    if s_in == 0 {
-        return (l_in, l_in, l_in);
-    }
-    if l_in == 128 && s_in == 255 {
-        match h_in {
-            0 | 255 => return (255, 0, 0),
-            43 => return (255, 255, 0),
-            85 => return (0, 255, 0),
-            128 => return (0, 255, 255),
-            171 => return (0, 0, 255),
-            213 => return (255, 0, 255),
-            _ => {}
-        }
-    }
-    let (h, s, l) = (
-        f32::from(h_in) / 255.0,
-        f32::from(s_in) / 255.0,
-        f32::from(l_in) / 255.0,
-    );
-    let temp2 = if l < 0.5 {
-        (f64::from(l) * (1.0 + f64::from(s))) as f32
-    } else {
-        l + s - l * s
-    };
-    let temp1 = 2.0 * l - temp2;
-    let mut temp3 = [h + 1.0 / 3.0, h, h - 1.0 / 3.0];
-    if temp3[0] > 1.0 {
-        temp3[0] -= 1.0;
-    }
-    if temp3[2] < 0.0 {
-        temp3[2] += 1.0;
-    }
-    let mut out = [0.0_f32; 3];
-    for i in 0..3 {
-        out[i] = if 6.0 * temp3[i] < 1.0 {
-            temp1 + (temp2 - temp1) * 6.0 * temp3[i]
-        } else if 2.0 * temp3[i] < 1.0 {
-            temp2
-        } else if 3.0 * temp3[i] < 2.0 {
-            temp1 + (temp2 - temp1) * ((2.0 / 3.0) - temp3[i]) * 6.0
-        } else {
-            temp1
-        };
-    }
-    (
-        clip_colour((out[0] * 255.0) as i32),
-        clip_colour((out[1] * 255.0) as i32),
-        clip_colour((out[2] * 255.0) as i32),
-    )
-}
-
 pub fn dummy_video_frame(video: &DummyVideo) -> Vec<u8> {
     if video.width <= 0 || video.height <= 0 {
         return Vec::new();
@@ -432,12 +230,13 @@ pub fn dummy_video_frame(video: &DummyVideo) -> Vec<u8> {
     let (r, g, b) = (video.red, video.green, video.blue);
     let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
     if video.pattern {
-        let (hh, ss, mut ll) = rgb_to_hsl(i32::from(r), i32::from(b), i32::from(g));
-        ll = ll.wrapping_add(24);
+        let hsl = rgb_to_hsl(i32::from(r), i32::from(b), i32::from(g));
+        let mut ll = hsl.c.wrapping_add(24);
         if ll < 24 {
             ll = ll.wrapping_sub(48);
         }
-        let (r1, b1, g1) = hsl_to_rgb(hh, ss, ll);
+        let other = hsl_to_rgb(i32::from(hsl.a), i32::from(hsl.b), i32::from(ll));
+        let (r1, b1, g1) = (other.a, other.b, other.c);
         let mut ch1 = false;
         for y in 0..h as usize {
             if y % 10 == 0 {
@@ -466,26 +265,16 @@ pub fn dummy_video_frame(video: &DummyVideo) -> Vec<u8> {
     buf
 }
 
-fn saturate_i32(v: f64) -> i32 {
-    if v >= f64::from(i32::MAX) {
-        i32::MAX
-    } else {
-        v as i32
-    }
-}
-
 pub fn dummy_video_frame_ms(video: &DummyVideo, frame: i32) -> i32 {
     if video.rate.exact() {
         let whole = 1000 * video.rate.denominator / video.rate.numerator;
         let part = 1000 * video.rate.denominator % video.rate.numerator;
-        saturate_i32(
-            f64::from(frame) * (whole as f64)
-                + ((i64::from(frame) * part / video.rate.numerator) as f64),
-        )
+        (f64::from(frame) * (whole as f64)
+            + ((i64::from(frame) * part / video.rate.numerator) as f64)) as i32
     } else {
         let fps = video.rate.fps as f32;
         let duration = if fps > 0.0 { 1000.0_f32 / fps } else { 0.0 };
-        saturate_i32(f64::from(frame) * f64::from(duration))
+        (f64::from(frame) * f64::from(duration)) as i32
     }
 }
 
@@ -767,21 +556,12 @@ impl Ratio {
         if num <= 0 || den <= 0 {
             return Self::default();
         }
-        let g = gcd(num, den);
+        let g = gcd_u64(num as u64, den as u64) as i64;
         Self {
             num: num / g,
             den: den / g,
         }
     }
-}
-
-fn gcd(mut a: i64, mut b: i64) -> i64 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a.abs().max(1)
 }
 
 pub fn rate_decimal(fps: Ratio) -> String {
@@ -800,15 +580,4 @@ pub fn rate_decimal(fps: Ratio) -> String {
 
 pub const fn rate_is_rounded(fps: Ratio) -> bool {
     fps.num > 0 && fps.den > 0 && (fps.num * 1000) % fps.den != 0
-}
-
-pub fn length_text(ms: i32) -> String {
-    let ms = ms.max(0);
-    format!(
-        "{}:{:02}:{:02}.{:02}",
-        ms / 3_600_000,
-        (ms / 60_000) % 60,
-        (ms / 1_000) % 60,
-        (ms % 1_000) / 10
-    )
 }

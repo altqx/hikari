@@ -16,16 +16,15 @@ use hikari_shell::controls::{
 use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
-    CommandRegistry, I18nHandle, LocaleDirectionExt as _, SettingsHandle, ShowFocusedContextMenu,
-    active_theme, colour_to_rgba, display_shortcut,
+    CommandRegistry, LocaleDirectionExt as _, SettingsHandle, ShowFocusedContextMenu, active_theme,
+    colour_to_rgba, display_shortcut, set_setting,
 };
 use hikari_theme::{ThemeMetrics, UiFont, UiFontStyled as _};
 use hikari_workspace::{RecentFiles, RecentKind, is_missing_local_file, project_name};
 use serde_json::{Value, json};
 
 use super::{
-    HEADING, HomeEvent, HomePageView, SMALL, TEXT, direction, opened_text, set_setting, setting,
-    tr, tr_with,
+    HEADING, HomeEvent, HomePageView, SMALL, TEXT, direction, opened_text, setting, tr, tr_with,
 };
 
 const OPEN: &str = "home.recent.open";
@@ -550,11 +549,7 @@ impl HomePageView {
                 "arg1",
                 self.recent.filter.read(cx).value().trim().to_owned(),
             );
-            let text = cx
-                .global::<I18nHandle>()
-                .0
-                .read(cx)
-                .format("home-nothing-matches", &args);
+            let text = tr_with("home-nothing-matches", &args, cx);
             boxed = boxed.items_center().justify_center().child(
                 div()
                     .type_role(TEXT, cx)
@@ -856,7 +851,7 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
     use hikari_i18n::I18n;
     use hikari_settings::{Defaults, SettingValue};
-    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+    use hikari_shell::{I18nEntity, I18nHandle, SettingsEntity, ensure_theme_initialized};
 
     use super::*;
 

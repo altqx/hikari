@@ -1,3 +1,4 @@
+use crate::common::other_platform;
 use hikari_plugin_protocol::manifest::ManifestProblemKind;
 use hikari_plugin_runtime::package::{
     ContentFileChecks, MAX_PACKAGE_BYTES, MAX_PACKAGE_FILES, MAX_PLATFORM_PACKAGE_BYTES,
@@ -76,14 +77,6 @@ fn with_media(fields: &str, extra: Vec<PackageFile>) -> Vec<PackageFile> {
     ];
     files.extend(extra);
     files
-}
-
-fn other_platform() -> &'static str {
-    if this_platform() == "linux-x64" {
-        "windows-x64"
-    } else {
-        "linux-x64"
-    }
 }
 
 fn with_programs(extra: Vec<PackageFile>) -> Vec<PackageFile> {

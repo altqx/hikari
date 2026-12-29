@@ -1,125 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use hikari_ass::{extradata_value, with_extradata, without_extradata};
+use hikari_document::script_resolution::{script_resolution, stamp_script_resolution};
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
-use hikari_subtitle::{
-    DocumentTime, Line, LineId, LineVisibility, SharedLine, SubtitleFormat, decode_styles,
-};
+use hikari_settings::uuid_v4;
+use hikari_subtitle::{DocumentTime, Line, LineId, LineVisibility, SharedLine, decode_styles};
+use hikari_visual_tools::gradient::parse_text_pieces;
 
-use crate::Track as MotionTrack;
 use crate::motion_fit::{ExtendAt, FitConfidence, PolynomialFit, extend_values};
 use crate::motion_tags::{
-    self, FrameTime, LinearSpan, Move, Props, Setup, parse_strict_number, parse_text, props_of,
+    self, FrameTime, LinearSpan, Move, Props, Setup, leading_number, parse_numbers,
+    parse_strict_number, props_of,
 };
+use crate::{FrameTimes, Track as MotionTrack};
 
-const TIMECODES_DENOMINATOR: i64 = 1_000_000;
 const AMO_KEY: &[u8] = b"a-mo";
-const MAX_FPS: f64 = 1000.0;
 const MAX_FRAME_OUTPUTS: i64 = 100_000;
-
-/// Frame-to-millisecond timing table matching Aegisub's VFR/CFR frame-time arithmetic.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FrameTimes {
-    starts: Vec<i64>,
-    numerator: i64,
-    last: i64,
-}
-
-impl FrameTimes {
-    /// Everything that a frame's time is worked out from, as the Lua helper reads it: the rate and the end of the last
-    /// frame in billionths, then the frame starts.
-    pub fn as_numbers(&self) -> impl Iterator<Item = i64> + '_ {
-        const SCALE: i64 = 1_000_000_000 / TIMECODES_DENOMINATOR;
-        let ends = [self.numerator, self.last].map(|number| number.saturating_mul(SCALE));
-        ends.into_iter().chain(self.starts.iter().copied())
-    }
-
-    pub fn from_frame_starts(mut starts_ms: Vec<i64>) -> Option<Self> {
-        if starts_ms.len() < 2
-            || !starts_ms.windows(2).all(|w| w[0] <= w[1])
-            || starts_ms.last()? <= starts_ms.first()?
-        {
-            return None;
-        }
-        let first = starts_ms[0];
-        for start in &mut starts_ms {
-            *start -= first;
-        }
-        let frames = (starts_ms.len() - 1) as i64;
-        let back = *starts_ms.last()?;
-        let last = frames
-            .checked_mul(TIMECODES_DENOMINATOR)?
-            .checked_mul(1000)?;
-        let numerator = last / back;
-        if numerator <= 0 {
-            return None;
-        }
-        Some(Self {
-            starts: starts_ms,
-            numerator,
-            last,
-        })
-    }
-
-    /// A constant rate from time 0.
-    pub fn from_fps(fps: f64) -> Option<Self> {
-        let numerator = (fps * TIMECODES_DENOMINATOR as f64).round();
-        (numerator >= 1.0 && fps <= MAX_FPS).then(|| Self {
-            starts: vec![0],
-            numerator: numerator as i64,
-            last: 0,
-        })
-    }
-
-    pub fn fps(&self) -> f64 {
-        self.numerator as f64 / TIMECODES_DENOMINATOR as f64
-    }
-
-    pub fn frame_at(&self, ms: i64) -> i64 {
-        if ms < 0 {
-            return (ms.saturating_mul(self.numerator) / TIMECODES_DENOMINATOR - 999) / 1000;
-        }
-        let last_start = *self.starts.last().unwrap_or(&0);
-        if ms > last_start {
-            return ((ms + 1).saturating_mul(self.numerator) - self.last - self.numerator / 2
-                + (1000 * TIMECODES_DENOMINATOR - 1))
-                / (1000 * TIMECODES_DENOMINATOR)
-                + self.starts.len() as i64
-                - 2;
-        }
-        let upper = self.starts.partition_point(|&start| start <= ms);
-        upper as i64 - 1
-    }
-
-    pub fn start_of(&self, frame: i64) -> i64 {
-        if frame < 0 {
-            return frame.saturating_mul(TIMECODES_DENOMINATOR * 1000) / self.numerator;
-        }
-        let size = self.starts.len() as i64;
-        if frame >= size {
-            return ((frame - size + 1).saturating_mul(1000 * TIMECODES_DENOMINATOR)
-                + self.last
-                + self.numerator / 2)
-                / self.numerator;
-        }
-        self.starts[frame as usize]
-    }
-
-    pub fn frame_from_ms(&self, ms: i64) -> i64 {
-        let reach = (i64::MAX / self.numerator).saturating_sub(2);
-        self.frame_at(ms.clamp(-reach, reach) - 1) + 1
-    }
-
-    pub fn ms_from_frame(&self, frame: i64) -> i64 {
-        let reach = (i64::MAX - self.last - self.numerator) / (1000 * TIMECODES_DENOMINATOR) - 1;
-        let frame = frame.clamp(-reach, self.starts.len() as i64 + reach - 1);
-        let prev = self.start_of(frame - 1);
-        let cur = self.start_of(frame);
-        prev + (cur - prev + 1) / 2
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MotionFollow {
@@ -237,85 +133,6 @@ pub struct ExtendFailure {
 
 pub type LineVisible<'a> = Option<&'a dyn Fn(LineId) -> bool>;
 
-#[derive(Clone, Copy, Default)]
-struct Resolution {
-    width: i32,
-    height: i32,
-}
-
-fn atoi_prefix(bytes: &[u8]) -> i32 {
-    let text = String::from_utf8_lossy(bytes);
-    let raw = text.trim_start().as_bytes();
-    if raw.is_empty() {
-        return 0;
-    }
-    let (neg, start) = match raw[0] {
-        b'-' => (true, 1),
-        b'+' => (false, 1),
-        _ => (false, 0),
-    };
-    let mut acc: i64 = 0;
-    for &b in &raw[start..] {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        acc = acc.saturating_mul(10).saturating_add(i64::from(b - b'0'));
-    }
-    if neg {
-        (-acc).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    } else {
-        acc.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    }
-}
-
-fn written_script_resolution(doc: &SubtitleDocument) -> Resolution {
-    Resolution {
-        width: doc.script_info(b"PlayResX").map_or(0, atoi_prefix),
-        height: doc.script_info(b"PlayResY").map_or(0, atoi_prefix),
-    }
-}
-
-fn script_resolution(doc: &SubtitleDocument) -> Resolution {
-    let written = written_script_resolution(doc);
-    let (mut x, mut y) = (written.width, written.height);
-    if x < 1 && y < 1 {
-        return Resolution {
-            width: 384,
-            height: 288,
-        };
-    }
-    if x < 1 {
-        x = if y == 1024 {
-            1280
-        } else {
-            ((i64::from(y) * 4 / 3) as i32).max(1)
-        };
-    } else if y < 1 {
-        y = if x == 1280 {
-            1024
-        } else {
-            ((i64::from(x) * 3 / 4) as i32).max(1)
-        };
-    }
-    Resolution {
-        width: x,
-        height: y,
-    }
-}
-
-fn stamp_script_resolution(doc: &mut SubtitleDocument, res: Resolution) {
-    let written = written_script_resolution(doc);
-    if doc.parts().format != SubtitleFormat::Ass
-        || res.width < 1
-        || res.height < 1
-        || (written.width >= 1 && written.height >= 1)
-    {
-        return;
-    }
-    let _ = doc.set_script_info(b"PlayResX", res.width.to_string().into_bytes());
-    let _ = doc.set_script_info(b"PlayResY", res.height.to_string().into_bytes());
-}
-
 fn ms_of(t: DocumentTime) -> i64 {
     t.microseconds() / 1000
 }
@@ -346,49 +163,6 @@ fn tracked_lines<'a>(
                 && visible.is_none_or(|f| f(l.id))
         })
         .collect()
-}
-
-fn new_uuid() -> String {
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64);
-    let mut s = nanos
-        ^ SEQ
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let mut next_u64 = || -> u64 {
-        s ^= s >> 12;
-        s ^= s << 25;
-        s ^= s >> 27;
-        s.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    };
-    let mut bytes = [0u8; 16];
-    let a = next_u64().to_le_bytes();
-    let b = next_u64().to_le_bytes();
-    bytes[..8].copy_from_slice(&a);
-    bytes[8..].copy_from_slice(&b);
-    bytes[6] = (bytes[6] & 0x0F) | 0x40;
-    bytes[8] = (bytes[8] & 0x3F) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15]
-    )
 }
 
 struct Signature {
@@ -778,7 +552,7 @@ pub fn apply_motion(
         times,
         track,
         options,
-        &new_uuid,
+        &uuid_v4,
     );
     replace_lines(session, "Apply motion data", &target.lines, &merged)
 }
@@ -890,17 +664,12 @@ pub fn revert_motion(
 }
 
 fn row_of(doc: &SubtitleDocument, id: LineId) -> i32 {
-    for (idx, line) in doc.lines().enumerate() {
-        if line.id == id {
-            return (idx + 1) as i32;
-        }
-    }
-    0
+    doc.row(id).map_or(0, |row| row as i32 + 1)
 }
 
 fn stripped_text(text: &str) -> String {
     let mut out = String::new();
-    for piece in parse_text(text) {
+    for piece in parse_text_pieces(text) {
         if piece.block {
             out.push_str("{}");
         } else {
@@ -921,31 +690,15 @@ struct FirstBlock {
 
 fn first_block_of(text: &str, duration: i64) -> FirstBlock {
     let mut out = FirstBlock::default();
-    let pieces = parse_text(text);
+    let pieces = parse_text_pieces(text);
     let Some(first) = pieces.first() else {
         return out;
     };
     if !first.block {
         return out;
     }
-    let value = |tag: &str, name: &str| -> Option<f64> {
-        let rest = tag.strip_prefix(name)?;
-        let bytes = rest.as_bytes();
-        let mut n = 0;
-        while n < bytes.len() && (bytes[n].is_ascii_digit() || bytes[n] == b'.' || bytes[n] == b'-')
-        {
-            n += 1;
-        }
-        parse_strict_number(rest.get(..n)?)
-    };
-    let args = |tag: &str, name: &str| -> Option<Vec<f64>> {
-        let rest = tag.strip_prefix(name)?.strip_suffix(')')?;
-        let mut vals = Vec::new();
-        for part in rest.split(',') {
-            vals.push(parse_strict_number(part)?);
-        }
-        Some(vals)
-    };
+    let value = |tag: &str, name: &str| leading_number(tag.strip_prefix(name)?);
+    let args = |tag: &str, name: &str| parse_numbers(tag.strip_prefix(name)?.strip_suffix(')')?);
     for tag in &first.tags {
         if out.pos.is_none()
             && out.mv.is_none()
@@ -957,16 +710,8 @@ fn first_block_of(text: &str, duration: i64) -> FirstBlock {
         if out.pos.is_none()
             && out.mv.is_none()
             && let Some(m) = args(tag, "\\move(")
-            && (m.len() == 4 || m.len() == 6)
         {
-            out.mv = Some(Move {
-                x1: m[0],
-                y1: m[1],
-                x2: m[2],
-                y2: m[3],
-                t1: if m.len() == 6 { m[4] } else { 0.0 },
-                t2: if m.len() == 6 { m[5] } else { duration as f64 },
-            });
+            out.mv = Move::from_args(&m, duration);
         }
         if let Some(v) = value(tag, "\\fscx") {
             out.scale_x = Some(v);
@@ -1135,7 +880,7 @@ pub fn extend_track(track: &MotionTrack, before: i32, after: i32) -> ExtendedTra
 
 /// Whether a Line's text changes while it shows, which frames added to it would shift.
 pub fn is_animated(text: &str) -> bool {
-    for piece in parse_text(text) {
+    for piece in parse_text_pieces(text) {
         for tag in piece.tags {
             for name in ["\\t(", "\\move(", "\\fad", "\\k", "\\K"] {
                 if tag.starts_with(name) {
@@ -1288,7 +1033,7 @@ pub fn extend_tracked_lines(
         times,
         &plan.track,
         &options,
-        &new_uuid,
+        &uuid_v4,
     );
     if replace_lines(session, "Extend tracked lines", &[plan.target_id], &outputs).is_err() {
         return Err(ExtendFailure {

@@ -1,13 +1,13 @@
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Entity, FontFeatures, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, prelude::FluentBuilder as _, px,
 };
 use hikari_accounts::{AccountStatus, SyncBadgeStatus};
 use hikari_shell::controls::{ControlColours, Popover, rgba};
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::widgets::icon;
 use hikari_shell::{I18nHandle, LocaleDirectionExt as _, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
@@ -19,10 +19,6 @@ use crate::{
 const MENU_MIN_WIDTH: f32 = 228.0;
 const MENU_MAX_WIDTH: f32 = 300.0;
 const ROW_HEIGHT: f32 = 28.0;
-
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]))
-}
 
 pub fn render_account_popover(
     controller: Entity<AccountController>,

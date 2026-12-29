@@ -12,209 +12,63 @@ use hikari_shell::{
     is_retired_hotkey, parse_mnemonic,
 };
 
-#[derive(Debug, Clone, Copy)]
-struct StaticGroupSpec {
-    title_ftl: &'static str,
-    ids: &'static [i32],
+fn titles_and_first_ids(window: HotkeyWindow) -> &'static [(&'static str, i32)] {
+    match window {
+        HotkeyWindow::Global => &[
+            ("hotkeys-group-files-and-session", 5301),
+            ("hotkeys-group-editing-lines", 5150),
+            ("options-generated-lines", 5401),
+            ("options-timing", 5167),
+            ("hotkeys-group-view-panels-and-layouts", 5029),
+            ("hotkeys-group-tools-and-automation", 5283),
+            ("source-control-panel-title", 5379),
+        ],
+        HotkeyWindow::Grid => &[
+            ("options-insert", 4514),
+            ("hotkeys-group-duplicate-swap-and-move", 4527),
+            ("hotkeys-group-join-and-group", 4528),
+            ("hotkeys-group-split", 4521),
+            ("hotkeys-group-times", 4551),
+            ("hotkeys-group-copy-and-paste", 4554),
+            ("hotkeys-group-select", 4520),
+            ("hotkeys-group-filtering", 4542),
+            ("options-preview", 4534),
+            ("options-columns", 4001),
+            ("source-control-panel-title", 4561),
+        ],
+        HotkeyWindow::Editor => &[
+            ("hotkeys-group-apply", 3010),
+            ("hotkeys-group-original-line", 3123),
+            ("hotkeys-group-split-at-cursor", 3120),
+            ("hotkeys-group-formatting", 3012),
+            ("hotkeys-group-insert-paste-and-complete", 3015),
+            ("hotkeys-group-place-runs", 3020),
+            ("options-display", 3127),
+            ("options-tag-buttons", 3100),
+        ],
+        HotkeyWindow::Video => &[
+            ("options-playback", 2000),
+            ("options-view", 2012),
+            ("hotkeys-group-capture", 2017),
+            ("hotkeys-group-visual-tools", 2022),
+            ("hotkeys-group-vector-clip-tools", 2034),
+        ],
+        HotkeyWindow::Audio => &[
+            ("options-playback", 1011),
+            ("hotkeys-group-navigation", 1013),
+            ("options-editing", 1010),
+            ("options-karaoke", 1028),
+        ],
+        HotkeyWindow::NodeGraph => &[("hotkeys-node-graph", 6001)],
+    }
 }
 
-const GLOBAL_OFF_MENU_GROUPS: &[StaticGroupSpec] = &[
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-files-and-session",
-        ids: &[5301, 5155, 5154, 5221, 5222, 5223],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-editing-lines",
-        ids: &[
-            5150, 5151, 5166, 5156, 5157, 5357, 5152, 5153, 5359, 5360, 5266, 5267, 5282, 5271,
-            5272, 5273, 5274, 5275, 5276, 5277, 5278, 5279, 5280, 5281, 5307, 5306, 5309, 5308,
-            5311, 5310, 5313, 5312, 5315, 5314, 5317, 5316, 5285, 5286, 5287, 5288, 5289, 5290,
-            5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299, 5334, 5335, 5303, 5336, 5168,
-            5373,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-generated-lines",
-        ids: &[5401, 5402, 5422, 5403, 5404, 5411],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-timing",
-        ids: &[5167, 5158, 5159, 5304, 5305, 5300, 5215],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-view-panels-and-layouts",
-        ids: &[5029, 5398, 5395, 5396, 5397, 5399],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-tools-and-automation",
-        ids: &[
-            5283, 5284, 5252, 5253, 5251, 5248, 5247, 5245, 5246, 5249, 5250, 5254, 5243, 5242,
-            5345,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "source-control-panel-title",
-        ids: &[
-            5379, 5380, 5381, 5382, 5383, 5384, 5385, 5386, 5387, 5388, 5389, 5390, 5391, 5392,
-            5393,
-        ],
-    },
-];
-
-const GRID_GROUPS: &[StaticGroupSpec] = &[
-    StaticGroupSpec {
-        title_ftl: "options-insert",
-        ids: &[4514, 4515, 4516, 4517, 4518, 4519],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-duplicate-swap-and-move",
-        ids: &[4527, 4526, 4559, 4560],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-join-and-group",
-        ids: &[4528, 4529, 4530, 4547],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-split",
-        ids: &[4521, 4522, 4523, 4524, 4525, 4557, 4558],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-times",
-        ids: &[4551, 4552, 4555, 4556],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-copy-and-paste",
-        ids: &[4554, 4553, 4548, 4549, 4550],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-select",
-        ids: &[4520],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-filtering",
-        ids: &[
-            4542, 4536, 4535, 4538, 4537, 4539, 4540, 4541, 4544, 4543, 4545, 4546,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-preview",
-        ids: &[4534],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-columns",
-        ids: &[
-            4001, 4002, 4004, 4008, 4016, 4032, 4064, 4128, 4256, 4512, 4513,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "source-control-panel-title",
-        ids: &[4561, 4562],
-    },
-];
-
-const EDITOR_GROUPS: &[StaticGroupSpec] = &[
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-apply",
-        ids: &[3010, 3011, 3019, 3017, 3018],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-original-line",
-        ids: &[3123, 3124, 3125],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-split-at-cursor",
-        ids: &[3120, 3121, 3122],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-formatting",
-        ids: &[3012, 3013, 3001, 3002, 3000, 3006, 3007, 3008, 3009, 3014],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-insert-paste-and-complete",
-        ids: &[3015, 3016, 3003, 3004, 3126, 3005],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-place-runs",
-        ids: &[3020, 3021, 3022, 3023, 3024, 3025, 3026, 3027, 3028, 3029],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-display",
-        ids: &[3127, 3128, 3129],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-tag-buttons",
-        ids: &[
-            3100, 3101, 3102, 3103, 3104, 3105, 3106, 3107, 3108, 3109, 3110, 3111, 3112, 3113,
-            3114, 3115, 3116, 3117, 3118, 3119,
-        ],
-    },
-];
-
-const VIDEO_GROUPS: &[StaticGroupSpec] = &[
-    StaticGroupSpec {
-        title_ftl: "options-playback",
-        ids: &[
-            2000, 2001, 2003, 2002, 2004, 2005, 2010, 2011, 2008, 2009, 2007, 2006, 2013, 2047,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-view",
-        ids: &[2012, 2021, 2015, 2014],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-capture",
-        ids: &[2017, 2018, 2019, 2020, 2042, 2041],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-visual-tools",
-        ids: &[
-            2022, 2023, 2024, 2025, 2026, 2027, 2033, 2028, 2029, 2030, 2031, 2032, 2043, 2044,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-vector-clip-tools",
-        ids: &[2034, 2035, 2036, 2037, 2038, 2039, 2045, 2040, 2046],
-    },
-];
-
-const AUDIO_GROUPS: &[StaticGroupSpec] = &[
-    StaticGroupSpec {
-        title_ftl: "options-playback",
-        ids: &[
-            1011, 1001, 1012, 1002, 1015, 1016, 1017, 1018, 1020, 1021, 1019, 1022, 1031, 1032,
-        ],
-    },
-    StaticGroupSpec {
-        title_ftl: "hotkeys-group-navigation",
-        ids: &[1013, 1003, 1014, 1004, 1024, 1023, 1025, 1033, 1034],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-editing",
-        ids: &[1010, 1000, 1035, 1026, 1027],
-    },
-    StaticGroupSpec {
-        title_ftl: "options-karaoke",
-        ids: &[1028, 1029, 1030],
-    },
-];
-
-const NODE_GRAPH_GROUPS: &[StaticGroupSpec] = &[StaticGroupSpec {
-    title_ftl: "hotkeys-node-graph",
-    ids: &[
-        6001, 6002, 6003, 6004, 6005, 6006, 6007, 6008, 6009, 6010, 6011, 6012, 6013, 6014, 6015,
-        6016, 6017, 6018, 6019, 6020, 6021, 6022, 6023, 6024, 6025, 6026, 6027, 6028, 6029,
-    ],
-}];
-
-fn static_groups_for(window: HotkeyWindow) -> &'static [StaticGroupSpec] {
-    match window {
-        HotkeyWindow::Global => GLOBAL_OFF_MENU_GROUPS,
-        HotkeyWindow::Grid => GRID_GROUPS,
-        HotkeyWindow::Editor => EDITOR_GROUPS,
-        HotkeyWindow::Video => VIDEO_GROUPS,
-        HotkeyWindow::Audio => AUDIO_GROUPS,
-        HotkeyWindow::NodeGraph => NODE_GRAPH_GROUPS,
-    }
+fn static_groups_for(window: HotkeyWindow) -> impl Iterator<Item = (&'static str, &'static [i32])> {
+    let groups = titles_and_first_ids(window);
+    let ids = window
+        .order()
+        .chunk_by(move |_, id| !groups.iter().any(|(_, first)| first == id));
+    groups.iter().map(|(title, _)| *title).zip(ids)
 }
 
 /// The heading of each command's menu or group (`#1576`).
@@ -234,8 +88,8 @@ impl ShortcutGroups {
             let title = translate(&top.label_ftl);
             out.add(parse_mnemonic(&title).text.into_owned(), &ids);
         }
-        for spec in HotkeyWindow::ALL.into_iter().flat_map(static_groups_for) {
-            out.add(translate(spec.title_ftl), spec.ids);
+        for (title, ids) in HotkeyWindow::ALL.into_iter().flat_map(static_groups_for) {
+            out.add(translate(title), ids);
         }
         out
     }
@@ -576,21 +430,6 @@ mod tests {
     use hikari_i18n::I18n;
     use hikari_shell::default_menu_bar;
     use hikari_shell::keymap_data::default_hotkeys;
-
-    #[test]
-    fn static_groups_concatenate_to_exact_shell_order_for_every_context() {
-        for window in HotkeyWindow::ALL {
-            let grouped: Vec<i32> = static_groups_for(window)
-                .iter()
-                .flat_map(|spec| spec.ids.iter().copied())
-                .collect();
-            assert_eq!(
-                grouped.as_slice(),
-                window.order(),
-                "group slices for {window:?} drifted from HotkeyWindow::order()"
-            );
-        }
-    }
 
     #[test]
     fn every_built_in_row_has_a_group_and_the_groups_never_split() {

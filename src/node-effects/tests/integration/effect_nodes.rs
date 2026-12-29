@@ -1,45 +1,16 @@
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
 
-use hikari_ass::{ass_line_text, load_ass};
+use crate::support::{
+    DEFAULT_MEASURE, comment_line, fixture_with, graph_line_of, graph_of, lines_of, load_doc,
+    node_named, peak_graph, read_preset_fixture,
+};
 use hikari_document::SubtitleDocument;
 use hikari_node_effects::random::{RandomPlace, RandomScope, scope_named, seed};
 use hikari_node_effects::{
-    AudioPeaksInput, GraphNode, GraphProblem, NodeEffectOptions, NodeEffectRun, NodeGraph,
-    PortType, document_graphs, graph_text, node_ports, parse_graph, run_document_graph,
-    validate_graph,
+    AudioPeaksInput, GraphProblem, NodeEffectOptions, NodeEffectRun, PortType, graph_text,
+    node_ports, run_document_graph, validate_graph,
 };
-use hikari_seams::{
-    AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, TextExtents, TextMeasurePort,
-    TextMeasureStyle,
-};
-use hikari_subtitle::{Line, LineFields, LineId};
-
-struct FakeMeasure;
-
-static DEFAULT_MEASURE: FakeMeasure = FakeMeasure;
-
-impl TextMeasurePort for FakeMeasure {
-    fn measure(&self, style: &TextMeasureStyle, text: &str) -> Option<TextExtents> {
-        let size = style.font_size;
-        let scale_x = style.scale_x / 100.0;
-        let scale_y = style.scale_y / 100.0;
-        let spacing = style.spacing;
-        let mut ems = 0.0_f64;
-        let mut chars = 0usize;
-        for ch in text.chars() {
-            ems += if u32::from(ch) >= 0x2E80 { 1.0 } else { 0.55 };
-            chars += 1;
-        }
-        Some(TextExtents {
-            width: ems * size * scale_x + spacing * chars as f64,
-            height: size * scale_y,
-            descent: size * 0.21,
-            ext_lead: 0.0,
-        })
-    }
-}
+use hikari_seams::{AudioPeakBuckets, AudioPeaksError, AudioPeaksPort};
 
 struct LoadingAudio;
 
@@ -56,52 +27,6 @@ impl AudioPeaksPort for LoadingAudio {
     ) -> Result<AudioPeakBuckets, AudioPeaksError> {
         Err(AudioPeaksError::Loading)
     }
-}
-
-fn presets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/backends/karaoke-presets")
-}
-
-fn read_preset_fixture(file: &str) -> String {
-    let path = presets_dir().join(file);
-    fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
-}
-
-fn load_doc(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
-
-fn format_ass_line(line: &Line) -> String {
-    let mut out = Vec::new();
-    ass_line_text(line, &line.view(), b"", &mut out);
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn graph_of(json_str: &str) -> NodeGraph {
-    parse_graph(json_str).unwrap_or_else(|e| panic!("parse_graph failed: {} {}", e.node, e.message))
-}
-
-fn comment_line(effect: &str, body: &str) -> String {
-    format!("Comment: 0,0:00:00.00,0:00:00.00,Romaji,,0,0,0,{effect},{body}\n")
-}
-
-fn fixture_with(lines: &str) -> SubtitleDocument {
-    let mut fixture = read_preset_fixture("fixture.ass");
-    let pos = fixture.find("Dialogue: ").unwrap();
-    fixture.insert_str(pos, lines);
-    load_doc(&fixture)
-}
-
-fn graph_line_of(doc: &SubtitleDocument, name: &str) -> LineId {
-    document_graphs(doc)
-        .into_iter()
-        .find(|g| g.name == name)
-        .unwrap_or_else(|| panic!("no graph named {name}"))
-        .line
-}
-
-fn lines_of(run: &NodeEffectRun) -> Vec<String> {
-    run.lines.iter().map(format_ass_line).collect()
 }
 
 fn run_graph(
@@ -411,19 +336,6 @@ fn their_values_are_read_only_inside_their_units() {
     );
 }
 
-fn peak_graph(fields: &str) -> String {
-    format!(
-        r#"{{"format": 1, "nodes": [
-    {{"id": "syl", "type": "units.for_each"}},
-    {{"id": "peak", "type": "audio.peaks", "fields": {fields}}},
-    {{"id": "blur", "type": "tags.tag", "fields": {{"tag": "blur"}}}},
-    {{"id": "emit", "type": "output.emit"}}],
-  "wires": [
-    {{"from": "syl.units", "to": "emit.units"}}, {{"from": "peak.level", "to": "blur.value"}},
-    {{"from": "blur.tags", "to": "emit.tags"}}]}}"#
-    )
-}
-
 fn blurs_of_first_line(lines: &[String]) -> Vec<String> {
     lines
         .iter()
@@ -480,14 +392,6 @@ fn retime_syl_keeps_the_lines_start() {
         run_on_karaoke(graph, "no tags", "0:00:06.31,0:00:09.31"),
         vec!["Dialogue: 0,0:00:06.31,0:00:09.31,Romaji,,0,0,0,fx g,no tags"]
     );
-}
-
-fn node_named<'a>(graph: &'a mut NodeGraph, id: &str) -> &'a mut GraphNode {
-    graph
-        .nodes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .unwrap_or_else(|| panic!("missing node {id}"))
 }
 
 #[test]

@@ -1,7 +1,6 @@
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window,
 };
 use gpui_component::input::{Enter, InputState, TextareaState};
 use hikari_ai::features::{McpServerForm, McpServerRow};
@@ -10,7 +9,7 @@ use hikari_shell::controls::{
 };
 use hikari_theme::UiFont;
 
-use super::parts::{BOX_RADIUS, check_note, form_row, row, tr_arg};
+use super::parts::{check_note, form_box, form_row, row, tr_arg};
 use crate::tr_cx;
 
 pub(super) enum McpServerFormEvent {
@@ -198,17 +197,7 @@ impl Render for McpServerFormView {
                     cx.notify();
                 });
             });
-        let mut form = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(8.0))
-            .p(px(11.0))
-            .bg(rgba(c.panel))
-            .border_1()
-            .border_color(rgba(c.accent))
-            .rounded(px(BOX_RADIUS))
-            .child(div().font_weight(FontWeight::BOLD).child(title))
+        let mut form = form_box(title, cx)
             .child(form_row(
                 "aiMcpServerNameRow",
                 name.clone(),

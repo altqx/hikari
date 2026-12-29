@@ -1,9 +1,10 @@
 use crate::scan::legacy_is_number;
 use hashbrown::HashSet;
+use hikari_document::{SaveError, atomic_write};
 use hikari_settings::write_in_project;
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::path::Path;
 
 fn is_safe_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
@@ -154,22 +155,11 @@ pub fn write_user_dictionary(file: &Path, text: &str) -> bool {
 }
 
 pub(crate) fn replace_file(file: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = file.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
     let target = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let mut part = target.as_os_str().to_owned();
-    part.push(format!(".{}.part", std::process::id()));
-    let part = PathBuf::from(part);
-    let written = File::create(&part)
-        .and_then(|mut out| out.write_all(bytes).and_then(|()| out.sync_all()))
-        .and_then(|()| fs::rename(&part, &target));
-    if written.is_err() {
-        let _ = fs::remove_file(&part);
+    match atomic_write(&target, bytes, None) {
+        Ok(_) => Ok(()),
+        Err(SaveError::Io(error)) => Err(io::Error::other(error)),
     }
-    written
 }
 
 /// Reads a newline-delimited project word list (`.hikari/dictionary.txt`), trimmed and deduplicated.

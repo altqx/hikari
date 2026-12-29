@@ -9,14 +9,13 @@ use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_ai_ui::AiReviewHub;
 use hikari_document::{DocumentId, Line, LoadError, ReloadTarget, StagedOpen, parse_subtitle_file};
 use hikari_hss_session::HssBinding;
-use hikari_i18n::FluentArgs;
 use hikari_panel_tabs::DocumentTabBar;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
-    InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    active_shell_window, command_dialog_host, command_window, has_unapplied_work, inline_bar_order,
-    register_inline_bar_source,
+    BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
+    PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
+    active_shell_window, command_dialog_host, command_window, file_name, has_unapplied_work,
+    inline_bar_order, register_inline_bar_source, with_i18n,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use hikari_workspace::OpenEntryPoint;
@@ -206,15 +205,11 @@ fn read_bounded_regular_file(
 }
 
 fn tr(id: &str, cx: &App) -> String {
-    cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
+    with_i18n(cx, |i18n| i18n.get(id).into_owned())
 }
 
 fn tr_args(id: &str, args: &[(&str, &str)], cx: &App) -> String {
-    let mut fluent = FluentArgs::new();
-    for (name, value) in args {
-        fluent.set(*name, *value);
-    }
-    cx.global::<I18nHandle>().0.read(cx).format(id, &fluent)
+    hikari_shell::tr_args(cx, id, args)
 }
 
 fn warn(title: &str, body: &str, cx: &mut App) {
@@ -238,12 +233,6 @@ fn is_dirty(id: DocumentId, cx: &App) -> bool {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|ws| ws.0.read(cx).session(id, cx).map(|s| s.is_dirty()))
         .unwrap_or(false)
-}
-
-fn file_title(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
@@ -466,38 +455,19 @@ pub fn check_external_change(cx: &mut App) {
                 reload_changed(vec![id], cx);
                 return;
             }
-            let known_bytes = cx
-                .global::<WorkspaceHandle>()
-                .0
-                .read(cx)
-                .known_bytes(id)
-                .map(<[u8]>::to_vec);
-            if known_bytes.as_deref() == Some(bytes.as_slice()) {
-                record_stamp(id, stamp, cx);
-                return;
-            }
-            if cx.global::<FileBars>().failed_auto_reload.get(&id) == Some(&stamp) {
+            let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+            let is_known = ws.known_bytes(id) == Some(bytes.as_slice());
+            if !is_known && cx.global::<FileBars>().failed_auto_reload.get(&id) == Some(&stamp) {
                 update_bars(cx, |bars| bars.changed.insert(id));
                 return;
             }
-            commit_document_pending_edits(id, cx);
-            if !can_auto_reload(id, &path, cx) {
-                update_bars(cx, |bars| bars.changed.insert(id));
-                return;
-            }
-            if is_transient_empty(&bytes, known_bytes.as_deref()) {
-                update_bars(cx, |bars| {
-                    bars.failed_auto_reload.insert(id, stamp);
-                    bars.changed.insert(id);
-                });
-                return;
-            }
-            auto_reload(id, path, stamp, bytes, MAX_STALE_RETRIES, cx);
+            let seen = QueuedAutoReload { path, stamp, bytes };
+            try_auto_reload(id, seen, MAX_STALE_RETRIES, cx);
         }
     }
 }
 
-fn replay_auto_reload(id: DocumentId, next: QueuedAutoReload, retries_left: u8, cx: &mut App) {
+fn try_auto_reload(id: DocumentId, next: QueuedAutoReload, retries_left: u8, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -623,9 +593,9 @@ fn auto_reload(
                 .flatten()
                 .flatten();
             if let Some(next) = queued {
-                replay_auto_reload(id, next, MAX_STALE_RETRIES, cx);
+                try_auto_reload(id, next, MAX_STALE_RETRIES, cx);
             } else if let Some((next, next_retries)) = retry {
-                replay_auto_reload(id, next, next_retries, cx);
+                try_auto_reload(id, next, next_retries, cx);
             }
         });
     })
@@ -662,7 +632,7 @@ fn disk_change_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         } else {
             "documents-was-changed-by-another-program-99e9c497"
         },
-        &[("arg1", &file_title(&path))],
+        &[("arg1", &file_name(&path))],
         cx,
     );
     let reload = InlineBarAction {
@@ -717,7 +687,7 @@ fn encoding_bar(window: WindowId, cx: &App) -> Vec<InlineBarSpec> {
         } else {
             "documents-looks-like-not-utf-8-92d3c14c"
         },
-        &[("arg1", &file_title(&path)), ("arg2", &label)],
+        &[("arg1", &file_name(&path)), ("arg2", &label)],
         cx,
     );
     vec![InlineBarSpec {
@@ -1375,17 +1345,84 @@ pub fn install(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
     use crate::background_open::BackgroundOpenHandle;
     use crate::background_open::tests::load_in_background;
     use crate::document_commands::mixes_encodings;
-    use gpui::TestAppContext;
-    use hikari_document::{SubtitleFormat, load_subtitle_file_sync};
-    use hikari_shell::{I18nEntity, TaskPoolGlobal, WorkspaceEntity, install_shell_globals};
+    use gpui::{Entity, TestAppContext};
+    use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
+    use hikari_ai::review_controller::ReviewController;
+    use hikari_document::{Command, SubtitleDocument, SubtitleFormat, load_subtitle_file_sync};
+    use hikari_settings::{MemoryStorage, ids};
+    use hikari_shell::{
+        I18nEntity, I18nHandle, TaskPoolGlobal, WorkspaceEntity, install_shell_globals,
+    };
+    use hikari_subtitle::{Line, SharedLine};
 
     fn activate(staged: StagedOpen, cx: &mut App) -> Result<DocumentId, LoadError> {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
         ws.update(cx, |ws, cx| ws.activate_staged(staged, cx))
+    }
+
+    fn set_shell_globals(ws: &Entity<WorkspaceEntity>, cx: &mut App) {
+        install_shell_globals(cx);
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        cx.set_global(I18nHandle(i18n));
+        cx.set_global(WorkspaceHandle(ws.clone()));
+    }
+
+    fn open_workspace(cx: &mut TestAppContext) -> Entity<WorkspaceEntity> {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            set_shell_globals(&ws, cx);
+            install(cx);
+        });
+        ws
+    }
+
+    fn open_workspace_with_ai(
+        cx: &mut TestAppContext,
+    ) -> (Entity<WorkspaceEntity>, Arc<ReviewController>) {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let controller = Arc::new(ReviewController::new());
+        cx.update(|cx| {
+            set_shell_globals(&ws, cx);
+            let mut settings = AiSettingsStore::new(MemoryStorage::default());
+            settings.set(ids::AI_OFF, false).expect("switch AI on");
+            let features =
+                AiFeatures::new(Arc::new(Mutex::new(settings)), AiFeaturePorts::default());
+            AiReviewHub::install(Arc::clone(&controller), features, cx);
+            install(cx);
+        });
+        (ws, controller)
+    }
+
+    fn first_text(ws: &Entity<WorkspaceEntity>, id: DocumentId, cx: &mut TestAppContext) -> String {
+        ws.read_with(cx, |ws, cx| {
+            let document = ws.session(id, cx).expect("session").document();
+            let line = document.lines().next().expect("line");
+            String::from_utf8_lossy(&line.text).into_owned()
+        })
+    }
+
+    fn set_first_line(
+        name: &'static str,
+        revision: u64,
+        text: &'static [u8],
+    ) -> Command<impl FnOnce(&mut SubtitleDocument) -> bool> {
+        Command::new(
+            name,
+            revision,
+            BTreeSet::new(),
+            true,
+            move |d: &mut SubtitleDocument| {
+                let mut line = Line::clone(d.lines().next().expect("line"));
+                line.text = text.to_vec();
+                d.replace_line(SharedLine::new(line))
+            },
+        )
     }
 
     #[gpui::test]
@@ -1398,15 +1435,8 @@ mod tests {
             fs::write(&path, cue).expect("subtitles");
         };
         write("first");
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            install(cx);
-            load_in_background(1, cx);
-        });
+        let ws = open_workspace(cx);
+        cx.update(|cx| load_in_background(1, cx));
         let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
         let id = cx.update(|cx| activate(opened, cx).expect("tab"));
         let start = |command: &str, args: Value, cx: &mut TestAppContext| {
@@ -1551,14 +1581,7 @@ mod tests {
     fn only_tabs_without_unsaved_changes_take_what_git_wrote(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("hikari-git-reload-{}", std::process::id()));
         fs::create_dir_all(&folder).expect("folder");
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            install(cx);
-        });
+        let ws = open_workspace(cx);
         let write = |name: &str, text: &str| {
             let path = folder.join(name);
             let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
@@ -1579,15 +1602,9 @@ mod tests {
             mark_unsaved(edited_late, cx);
         });
         cx.run_until_parked();
-        let text = |id: DocumentId, cx: &mut TestAppContext| {
-            ws.read_with(cx, |ws, cx| {
-                let document = ws.session(id, cx).expect("session").document();
-                let line = document.lines().next().expect("line");
-                String::from_utf8_lossy(&line.text).into_owned()
-            })
-        };
-        assert_eq!(text(clean, cx), "signs");
-        assert_eq!([text(edited, cx), text(edited_late, cx)], ["main", "main"]);
+        assert_eq!(first_text(&ws, clean, cx), "signs");
+        assert_eq!(first_text(&ws, edited, cx), "main");
+        assert_eq!(first_text(&ws, edited_late, cx), "main");
         assert_eq!(ws.read_with(cx, |ws, _| ws.active_document()), Some(shown));
 
         let is_unsaved = |cx: &mut TestAppContext| cx.update(|cx| has_unsaved_work(clean, cx));
@@ -1648,14 +1665,7 @@ mod tests {
         fs::write(&ed, ed_v1).expect("ed");
         fs::write(&ep, ep_v1).expect("ep");
 
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            install(cx);
-        });
+        let ws = open_workspace(cx);
         let open = |path: &Path, cx: &mut TestAppContext| {
             let staged = load_subtitle_file_sync(path, None, &load_options()).expect("opens");
             cx.update(|cx| activate(staged, cx).expect("tab"))
@@ -1764,14 +1774,6 @@ mod tests {
     fn dirty_and_pending_ai_review_tabs_keep_disk_change_bar_instead_of_auto_reloading(
         cx: &mut TestAppContext,
     ) {
-        use std::sync::{Arc, Mutex};
-
-        use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
-        use hikari_ai::review_controller::ReviewController;
-        use hikari_document::{Command, SubtitleDocument};
-        use hikari_settings::{MemoryStorage, ids};
-        use hikari_subtitle::{Line, SharedLine};
-
         let folder =
             std::env::temp_dir().join(format!("hk-dirty-review-reload-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
@@ -1783,73 +1785,25 @@ mod tests {
         };
         write_srt("initial");
 
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        let controller = Arc::new(ReviewController::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            let mut settings = AiSettingsStore::new(MemoryStorage::default());
-            settings.set(ids::AI_OFF, false).expect("switch AI on");
-            let features =
-                AiFeatures::new(Arc::new(Mutex::new(settings)), AiFeaturePorts::default());
-            AiReviewHub::install(Arc::clone(&controller), features, cx);
-            install(cx);
-        });
+        let (ws, controller) = open_workspace_with_ai(cx);
         let staged = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
         let id = cx.update(|cx| activate(staged, cx).expect("tab"));
 
-        let first_text = |cx: &mut TestAppContext| {
-            ws.read_with(cx, |ws, cx| {
-                let line = ws
-                    .session(id, cx)
-                    .expect("session")
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("line");
-                String::from_utf8_lossy(&line.text).into_owned()
-            })
-        };
-
         let entity = ws.read_with(cx, |ws, _| ws.session_entity(id).expect("session"));
         entity.update(cx, |doc, cx| {
-            let rev = doc.session().revision();
-            let cmd = Command::new(
-                "Edit",
-                rev,
-                BTreeSet::new(),
-                true,
-                |d: &mut SubtitleDocument| {
-                    let mut line = Line::clone(d.lines().next().expect("line"));
-                    line.text = b"unsaved user edit".to_vec();
-                    d.replace_line(SharedLine::new(line))
-                },
-            );
+            let cmd = set_first_line("Edit", doc.session().revision(), b"unsaved user edit");
             doc.run(cmd, cx).expect("edit");
         });
         write_srt("external while dirty");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(cx), "unsaved user edit");
+        assert_eq!(first_text(&ws, id, cx), "unsaved user edit");
         assert!(cx.read(|cx| is_dirty(id, cx) && changed_on_disk(id, cx)));
 
         entity.update(cx, |doc, cx| {
             let before = doc.document().clone();
             let previous = doc.session().content_id();
-            let rev = doc.session().revision();
-            let cmd = Command::new(
-                "AI polish",
-                rev,
-                BTreeSet::new(),
-                true,
-                |d: &mut SubtitleDocument| {
-                    let mut line = Line::clone(d.lines().next().expect("line"));
-                    line.text = b"pending ai edit".to_vec();
-                    d.replace_line(SharedLine::new(line))
-                },
-            );
+            let cmd = set_first_line("AI polish", doc.session().revision(), b"pending ai edit");
             doc.run(cmd, cx).expect("ai edit");
             controller.with_review_mut(|r| r.begin_turn("ai:test", "AI", 0));
             controller.record(
@@ -1870,7 +1824,7 @@ mod tests {
         write_srt("external while review pending");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(cx), "pending ai edit");
+        assert_eq!(first_text(&ws, id, cx), "pending ai edit");
         assert!(cx.read(|cx| changed_on_disk(id, cx)));
         assert_eq!(
             cx.update(|cx| reload_document_from_disk(id, cx)),
@@ -1891,57 +1845,37 @@ mod tests {
         let valid_srt = |text: &str| format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
         fs::write(&srt, valid_srt("original")).expect("srt");
 
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            install(cx);
-        });
+        let ws = open_workspace(cx);
         let staged = load_subtitle_file_sync(&srt, None, &load_options()).expect("opens");
         let srt_id = cx.update(|cx| activate(staged, cx).expect("tab"));
-
-        let first_text = |id: DocumentId, cx: &mut TestAppContext| {
-            ws.read_with(cx, |ws, cx| {
-                let line = ws
-                    .session(id, cx)
-                    .expect("session")
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("line");
-                String::from_utf8_lossy(&line.text).into_owned()
-            })
-        };
 
         fs::write(&srt, b"").expect("truncate");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(srt_id, cx), "original");
+        assert_eq!(first_text(&ws, srt_id, cx), "original");
         assert!(cx.read(|cx| !is_dirty(srt_id, cx) && changed_on_disk(srt_id, cx)));
 
         fs::write(&srt, b"\x00\xff\xfenot a valid srt").expect("invalid bytes");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(srt_id, cx), "original");
+        assert_eq!(first_text(&ws, srt_id, cx), "original");
         assert!(cx.read(|cx| !is_dirty(srt_id, cx) && changed_on_disk(srt_id, cx)));
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(srt_id, cx), "original");
+        assert_eq!(first_text(&ws, srt_id, cx), "original");
         assert!(cx.read(|cx| changed_on_disk(srt_id, cx)));
 
         let rev_before = ws.read_with(cx, |ws, cx| ws.session(srt_id, cx).unwrap().revision());
         fs::write(&srt, valid_srt("recovered")).expect("valid again");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(srt_id, cx), "recovered");
+        assert_eq!(first_text(&ws, srt_id, cx), "recovered");
         assert!(cx.read(|cx| !is_dirty(srt_id, cx) && !changed_on_disk(srt_id, cx)));
         assert!(ws.read_with(cx, |ws, cx| ws.session(srt_id, cx).unwrap().revision()) > rev_before);
 
         fs::remove_file(&srt).expect("delete");
         cx.update(check_external_change);
-        assert_eq!(first_text(srt_id, cx), "recovered");
+        assert_eq!(first_text(&ws, srt_id, cx), "recovered");
         assert!(cx.read(|cx| is_dirty(srt_id, cx)));
 
         let hss = folder.join("ed.hss");
@@ -1954,13 +1888,13 @@ mod tests {
         fs::write(&hss, "HikariSub Source 1\n<<<<<<< broken\n").expect("broken hss");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(hss_id, cx), "Clean hss");
+        assert_eq!(first_text(&ws, hss_id, cx), "Clean hss");
         assert!(cx.read(|cx| !is_read_only_hss(hss_id, cx) && changed_on_disk(hss_id, cx)));
 
         fs::write(&hss, good_hss.replace("Clean hss", "Updated hss")).expect("fixed hss");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(hss_id, cx), "Updated hss");
+        assert_eq!(first_text(&ws, hss_id, cx), "Updated hss");
         assert!(cx.read(|cx| !is_dirty(hss_id, cx) && !changed_on_disk(hss_id, cx)));
         let _ = fs::remove_dir_all(&folder);
     }
@@ -1970,9 +1904,6 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use std::sync::atomic::{AtomicBool, Ordering};
-
-        use hikari_document::{Command, SubtitleDocument};
-        use hikari_subtitle::{Line, SharedLine};
 
         use crate::automation_plugins::formats::set_file_format;
 
@@ -1994,29 +1925,9 @@ mod tests {
             Err(BoundedReadError::TooLarge(_))
         ));
 
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            install(cx);
-        });
+        let ws = open_workspace(cx);
         let staged = load_subtitle_file_sync(&srt, None, &load_options()).expect("opens");
         let id = cx.update(|cx| activate(staged, cx).expect("tab"));
-
-        let first_text = |doc_id: DocumentId, cx: &mut TestAppContext| {
-            ws.read_with(cx, |ws, cx| {
-                let line = ws
-                    .session(doc_id, cx)
-                    .expect("session")
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("line");
-                String::from_utf8_lossy(&line.text).into_owned()
-            })
-        };
 
         let oversized = fs::OpenOptions::new().write(true).open(&srt).expect("open");
         oversized
@@ -2025,7 +1936,7 @@ mod tests {
         drop(oversized);
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(id, cx), "keep me");
+        assert_eq!(first_text(&ws, id, cx), "keep me");
         assert!(cx.read(|cx| !is_dirty(id, cx) && changed_on_disk(id, cx)));
         assert_eq!(
             cx.update(|cx| reload_document_from_disk(id, cx)),
@@ -2040,7 +1951,7 @@ mod tests {
         );
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(id, cx), "keep me");
+        assert_eq!(first_text(&ws, id, cx), "keep me");
         assert!(cx.read(|cx| changed_on_disk(id, cx)));
         cx.update(|cx| set_file_format(&srt, None, cx));
 
@@ -2056,18 +1967,7 @@ mod tests {
                 if flag.swap(true, Ordering::AcqRel) {
                     return;
                 }
-                let rev = session.revision();
-                let cmd = Command::new(
-                    "Panel flush",
-                    rev,
-                    BTreeSet::new(),
-                    true,
-                    |d: &mut SubtitleDocument| {
-                        let mut line = Line::clone(d.lines().next().expect("line"));
-                        line.text = b"flushed panel edit".to_vec();
-                        d.replace_line(SharedLine::new(line))
-                    },
-                );
+                let cmd = set_first_line("Panel flush", session.revision(), b"flushed panel edit");
                 session.run(cmd).expect("flush edit");
             }));
         });
@@ -2075,7 +1975,7 @@ mod tests {
         fs::write(&panel_srt, valid_srt("external overwrite")).expect("external");
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(panel_id, cx), "flushed panel edit");
+        assert_eq!(first_text(&ws, panel_id, cx), "flushed panel edit");
         assert!(cx.read(|cx| is_dirty(panel_id, cx) && changed_on_disk(panel_id, cx)));
         assert_eq!(
             cx.update(|cx| reload_document_from_disk(panel_id, cx)),
@@ -2088,14 +1988,6 @@ mod tests {
     fn queued_identical_stamp_replay_clean_stale_retry_and_canonical_review_path(
         cx: &mut TestAppContext,
     ) {
-        use std::sync::Mutex;
-
-        use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
-        use hikari_ai::review_controller::ReviewController;
-        use hikari_document::{Command, SubtitleDocument};
-        use hikari_settings::{MemoryStorage, ids};
-        use hikari_subtitle::{Line, SharedLine};
-
         let folder =
             std::env::temp_dir().join(format!("hk-replay-retry-review-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
@@ -2112,20 +2004,7 @@ mod tests {
         write_at(&a_path, "v000", 1);
         write_at(&other_path, "side", 1);
 
-        let ws = cx.new(|_| WorkspaceEntity::new());
-        let controller = Arc::new(ReviewController::new());
-        cx.update(|cx| {
-            install_shell_globals(cx);
-            let i18n = cx.new(|_| I18nEntity::bundled());
-            cx.set_global(I18nHandle(i18n));
-            cx.set_global(WorkspaceHandle(ws.clone()));
-            let mut settings = AiSettingsStore::new(MemoryStorage::default());
-            settings.set(ids::AI_OFF, false).expect("switch AI on");
-            let features =
-                AiFeatures::new(Arc::new(Mutex::new(settings)), AiFeaturePorts::default());
-            AiReviewHub::install(Arc::clone(&controller), features, cx);
-            install(cx);
-        });
+        let (ws, controller) = open_workspace_with_ai(cx);
         let other_id = cx.update(|cx| {
             let staged = load_subtitle_file_sync(&other_path, None, &load_options()).expect("open");
             activate(staged, cx).expect("other tab")
@@ -2134,19 +2013,6 @@ mod tests {
             let staged = load_subtitle_file_sync(&a_path, None, &load_options()).expect("open");
             activate(staged, cx).expect("a tab")
         });
-
-        let first_text = |id: DocumentId, cx: &mut TestAppContext| {
-            ws.read_with(cx, |ws, cx| {
-                let line = ws
-                    .session(id, cx)
-                    .expect("session")
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("line");
-                String::from_utf8_lossy(&line.text).into_owned()
-            })
-        };
 
         write_at(&a_path, "v111", 10);
         cx.update(check_external_change);
@@ -2158,7 +2024,7 @@ mod tests {
             });
         });
         cx.run_until_parked();
-        assert_eq!(first_text(a_id, cx), "v222");
+        assert_eq!(first_text(&ws, a_id, cx), "v222");
         assert!(cx.read(|cx| !is_dirty(a_id, cx) && !changed_on_disk(a_id, cx)));
 
         ws.update(cx, |ws, cx| {
@@ -2169,25 +2035,14 @@ mod tests {
             check_external_change(cx);
             let entity = ws.read(cx).session_entity(a_id).expect("session");
             entity.update(cx, |doc, cx| {
-                let rev = doc.session().revision();
-                let cmd = Command::new(
-                    "Clean rev bump",
-                    rev,
-                    BTreeSet::new(),
-                    true,
-                    |d: &mut SubtitleDocument| {
-                        let mut line = Line::clone(d.lines().next().expect("line"));
-                        line.text = b"v222".to_vec();
-                        d.replace_line(SharedLine::new(line))
-                    },
-                );
+                let cmd = set_first_line("Clean rev bump", doc.session().revision(), b"v222");
                 doc.run(cmd, cx).expect("bump");
                 let saved = doc.session().content_id();
                 doc.mark_saved(saved, cx);
             });
         });
         cx.run_until_parked();
-        assert_eq!(first_text(a_id, cx), "v333");
+        assert_eq!(first_text(&ws, a_id, cx), "v333");
         assert!(cx.read(|cx| !is_dirty(a_id, cx) && !changed_on_disk(a_id, cx)));
 
         let aliased = folder.join("sub").join("..").join("a.srt");
@@ -2204,7 +2059,7 @@ mod tests {
         write_at(&a_path, "v444", 30);
         cx.update(check_external_change);
         cx.run_until_parked();
-        assert_eq!(first_text(a_id, cx), "v333");
+        assert_eq!(first_text(&ws, a_id, cx), "v333");
         assert!(cx.read(|cx| changed_on_disk(a_id, cx)));
         assert_eq!(
             cx.update(|cx| reload_document_from_disk(a_id, cx)),

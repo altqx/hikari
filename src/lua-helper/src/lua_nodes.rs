@@ -1,4 +1,5 @@
 use crate::dialog::value_as_string;
+use crate::runtime::as_f64;
 use hikari_lua_protocol::{
     NodeCall, NodeColour, NodePoint, NodePortSpec, NodePortType, NodeRows, NodeTags, NodeValue,
     encode_node_rows,
@@ -96,25 +97,17 @@ fn value_of(value: Value, port: &NodePortSpec) -> std::result::Result<NodeValue,
             };
             let x = tbl.get::<Value>("x").unwrap_or(Value::Nil);
             let y = tbl.get::<Value>("y").unwrap_or(Value::Nil);
-            let (Some(x), Some(y)) = (as_number(&x), as_number(&y)) else {
+            let (Some(x), Some(y)) = (as_f64(&x), as_f64(&y)) else {
                 return Err(format!("{what} is not a point {{x = …, y = …}}"));
             };
             Ok(NodeValue::Point(NodePoint { x, y }))
         }
         _ => {
-            let Some(n) = as_number(&value) else {
+            let Some(n) = as_f64(&value) else {
                 return Err(wrong());
             };
             Ok(NodeValue::Number(n))
         }
-    }
-}
-
-fn as_number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => Some(*n),
-        Value::Integer(i) => Some(*i as f64),
-        _ => None,
     }
 }
 

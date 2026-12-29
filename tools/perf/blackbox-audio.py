@@ -25,20 +25,14 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from blackbox_common import percentile, print_results, write_report
+
 DEFAULT_OPEN_RUNS = 10
 DEFAULT_SWEEP_STEPS = 120
 DEFAULT_SCRUB_STEPS = 50
 DEFAULT_PLAY_REPS = 20
 
 PSS_RE = re.compile(r"^Pss:\s+(\d+)\s+kB$", re.MULTILINE)
-
-
-def percentile(values: list[float], pct: float) -> float:
-    if not values:
-        raise ValueError("no samples")
-    ordered = sorted(values)
-    idx = max(0, min(len(ordered) - 1, math.ceil(pct / 100.0 * len(ordered)) - 1))
-    return ordered[idx]
 
 
 def parse_smaps_rollup_pss_mib(text: str) -> float | None:
@@ -283,7 +277,9 @@ def run_open_peaks(
     return summarize_samples("blackbox.audio.open_peaks", samples_ms, {"fresh_cache": True})
 
 
-def run_waveform_scroll_zoom(
+def run_scroll_sweep(
+    label: str,
+    spectrum: bool,
     binary: Path,
     media_path: Path,
     steps: int,
@@ -292,13 +288,13 @@ def run_waveform_scroll_zoom(
 ) -> dict[str, Any]:
     requests: list[dict[str, Any]] = [
         {"id": "audio.open", "args": {"path": str(media_path)}, "settle_frames": 2},
-        {"id": "audio.set_spectrum", "args": {"enabled": False}, "settle_frames": 1},
+        {"id": "audio.set_spectrum", "args": {"enabled": spectrum}, "settle_frames": 1},
     ]
     for i in range(steps):
         requests.append(
             {
                 "id": "audio.scroll_zoom",
-                "args": {"scroll_ms": i * 250, "zoom_percent": 20 + (i % 60)},
+                "args": {"scroll_ms": i * 250, "zoom_percent": 25 if spectrum else 20 + (i % 60)},
                 "settle_frames": 1,
             }
         )
@@ -306,63 +302,17 @@ def run_waveform_scroll_zoom(
         binary=binary,
         requests=requests,
         work_dir=work_dir,
-        label="waveform_scroll_zoom",
+        label=label,
         timeout_s=timeout_s,
     )
     sweep_ms = [row["elapsed_ns"] / 1_000_000.0 for row in rows[2:]]
     measured_frames = frame_intervals[-steps:] if len(frame_intervals) > steps else frame_intervals
     samples = measured_frames if measured_frames else sweep_ms
-    return summarize_samples(
-        "blackbox.audio.waveform_scroll_zoom",
-        samples,
-        {
-            "steps": steps,
-            "frames": len(measured_frames),
-            "peak_pss_mib": pss_max,
-        },
-    )
-
-
-def run_spectrum_render(
-    binary: Path,
-    media_path: Path,
-    steps: int,
-    work_dir: Path,
-    timeout_s: float,
-) -> dict[str, Any]:
-    requests: list[dict[str, Any]] = [
-        {"id": "audio.open", "args": {"path": str(media_path)}, "settle_frames": 2},
-        {"id": "audio.set_spectrum", "args": {"enabled": True}, "settle_frames": 1},
-    ]
-    for i in range(steps):
-        requests.append(
-            {
-                "id": "audio.scroll_zoom",
-                "args": {"scroll_ms": i * 250, "zoom_percent": 25},
-                "settle_frames": 1,
-            }
-        )
-    rows, frame_intervals, pss_max = run_app_commands(
-        binary=binary,
-        requests=requests,
-        work_dir=work_dir,
-        label="spectrum_render",
-        timeout_s=timeout_s,
-    )
-    initial_paint_ms = round(rows[1]["elapsed_ns"] / 1_000_000.0, 2)
-    sweep_ms = [row["elapsed_ns"] / 1_000_000.0 for row in rows[2:]]
-    measured_frames = frame_intervals[-steps:] if len(frame_intervals) > steps else frame_intervals
-    samples = measured_frames if measured_frames else sweep_ms
-    return summarize_samples(
-        "blackbox.audio.spectrum_render",
-        samples,
-        {
-            "steps": steps,
-            "frames": len(measured_frames),
-            "initial_paint_ms": initial_paint_ms,
-            "peak_pss_mib": pss_max,
-        },
-    )
+    extra: dict[str, Any] = {"steps": steps, "frames": len(measured_frames)}
+    if spectrum:
+        extra["initial_paint_ms"] = round(rows[1]["elapsed_ns"] / 1_000_000.0, 2)
+    extra["peak_pss_mib"] = pss_max
+    return summarize_samples(f"blackbox.audio.{label}", samples, extra)
 
 
 def run_scrub(
@@ -406,11 +356,6 @@ def run_scrub(
             "peak_pss_mib": pss_max,
         },
     )
-
-
-def write_report(path: Path, results: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"benchmarks": results}, indent=2) + "\n", encoding="utf-8")
 
 
 def self_test() -> None:
@@ -522,26 +467,19 @@ def main() -> int:
                     timeout_s=args.timeout,
                 )
             )
-        if args.workload in ("all", "waveform_scroll_zoom"):
-            results.append(
-                run_waveform_scroll_zoom(
-                    binary=args.binary,
-                    media_path=media_path,
-                    steps=args.sweep_steps,
-                    work_dir=work_dir,
-                    timeout_s=args.timeout,
+        for label, spectrum in (("waveform_scroll_zoom", False), ("spectrum_render", True)):
+            if args.workload in ("all", label):
+                results.append(
+                    run_scroll_sweep(
+                        label=label,
+                        spectrum=spectrum,
+                        binary=args.binary,
+                        media_path=media_path,
+                        steps=args.sweep_steps,
+                        work_dir=work_dir,
+                        timeout_s=args.timeout,
+                    )
                 )
-            )
-        if args.workload in ("all", "spectrum_render"):
-            results.append(
-                run_spectrum_render(
-                    binary=args.binary,
-                    media_path=media_path,
-                    steps=args.sweep_steps,
-                    work_dir=work_dir,
-                    timeout_s=args.timeout,
-                )
-            )
         if args.workload in ("all", "scrub"):
             results.append(
                 run_scrub(
@@ -556,11 +494,7 @@ def main() -> int:
 
     if args.out:
         write_report(args.out, results)
-    for item in results:
-        print(
-            f"{item['name']}: p95 {item['p95']:.2f} ms "
-            f"(p50 {item['p50']:.2f} ms, runs={item['runs']})"
-        )
+    print_results(results)
     return 0
 
 

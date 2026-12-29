@@ -598,50 +598,42 @@ impl Render for ResampleDialogView {
         let spin = |i: Spin, this: &Self| div().w(px(120.0)).child(this.spins[i as usize].clone());
         let subs_source = Some(self.initial);
         let video_source = self.video_resolution;
-        let subs_row = div()
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(6.0))
-            .child(spin(Spin::SubsW, self))
-            .child(label("×"))
-            .child(spin(Spin::SubsH, self))
-            .child(self.copy_size_button(
-                "resampleSubsFromSubtitles",
-                t("conversion-from-subtitles", cx),
-                (Spin::SubsW, Spin::SubsH),
-                subs_source,
-                cx,
-            ))
-            .child(self.copy_size_button(
-                "resampleSubsFromVideo",
-                t("conversion-from-video", cx),
-                (Spin::SubsW, Spin::SubsH),
-                video_source,
-                cx,
-            ));
-        let target_row = div()
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .gap(px(6.0))
-            .child(spin(Spin::TargetW, self))
-            .child(label("×"))
-            .child(spin(Spin::TargetH, self))
-            .child(self.copy_size_button(
-                "resampleTargetFromSubtitles",
-                t("conversion-from-subtitles", cx),
-                (Spin::TargetW, Spin::TargetH),
-                subs_source,
-                cx,
-            ))
-            .child(self.copy_size_button(
-                "resampleTargetFromVideo",
-                t("conversion-from-video", cx),
-                (Spin::TargetW, Spin::TargetH),
-                video_source,
-                cx,
-            ));
+        let mut size_row = |w: Spin, h: Spin, from_subtitles, from_video| {
+            div()
+                .flex()
+                .flex_row_for(dir)
+                .items_center()
+                .gap(px(6.0))
+                .child(spin(w, self))
+                .child(label("×"))
+                .child(spin(h, self))
+                .child(self.copy_size_button(
+                    from_subtitles,
+                    t("conversion-from-subtitles", cx),
+                    (w, h),
+                    subs_source,
+                    cx,
+                ))
+                .child(self.copy_size_button(
+                    from_video,
+                    t("conversion-from-video", cx),
+                    (w, h),
+                    video_source,
+                    cx,
+                ))
+        };
+        let subs_row = size_row(
+            Spin::SubsW,
+            Spin::SubsH,
+            "resampleSubsFromSubtitles",
+            "resampleSubsFromVideo",
+        );
+        let target_row = size_row(
+            Spin::TargetW,
+            Spin::TargetH,
+            "resampleTargetFromSubtitles",
+            "resampleTargetFromVideo",
+        );
         let sx = f64::from(self.to.width) / f64::from(self.from.width.max(1));
         let sy = f64::from(self.to.height) / f64::from(self.from.height.max(1));
         let scale_hint = if self.same() {

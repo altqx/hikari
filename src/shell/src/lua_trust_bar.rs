@@ -3,15 +3,15 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window,
-    accesskit, canvas, div, prelude::*, px,
+    accesskit, div, prelude::*, px,
 };
-use hikari_theme::Colour;
 
 use crate::controls::{
     Button, ControlColours, HkTooltip as _, LinkButton, Popover, PopoverHandler, icon_element,
-    rgba, text_width,
+    lerp_colour, rgba, text_width,
 };
-use crate::{I18nHandle, LocaleDirectionExt as _, program_direction};
+use crate::run_card::text;
+use crate::{LocaleDirectionExt as _, program_direction, record_bounds};
 
 const HEIGHT: f32 = 34.0;
 const WARNING_TINT: f32 = 0.16;
@@ -44,34 +44,6 @@ impl LuaTrustBar {
 }
 
 type Place = Rc<Cell<Option<Bounds<Pixels>>>>;
-
-fn record(place: &Place) -> impl IntoElement {
-    let place = Rc::clone(place);
-    canvas(move |bounds, _, _| place.set(Some(bounds)), |_, _, _, _| {})
-        .absolute()
-        .size_full()
-}
-
-fn text(id: &str, cx: &App) -> SharedString {
-    cx.try_global::<I18nHandle>().map_or_else(
-        || id.to_owned().into(),
-        |i18n| i18n.0.read(cx).get(id).into_owned().into(),
-    )
-}
-
-fn tint(base: Colour, over: Colour, amount: f32) -> Colour {
-    let mix = |b: u8, o: u8| {
-        (f32::from(b) + (f32::from(o) - f32::from(b)) * amount)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    Colour::from_rgba(
-        mix(base.r(), over.r()),
-        mix(base.g(), over.g()),
-        mix(base.b(), over.b()),
-        base.a(),
-    )
-}
 
 impl RenderOnce for LuaTrustBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -110,7 +82,7 @@ impl RenderOnce for LuaTrustBar {
             .bg(rgba(if c.high_contrast {
                 c.panel
             } else {
-                tint(c.panel, c.warning, WARNING_TINT)
+                lerp_colour(c.panel, c.warning, WARNING_TINT)
             }))
             .when(c.high_contrast, |d| {
                 d.border_1().border_color(rgba(c.warning))
@@ -141,7 +113,7 @@ impl RenderOnce for LuaTrustBar {
                             label
                         }
                     })
-                    .child(record(&message_at)),
+                    .child(record_bounds(&message_at)),
             )
             .child(
                 Button::new("lua-trust-preview", text("lua-trust-preview", cx))
@@ -149,7 +121,7 @@ impl RenderOnce for LuaTrustBar {
                     .on_click(move |_, window, cx| trust(window, cx)),
             )
             .child(
-                div().relative().child(record(&details_at)).child(
+                div().relative().child(record_bounds(&details_at)).child(
                     Button::new("lua-trust-details", text("lua-trust-details", cx))
                         .flat()
                         .checked(*open.read(cx))

@@ -13,7 +13,7 @@ use hikari_shell::controls::{Button, CheckBox, TierChip, ToolButton};
 use hikari_shell::{
     ContextMenuHost, ContextMenuSpec, I18nHandle, Keymap, KeymapHandle, LiteralMenuItem,
     LocaleDirectionExt as _, MenuItem, TypeRole, UiFont, active_theme, colour_to_rgba,
-    document_settings_window, program_direction, show_context_menu,
+    document_settings_window, measured, program_direction, show_context_menu,
 };
 use hikari_tools::export_steps::{
     AvailableStep, ExportScriptInfo, ExportStep, ExportStepOutcome, ExportStepSettings,
@@ -30,7 +30,6 @@ use super::step_settings::{
 use super::{ExportDialogView, ExportFiltersToSave, export_hint, loaded_scripts};
 use crate::qt_controls::{icon, role_px};
 use crate::style_catalogues::project_root;
-use crate::style_manager_window::measured;
 
 const HEADER_HEIGHT: f32 = 30.0;
 const POPUP_RADIUS: f32 = 6.0;
@@ -582,10 +581,7 @@ impl ExportDialogView {
             .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(8.0))
-            .child(measured(
-                &self.steps_ui.recipe_button,
-                recipe.into_any_element(),
-            ))
+            .child(measured(&self.steps_ui.recipe_button, div().child(recipe)))
             .children(chip)
             .when(state.is_changed(), |row| {
                 row.child(export_hint(text("export-changed", cx), cx).w_auto())
@@ -637,7 +633,7 @@ impl ExportDialogView {
                     .min_w_0()
                     .truncate(),
             )
-            .child(measured(&bounds, save.into_any_element()));
+            .child(measured(&bounds, div().child(save)));
         let rows: Vec<_> = (0..self.before_export.steps.len())
             .map(|index| self.step_row(index, window, cx))
             .collect();
@@ -788,7 +784,7 @@ impl ExportDialogView {
             .child(names)
             .children(chip)
             .children(settings)
-            .child(measured(&bounds, more.into_any_element()));
+            .child(measured(&bounds, div().child(more)));
         let settings = open
             .then(|| self.step_settings(index, window, cx))
             .flatten();

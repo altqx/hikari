@@ -6,27 +6,24 @@ use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
     FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, Window, accesskit, canvas,
-    div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_settings::{
-    ClashAction as TierClash, ClashChoice, SettingValue, Tier, WindowId, ids as setting_ids,
-    other_tier, remember_save_tier, remembered_save_tier,
-};
+use hikari_settings::{ClashAction as TierClash, ClashChoice, Tier, WindowId, other_tier};
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField, TierChip, TierSaveMenu,
-    TierTransfer, ToolButton, body_text, rgba, tier_transfer_menu,
+    TierTransfer, ToolButton, rgba, text_width, tier_transfer_menu,
 };
 use hikari_shell::{
     ClashAction, ClashReviewSpec, ClashRow, DialogButton, DialogButtonLook, DialogButtonRole,
-    DialogSpec, I18nEntity, SettingsHandle, ShowFocusedContextMenu, dialog_host_for,
-    dialog_text_size, open_clash_review, show_context_menu, show_dialog,
+    DialogSpec, I18nEntity, ShowFocusedContextMenu, dialog_host_for, dialog_text_size,
+    open_clash_review, record_bounds, remember_tier, remembered_tier, show_context_menu,
+    show_dialog,
 };
 use hikari_theme::{HikariTheme, IconBridge};
 
-use super::saved::{LayoutSource, SavedLayoutRow, same_name};
+use super::saved::{LayoutSource, SavedLayoutRow, same_name, with_arg};
 use super::{
     current_saved_layout, delete_saved_layout, dock, i18n, ids, in_shell_window, is_locked,
     move_panel_to_placement, panel_entries, panel_size, rename_saved_layout, resize_panel_to,
@@ -104,81 +101,17 @@ impl TextField {
     }
 }
 
-fn save_tier_rows(cx: &App) -> Vec<String> {
-    cx.try_global::<SettingsHandle>()
-        .map(|handle| {
-            handle
-                .0
-                .read(cx)
-                .list(setting_ids::WORKSPACE_SAVE_TIERS, WindowId(0))
-        })
-        .unwrap_or_default()
-}
-
-fn remembered_tier(cx: &App) -> Tier {
-    remembered_save_tier(&save_tier_rows(cx), LAYOUTS_LIST).unwrap_or(Tier::Project)
-}
-
-fn remember_tier(tier: Tier, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let rows = remember_save_tier(save_tier_rows(cx), LAYOUTS_LIST, tier);
-    let _ = settings.update(cx, |s, cx| {
-        s.set(
-            setting_ids::WORKSPACE_SAVE_TIERS,
-            SettingValue::List(rows),
-            cx,
-        )
-    });
-}
-
-fn format_arg1(i18n: &I18nEntity, key: &str, arg1: impl Into<String>) -> String {
-    let mut args = FluentArgs::new();
-    args.set("arg1", FluentValue::from(arg1.into()));
-    i18n.runtime().format(key, &args)
-}
-
-fn label_width(text: &str, weight: FontWeight, window: &Window, cx: &App) -> f32 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    let mut font = window.text_style().font();
-    font.weight = weight;
-    let run = TextRun {
-        len: text.len(),
-        font,
-        ..Default::default()
-    };
-    let line = window.text_system().shape_line(
-        SharedString::from(text.to_owned()),
-        body_text(cx),
-        &[run],
-        None,
-    );
-    f32::from(line.width).ceil()
-}
-
 pub(crate) fn open_save_layout(window: &mut Window, cx: &mut App) {
     let Some((shell, i18n)) = shell_of(window, cx).zip(i18n(cx)) else {
         return;
     };
     let current = current_saved_layout(shell, cx).unwrap_or_default();
     let accept_min_width = {
-        let i18n_read = i18n.read(cx);
-        let save_w = label_width(
-            &i18n_read.get("workspace-save"),
-            FontWeight::SEMIBOLD,
-            window,
-            cx,
-        );
-        let replace_w = label_width(
-            &i18n_read.get("workspace-replace"),
-            FontWeight::SEMIBOLD,
-            window,
-            cx,
-        );
-        (save_w.max(replace_w) + BUTTON_HORIZONTAL_CHROME).max(BUTTON_DEFAULT_MIN_WIDTH)
+        let [save, replace] = ["workspace-save", "workspace-replace"].map(|key| {
+            let label = SharedString::from(i18n.read(cx).get(key).into_owned());
+            f32::from(text_width(&label, FontWeight::SEMIBOLD, window, cx)).ceil()
+        });
+        (save.max(replace) + BUTTON_HORIZONTAL_CHROME).max(BUTTON_DEFAULT_MIN_WIDTH)
     };
     let body = cx.new(|cx| SaveLayoutBody::new(shell, i18n.clone(), &current, window, cx));
     let focus = body.read(cx).focus_handle(cx);
@@ -281,7 +214,7 @@ impl SaveLayoutBody {
             shell,
             i18n,
             name,
-            tier: remembered_tier(cx),
+            tier: remembered_tier(LAYOUTS_LIST, cx),
             tier_menu_open: false,
             tier_bounds: None,
         }
@@ -310,7 +243,7 @@ impl SaveLayoutBody {
     fn set_tier(&mut self, tier: Tier, cx: &mut Context<Self>) {
         self.tier = tier;
         self.tier_menu_open = false;
-        remember_tier(tier, cx);
+        remember_tier(LAYOUTS_LIST, tier, cx);
         cx.notify();
         cx.refresh_windows();
     }
@@ -328,8 +261,8 @@ impl SaveLayoutBody {
             return Some((problem, true));
         }
         let existing = self.existing(cx)?;
-        let text = format_arg1(
-            self.i18n.read(cx),
+        let text = with_arg(
+            self.i18n.read(cx).runtime(),
             "workspace-saving-replaces-the-layout",
             existing,
         );
@@ -511,13 +444,6 @@ struct ManageLayoutsBody {
 
 type DrawnBounds = Rc<Cell<Bounds<Pixels>>>;
 
-fn record_bounds(drawn: &DrawnBounds) -> impl IntoElement {
-    let drawn = drawn.clone();
-    canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
-        .absolute()
-        .inset_0()
-}
-
 impl ManageLayoutsBody {
     fn new(shell: WindowId, i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         let rows = saved_layout_rows(shell, cx).0;
@@ -690,7 +616,7 @@ impl ManageLayoutsBody {
             Tier::Mine => "workspace-the-project-already-has-a",
             Tier::Project => "workspace-you-already-have-a-layout",
         };
-        let text = format_arg1(i18n, question, name.clone());
+        let text = with_arg(i18n.runtime(), question, name.clone());
         let clash = ClashRow {
             name: name.clone().into(),
             suggestion: suggestion.into(),
@@ -759,7 +685,7 @@ impl ManageLayoutsBody {
         let name = current.name;
         let message = {
             let i18n = self.i18n.read(cx);
-            let question = format_arg1(i18n, "workspace-delete-the-layout", name.clone());
+            let question = with_arg(i18n.runtime(), "workspace-delete-the-layout", name.clone());
             let detail = i18n.get("workspace-tabs-that-use-it-keep");
             SharedString::from(format!("{question}\n{detail}"))
         };
@@ -904,22 +830,19 @@ impl Render for ManageLayoutsBody {
             }
             let selected = self.current_index == Some(index);
             let i18n = self.i18n.read(cx);
+            let named = |id: &str, arg: &str| with_arg(i18n.runtime(), id, arg.to_owned());
             let problem_text = row.problem.map(|id| i18n.get(id).into_owned());
             let row_aria = SharedString::from(if row.hidden {
-                format_arg1(
-                    i18n,
-                    "workspace-hidden-by-the-project-s-8f556a28",
-                    row.name.clone(),
-                )
+                named("workspace-hidden-by-the-project-s-8f556a28", &row.name)
             } else if problem_text.is_some() {
-                format_arg1(i18n, "workspace-cannot-be-used-a9ca0735", row.name.clone())
+                named("workspace-cannot-be-used-a9ca0735", &row.name)
             } else {
                 row.name.clone()
             });
             let note = if row.hidden {
                 Some(hidden_note.clone())
             } else if let Some(problem) = &problem_text {
-                let text = format_arg1(i18n, "workspace-cannot-be-used-a802490b", problem.clone());
+                let text = named("workspace-cannot-be-used-a802490b", problem);
                 Some(SharedString::from(text))
             } else if selected && row.tier().is_none() {
                 let text = i18n.get("workspace-comes-with-a-plugin-so").into_owned();

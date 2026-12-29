@@ -22,33 +22,36 @@ mod typing_steps;
 pub mod word_diff;
 
 pub use colour::{
-    COMPACT_RECENT_COLOURS, Channels, ColourPickerState, MAX_RECENT_COLOURS, PALETTE_COLOURS,
-    PALETTE_SIZE, TagColour, ass_colour_text, clip_colour_value, colour_to_html, hsl_to_hsv,
-    hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour, parse_hex_or_ass_colour,
-    rgb_to_hsl, rgb_to_hsv,
+    COMPACT_RECENT_COLOURS, ColourPickerState, MAX_RECENT_COLOURS, PALETTE_COLOURS, PALETTE_SIZE,
+    TagColour, ass_colour_text, colour_to_html, html_to_colour, parse_ass_colour,
+    parse_hex_or_ass_colour,
 };
 pub use cycle_values::{CycleTagKind, parse_cycle_values};
 pub use editor_fields::{
-    EditorTimeTexts, LAYER_RANGE, LegacyTimebase, MARGIN_RANGE, MicroDvdTime, NumberFieldDrag,
-    NumberFieldRange, TIME_FIELD_DIGITS, TIME_FIELD_MAX_MS, TimeCtrlForm, TimeFieldDrag,
-    TimeFieldEdit, TimeFieldForm, TimeFieldMouse, TimeFieldRole, TimeFieldState, TypedTime,
-    backspace_time_field, begin_time_field_drag, drag_number_field, drag_time_field,
-    edited_duration_text, editor_time_texts, field_precision_time, layer_value, legacy_alignment,
-    micro_dvd_field_time, micro_dvd_frame_time, number_field_value, paste_into_time_field,
-    time_ctrl_form, time_field_form, time_field_mouse_step, time_field_step, type_into_time_field,
-    typed_time, wheel_number_field, wheel_time_field,
+    EditorTimeTexts, LAYER_RANGE, MARGIN_RANGE, NumberFieldDrag, NumberFieldRange,
+    TIME_FIELD_DIGITS, TIME_FIELD_MAX_MS, TimeCtrlForm, TimeFieldDrag, TimeFieldEdit,
+    TimeFieldForm, TimeFieldMouse, TimeFieldRole, TimeFieldState, TypedTime, backspace_time_field,
+    begin_time_field_drag, drag_number_field, drag_time_field, edited_duration_text,
+    editor_time_texts, exact_timebase, field_precision_time, layer_value, legacy_alignment,
+    number_field_value, paste_into_time_field, time_ctrl_form, time_field_form,
+    time_field_mouse_step, time_field_step, type_into_time_field, typed_time, wheel_number_field,
+    wheel_time_field,
 };
 pub use editor_font_colour::{
     EditStep, FontValues, StepResult, apply_steps, apply_steps_to_line, caret_after_dialog,
     change_colour, change_colour_in_line, colour_in_effect, colour_non_ass_step,
     default_font_values, font_in_effect, font_steps,
 };
-pub use hikari_grid_core::{STATUS_CHOICES, status_message};
+pub use hikari_grid_core::{ReadingLimits, STATUS_CHOICES, status_message};
 pub use hikari_hss::SyllableText;
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
+pub use hikari_seams::LegacyTimebase;
+pub use hikari_subtitle::colour_spaces::{
+    Channels, hsl_to_hsv, hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, rgb_to_hsl, rgb_to_hsv,
+};
 pub use line_editor_state::{
-    EditorOptions, EditorProblem, EditorTextRole, LineEditorState, MarginSlot, ReadingLimits,
-    RunKind, SelectionRequest, SplitTimeMode, TYPING_BURST_GAP_MS, TagRunInfo,
+    EditorOptions, EditorProblem, EditorTextRole, LineEditorState, MarginSlot, RunKind,
+    SelectionRequest, SplitTimeMode, TYPING_BURST_GAP_MS, TagRunInfo,
 };
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
 pub use screen_sampler::{
@@ -57,10 +60,7 @@ pub use screen_sampler::{
     ScreenSamplerState, ScreenSamplerUnavailableReason, route_for,
 };
 pub use snippet::{Expansion, MirroredEdit, Place, SnippetWalk, Stop, Walk, WalkAfter};
-pub use style_values::{
-    StyleColour, StyleValues, decode_style_record, decode_styles, parse_style_colour,
-    style_tag_value,
-};
+pub use style_values::decode_styles;
 pub use syntax::{
     SYNTAX_ROLE_COUNT, SyntaxRole, SyntaxRun, TextState, colour_runs, colour_runs_into, text_state,
 };

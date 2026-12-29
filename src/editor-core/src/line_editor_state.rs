@@ -4,30 +4,30 @@ use std::time::{Duration, Instant};
 
 use hikari_document::{
     Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, Selection,
-    SessionSerial, SubtitleDocument,
+    SessionSerial,
 };
-use hikari_grid_core::speakers;
 use hikari_grid_core::split::{SplitTimes, split_at_cursor};
-use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
+use hikari_grid_core::{ReadingLimits, cps_severity, reading_limits, speakers};
 use hikari_hss::{SyllableText, TimedKaraoke};
 use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
+use hikari_seams::LegacyTimebase;
 use hikari_subtitle::{
     DetailsChange, DocumentTime, Line, LineDetails, LineId, LineVisibility, LockReason, SharedLine,
-    SubtitleFormat, TimeField,
+    StyleValues, SubtitleFormat, TimeField, micro_dvd_field_time, style_tag_value,
 };
 
 use crate::colour::TagColour;
 use crate::editor_fields::{
-    EditorTimeTexts, LAYER_RANGE, LegacyTimebase, MARGIN_RANGE, TimeCtrlForm, TimeFieldForm,
-    TimeFieldRole, edited_duration_text, editor_time_texts, field_precision_time, layer_value,
-    legacy_alignment, micro_dvd_field_time, time_ctrl_form, time_field_form, typed_time,
+    EditorTimeTexts, LAYER_RANGE, MARGIN_RANGE, TimeCtrlForm, TimeFieldForm, TimeFieldRole,
+    edited_duration_text, editor_time_texts, field_precision_time, layer_value, legacy_alignment,
+    time_ctrl_form, time_field_form, typed_time,
 };
 use crate::editor_font_colour::{
     StepResult, apply_steps, apply_steps_to_line, caret_after_dialog, change_colour,
     change_colour_in_line, colour_in_effect, colour_non_ass_step,
 };
 use crate::snippet::SnippetWalk;
-use crate::style_values::{StyleValues, decode_styles, style_tag_value};
+use crate::style_values::decode_styles;
 use crate::syntax::{SyntaxRun, TextState, colour_runs_into, text_state};
 use crate::tag_buttons::TagButtonType;
 use crate::tag_commands::{
@@ -51,54 +51,6 @@ use crate::word_diff::{DiffKind, word_diff};
 
 /// Gap between typing edits that splits consecutive commits into separate undo steps.
 pub const TYPING_BURST_GAP_MS: u64 = 1000;
-
-/// CPS and line-length thresholds applied by the editor measures readout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReadingLimits {
-    pub cps_warning: i32,
-    pub cps_error: i32,
-    pub line_length: i32,
-    pub max_lines: i32,
-}
-
-impl Default for ReadingLimits {
-    fn default() -> Self {
-        Self {
-            cps_warning: 15,
-            cps_error: 30,
-            line_length: 43,
-            max_lines: 2,
-        }
-    }
-}
-
-fn parse_positive_i32(raw: Option<&[u8]>) -> Option<i32> {
-    let text = std::str::from_utf8(raw?).ok()?;
-    let parsed = text.parse::<i32>().ok()?;
-    (parsed > 0).then_some(parsed)
-}
-
-fn reading_limits(document: &SubtitleDocument, profile: ReadingLimits) -> ReadingLimits {
-    ReadingLimits {
-        cps_warning: parse_positive_i32(document.script_info(b"Hikari CPS Warning"))
-            .unwrap_or(profile.cps_warning),
-        cps_error: parse_positive_i32(document.script_info(b"Hikari CPS Error"))
-            .unwrap_or(profile.cps_error),
-        line_length: parse_positive_i32(document.script_info(b"Hikari Line Length"))
-            .unwrap_or(profile.line_length),
-        max_lines: parse_positive_i32(document.script_info(b"Hikari Max Lines"))
-            .unwrap_or(profile.max_lines),
-    }
-}
-
-fn cps_severity(limits: &ReadingLimits, cps: i32) -> f64 {
-    let from = limits.cps_warning;
-    let to = from.max(limits.cps_error);
-    if cps <= from {
-        return 0.0;
-    }
-    (f64::from(cps - from + 1) / f64::from(to - from + 1)).min(1.0)
-}
 
 /// User preferences controlling editor metrics, live commits, and line breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,6 +340,47 @@ fn raw_selection(projection: &Projection, start: usize, end: usize) -> (isize, i
     (raw_start, raw_end)
 }
 
+fn changed_middle(old: &[u16], new: &[u16]) -> (usize, usize, usize) {
+    let mut start = 0;
+    while start < old.len() && start < new.len() && old[start] == new[start] {
+        start += 1;
+    }
+    let (mut old_end, mut new_end) = (old.len(), new.len());
+    while old_end > start && new_end > start && old[old_end - 1] == new[new_end - 1] {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    (start, old_end, new_end)
+}
+
+fn edit_selected_lines(
+    session: &mut DocumentSession,
+    step_name: &[u8],
+    mut edit: impl FnMut(&mut Line) -> bool,
+) -> Result<(), CommandRefusal> {
+    let selected = session.edited_together();
+    let revision = session.revision();
+    session.run_on_unlocked(Command::new(
+        step_name,
+        revision,
+        selected.clone(),
+        false,
+        move |doc| {
+            let mut changed = false;
+            for id in selected {
+                let Some(shared) = doc.line(id) else {
+                    continue;
+                };
+                let mut line = (**shared).clone();
+                if edit(&mut line) {
+                    changed |= doc.replace_line(line.into());
+                }
+            }
+            changed
+        },
+    ))
+}
+
 fn selected_units(state: &EditorText) -> Range<usize> {
     let len = state.text.len();
     let start = (state.selection_start.max(0) as usize).min(len);
@@ -418,6 +411,18 @@ struct DialogSession {
     actual_colour: TagColour,
     carry_leading: Vec<u8>,
     carry_trailing: Vec<u8>,
+}
+
+impl DialogSession {
+    fn carried(&self, inner: &EditorText) -> Vec<u8> {
+        let inner = inner.text_utf8();
+        [
+            self.carry_leading.as_slice(),
+            inner.as_bytes(),
+            self.carry_trailing.as_slice(),
+        ]
+        .concat()
+    }
 }
 
 /// GPUI-free line editor controller driving [`DocumentSession`] with O(1) keystroke updates.
@@ -528,12 +533,7 @@ impl LineEditorState {
             syllables: None,
             syntax_runs: [Vec::new(), Vec::new()],
             text_state: TextState::Dialogue,
-            measures: LineMeasures {
-                chars: 0,
-                wrap_counts: Vec::new(),
-                wraps: String::new(),
-                bad_wraps: false,
-            },
+            measures: LineMeasures::default(),
             cps: 0,
             effective_limits: ReadingLimits::default(),
             cps_severity: 0.0,
@@ -951,15 +951,14 @@ impl LineEditorState {
             return "";
         };
         let value = match slot {
-            MarginSlot::Left => style.margin_left.as_str(),
-            MarginSlot::Right => style.margin_right.as_str(),
-            MarginSlot::Vertical => style.margin_vertical.as_str(),
+            MarginSlot::Left => &style.margin_left,
+            MarginSlot::Right => &style.margin_right,
+            MarginSlot::Vertical => &style.margin_vertical,
         };
-        if value.is_empty() || value == "0" {
-            ""
-        } else {
-            value
-        }
+        std::str::from_utf8(value)
+            .ok()
+            .filter(|&text| text != "0")
+            .unwrap_or("")
     }
 
     pub fn margin_text(&self, slot: MarginSlot) -> &str {
@@ -1119,9 +1118,7 @@ impl LineEditorState {
         }
         let style_name = String::from_utf8_lossy(&line.style);
         let base = self
-            .styles
-            .iter()
-            .find(|s| s.name == style_name)
+            .style_named(&style_name)
             .or_else(|| self.styles.first());
         let orig_u16 = to_utf16(&String::from_utf8_lossy(&line.text));
         let tags = read_original_tags(&orig_u16, base, &self.styles);
@@ -1295,6 +1292,36 @@ impl LineEditorState {
         };
         self.carry_into(&line, &mut change);
         session.edit_draft(active, &change)
+    }
+
+    fn stage_text(
+        &mut self,
+        session: &mut DocumentSession,
+        active: LineId,
+        role: EditorTextRole,
+        text: Vec<u8>,
+    ) -> bool {
+        match role {
+            EditorTextRole::Original => self.edit_original(session, active, text),
+            EditorTextRole::Translation => {
+                let change = DraftChange {
+                    translation: Some(text),
+                    ..Default::default()
+                };
+                session.edit_draft(active, &change)
+            }
+        }
+    }
+
+    fn stage(&mut self, session: &mut DocumentSession, change: &DraftChange) -> bool {
+        let Some(active) = session.selection().active else {
+            return false;
+        };
+        if !session.edit_draft(active, change) {
+            return false;
+        }
+        self.reload_from_session(session);
+        true
     }
 
     fn suggested_runs_for(
@@ -1510,7 +1537,11 @@ impl LineEditorState {
             .is_some_and(|v| v.eq_ignore_ascii_case(b"yes"));
         self.effective_limits = reading_limits(doc, self.options.limits);
         self.styles = decode_styles(doc);
-        let mut names: Vec<String> = self.styles.iter().map(|s| s.name.clone()).collect();
+        let mut names: Vec<String> = self
+            .styles
+            .iter()
+            .map(|s| String::from_utf8_lossy(&s.name).into_owned())
+            .collect();
         names.sort_by_key(|a| a.to_ascii_lowercase());
         names.dedup();
         self.style_names = names;
@@ -1556,12 +1587,7 @@ impl LineEditorState {
             self.carried_bytes = (0, 0);
             self.syntax_runs[0].clear();
             self.syntax_runs[1].clear();
-            self.measures = LineMeasures {
-                chars: 0,
-                wrap_counts: Vec::new(),
-                wraps: String::new(),
-                bad_wraps: false,
-            };
+            self.measures = LineMeasures::default();
             self.cps = 0;
             self.cps_severity = 0.0;
             self.chars_warning = false;
@@ -1635,11 +1661,15 @@ impl LineEditorState {
         self.update_measures_for_times(start_ms, end_ms);
     }
 
-    fn style_alignment(&self, name: &str) -> i32 {
+    fn style_named(&self, name: &str) -> Option<&StyleValues> {
         self.styles
             .iter()
-            .find(|s| s.name == name)
-            .and_then(|s| s.alignment.parse::<i32>().ok())
+            .find(|s| String::from_utf8_lossy(&s.name) == name)
+    }
+
+    fn style_alignment(&self, name: &str) -> i32 {
+        self.style_named(name)
+            .and_then(|s| std::str::from_utf8(&s.alignment).ok()?.parse().ok())
             .unwrap_or(2)
     }
 
@@ -1696,7 +1726,7 @@ impl LineEditorState {
         };
         self.measures = measure_line(active_text, self.format, self.measure_options());
         self.cps = legacy_cps(self.measures.chars, start_ms, end_ms);
-        self.cps_severity = cps_severity(&self.effective_limits, self.cps);
+        self.cps_severity = cps_severity(self.effective_limits, self.cps);
         self.chars_warning = self.measures.bad_wraps;
     }
 
@@ -1757,22 +1787,7 @@ impl LineEditorState {
             let proj = project(&base_raw);
             let old_u16 = to_utf16(&proj.text);
             let new_u16 = to_utf16(new_text);
-            let mut prefix = 0;
-            while prefix < old_u16.len()
-                && prefix < new_u16.len()
-                && old_u16[prefix] == new_u16[prefix]
-            {
-                prefix += 1;
-            }
-            let mut old_end = old_u16.len();
-            let mut new_end = new_u16.len();
-            while old_end > prefix
-                && new_end > prefix
-                && old_u16[old_end - 1] == new_u16[new_end - 1]
-            {
-                old_end -= 1;
-                new_end -= 1;
-            }
+            let (prefix, old_end, new_end) = changed_middle(&old_u16, &new_u16);
             let inserted = to_utf8(&new_u16[prefix..new_end]);
             let bounds = grapheme_boundaries_utf16(&proj.text);
             match mapped_replace(&base_raw, prefix, old_end, &inserted, &bounds) {
@@ -1800,16 +1815,7 @@ impl LineEditorState {
                 let old_body_proj = project(&to_utf8(&draft.body));
                 let old_u16 = to_utf16(&old_body_proj.text);
                 let new_u16 = to_utf16(new_text);
-                let mut p = 0;
-                while p < old_u16.len() && p < new_u16.len() && old_u16[p] == new_u16[p] {
-                    p += 1;
-                }
-                let mut oe = old_u16.len();
-                let mut ne = new_u16.len();
-                while oe > p && ne > p && old_u16[oe - 1] == new_u16[ne - 1] {
-                    oe -= 1;
-                    ne -= 1;
-                }
+                let (p, oe, ne) = changed_middle(&old_u16, &new_u16);
                 let raw_start = raw_offset(&old_body_proj, p, true).min(draft.body.len());
                 let raw_end = if p == oe {
                     raw_start
@@ -1840,11 +1846,12 @@ impl LineEditorState {
                 self.saved_run_order_draft = order_val.as_ref().map(|_| order);
                 next_extradata = Some(with_run_order_extradata(active_line.extra(), order_val));
             } else {
-                let mut full =
-                    Vec::with_capacity(c.leading.len() + next_inner.len() + c.trailing.len());
-                full.extend_from_slice(&c.leading);
-                full.extend_from_slice(next_inner.as_bytes());
-                full.extend_from_slice(&c.trailing);
+                let full = [
+                    c.leading.as_slice(),
+                    next_inner.as_bytes(),
+                    c.trailing.as_slice(),
+                ]
+                .concat();
                 next_raw = String::from_utf8_lossy(&full).into_owned();
                 let order = self
                     .saved_run_order_draft
@@ -2307,19 +2314,15 @@ impl LineEditorState {
         };
         let (times, tb, video_ms) = match mode {
             SplitTimeMode::Estimate => match sung_ms {
-                Some(ms) => (SplitTimes::AtSyllable, GridTimebase::default(), ms),
-                None => (SplitTimes::Estimate, GridTimebase::default(), 0),
+                Some(ms) => (SplitTimes::AtSyllable, LegacyTimebase::default(), ms),
+                None => (SplitTimes::Estimate, LegacyTimebase::default(), 0),
             },
-            SplitTimeMode::Keep => (SplitTimes::Keep, GridTimebase::default(), 0),
+            SplitTimeMode::Keep => (SplitTimes::Keep, LegacyTimebase::default(), 0),
             SplitTimeMode::AtVideoMs(ms) => {
-                let Some(tb) = self.timebase.as_ref() else {
+                let Some(tb) = self.timebase.clone() else {
                     return false;
                 };
-                (
-                    SplitTimes::Video,
-                    GridTimebase::new(tb.timecodes().to_vec(), f64::from(tb.fps())),
-                    ms,
-                )
+                (SplitTimes::Video, tb, ms)
             }
         };
         if session.draft_line().is_some() && !self.commit(session) {
@@ -2375,35 +2378,21 @@ impl LineEditorState {
     }
 
     pub fn set_actor(&mut self, session: &mut DocumentSession, actor: &str) -> bool {
-        let Some(active) = session.selection().active else {
-            return false;
-        };
         let sanitized: String = actor.chars().filter(|&c| c != ',').collect();
         let change = DraftChange {
             actor: Some(sanitized.into_bytes()),
             ..Default::default()
         };
-        if !session.edit_draft(active, &change) {
-            return false;
-        }
-        self.reload_from_session(session);
-        true
+        self.stage(session, &change)
     }
 
     /// Changes the pending edit's details; nothing in a format that doesn't keep any.
     pub fn set_details(&mut self, session: &mut DocumentSession, details: DetailsChange) -> bool {
-        let Some(active) = session.selection().active.filter(|_| self.holds_details) else {
-            return false;
-        };
         let change = DraftChange {
             details,
             ..Default::default()
         };
-        if !session.edit_draft(active, &change) {
-            return false;
-        }
-        self.reload_from_session(session);
-        true
+        self.holds_details && self.stage(session, &change)
     }
 
     pub fn choose_details(
@@ -2416,19 +2405,12 @@ impl LineEditorState {
     }
 
     pub fn set_effect(&mut self, session: &mut DocumentSession, effect: &str) -> bool {
-        let Some(active) = session.selection().active else {
-            return false;
-        };
         let sanitized: String = effect.chars().filter(|&c| c != ',').collect();
         let change = DraftChange {
             effect: Some(sanitized.into_bytes()),
             ..Default::default()
         };
-        if !session.edit_draft(active, &change) {
-            return false;
-        }
-        self.reload_from_session(session);
-        true
+        self.stage(session, &change)
     }
 
     pub fn choose_actor(&mut self, session: &mut DocumentSession, actor: &str) -> bool {
@@ -2449,19 +2431,12 @@ impl LineEditorState {
         let Some(value) = layer_value(text) else {
             return false;
         };
-        let Some(active) = session.selection().active else {
-            return false;
-        };
         let clamped = value.clamp(LAYER_RANGE.from, LAYER_RANGE.to);
         let change = DraftChange {
             layer: Some(clamped),
             ..Default::default()
         };
-        if !session.edit_draft(active, &change) {
-            return false;
-        }
-        self.reload_from_session(session);
-        true
+        self.stage(session, &change)
     }
 
     pub fn set_margin(
@@ -2475,9 +2450,6 @@ impl LineEditorState {
             self.attempted = text.to_owned();
             return false;
         };
-        let Some(active) = session.selection().active else {
-            return false;
-        };
         let clamped = value.clamp(MARGIN_RANGE.from, MARGIN_RANGE.to);
         let mut change = DraftChange::default();
         match slot {
@@ -2485,11 +2457,7 @@ impl LineEditorState {
             MarginSlot::Right => change.margin_right = Some(clamped),
             MarginSlot::Vertical => change.margin_vertical = Some(clamped),
         }
-        if !session.edit_draft(active, &change) {
-            return false;
-        }
-        self.reload_from_session(session);
-        true
+        self.stage(session, &change)
     }
 
     /// Parses and stages a time edit for Start, End, or Duration.
@@ -2663,20 +2631,29 @@ impl LineEditorState {
     }
 
     fn style_for_active(&self) -> Option<&StyleValues> {
-        self.styles.iter().find(|s| s.name == self.style)
+        self.style_named(&self.style)
     }
 
-    fn display_to_raw_span(
+    fn opened_text(
         &self,
         role: EditorTextRole,
+        line: Option<&Line>,
         start: usize,
         end: usize,
-    ) -> (isize, isize) {
-        if self.show_tags {
+    ) -> (EditorText, Option<CarryInfo>) {
+        let carried = line
+            .filter(|_| role == EditorTextRole::Translation)
+            .and_then(|line| Some((self.carry_for_line(line)?, self.inner_translation(line))));
+        let (text, carry) = match carried {
+            Some((carry, inner)) => (inner, Some(carry)),
+            None => (self.raw_text[role.index()].clone(), None),
+        };
+        let (start, end) = if self.show_tags {
             (start as isize, end as isize)
         } else {
-            raw_selection(&project(&self.raw_text[role.index()]), start, end)
-        }
+            raw_selection(&project(&text), start, end)
+        };
+        (EditorText::from_str(&text, start, end), carry)
     }
 
     /// The shown UTF-16 range of `bytes` in `role`'s text, while that text is still `against`.
@@ -2740,47 +2717,15 @@ impl LineEditorState {
         let Some(active_line) = self.active_record(session) else {
             return false;
         };
-        let carry = if role == EditorTextRole::Translation {
-            self.carry_for_line(&active_line)
-        } else {
-            None
-        };
-        let (target_text, raw_start, raw_end) =
-            if role == EditorTextRole::Translation && carry.is_some() {
-                let inner = self.inner_translation(&active_line);
-                let (s, e) = if self.show_tags {
-                    (selection_start as isize, selection_end as isize)
-                } else {
-                    raw_selection(&project(&inner), selection_start, selection_end)
-                };
-                (inner, s, e)
-            } else {
-                let (s, e) = self.display_to_raw_span(role, selection_start, selection_end);
-                (self.raw_text[role.index()].clone(), s, e)
-            };
-        let state = EditorText::from_str(&target_text, raw_start, raw_end);
+        let (state, carry) =
+            self.opened_text(role, Some(&active_line), selection_start, selection_end);
         let next = change(state);
-        let next_utf8 = next.text_utf8();
-        let bytes = if let Some(ref c) = carry {
-            let mut out = Vec::with_capacity(c.leading.len() + next_utf8.len() + c.trailing.len());
-            out.extend_from_slice(&c.leading);
-            out.extend_from_slice(next_utf8.as_bytes());
-            out.extend_from_slice(&c.trailing);
-            out
-        } else {
-            next_utf8.as_bytes().to_vec()
+        let next_bytes = next.text_utf8().into_bytes();
+        let bytes = match &carry {
+            Some(c) => [c.leading.as_slice(), &next_bytes, &c.trailing].concat(),
+            None => next_bytes,
         };
-        let ok = match role {
-            EditorTextRole::Original => self.edit_original(session, active, bytes),
-            EditorTextRole::Translation => {
-                let dc = DraftChange {
-                    translation: Some(bytes),
-                    ..Default::default()
-                };
-                session.edit_draft(active, &dc)
-            }
-        };
-        if !ok {
+        if !self.stage_text(session, active, role, bytes) {
             return false;
         }
         self.sync_active_line_fields(session);
@@ -2856,128 +2801,91 @@ impl LineEditorState {
     ) -> bool {
         let style = self.style_for_active().cloned();
         let tag_u16 = to_utf16(tag);
+        let press = |state: EditorText| match kind {
+            TagButtonType::PlainText => insert_tag_button_text(state, &tag_u16),
+            TagButtonType::AtCaret | TagButtonType::AtStart => {
+                apply_tag_button(state, &tag_u16, kind == TagButtonType::AtStart, |name| {
+                    let value = style_tag_value(style.as_ref()?, to_utf8(name).as_bytes())?;
+                    Some(to_utf16(&String::from_utf8_lossy(&value)))
+                })
+            }
+        };
         if session.edited_together().len() > 1 {
             if session.draft_line().is_some() && !session.commit_draft() {
                 return false;
             }
-            let selected = session.edited_together();
-            let carries: std::collections::BTreeMap<LineId, (Vec<u8>, Vec<u8>)> = selected
-                .iter()
-                .filter_map(|&id| {
+            let carries: std::collections::BTreeMap<LineId, (Vec<u8>, Vec<u8>)> = session
+                .edited_together()
+                .into_iter()
+                .filter_map(|id| {
                     let shared = session.document().line(id)?;
                     let c = self.carry_for_line(shared)?;
                     Some((id, (c.leading, c.trailing)))
                 })
                 .collect();
             let show_tags = self.show_tags;
-            let rev = session.revision();
-            let res = session.run_on_unlocked(Command::new(
-                b"Editing multiple lines".to_vec(),
-                rev,
-                selected.clone(),
-                false,
-                move |doc| {
-                    let mut changed = false;
-                    for id in selected {
-                        let Some(shared) = doc.line(id) else {
-                            continue;
-                        };
-                        let mut line = (**shared).clone();
-                        let use_trans = !line.translation().is_empty();
-                        let carry = if use_trans { carries.get(&id) } else { None };
-                        let cur_utf8 = if let Some((lead, trail)) = carry {
-                            let end = line.translation().len().saturating_sub(trail.len());
-                            String::from_utf8_lossy(&line.translation()[lead.len()..end])
-                                .into_owned()
-                        } else {
-                            String::from_utf8_lossy(if use_trans {
-                                line.translation()
-                            } else {
-                                &line.text
-                            })
-                            .into_owned()
-                        };
-                        let (s, e) = if show_tags {
-                            let len = to_utf16(&cur_utf8).len();
-                            (
-                                selection_start.min(len) as isize,
-                                selection_end.min(len) as isize,
-                            )
-                        } else {
-                            let proj = project(&cur_utf8);
-                            let vis_len = to_utf16(&proj.text).len();
-                            raw_selection(
-                                &proj,
-                                selection_start.min(vis_len),
-                                selection_end.min(vis_len),
-                            )
-                        };
-                        let state = EditorText::from_str(&cur_utf8, s, e);
-                        let next = match kind {
-                            TagButtonType::PlainText => insert_tag_button_text(state, &tag_u16),
-                            TagButtonType::AtCaret | TagButtonType::AtStart => apply_tag_button(
-                                state,
-                                &tag_u16,
-                                kind == TagButtonType::AtStart,
-                                |name| {
-                                    let s = style.as_ref()?;
-                                    let val = style_tag_value(s, &to_utf8(name))?;
-                                    Some(to_utf16(&val))
-                                },
-                            ),
-                        };
-                        let inner_bytes = next.text_utf8().into_bytes();
-                        let next_bytes = if let Some((lead, trail)) = carry {
-                            let mut out =
-                                Vec::with_capacity(lead.len() + inner_bytes.len() + trail.len());
-                            out.extend_from_slice(lead);
-                            out.extend_from_slice(&inner_bytes);
-                            out.extend_from_slice(trail);
-                            out
-                        } else {
-                            inner_bytes
-                        };
-                        let current = if use_trans {
-                            line.translation()
-                        } else {
-                            line.text.as_slice()
-                        };
-                        if next_bytes.as_slice() != current {
-                            if use_trans {
-                                line.set_translation(next_bytes);
-                            } else {
-                                line.text = next_bytes;
-                            }
-                            line.edited = true;
-                            doc.replace_line(line.into());
-                            changed = true;
-                        }
-                    }
-                    changed
-                },
-            ));
+            let res = edit_selected_lines(session, b"Editing multiple lines", |line| {
+                let use_trans = !line.translation().is_empty();
+                let carry = if use_trans {
+                    carries.get(&line.id)
+                } else {
+                    None
+                };
+                let cur_utf8 = if let Some((lead, trail)) = carry {
+                    let end = line.translation().len().saturating_sub(trail.len());
+                    String::from_utf8_lossy(&line.translation()[lead.len()..end]).into_owned()
+                } else {
+                    String::from_utf8_lossy(if use_trans {
+                        line.translation()
+                    } else {
+                        &line.text
+                    })
+                    .into_owned()
+                };
+                let (s, e) = if show_tags {
+                    let len = to_utf16(&cur_utf8).len();
+                    (
+                        selection_start.min(len) as isize,
+                        selection_end.min(len) as isize,
+                    )
+                } else {
+                    let proj = project(&cur_utf8);
+                    let vis_len = to_utf16(&proj.text).len();
+                    raw_selection(
+                        &proj,
+                        selection_start.min(vis_len),
+                        selection_end.min(vis_len),
+                    )
+                };
+                let next = press(EditorText::from_str(&cur_utf8, s, e));
+                let inner_bytes = next.text_utf8().into_bytes();
+                let next_bytes = match carry {
+                    Some((lead, trail)) => [lead.as_slice(), &inner_bytes, trail].concat(),
+                    None => inner_bytes,
+                };
+                let current = if use_trans {
+                    line.translation()
+                } else {
+                    line.text.as_slice()
+                };
+                if next_bytes.as_slice() == current {
+                    return false;
+                }
+                if use_trans {
+                    line.set_translation(next_bytes);
+                } else {
+                    line.text = next_bytes;
+                }
+                line.edited = true;
+                true
+            });
             if res.is_ok() {
                 self.reload_from_session(session);
                 return true;
             }
             return false;
         }
-        self.apply_raw_edit(
-            session,
-            role,
-            selection_start,
-            selection_end,
-            |state| match kind {
-                TagButtonType::PlainText => insert_tag_button_text(state, &tag_u16),
-                TagButtonType::AtCaret | TagButtonType::AtStart => {
-                    apply_tag_button(state, &tag_u16, kind == TagButtonType::AtStart, |name| {
-                        let s = style.as_ref()?;
-                        let val = style_tag_value(s, &to_utf8(name))?;
-                        Some(to_utf16(&val))
-                    })
-                }
-            },
-        )
+        self.apply_raw_edit(session, role, selection_start, selection_end, press)
     }
 
     /// Replaces a misspelled UTF-16 display range and commits with the legacy spelling undo step name.
@@ -3058,58 +2966,23 @@ impl LineEditorState {
             if session.draft_line().is_some() && !self.commit(session) {
                 return false;
             }
-            let selected = session.edited_together();
             let translation_mode = self.translation_mode;
             let move_tags = self.move_tags;
-            let rev = session.revision();
-            let res = session.run_on_unlocked(Command::new(
-                b"Editing multiple lines".to_vec(),
-                rev,
-                selected.clone(),
-                false,
-                move |doc| {
-                    let mut changed = false;
-                    for &id in &selected {
-                        let Some(orig) = doc.line(id) else {
-                            continue;
-                        };
-                        let use_tr = translation_mode && !orig.translation().is_empty();
-                        let mut next = (**orig).clone();
-                        if use_tr {
-                            let tr_src = String::from_utf8_lossy(orig.translation());
-                            next.set_translation(
-                                to_utf8(&crate::tag_commands::put_tag_in_line(
-                                    to_utf16(&tr_src),
-                                    &pat,
-                                    &tag,
-                                ))
-                                .into_bytes(),
-                            );
-                            if move_tags {
-                                let orig_src = String::from_utf8_lossy(&orig.text);
-                                next.text = to_utf8(&crate::tag_commands::put_tag_in_line(
-                                    to_utf16(&orig_src),
-                                    &pat,
-                                    &tag,
-                                ))
-                                .into_bytes();
-                            }
-                        } else {
-                            let src = String::from_utf8_lossy(&orig.text);
-                            next.text = to_utf8(&crate::tag_commands::put_tag_in_line(
-                                to_utf16(&src),
-                                &pat,
-                                &tag,
-                            ))
-                            .into_bytes();
-                        }
-                        if doc.replace_line(next.into()) {
-                            changed = true;
-                        }
-                    }
-                    changed
-                },
-            ));
+            let aligned = |text: &[u8]| {
+                let units = to_utf16(&String::from_utf8_lossy(text));
+                to_utf8(&crate::tag_commands::put_tag_in_line(units, &pat, &tag)).into_bytes()
+            };
+            let res = edit_selected_lines(session, b"Editing multiple lines", |line| {
+                let use_tr = translation_mode && !line.translation().is_empty();
+                if use_tr {
+                    let translation = aligned(line.translation());
+                    line.set_translation(translation);
+                }
+                if !use_tr || move_tags {
+                    line.text = aligned(&line.text);
+                }
+                true
+            });
             let ok = res.is_ok();
             self.reload_from_session(session);
             return ok;
@@ -3143,18 +3016,7 @@ impl LineEditorState {
         };
         let cur = to_utf16(&self.raw_text[role.index()]);
         let updated = to_utf8(&crate::tag_commands::put_tag_in_line(cur, &pat, &tag));
-        let bytes = updated.into_bytes();
-        let ok = match role {
-            EditorTextRole::Original => self.edit_original(session, active, bytes),
-            EditorTextRole::Translation => {
-                let dc = DraftChange {
-                    translation: Some(bytes),
-                    ..Default::default()
-                };
-                session.edit_draft(active, &dc)
-            }
-        };
-        if !ok {
+        if !self.stage_text(session, active, role, updated.into_bytes()) {
             return false;
         }
         self.reload_from_session(session);
@@ -3173,32 +3035,14 @@ impl LineEditorState {
         if session.draft_line().is_some() && !self.commit(session) {
             return false;
         }
-        let selected = session.edited_together();
-        if selected.is_empty() {
+        if session.edited_together().is_empty() {
             return false;
         }
-        let rev = session.revision();
-        let res = session.run_on_unlocked(Command::new(
-            b"Mark unconfirmed".to_vec(),
-            rev,
-            selected.clone(),
-            false,
-            move |doc| {
-                let mut changed = false;
-                for &id in &selected {
-                    let Some(shared) = doc.line(id) else {
-                        continue;
-                    };
-                    let mut line = (**shared).clone();
-                    line.unconfirmed = !line.unconfirmed;
-                    line.edited = true;
-                    if doc.replace_line(line.into()) {
-                        changed = true;
-                    }
-                }
-                changed
-            },
-        ));
+        let res = edit_selected_lines(session, b"Mark unconfirmed", |line| {
+            line.unconfirmed = !line.unconfirmed;
+            line.edited = true;
+            true
+        });
         match res {
             Ok(()) => {
                 self.problem = EditorProblem::None;
@@ -3539,33 +3383,11 @@ impl LineEditorState {
             return None;
         }
         let ass = self.ass_fields();
-        let carry = if role == EditorTextRole::Translation {
-            self.active_record(session).and_then(|l| {
-                self.carry_for_line(&l)
-                    .map(|c| (self.inner_translation(&l), c))
-            })
-        } else {
-            None
-        };
-        let (target_text, raw_start, raw_end, carry_leading, carry_trailing) =
-            if let Some((inner, c)) = carry {
-                let (s, e) = if self.show_tags {
-                    (selection_start as isize, selection_end as isize)
-                } else {
-                    raw_selection(&project(&inner), selection_start, selection_end)
-                };
-                (inner, s, e, c.leading, c.trailing)
-            } else {
-                let (s, e) = self.display_to_raw_span(role, selection_start, selection_end);
-                (
-                    self.raw_text[role.index()].clone(),
-                    s,
-                    e,
-                    Vec::new(),
-                    Vec::new(),
-                )
-            };
-        let state = EditorText::from_str(&target_text, raw_start, raw_end);
+        let active_line = self.active_record(session);
+        let (state, carry) =
+            self.opened_text(role, active_line.as_ref(), selection_start, selection_end);
+        let (carry_leading, carry_trailing) =
+            carry.map_or_else(Default::default, |c| (c.leading, c.trailing));
         let style_col = self
             .style_for_active()
             .map(|s| {
@@ -3581,7 +3403,7 @@ impl LineEditorState {
         let (actual_colour, position) = if ass {
             colour_in_effect(&state, number, style_col)
         } else {
-            (style_col, raw_start)
+            (style_col, state.selection_start)
         };
         self.dialog = Some(DialogSession {
             role,
@@ -3645,37 +3467,20 @@ impl LineEditorState {
             if session.draft_line().is_some() && !session.commit_draft() {
                 return false;
             }
-            let selected = session.edited_together();
-            let rev = session.revision();
-            let fmt = d.format;
-            let res = session.run_on_unlocked(Command::new(
-                b"Editing multiple lines".to_vec(),
-                rev,
-                selected.clone(),
-                false,
-                move |doc| {
-                    let mut changed = false;
-                    for id in selected {
-                        let Some(shared) = doc.line(id) else {
-                            continue;
-                        };
-                        let mut line = (**shared).clone();
-                        let mut text = to_utf16(&String::from_utf8_lossy(&line.text));
-                        let mut trans = to_utf16(&String::from_utf8_lossy(line.translation()));
-                        several(&mut text, &mut trans, fmt);
-                        let next_text = to_utf8(&text).into_bytes();
-                        let next_trans = to_utf8(&trans).into_bytes();
-                        if next_text != line.text || next_trans != line.translation() {
-                            line.text = next_text;
-                            line.set_translation(next_trans);
-                            line.edited = true;
-                            doc.replace_line(line.into());
-                            changed = true;
-                        }
-                    }
-                    changed
-                },
-            ));
+            let res = edit_selected_lines(session, b"Editing multiple lines", |line| {
+                let mut text = to_utf16(&String::from_utf8_lossy(&line.text));
+                let mut trans = to_utf16(&String::from_utf8_lossy(line.translation()));
+                several(&mut text, &mut trans, d.format);
+                let next_text = to_utf8(&text).into_bytes();
+                let next_trans = to_utf8(&trans).into_bytes();
+                if next_text == line.text && next_trans == line.translation() {
+                    return false;
+                }
+                line.text = next_text;
+                line.set_translation(next_trans);
+                line.edited = true;
+                true
+            });
             if res.is_ok() {
                 self.reload_from_session(session);
                 return true;
@@ -3689,28 +3494,7 @@ impl LineEditorState {
         let res = one(d.state.clone(), d.position, d.format);
         d.state = res.state.clone();
         d.position = res.position;
-        let inner_bytes = d.state.text_utf8().into_bytes();
-        let bytes = if d.carry_leading.is_empty() && d.carry_trailing.is_empty() {
-            inner_bytes
-        } else {
-            let mut out = Vec::with_capacity(
-                d.carry_leading.len() + inner_bytes.len() + d.carry_trailing.len(),
-            );
-            out.extend_from_slice(&d.carry_leading);
-            out.extend_from_slice(&inner_bytes);
-            out.extend_from_slice(&d.carry_trailing);
-            out
-        };
-        let ok = match d.role {
-            EditorTextRole::Original => self.edit_original(session, active, bytes),
-            EditorTextRole::Translation => {
-                let dc = DraftChange {
-                    translation: Some(bytes),
-                    ..Default::default()
-                };
-                session.edit_draft(active, &dc)
-            }
-        };
+        let ok = self.stage_text(session, active, d.role, d.carried(&d.state));
         if ok {
             self.reload_from_session(session);
         }
@@ -3745,30 +3529,7 @@ impl LineEditorState {
             self.reload_from_session(session);
         } else if d.held_draft.is_some() {
             if let Some(active) = session.selection().active {
-                let inner_bytes = d.opened.text_utf8().into_bytes();
-                let bytes = if d.carry_leading.is_empty() && d.carry_trailing.is_empty() {
-                    inner_bytes
-                } else {
-                    let mut out = Vec::with_capacity(
-                        d.carry_leading.len() + inner_bytes.len() + d.carry_trailing.len(),
-                    );
-                    out.extend_from_slice(&d.carry_leading);
-                    out.extend_from_slice(&inner_bytes);
-                    out.extend_from_slice(&d.carry_trailing);
-                    out
-                };
-                match d.role {
-                    EditorTextRole::Original => {
-                        self.edit_original(session, active, bytes);
-                    }
-                    EditorTextRole::Translation => {
-                        let dc = DraftChange {
-                            translation: Some(bytes),
-                            ..Default::default()
-                        };
-                        session.edit_draft(active, &dc);
-                    }
-                }
+                self.stage_text(session, active, d.role, d.carried(&d.opened));
             }
             self.reload_from_session(session);
         } else {

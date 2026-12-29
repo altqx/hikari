@@ -9,11 +9,14 @@ use hikari_grid_core::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::controls::{ControlColours, rgba};
-use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, LiteralMenuItem, MenuItem};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, LiteralMenuItem, MenuItem,
+    active_session_entity,
+};
 use hikari_subtitle::{DetailsChange, LineId, LineStatus, LineVisibility};
 use serde_json::{Value, json};
 
-use crate::commands::{active_grid, active_session, edit, update_active_grid};
+use crate::commands::{active_grid, edit, update_active_grid};
 use crate::view::GridView;
 
 const LINE_SPEAKER: &str = "grid.line_speaker";
@@ -93,7 +96,7 @@ pub(crate) fn details_menu(i18n: &I18n, ticks: DetailsTicks) -> MenuItem {
 }
 
 pub(crate) fn show_only_menu(cx: &App) -> Vec<MenuItem> {
-    let (Some(grid), Some(session)) = (active_grid(cx), active_session(cx)) else {
+    let (Some(grid), Some(session)) = (active_grid(cx), active_session_entity(cx)) else {
         return Vec::new();
     };
     let document = session.read(cx).session().document();
@@ -150,7 +153,7 @@ pub(crate) fn show_only_menu(cx: &App) -> Vec<MenuItem> {
 }
 
 fn keeps_details(cx: &App) -> bool {
-    active_session(cx).is_some_and(|session| {
+    active_session_entity(cx).is_some_and(|session| {
         let session = session.read(cx).session();
         session.document().keeps_line_details()
     })

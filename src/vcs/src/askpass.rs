@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use hikari_net_sys::constant_time_eq;
 use serde::{Deserialize, Serialize};
 
 use crate::drivers::run_as_driver;
@@ -110,7 +111,7 @@ fn answer_helper(
     BufReader::new(stream.take(LONGEST_MESSAGE)).read_line(&mut line)?;
     let request = serde_json::from_str::<WireRequest>(&line)
         .ok()
-        .filter(|request| ct_eq(request.token.as_bytes(), token.as_bytes()));
+        .filter(|request| constant_time_eq(request.token.as_bytes(), token.as_bytes()));
     let answer = request.and_then(|request| {
         open.fetch_add(1, Ordering::SeqCst);
         let answer = handler(SignInPrompt::read(&request.prompt, request.takes_answer));
@@ -186,15 +187,4 @@ fn random_token() -> std::io::Result<String> {
         out.push_str(&format!("{b:02x}"));
     }
     Ok(out)
-}
-
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }

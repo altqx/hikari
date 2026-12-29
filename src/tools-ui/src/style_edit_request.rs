@@ -39,11 +39,6 @@ impl StyleManagerView {
     }
 
     fn ask_create(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let button = |id: &'static str, label: &'static str, role| DialogButton {
-            id: id.into(),
-            label_ftl: label.into(),
-            role,
-        };
         let question = self.tf(
             "styles-this-file-has-no-style",
             &[("arg1", FluentValue::from(name.clone()))],
@@ -55,8 +50,8 @@ impl StyleManagerView {
             .message(question)
             .detail(self.t("styles-create-it-from-default-and", cx))
             .buttons(vec![
-                button("create", "styles-create", DialogButtonRole::Primary),
-                button("cancel", "styles-cancel", DialogButtonRole::Cancel),
+                DialogButton::new("create", "styles-create", DialogButtonRole::Primary),
+                DialogButton::new("cancel", "styles-cancel", DialogButtonRole::Cancel),
             ])
             .default_button("create")
             .on_close(move |answer, cx| {

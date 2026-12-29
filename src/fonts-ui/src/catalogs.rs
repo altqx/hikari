@@ -30,13 +30,12 @@ use hikari_shell::{
     ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity,
     media_sessions, window_project,
 };
-use hikari_subtitle::{AttachedFontSections, SharedLine};
+use hikari_subtitle::{AttachedFontSections, DocumentParts, SharedLine, attached_fonts};
 use hikari_workspace::list_files::font_catalogs_from_text;
 
 use crate::catalog_notices::{
     post_external_folder_failed, post_external_font_unreadable, post_file_news, post_not_saved,
 };
-use crate::decode_document_font_attachments;
 use crate::folder_watch::FolderWatch;
 use crate::project_fonts::{ProjectFontsChanged, ProjectFontsEntity};
 use crate::tiered_catalogs::{
@@ -46,6 +45,7 @@ use crate::video_fonts::{VideoFontsChanged, VideoFontsEntity};
 
 const DEFAULT_PREVIEW_TEXT: &str = "光 Hikari 日本";
 const MAX_CATALOG_FILE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_DOCUMENT_FONTS: usize = 256;
 const AUTOSAVE_COPIES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -328,33 +328,18 @@ impl FontWorker {
             });
             let mut memory = Vec::new();
             if !job.cancel.load(Ordering::Relaxed) {
-                for font in &job.environment.external_fonts {
-                    let parsed = hikari_fonts::external_faces(font);
+                let external = job.environment.external_fonts.iter();
+                let attached = job.environment.attachments.iter();
+                let labelled = external
+                    .map(|font| (font, external_label(&font.name)))
+                    .chain(attached.map(|font| (font, format!("Attached {}", font.name))));
+                for (font, label) in labelled {
+                    let parsed = external_faces(font);
                     if parsed.is_empty() {
-                        let stem = Path::new(&font.name)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or(&font.name);
-                        let label = format!("External {stem}");
                         memory.push(SystemFace {
                             families: vec![label.clone()],
                             listed_family: label,
                             external_file: font.name.clone(),
-                            weight: 400,
-                            ..SystemFace::default()
-                        });
-                    } else {
-                        memory.extend(parsed);
-                    }
-                }
-                for att in &job.environment.attachments {
-                    let parsed = hikari_fonts::external_faces(att);
-                    if parsed.is_empty() {
-                        let label = format!("Attached {}", att.name);
-                        memory.push(SystemFace {
-                            families: vec![label.clone()],
-                            listed_family: label,
-                            external_file: att.name.clone(),
                             weight: 400,
                             ..SystemFace::default()
                         });
@@ -729,11 +714,7 @@ impl FontCatalogsEntity {
                 bytes: Arc::clone(&ext.bytes),
             });
             if ext_faces.is_empty() {
-                let stem = Path::new(&ext.name)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(&ext.name);
-                let label = format!("External {stem}");
+                let label = external_label(&ext.name);
                 if !names.iter().any(|n| n.eq_ignore_ascii_case(&label)) {
                     names.push(label);
                 }
@@ -1329,10 +1310,7 @@ impl FontCatalogsEntity {
             let fonts = cx
                 .background_executor()
                 .spawn(async move {
-                    memory_fonts(
-                        decode_document_font_attachments(&parts),
-                        MemoryFontSource::DocumentAttachment,
-                    )
+                    memory_fonts(document_fonts(&parts), MemoryFontSource::DocumentAttachment)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| this.set_attached_fonts(fonts, cx));
@@ -1693,6 +1671,25 @@ fn one_per_name(catalogs: Vec<Catalog>) -> Vec<Catalog> {
         }
     }
     out
+}
+
+fn external_label(font_name: &str) -> String {
+    let stem = Path::new(font_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(font_name);
+    format!("External {stem}")
+}
+
+fn document_fonts(parts: &DocumentParts<SharedLine>) -> impl Iterator<Item = FontAttachment> {
+    attached_fonts(parts)
+        .into_iter()
+        .filter(|font| !font.name.is_empty())
+        .take(MAX_DOCUMENT_FONTS)
+        .map(|font| FontAttachment {
+            name: String::from_utf8_lossy(&font.name).into_owned(),
+            bytes: font.bytes.into(),
+        })
 }
 
 fn load_catalog_list_from_file(path: &Path) -> Option<Vec<Catalog>> {

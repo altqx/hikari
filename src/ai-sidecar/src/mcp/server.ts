@@ -1,4 +1,4 @@
-import { RpcError } from "../rpc";
+import { isObject, RpcError } from "../rpc";
 import { kReadSkillTool, parseSkillUri, Skills } from "../skills/skills";
 import { kCatalogue, type Catalogue, type Tool } from "../tools/catalogue";
 import type { JsonSchema } from "../tools/schema";
@@ -117,10 +117,6 @@ interface Connection {
     activated: Set<string>;
     running: Map<Id, AbortController>;
     cancelled: Set<Id>;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isId(value: unknown): value is Id {

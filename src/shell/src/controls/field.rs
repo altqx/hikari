@@ -22,7 +22,7 @@ use crate::text_menu::TextMenu;
 
 use super::choice_list::{
     ChoiceDetail, ChoiceList, ChoiceSearch, FilteredChoiceList, choice_after, contains_choice,
-    matching_editable_rows, row_position,
+    matching_rows, row_position,
 };
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
@@ -1574,7 +1574,7 @@ impl RenderOnce for EditableComboBox {
             } else {
                 ""
             };
-            let rows = matching_editable_rows(&items, details, query);
+            let rows = matching_rows(&items, details, query, false);
             let chosen = popup.read(cx).highlighted;
             let highlighted = chosen
                 .or_else(|| {
@@ -2281,10 +2281,7 @@ impl SpinBox {
     /// for the lyrics import's centisecond spin boxes; the value stays an integer.
     pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.decimals = decimals;
-        let text = self.format_value(self.value);
-        self.input
-            .update(cx, |input, cx| input.set_value(text, window, cx));
-        cx.notify();
+        self.set_value_quiet(self.value, window, cx);
     }
 
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
@@ -2306,10 +2303,7 @@ impl SpinBox {
         cx: &mut Context<Self>,
     ) {
         self.format = Some(Box::new(format));
-        let text = self.format_value(self.value);
-        self.input
-            .update(cx, |input, cx| input.set_value(text, window, cx));
-        cx.notify();
+        self.set_value_quiet(self.value, window, cx);
     }
 
     pub fn set_value_quiet(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -2322,16 +2316,11 @@ impl SpinBox {
     }
 
     pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let value = value.clamp(self.min, self.max);
-        let changed = value != self.value;
-        self.value = value;
-        let text = self.format_value(value);
-        self.input
-            .update(cx, |input, cx| input.set_value(text, window, cx));
-        if changed {
-            cx.emit(SpinBoxEvent::Changed(value));
+        let before = self.value;
+        self.set_value_quiet(value, window, cx);
+        if self.value != before {
+            cx.emit(SpinBoxEvent::Changed(self.value));
         }
-        cx.notify();
     }
 
     pub fn step_by(&mut self, steps: i64, window: &mut Window, cx: &mut Context<Self>) {

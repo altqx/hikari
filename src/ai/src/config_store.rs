@@ -2,6 +2,7 @@ use crate::providers::{
     Capabilities, Config, ConfigStore, Model, ModelRef, Price, Provider, preset_from_id, preset_id,
     role_from_id, role_id, wire_from_id, wire_id,
 };
+use crate::requests::str_at;
 use hikari_document::atomic_write;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -67,11 +68,7 @@ impl ConfigStore for JsonConfigStore {
                     .get("wire")
                     .and_then(Value::as_str)
                     .and_then(wire_from_id);
-                let id = obj
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                let id = str_at(item, "id");
                 let (Some(preset), Some(wire)) = (preset, wire) else {
                     continue;
                 };
@@ -93,12 +90,8 @@ impl ConfigStore for JsonConfigStore {
                             cache_write_hour: p.get("cacheWriteHour").and_then(Value::as_f64),
                         });
                         models.push(Model {
-                            id: m.get("id").and_then(Value::as_str).unwrap_or("").to_owned(),
-                            name: m
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            id: str_at(mv, "id"),
+                            name: str_at(mv, "name"),
                             capabilities,
                             price,
                             context_tokens: m.get("contextTokens").and_then(Value::as_i64),
@@ -113,18 +106,10 @@ impl ConfigStore for JsonConfigStore {
                 }
                 config.providers.push(Provider {
                     id,
-                    name: obj
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
+                    name: str_at(item, "name"),
                     preset,
                     wire,
-                    base_url: obj
-                        .get("baseUrl")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
+                    base_url: str_at(item, "baseUrl"),
                     needs_key: obj.get("needsKey").and_then(Value::as_bool).unwrap_or(true),
                     signed_in: obj
                         .get("signedIn")
@@ -142,19 +127,10 @@ impl ConfigStore for JsonConfigStore {
         if let Some(roles) = root.get("roles").and_then(Value::as_object) {
             for (k, v) in roles {
                 if let Some(role) = role_from_id(k) {
-                    let provider_id = v
-                        .get("provider")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    let model_id = v
-                        .get("model")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    config
-                        .roles
-                        .insert(role, ModelRef::new(provider_id, model_id));
+                    config.roles.insert(
+                        role,
+                        ModelRef::new(str_at(v, "provider"), str_at(v, "model")),
+                    );
                 }
             }
         }
@@ -237,25 +213,9 @@ impl ConfigStore for JsonConfigStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{KeyError, KeyStore, Preset, Providers, Role, preset_provider};
-    use std::collections::HashMap;
+    use crate::providers::tests::FakeKeys;
+    use crate::providers::{Preset, Providers, Role, preset_provider};
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[derive(Default)]
-    struct MemKeys(HashMap<String, String>);
-    impl KeyStore for MemKeys {
-        fn read(&mut self, id: &str) -> Result<String, KeyError> {
-            self.0.get(id).cloned().ok_or(KeyError::NotFound)
-        }
-        fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
-            self.0.insert(id.to_owned(), key.to_owned());
-            Ok(())
-        }
-        fn remove(&mut self, id: &str) -> Result<(), KeyError> {
-            self.0.remove(id);
-            Ok(())
-        }
-    }
 
     fn temp_path(tag: &str) -> PathBuf {
         std::env::temp_dir()
@@ -275,7 +235,7 @@ mod tests {
     fn ai_config_store_keeps_everything_but_key() {
         let path = temp_path("roundtrip");
         let secret = "sk-never-in-config-file";
-        let mut providers = Providers::new(JsonConfigStore::new(&path), MemKeys::default());
+        let mut providers = Providers::new(JsonConfigStore::new(&path), FakeKeys::default());
         let mut p = preset_provider(Preset::OpenAI, "oa", "OpenAI");
         p.signed_in = true;
         p.models = vec![Model {

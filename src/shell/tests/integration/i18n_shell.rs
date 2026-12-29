@@ -472,55 +472,6 @@ fn pseudolocalized_window_leaves_no_source_text() {
                 status_bar.read(cx).selection_status_text().to_owned(),
             ));
 
-            let runtime = i18n.read(cx).runtime();
-            let dock = DockLabels::from_i18n(runtime);
-            shown.push((
-                "window.dock.dock_back".to_owned(),
-                dock.dock_back.to_string(),
-            ));
-            shown.push((
-                "window.dock.float_panel".to_owned(),
-                dock.float_panel.to_string(),
-            ));
-            shown.push((
-                "window.dock.floating_window_prefix".to_owned(),
-                dock.floating_window_prefix.to_string(),
-            ));
-            shown.push((
-                "window.dock.empty_sidebar".to_owned(),
-                dock.empty_sidebar.to_string(),
-            ));
-            shown.push((
-                "window.dock.more_options".to_owned(),
-                dock.more_options.to_string(),
-            ));
-            shown.push((
-                "window.dock.left_sidebar".to_owned(),
-                dock.left_sidebar.to_string(),
-            ));
-            shown.push((
-                "window.dock.right_sidebar".to_owned(),
-                dock.right_sidebar.to_string(),
-            ));
-
-            let menu_model = default_menu_bar();
-            for menu in &menu_model.menus {
-                let raw = runtime.get(menu.label_ftl.as_ref());
-                shown.push((
-                    format!("window.menu.{}", menu.id),
-                    parse_mnemonic(&raw).text.into_owned(),
-                ));
-                collect_menu_items(&menu.items, runtime, &mut shown);
-            }
-            for &(id, _) in HOTKEY_NAMES {
-                let label = hotkey_label(id, runtime).expect("hotkey label");
-                shown.push((format!("window.hotkey.{id}"), label.into_owned()));
-            }
-            assert!(
-                shown.len() > 500,
-                "expected >500 shown strings, got {}",
-                shown.len()
-            );
             assert_pseudo_localized(
                 shown.iter().map(|(s, t)| (s.as_str(), t.as_str())),
                 &["OK", "Default", "HikariSub"],

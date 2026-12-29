@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use hikari_helper_messages::Reader;
 use hikari_media_protocol::{EOF, HELPER_NAME, NOT_OPEN, PROTOCOL_VERSION, Request};
+use hikari_tool_process::without_console;
 
 use crate::port::{
     AudioBlock, AudioFailure, AudioInfo, AudioStage, BlockRead, DisplayAudioOpened,
@@ -40,26 +41,18 @@ impl PendingKind {
 
     fn fail_with(self, err: SourceError) {
         match self {
-            Self::Probe { done } => done(Err(AudioFailure {
-                error: err,
-                stage: AudioStage::Host,
-                message: String::new(),
-                samples: Vec::new(),
-            })),
-            Self::OpenDisplayAudio { done, .. } => done(Err(AudioFailure {
-                error: err,
-                stage: AudioStage::Host,
-                message: String::new(),
-                samples: Vec::new(),
-            })),
-            Self::DisplayRead { done, .. } => done(Err(AudioFailure {
-                error: err,
-                stage: AudioStage::Host,
-                message: String::new(),
-                samples: Vec::new(),
-            })),
+            Self::Probe { done } => done(Err(host_failure(err))),
+            Self::OpenDisplayAudio { done, .. } => done(Err(host_failure(err))),
+            Self::DisplayRead { done, .. } => done(Err(host_failure(err))),
             Self::Close => {}
         }
+    }
+}
+
+fn host_failure(error: SourceError) -> AudioFailure {
+    AudioFailure {
+        error,
+        ..AudioFailure::default()
     }
 }
 
@@ -210,14 +203,7 @@ impl HelperAudioClient {
         if let Some(old_reader) = s.reader.take() {
             let _ = old_reader.join();
         }
-        let mut program = Process::new(&s.binary);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            program.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = program
+        let mut child = without_console(&mut Process::new(&s.binary))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -557,12 +543,7 @@ fn finish_pending(
                 return;
             };
             if let Some(err) = display_superseded(state, generation) {
-                done(Err(AudioFailure {
-                    error: err,
-                    stage: AudioStage::Host,
-                    message: String::new(),
-                    samples: Vec::new(),
-                }));
+                done(Err(host_failure(err)));
                 return;
             }
             done(Ok(probe));
@@ -587,12 +568,7 @@ fn finish_pending(
                 if s.display_generation != generation {
                     let err = s.display_supersede_error;
                     drop(s);
-                    done(Err(AudioFailure {
-                        error: err,
-                        stage: AudioStage::Host,
-                        message: String::new(),
-                        samples: Vec::new(),
-                    }));
+                    done(Err(host_failure(err)));
                     return;
                 }
                 s.display_channels = info.channels;
@@ -610,12 +586,7 @@ fn finish_pending(
                     return;
                 }
                 if let Some(err) = display_superseded(state, generation) {
-                    done(Err(AudioFailure {
-                        error: err,
-                        stage: AudioStage::Host,
-                        message: String::new(),
-                        samples: Vec::new(),
-                    }));
+                    done(Err(host_failure(err)));
                     return;
                 }
                 done(Ok(AudioBlock {

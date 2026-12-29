@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, Rgba, SharedString, Styled as _,
+    Task, Window, div, px,
 };
 use hikari_plugin_protocol::manifest::{Manifest, TrustTier, read_permissions};
 use hikari_plugin_runtime::installer::InstallReview;
@@ -45,6 +46,21 @@ impl ApprovalPhase {
         match self {
             Self::Verifying(id) | Self::Prompting(id) | Self::Installing(id) => id,
         }
+    }
+}
+
+#[derive(Clone)]
+struct SyncSession {
+    bridge: Arc<PluginSyncBridge>,
+    current_generation: Arc<AtomicU64>,
+    generation: u64,
+    clear_generation: u64,
+}
+
+impl SyncSession {
+    fn is_current(&self) -> bool {
+        self.current_generation.load(Ordering::Acquire) == self.generation
+            && self.bridge.clear_generation() == self.clear_generation
     }
 }
 
@@ -136,6 +152,15 @@ impl PluginSyncApprovalController {
         self.session_generation.load(Ordering::Acquire)
     }
 
+    fn session(&self) -> SyncSession {
+        SyncSession {
+            bridge: Arc::clone(&self.bridge),
+            current_generation: Arc::clone(&self.session_generation),
+            generation: self.session_generation(),
+            clear_generation: self.bridge.clear_generation(),
+        }
+    }
+
     pub fn set_sync_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.sync_active != active {
             self.sync_active = active;
@@ -195,16 +220,11 @@ impl PluginSyncApprovalController {
         if !self.uninstalling.insert(plugin_id.clone()) {
             return;
         }
-        let generation = self.session_generation.load(Ordering::Acquire);
-        let clear_gen = self.bridge.clear_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        let bridge = Arc::clone(&self.bridge);
+        let session = self.session();
         let weak = cx.entity().downgrade();
 
         cx.defer(move |cx| {
-            if gen_ref.load(Ordering::Acquire) != generation
-                || bridge.clear_generation() != clear_gen
-            {
+            if !session.is_current() {
                 let _ = weak.update(cx, |this, _| {
                     this.uninstalling.remove(&plugin_id);
                 });
@@ -212,23 +232,18 @@ impl PluginSyncApprovalController {
             }
             let id_bg = plugin_id.clone();
             let id_done = plugin_id.clone();
-            let gen_bg = Arc::clone(&gen_ref);
-            let bridge_bg = Arc::clone(&bridge);
-            let weak_done = weak.clone();
             change_files(
                 &plugin_id,
                 move |installer| {
-                    if gen_bg.load(Ordering::Acquire) != generation
-                        || bridge_bg.clear_generation() != clear_gen
-                    {
+                    if !session.is_current() {
                         return Ok(());
                     }
                     installer.uninstall_marketplace(&id_bg, false)?;
-                    bridge_bg.complete_pending_uninstall(&id_bg)?;
+                    session.bridge.complete_pending_uninstall(&id_bg)?;
                     Ok(())
                 },
                 move |_, cx| {
-                    let _ = weak_done.update(cx, |this, cx| {
+                    let _ = weak.update(cx, |this, cx| {
                         this.uninstalling.remove(&id_done);
                         cx.notify();
                         cx.refresh_windows();
@@ -287,25 +302,18 @@ impl PluginSyncApprovalController {
         let Some(next_id) = self.skip_queue.front().cloned() else {
             return;
         };
-        let generation = self.session_generation.load(Ordering::Acquire);
-        let clear_gen = self.bridge.clear_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        let bridge = Arc::clone(&self.bridge);
+        let session = self.session();
+        let session_bg = session.clone();
 
         let save = cx.background_executor().spawn(async move {
-            if gen_ref.load(Ordering::Acquire) != generation
-                || bridge.clear_generation() != clear_gen
-            {
-                return;
+            if session_bg.is_current() {
+                let _ = session_bg.bridge.skip_pending(&next_id);
             }
-            let _ = bridge.skip_pending(&next_id);
         });
         self._skip_task = Some(cx.spawn(async move |this, cx| {
             save.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session_generation.load(Ordering::Acquire) != generation
-                    || this.bridge.clear_generation() != clear_gen
-                {
+                if !session.is_current() {
                     return;
                 }
                 this.skip_queue.pop_front();
@@ -350,10 +358,8 @@ impl PluginSyncApprovalController {
             return;
         };
 
-        let generation = self.session_generation.load(Ordering::Acquire);
-        let clear_gen = self.bridge.clear_generation();
-        let gen_ref = Arc::clone(&self.session_generation);
-        let bridge_check = Arc::clone(&self.bridge);
+        let session = self.session();
+        let session_bg = session.clone();
         let client = market.read(cx).client();
         let cached_runnable = market.read(cx).runnable(&plugin_id);
         let serial_file = installer
@@ -368,11 +374,7 @@ impl PluginSyncApprovalController {
         cx.refresh_windows();
 
         let verified = cx.background_executor().spawn(async move {
-            let cancelled = || {
-                gen_ref.load(Ordering::Acquire) != generation
-                    || bridge_check.clear_generation() != clear_gen
-            };
-            if cancelled() {
+            if !session_bg.is_current() {
                 return Err(VerifyFailure::Cancelled);
             }
             let (listing, listed) = match cached_runnable {
@@ -397,7 +399,7 @@ impl PluginSyncApprovalController {
                     (listing, listed)
                 }
             };
-            if cancelled() {
+            if !session_bg.is_current() {
                 return Err(VerifyFailure::Cancelled);
             }
             let files = client.package(&listed).map_err(VerifyFailure::Download)?;
@@ -411,9 +413,7 @@ impl PluginSyncApprovalController {
         self._verify_task = Some(cx.spawn(async move |this, cx| {
             let outcome = verified.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session_generation.load(Ordering::Acquire) != generation
-                    || this.bridge.clear_generation() != clear_gen
-                {
+                if !session.is_current() {
                     return;
                 }
                 this._verify_task = None;
@@ -426,8 +426,7 @@ impl PluginSyncApprovalController {
                             listing,
                             listed,
                             review,
-                            generation,
-                            clear_gen,
+                            session,
                             cx,
                         );
                     }
@@ -455,8 +454,7 @@ impl PluginSyncApprovalController {
         listing: Listing,
         listed: ListedVersion,
         review: InstallReview,
-        generation: u64,
-        clear_gen: u64,
+        session: SyncSession,
         cx: &mut Context<Self>,
     ) {
         let Some(installer) = plugin_installer(cx) else {
@@ -484,21 +482,16 @@ impl PluginSyncApprovalController {
             self.active_approval = None;
             return;
         };
-        let gen_ref = Arc::clone(&self.session_generation);
-        let bridge = Arc::clone(&self.bridge);
         let weak = cx.entity().downgrade();
         let display_name = manifest.name.clone();
 
         let answered = move |answer: &str, cx: &mut App| {
             let should_install = answer == INSTALL
-                && gen_ref.load(Ordering::Acquire) == generation
-                && bridge.clear_generation() == clear_gen
-                && bridge.pending_entry(&plugin_id).is_some();
+                && session.is_current()
+                && session.bridge.pending_entry(&plugin_id).is_some();
 
             let _ = weak.update(cx, |this, cx| {
-                if this.session_generation.load(Ordering::Acquire) == generation
-                    && this.bridge.clear_generation() == clear_gen
-                {
+                if session.is_current() {
                     this.active_approval = if should_install {
                         Some(ApprovalPhase::Installing(plugin_id.clone()))
                     } else {
@@ -517,10 +510,7 @@ impl PluginSyncApprovalController {
                     display_name,
                     review,
                     synced_entry,
-                    bridge,
-                    gen_ref,
-                    generation,
-                    clear_gen,
+                    session,
                     weak,
                     cx,
                 );
@@ -530,47 +520,36 @@ impl PluginSyncApprovalController {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn install_approved_synced_plugin(
     plugin_id: String,
     display_name: String,
     review: InstallReview,
     synced_entry: SyncedPluginEntry,
-    bridge: Arc<PluginSyncBridge>,
-    gen_ref: Arc<AtomicU64>,
-    generation: u64,
-    clear_gen: u64,
+    session: SyncSession,
     weak: gpui::WeakEntity<PluginSyncApprovalController>,
     cx: &mut App,
 ) {
     let retrusted = review.needs_retrust;
     let id_bg = plugin_id.clone();
     let id_done = plugin_id.clone();
-    let gen_bg = Arc::clone(&gen_ref);
-    let bridge_bg = Arc::clone(&bridge);
+    let session_bg = session.clone();
 
     let change = move |installer: &hikari_plugin_runtime::installer::Installer| {
-        if gen_bg.load(Ordering::Acquire) != generation || bridge_bg.clear_generation() != clear_gen
-        {
+        if !session_bg.is_current() {
             return Ok(false);
         }
         installer.install(&review, retrusted)?;
         apply_post_install_synced_choices(installer, &review.package.manifest, &synced_entry)?;
-        bridge_bg.mark_installed_approved(&id_bg)?;
+        session_bg.bridge.mark_installed_approved(&id_bg)?;
         Ok(true)
     };
     let done = move |installed: Result<bool, String>, cx: &mut App| {
-        let same_session =
-            gen_ref.load(Ordering::Acquire) == generation && bridge.clear_generation() == clear_gen;
+        let same_session = session.is_current();
         if same_session {
             let _ = weak.update(cx, |this, cx| {
-                if this.session_generation.load(Ordering::Acquire) == generation
-                    && this.bridge.clear_generation() == clear_gen
-                {
-                    this.active_approval = None;
-                    cx.notify();
-                    cx.refresh_windows();
-                }
+                this.active_approval = None;
+                cx.notify();
+                cx.refresh_windows();
             });
         }
         match installed {
@@ -668,6 +647,13 @@ fn inspect_pending_in_index(id: &str, index: Option<&MarketIndex>, cx: &App) -> 
     }
 }
 
+fn small_text(text: String, colour: Rgba) -> Div {
+    div()
+        .text_size(px(12.0))
+        .text_color(colour)
+        .child(SharedString::from(text))
+}
+
 pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<AnyElement> {
     let handle = plugin_sync_approval_controller(cx)?;
     let ctrl = handle.read(cx);
@@ -697,6 +683,13 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
             &[("count", pending.len().to_string())],
         );
         let subtitle = tr(cx, "plugins-sync-pending-subtitle", &[]);
+        let marketplace_source = |origin: &str| {
+            tr(
+                cx,
+                "plugins-sync-source-marketplace",
+                &[("origin", origin.to_owned())],
+            )
+        };
         let mut card = div()
             .id("plugins-sync-pending-card")
             .flex()
@@ -712,12 +705,7 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(SharedString::from(heading)),
             )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(c.muted)
-                    .child(SharedString::from(subtitle)),
-            );
+            .child(small_text(subtitle, c.muted));
 
         for (idx, item) in pending.into_iter().enumerate() {
             let id = item.id.clone();
@@ -735,32 +723,20 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                         .as_deref()
                         .unwrap_or(DEFAULT_MARKETPLACE_ORIGIN);
                     (
-                        tr(
-                            cx,
-                            "plugins-sync-source-marketplace",
-                            &[("origin", origin.to_owned())],
-                        ),
+                        marketplace_source(origin),
                         tr(cx, "plugins-sync-permissions-unverified", &[]),
                         c.muted,
                         true,
                     )
                 }
                 PendingIndexState::NotListed => (
-                    tr(
-                        cx,
-                        "plugins-sync-source-marketplace",
-                        &[("origin", DEFAULT_MARKETPLACE_ORIGIN.to_owned())],
-                    ),
+                    marketplace_source(DEFAULT_MARKETPLACE_ORIGIN),
                     tr(cx, "plugins-sync-not-in-marketplace", &[]),
                     c.warning,
                     false,
                 ),
                 PendingIndexState::Revoked => (
-                    tr(
-                        cx,
-                        "plugins-sync-source-marketplace",
-                        &[("origin", DEFAULT_MARKETPLACE_ORIGIN.to_owned())],
-                    ),
+                    marketplace_source(DEFAULT_MARKETPLACE_ORIGIN),
                     tr(cx, "plugins-sync-revoked-in-marketplace", &[]),
                     c.danger,
                     false,
@@ -771,11 +747,7 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                     permissions,
                 } => {
                     let source = if author.is_empty() {
-                        tr(
-                            cx,
-                            "plugins-sync-source-marketplace",
-                            &[("origin", DEFAULT_MARKETPLACE_ORIGIN.to_owned())],
-                        )
+                        marketplace_source(DEFAULT_MARKETPLACE_ORIGIN)
                     } else {
                         tr(
                             cx,
@@ -861,26 +833,11 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                                 .child(SharedString::from(id.clone())),
                         ),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(c.muted)
-                        .child(SharedString::from(source_text)),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(perm_colour)
-                        .child(SharedString::from(perm_text)),
-                );
+                .child(small_text(source_text, c.muted))
+                .child(small_text(perm_text, perm_colour));
 
             if let Some((_, err)) = last_error.as_ref().filter(|(eid, _)| eid == &id) {
-                row = row.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(c.danger)
-                        .child(SharedString::from(err.clone())),
-                );
+                row = row.child(small_text(err.clone(), c.danger));
             }
 
             row = row.child(
@@ -917,22 +874,11 @@ pub(crate) fn sync_approval_section(_window: &mut Window, cx: &App) -> Option<An
                     .text_color(c.muted)
                     .child(SharedString::from(heading)),
             )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(c.muted)
-                    .child(SharedString::from(subtitle)),
-            );
+            .child(small_text(subtitle, c.muted));
 
         for item in remote_files {
             let label = format!("{} {} ({})", item.name, item.version, item.id);
-            card = card.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(c.muted)
-                    .truncate()
-                    .child(SharedString::from(label)),
-            );
+            card = card.child(small_text(label, c.muted).truncate());
         }
         container = container.child(card);
     }
@@ -949,13 +895,7 @@ pub(crate) fn local_file_sync_note(plugin: &ManagedPluginSnapshot, cx: &App) -> 
         return None;
     }
     let note = tr(cx, "plugins-sync-local-file-note", &[]);
-    Some(
-        div()
-            .text_size(px(12.0))
-            .text_color(Colours::active(cx).muted)
-            .child(SharedString::from(note))
-            .into_any_element(),
-    )
+    Some(small_text(note, Colours::active(cx).muted).into_any_element())
 }
 
 #[cfg(test)]
@@ -1175,18 +1115,14 @@ mod tests {
         };
 
         cx.update(|cx| {
-            let gen_ref = Arc::clone(&ctrl.read(cx).session_generation);
-            let clear_gen = bridge.clear_generation();
+            let session = ctrl.read(cx).session();
             let weak = ctrl.downgrade();
             install_approved_synced_plugin(
                 id.to_owned(),
                 "Lifecycle".to_owned(),
                 review,
                 synced,
-                Arc::clone(&bridge),
-                gen_ref,
-                0,
-                clear_gen,
+                session,
                 weak,
                 cx,
             );

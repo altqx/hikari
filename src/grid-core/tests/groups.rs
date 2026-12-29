@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use common::{load, select};
 use hikari_ass::load_ass;
 use hikari_document::{CommandRefusal, DocumentSession, Selection, SubtitleDocument, group_owners};
 use hikari_grid_core::{
@@ -11,10 +12,6 @@ use hikari_grid_core::{
     remove_group, rename_group, select_group, sort_lines, swap_lines, toggle_group,
 };
 use hikari_subtitle::{GroupMarker, LineId, LineVisibility};
-
-fn load(text: &str) -> SubtitleDocument {
-    common::load(text)
-}
 
 const GROUPED: &str = "\
 [Events]
@@ -46,15 +43,6 @@ fn shape(session: &DocumentSession) -> String {
         });
     }
     out
-}
-
-fn select(session: &mut DocumentSession, lines: &[LineId], active: LineId) {
-    session.set_selection(Selection {
-        active: Some(active),
-        selected: lines.iter().copied().collect(),
-        anchor: Some(active),
-        extent: None,
-    });
 }
 
 #[test]

@@ -16,7 +16,7 @@ use hikari_hss_compile::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, LogNoticeRequest, LogSeverity, SettingsHandle, ToastButton, ToastHandle,
-    ToastLevel, document_settings_window, hss_lua_saved, post_notice,
+    ToastLevel, document_settings_window, file_name, hss_lua_saved,
 };
 use hikari_tools_ui::{SHOW_PROBLEMS_COMMAND_ID, file_text, problem_text};
 use hikari_workspace::nearest_project_root;
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use super::autosave::{keep_replaced_file, replaced_files};
 use super::dialog_window::{tr, tr_args};
 use crate::background_save::{NotReplaced, Stop, digest, replace};
-use crate::document_commands::{save_target_of, window_of};
+use crate::document_commands::{post_document_notice, save_target_of};
 use crate::line_generators::LineGenerators;
 
 pub(crate) fn after_save(id: DocumentId, file: &Path, may_tell_players: bool, cx: &mut App) {
@@ -41,7 +41,7 @@ fn setting(id: &str, window: WindowId, cx: &App) -> bool {
         .is_some_and(|settings| settings.0.read(cx).boolean(id, window))
 }
 
-fn turn_on(id: &str, cx: &mut App) {
+pub(super) fn turn_on(id: &str, cx: &mut App) {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
         let _ = settings.update(cx, |settings, cx| settings.set(id, true, cx));
     }
@@ -219,12 +219,6 @@ struct Told(HashMap<DocumentId, SharedString>);
 
 impl Global for Told {}
 
-fn name_of(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, cx: &mut App) {
     if written == Err(NoAss::Stopped) {
         return;
@@ -234,7 +228,7 @@ pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, 
         super::hss_finished::replaced_by_save(id, &ass_beside(file), cx);
         return;
     };
-    let ass = name_of(&ass_beside(file));
+    let ass = file_name(ass_beside(file));
     if let NoAss::WasEdited(content) = &why {
         super::hss_finished::found_by_save(id, &ass_beside(file), *content, cx);
     }
@@ -256,7 +250,7 @@ pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, 
     let title = tr_args(
         cx,
         "hss-saved-without-ass",
-        &[("file", name_of(file)), ("ass", ass)],
+        &[("file", file_name(file)), ("ass", ass)],
     );
     let mut notice = LogNoticeRequest::new(LogSeverity::Warning, title.to_string(), text);
     if matches!(why, NoAss::NotCompiled(_)) {
@@ -266,8 +260,7 @@ pub(crate) fn tell_ass(id: DocumentId, file: &Path, written: Result<(), NoAss>, 
             json!({ "document": id.0 }),
         );
     }
-    notice.window = window_of(id, cx);
-    post_notice(cx, notice);
+    post_document_notice(id, notice, cx);
 }
 
 fn compile_problem(failure: &CompileFailure, ass: &str, cx: &App) -> SharedString {
@@ -279,7 +272,7 @@ fn compile_problem(failure: &CompileFailure, ass: &str, cx: &App) -> SharedStrin
         }
         let place = [
             ("row", problem.line.to_string()),
-            ("file", name_of(&problem.file)),
+            ("file", file_name(&problem.file)),
             ("why", problem_text(&problem.kind, cx).to_string()),
         ];
         return tr_args(cx, "hss-ass-not-made", &place);
@@ -291,7 +284,7 @@ fn tell_players(file: &Path, cx: &mut App) {
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let title = tr_args(cx, "hss-saved", &[("file", name_of(file))]);
+    let title = tr_args(cx, "hss-saved", &[("file", file_name(file))]);
     let text = tr(cx, "hss-players-cant-open-hss");
     let actions = vec![
         ToastButton::new(

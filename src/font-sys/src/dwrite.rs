@@ -89,43 +89,40 @@ fn on_disk_path(wide: &[u16]) -> String {
     }
 }
 
-fn get_info_strings(font: &IDWriteFont, id: DWRITE_INFORMATIONAL_STRING_ID) -> Vec<String> {
-    let mut out = Vec::new();
+fn informational_strings(
+    font: &IDWriteFont,
+    id: DWRITE_INFORMATIONAL_STRING_ID,
+) -> Option<IDWriteLocalizedStrings> {
     let mut list: Option<IDWriteLocalizedStrings> = None;
     let mut exists = BOOL(0);
     // SAFETY: COM call on valid IDWriteFont interface pointer.
     let ok = unsafe { font.GetInformationalStrings(id, &mut list, &mut exists) };
     if ok.is_err() || !exists.as_bool() {
-        return out;
+        return None;
     }
-    let Some(list) = list else {
-        return out;
+    list
+}
+
+fn string_at(list: &IDWriteLocalizedStrings, index: u32) -> Option<String> {
+    // SAFETY: COM call on valid IDWriteLocalizedStrings; DirectWrite checks `index`.
+    let len = unsafe { list.GetStringLength(index) }.ok()?;
+    let mut buf = vec![0u16; len as usize + 1];
+    // SAFETY: `buf` has space for `len + 1` UTF-16 units including NUL.
+    unsafe { list.GetString(index, &mut buf) }.ok()?;
+    Some(utf16_to_string(&buf))
+}
+
+fn get_info_strings(font: &IDWriteFont, id: DWRITE_INFORMATIONAL_STRING_ID) -> Vec<String> {
+    let Some(list) = informational_strings(font, id) else {
+        return Vec::new();
     };
     // SAFETY: `list` is a valid IDWriteLocalizedStrings interface.
     let count = unsafe { list.GetCount() };
-    for i in 0..count {
-        // SAFETY: `i < count` on valid COM list.
-        let Ok(len) = (unsafe { list.GetStringLength(i) }) else {
-            continue;
-        };
-        let mut buf = vec![0u16; len as usize + 1];
-        // SAFETY: `buf` has space for `len + 1` UTF-16 units including NUL.
-        if unsafe { list.GetString(i, &mut buf) }.is_ok() {
-            out.push(utf16_to_string(&buf));
-        }
-    }
-    out
+    (0..count).filter_map(|i| string_at(&list, i)).collect()
 }
 
 fn get_localized_string(font: &IDWriteFont, id: DWRITE_INFORMATIONAL_STRING_ID) -> String {
-    let mut list: Option<IDWriteLocalizedStrings> = None;
-    let mut exists = BOOL(0);
-    // SAFETY: COM call on valid IDWriteFont interface pointer.
-    let ok = unsafe { font.GetInformationalStrings(id, &mut list, &mut exists) };
-    if ok.is_err() || !exists.as_bool() {
-        return String::new();
-    }
-    let Some(list) = list else {
+    let Some(list) = informational_strings(font, id) else {
         return String::new();
     };
     let mut index = 0u32;
@@ -149,17 +146,7 @@ fn get_localized_string(font: &IDWriteFont, id: DWRITE_INFORMATIONAL_STRING_ID) 
     if index >= count {
         return String::new();
     }
-    // SAFETY: `index < count`.
-    let Ok(len) = (unsafe { list.GetStringLength(index) }) else {
-        return String::new();
-    };
-    let mut buf = vec![0u16; len as usize + 1];
-    // SAFETY: `buf` has space for `len + 1` UTF-16 units.
-    if unsafe { list.GetString(index, &mut buf) }.is_ok() {
-        utf16_to_string(&buf)
-    } else {
-        String::new()
-    }
+    string_at(&list, index).unwrap_or_default()
 }
 
 pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<SystemFace> {

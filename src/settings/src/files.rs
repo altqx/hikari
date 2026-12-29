@@ -128,7 +128,7 @@ pub struct Reloaded {
     pub failure: Option<ParseFailure>,
 }
 
-pub(crate) fn parse_toml_document(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
+pub fn parse_toml_document(text: &str, supported: i64) -> Result<toml::Table, ParseFailure> {
     let mut table: toml::Table = text.parse().map_err(|err: toml::de::Error| {
         let (line, column) = err
             .span()
@@ -143,11 +143,9 @@ pub(crate) fn parse_toml_document(text: &str, supported: i64) -> Result<toml::Ta
     let version = match table.get("version") {
         Some(toml::Value::Integer(v)) => Some(*v),
         Some(_) => {
-            return Err(ParseFailure {
-                line: 0,
-                column: 0,
-                message: String::from("Its version is not a whole number."),
-            });
+            return Err(ParseFailure::whole_file(
+                "Its version is not a whole number.",
+            ));
         }
         None => None,
     };
@@ -198,19 +196,15 @@ fn parse_state_document(
             {
                 Some(f as i64)
             } else {
-                return Err(ParseFailure {
-                    line: 0,
-                    column: 0,
-                    message: String::from("Its version is not a whole number."),
-                });
+                return Err(ParseFailure::whole_file(
+                    "Its version is not a whole number.",
+                ));
             }
         }
         Some(_) => {
-            return Err(ParseFailure {
-                line: 0,
-                column: 0,
-                message: String::from("Its version is not a whole number."),
-            });
+            return Err(ParseFailure::whole_file(
+                "Its version is not a whole number.",
+            ));
         }
         None => None,
     };
@@ -240,7 +234,7 @@ fn format_state_document(state: &JsonMap<String, JsonValue>, version: i64) -> St
     out
 }
 
-pub(crate) fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
+pub fn toml_node<'a>(root: &'a toml::Table, id: &str) -> Option<&'a toml::Value> {
     let mut parts = id.split('.');
     let first = parts.next()?;
     let mut current = root.get(first)?;
@@ -289,7 +283,7 @@ pub(crate) fn toml_erase(root: &mut toml::Table, id: &str) -> bool {
     toml_erase_segments(root, &segments)
 }
 
-pub(crate) fn setting_from_toml(node: &toml::Value) -> Option<SettingValue> {
+pub fn setting_from_toml(node: &toml::Value) -> Option<SettingValue> {
     match node {
         toml::Value::Boolean(b) => Some(SettingValue::Bool(*b)),
         toml::Value::Integer(i) => Some(SettingValue::Int(*i)),
@@ -313,7 +307,7 @@ pub(crate) fn setting_from_toml(node: &toml::Value) -> Option<SettingValue> {
     }
 }
 
-fn toml_from_setting(value: &SettingValue) -> toml::Value {
+pub fn toml_from_setting(value: &SettingValue) -> toml::Value {
     match value {
         SettingValue::Bool(b) => toml::Value::Boolean(*b),
         SettingValue::Int(i) => toml::Value::Integer(*i),
@@ -406,18 +400,7 @@ fn setting_from_json(value: &JsonValue) -> Option<SettingValue> {
     }
 }
 
-fn json_from_setting(value: &SettingValue) -> JsonValue {
-    match value {
-        SettingValue::Bool(b) => JsonValue::Bool(*b),
-        SettingValue::Int(i) => JsonValue::from(*i),
-        SettingValue::Text(s) => JsonValue::String(s.clone()),
-        SettingValue::List(list) => {
-            JsonValue::Array(list.iter().cloned().map(JsonValue::String).collect())
-        }
-    }
-}
-
-fn json_of_toml(node: &toml::Value) -> JsonValue {
+pub fn json_of_toml(node: &toml::Value) -> JsonValue {
     match node {
         toml::Value::Boolean(b) => JsonValue::Bool(*b),
         toml::Value::Integer(i) => JsonValue::from(*i),
@@ -815,38 +798,20 @@ fn format_hotkeys_document(file: &toml::Table, version: i64) -> String {
     out
 }
 
-fn read_automation_hotkeys(file: &toml::Table) -> Option<Vec<String>> {
-    let Some(toml::Value::Table(table)) = file.get(AUTOMATION_TABLE) else {
-        return None;
-    };
-    let mut rows = Vec::with_capacity(table.len());
-    for (id, node) in table {
-        match node {
-            toml::Value::String(shortcut) => {
-                rows.push(format!("{id}\t{shortcut}\t\t"));
+fn automation_hotkey_rows(macros: &[AutomationHotkey]) -> Option<Vec<String>> {
+    let rows: Vec<String> = macros
+        .iter()
+        .map(|m| {
+            if m.script_sha256.is_empty() {
+                format!("{}\t{}\t{}\t{}", m.id, m.shortcut, m.window, m.name)
+            } else {
+                format!(
+                    "{}\t{}\t{}\t{}\t{}",
+                    m.id, m.shortcut, m.window, m.name, m.script_sha256
+                )
             }
-            toml::Value::Table(entry) => {
-                let shortcut = entry
-                    .get("shortcut")
-                    .or_else(|| entry.get("keys"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let window = entry.get("window").and_then(|v| v.as_str()).unwrap_or("");
-                let name = entry
-                    .get("name")
-                    .or_else(|| entry.get("macro"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let sha256 = entry.get("sha256").and_then(|v| v.as_str()).unwrap_or("");
-                if sha256.is_empty() {
-                    rows.push(format!("{id}\t{shortcut}\t{window}\t{name}"));
-                } else {
-                    rows.push(format!("{id}\t{shortcut}\t{window}\t{name}\t{sha256}"));
-                }
-            }
-            _ => {}
-        }
-    }
+        })
+        .collect();
     if rows.is_empty() { None } else { Some(rows) }
 }
 
@@ -1087,23 +1052,7 @@ impl FileStorage {
     }
 
     pub fn set_automation_hotkeys(&mut self, macros: &[AutomationHotkey]) {
-        let rows: Vec<String> = macros
-            .iter()
-            .map(|m| {
-                if m.script_sha256.is_empty() {
-                    format!("{}\t{}\t{}\t{}", m.id, m.shortcut, m.window, m.name)
-                } else {
-                    format!(
-                        "{}\t{}\t{}\t{}\t{}",
-                        m.id, m.shortcut, m.window, m.name, m.script_sha256
-                    )
-                }
-            })
-            .collect();
-        write_automation_hotkeys(
-            &mut self.hotkeys,
-            if rows.is_empty() { None } else { Some(&rows) },
-        );
+        write_automation_hotkeys(&mut self.hotkeys, automation_hotkey_rows(macros).as_deref());
         self.dirty[SettingsFile::Hotkeys.index()] = true;
     }
 
@@ -1166,11 +1115,7 @@ impl FileStorage {
                     self.problems.push(FileProblem {
                         file: ini_path,
                         kept_as: None,
-                        failure: ParseFailure {
-                            line: 0,
-                            column: 0,
-                            message: String::from("It could not be read."),
-                        },
+                        failure: ParseFailure::whole_file("It could not be read."),
                     });
                 }
             }
@@ -1249,7 +1194,7 @@ impl FileStorage {
                 if json_node(&self.state, &id).is_none()
                     && let Some(val) = setting_from_toml(&node)
                 {
-                    json_put(&mut self.state, &id, Some(json_from_setting(&val)));
+                    json_put(&mut self.state, &id, Some(val.to_json()));
                 }
             }
             self.dirty[SettingsFile::Settings.index()] = true;
@@ -1456,7 +1401,7 @@ impl FileStorage {
                 }
             }
             SettingsFile::State => {
-                let mut node = json_from_setting(value);
+                let mut node = value.to_json();
                 if let SettingValue::List(list) = value {
                     if matches!(
                         setting.id,
@@ -1599,7 +1544,7 @@ impl SettingsStorage for FileStorage {
         let raw = match file_of(setting) {
             SettingsFile::Hotkeys => {
                 let rows = if setting.id == AUTOMATION_HOTKEYS_SETTING {
-                    read_automation_hotkeys(&self.hotkeys)
+                    automation_hotkey_rows(&self.automation_hotkeys())
                 } else {
                     read_hotkey_rows(&self.hotkeys, setting.id == AUDIO_HOTKEYS_SETTING)
                 };
@@ -1719,11 +1664,7 @@ pub fn load_project_file(path: &Path) -> Result<MemoryStorage, FileProblem> {
     let text = read_owned_file(path).ok_or_else(|| FileProblem {
         file: path.to_path_buf(),
         kept_as: None,
-        failure: ParseFailure {
-            line: 0,
-            column: 0,
-            message: String::from("It could not be read."),
-        },
+        failure: ParseFailure::whole_file("It could not be read."),
     })?;
     load_project_toml(&text).map_err(|failure| FileProblem {
         file: path.to_path_buf(),

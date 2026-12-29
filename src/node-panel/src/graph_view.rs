@@ -17,7 +17,7 @@ use hikari_shell::controls::{TextField, tooltip_body, with_tooltip};
 use hikari_shell::{
     EmptyStateView, HeaderTool, HeaderTools, HeldKey, HotkeyWindow, KeymapHandle,
     LocaleDirectionExt as _, LuaTrustBar, PanelCommands, TextMenu, after_blur,
-    offer_panel_commands, program_direction,
+    offer_panel_commands, program_direction, record_bounds,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
@@ -37,9 +37,9 @@ use crate::text::{
     dispatch_global_key, global_command, tr, tr_args, tr_count, wire_problem_text, with_key,
 };
 use crate::widgets::{
-    BorderPx as _, Menu, MenuKey, Pal, alpha, bounds_probe, button, card_rename_field, darker,
-    icon, icon_menu_button, label, menu_popup, on_press, primary_button, quiet_tool_button,
-    tab_stop, tool_button,
+    Menu, MenuKey, Pal, alpha, button, card_rename_field, darker, icon, icon_menu_button, label,
+    menu_popup, on_press, primary_button, quiet_tool_button, severity_notice, tab_stop,
+    tool_button,
 };
 
 pub const PANEL_NODE_GRAPH: &str = "NodeGraph";
@@ -391,16 +391,24 @@ impl NodeGraphView {
         out
     }
 
+    fn change(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut crate::controller::NodeEffectsController),
+    ) {
+        self.effects.update(cx, |e, cx| {
+            f(e.controller_mut(cx));
+            e.request(NodeEffectsEvent::Changed, cx);
+        });
+    }
+
     fn set_selection(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         if !ids.is_empty() {
             self.selected_wire = None;
             self.selected_frame = None;
             self.selected_reroute = None;
         }
-        self.effects.update(cx, |e, cx| {
-            e.controller_mut(cx).set_selection(ids);
-            e.request(NodeEffectsEvent::Changed, cx);
-        });
+        self.change(cx, |c| c.set_selection(ids));
         self.refresh_snapshot(cx);
         cx.notify();
     }
@@ -1044,15 +1052,13 @@ impl NodeGraphView {
                 if !n.group {
                     return false;
                 }
-                self.effects.update(cx, |e, cx| {
-                    e.controller_mut(cx).enter_group(&n.id);
-                    e.request(NodeEffectsEvent::Changed, cx);
+                self.change(cx, |c| {
+                    c.enter_group(&n.id);
                 });
             }
             "NODE_GRAPH_LEAVE_GROUP" => {
-                self.effects.update(cx, |e, cx| {
-                    e.controller_mut(cx).leave_group();
-                    e.request(NodeEffectsEvent::Changed, cx);
+                self.change(cx, |c| {
+                    c.leave_group();
                 });
             }
             "NODE_GRAPH_FIT" => self.fit(),
@@ -1072,11 +1078,9 @@ impl NodeGraphView {
                 if !self.effects.read(cx).controller().video_preview() {
                     return false;
                 }
-                self.effects.update(cx, |e, cx| {
-                    let c = e.controller_mut(cx);
+                self.change(cx, |c| {
                     let on = !c.comparing_source();
                     c.set_comparing_source(on);
-                    e.request(NodeEffectsEvent::Changed, cx);
                 });
             }
             _ => return false,
@@ -1460,7 +1464,8 @@ impl NodeGraphView {
             self.right_click(at, cx);
             return;
         }
-        if ev.button == MouseButton::Middle {
+        let left = ev.button == MouseButton::Left;
+        if ev.button == MouseButton::Middle || (left && self.space_held) {
             self.gesture = Gesture::Background {
                 start: at,
                 last: at,
@@ -1470,17 +1475,7 @@ impl NodeGraphView {
             cx.notify();
             return;
         }
-        if ev.button != MouseButton::Left {
-            return;
-        }
-        if self.space_held {
-            self.gesture = Gesture::Background {
-                start: at,
-                last: at,
-                panning: true,
-                moved: false,
-            };
-            cx.notify();
+        if !left {
             return;
         }
         let double = ev.click_count >= 2;
@@ -1552,12 +1547,9 @@ impl NodeGraphView {
                     if !self.editable(cx) {
                         return;
                     }
-                    let world = self.to_world(at);
-                    if let Some(hit) = self.geo().wire_hit(world, "", None, self.zoom) {
-                        let (n, p) = (hit.wire.to_node.clone(), hit.wire.to_port.clone());
-                        self.edit(cx, |c, s| {
-                            c.add_reroute(&n, &p, hit.segment, world.0.round(), world.1.round(), s)
-                        });
+                    let wire = self.geo().wire_at(self.to_world(at), "", self.zoom);
+                    if let Some(w) = wire {
+                        self.add_reroute_at(&w, at, cx);
                     } else {
                         self.open_add(Some(at), "", cx);
                     }
@@ -1577,10 +1569,8 @@ impl NodeGraphView {
     fn card_press(&mut self, id: &str, at: Pt, adding: bool, double: bool, cx: &mut Context<Self>) {
         if double {
             if self.snap.nodes.iter().any(|n| n.id == id && n.group) {
-                let id = id.to_owned();
-                self.effects.update(cx, |e, cx| {
-                    e.controller_mut(cx).enter_group(&id);
-                    e.request(NodeEffectsEvent::Changed, cx);
+                self.change(cx, |c| {
+                    c.enter_group(id);
                 });
             }
             return;
@@ -2156,10 +2146,7 @@ impl NodeGraphView {
                     self.watch_blur(window, cx);
                 }
                 let repeat = ev.is_held;
-                self.effects.update(cx, |e, cx| {
-                    e.controller_mut(cx).compare_key_pressed(repeat);
-                    e.request(NodeEffectsEvent::Changed, cx);
-                });
+                self.change(cx, |c| c.compare_key_pressed(repeat));
             } else {
                 return;
             }
@@ -2204,10 +2191,7 @@ impl NodeGraphView {
                 || self.action(ks, cx).as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE"))
         {
             self.compare_held = None;
-            self.effects.update(cx, |e, cx| {
-                e.controller_mut(cx).compare_key_released(false);
-                e.request(NodeEffectsEvent::Changed, cx);
-            });
+            self.change(cx, |c| c.compare_key_released(false));
         }
     }
 
@@ -2218,10 +2202,7 @@ impl NodeGraphView {
     fn keyboard_left(&mut self, cx: &mut Context<Self>) {
         self.space_held = false;
         if self.compare_held.take().is_some() {
-            self.effects.update(cx, |e, cx| {
-                e.controller_mut(cx).cancel_compare_hold();
-                e.request(NodeEffectsEvent::Changed, cx);
-            });
+            self.change(cx, |c| c.cancel_compare_hold());
         }
         cx.notify();
     }
@@ -2626,7 +2607,7 @@ impl NodeGraphView {
                         pal,
                     )
                     .relative()
-                    .child(bounds_probe(Rc::clone(&self.preset_button)))
+                    .child(record_bounds(&self.preset_button))
                     .when(preset_open, |b| b.bg(pal.pressed))
                     .when(editable, |b| {
                         on_press(
@@ -2647,7 +2628,7 @@ impl NodeGraphView {
                         cx,
                     )
                     .relative()
-                    .child(bounds_probe(Rc::clone(&self.library_button)))
+                    .child(record_bounds(&self.library_button))
                     .when(editable && !library_empty, |b| {
                         on_press(
                             b,
@@ -2865,7 +2846,7 @@ impl NodeGraphView {
                 .rounded(px(6.0 * zf))
                 .bg(pal.hover)
                 .border_color(if chosen { pal.accent } else { pal.control })
-                .border_px(px(if chosen { 2.0 } else { 1.0 } * zf));
+                .border(px(if chosen { 2.0 } else { 1.0 } * zf));
             match &self.renaming_frame {
                 Some((ri, _)) if *ri == i => {
                     frame = frame.child(
@@ -2916,9 +2897,7 @@ impl NodeGraphView {
                         .size(px(d as f32))
                         .rounded_full()
                         .bg(pal.wire(&w.port_type))
-                        .when(chosen, |d| {
-                            d.border_px(px(2.0 * zf)).border_color(pal.accent)
-                        }),
+                        .when(chosen, |d| d.border(px(2.0 * zf)).border_color(pal.accent)),
                 );
             }
         }
@@ -3108,14 +3087,11 @@ impl NodeGraphView {
         let s = |v: f64| px(v as f32 * z);
         let faded = if n.bypass { 0.5 } else { 1.0 };
         let fade = |c: Rgba| alpha(c, c.a * faded);
+        let problem_mark = n.problem.then(|| severity_notice(&n.problem_severity, pal));
         let edge = if !n.known || (n.bypass && !chosen && !n.problem) {
             None
-        } else if n.problem {
-            Some(match n.problem_severity.as_str() {
-                "error" => pal.danger,
-                "info" => pal.accent,
-                _ => pal.warning,
-            })
+        } else if let Some((_, colour)) = problem_mark {
+            Some(colour)
         } else if chosen {
             Some(pal.accent)
         } else {
@@ -3156,7 +3132,7 @@ impl NodeGraphView {
                     .size_full()
                     .rounded(s(6.0))
                     .border_color(edge)
-                    .border_px(px(if chosen || n.problem { 2.0 } else { 1.0 } * z)),
+                    .border(px(if chosen || n.problem { 2.0 } else { 1.0 } * z)),
             );
         } else if !n.known {
             card = card.child(
@@ -3165,7 +3141,7 @@ impl NodeGraphView {
                     .size_full()
                     .border_dashed()
                     .border_color(pal.danger)
-                    .border_px(px(2.0 * z)),
+                    .border(px(2.0 * z)),
             );
         } else {
             card = card.child(
@@ -3175,7 +3151,7 @@ impl NodeGraphView {
                     .rounded(s(6.0))
                     .border_dashed()
                     .border_color(pal.muted)
-                    .border_px(px(z)),
+                    .border(px(z)),
             );
         }
 
@@ -3196,17 +3172,7 @@ impl NodeGraphView {
             .flex_row()
             .items_center()
             .gap(s(6.0));
-        if n.problem {
-            let colour = match n.problem_severity.as_str() {
-                "error" => pal.danger,
-                "info" => pal.accent,
-                _ => pal.warning,
-            };
-            let role = match n.problem_severity.as_str() {
-                "error" => "notice-error",
-                "info" => "notice-info",
-                _ => "notice-warning",
-            };
+        if let Some((role, colour)) = problem_mark {
             title_row = title_row.child(icon(role, 14.0 * z, colour, colour, window, cx));
         }
         title_row = title_row.child(
@@ -3228,7 +3194,7 @@ impl NodeGraphView {
                     .rounded(s(3.0))
                     .bg(pal.raised)
                     .border_color(pal.line)
-                    .border_px(px(z))
+                    .border(px(z))
                     .text_size(role_px(TypeRole::TINY, cx) * z)
                     .text_color(pal.muted)
                     .whitespace_nowrap()
@@ -3657,7 +3623,7 @@ fn port_dot(
         .size(px(d))
         .rounded(px(radius))
         .bg(alpha(fill_colour, fill_colour.a * opacity))
-        .border_px(px(bw))
+        .border(px(bw))
         .border_color(alpha(border, border.a * opacity))
         .into_any_element()
 }

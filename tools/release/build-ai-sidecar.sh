@@ -21,16 +21,19 @@ trap 'rm -rf "$tmp"' EXIT
 bun_for() {
     python3 "$root/tools/release/fetch-bun.py" "$downloads" "$1"
 }
+wait_all() {
+    local failed=0 pid
+    for pid in "$@"; do
+        wait "$pid" || failed=1
+    done
+    (( failed == 0 ))
+}
 fetch_pids=()
 for platform in "${platforms[@]}"; do
     bun_for "$platform" > "$tmp/bun-$platform" &
     fetch_pids+=($!)
 done
-failed=0
-for pid in "${fetch_pids[@]}"; do
-    wait "$pid" || failed=1
-done
-(( failed == 0 ))
+wait_all "${fetch_pids[@]}"
 bun=$(cat "$tmp/bun-linux-x64")
 api=$(tr -d '[:space:]' < "$root/tools/release/api-version.txt")
 [[ -n "$api" ]] || { echo "::error::no API version in tools/release/api-version.txt"; exit 1; }
@@ -55,11 +58,7 @@ for platform in "${platforms[@]}"; do
         build_pids+=($!)
     done
 done
-failed=0
-for pid in "${build_pids[@]}"; do
-    wait "$pid" || failed=1
-done
-(( failed == 0 ))
+wait_all "${build_pids[@]}"
 for platform in "${platforms[@]}"; do
     exe=
     [[ $platform == windows-* ]] && exe=.exe
@@ -105,11 +104,7 @@ for platform in "${platforms[@]}"; do
     (gzip -n -9 -c "$out/pass-1/$platform/hikari-ai-runtime$exe" > "$out/hikari-ai-runtime-$runtime_id-$platform.gz") &
     gz_pids+=($!)
 done
-failed=0
-for pid in "${gz_pids[@]}"; do
-    wait "$pid" || failed=1
-done
-(( failed == 0 ))
+wait_all "${gz_pids[@]}"
 
 "$bun" tools/startup.ts --runtime "$built/hikari-ai-runtime" --bundle "$built/hikari-ai.js" \
     --single "$built/hikari-ai-single"

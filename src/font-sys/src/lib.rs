@@ -18,7 +18,7 @@ use hikari_fonts::subset::SubsetNames;
 use hikari_fonts::{
     CachedTextMeasurePort, FaceListProgress, FontCollection, FontError, FontReport, FontRequest,
     FontServiceEnvironment, FontServicePort, ReimportCheck, SfntGlyphOutlinePort, SystemFace,
-    face_covers_all, fallback_faces, read_font_file, reload_subtitle_fonts,
+    external_faces_cover, fallback_faces, listed_family, read_font_file, reload_subtitle_fonts,
     subtitle_fonts_generation,
 };
 use hikari_seams::{FontFaceInfo, FontQuery, FontResolver, GlyphStyle, TextMeasureStyle};
@@ -219,17 +219,8 @@ impl FontServicePort for LibassFontService {
         environment: &FontServiceEnvironment,
         characters: &[char],
     ) -> Vec<bool> {
-        let mut out = vec![false; faces.len()];
-        for (idx, face) in faces.iter().enumerate() {
-            if !face.external_file.is_empty()
-                && let Some(ext) = environment
-                    .external_fonts
-                    .iter()
-                    .find(|f| f.name == face.external_file)
-            {
-                out[idx] = face_covers_all(&ext.bytes, face.index.max(0) as u32, characters);
-            }
-        }
+        #[cfg_attr(not(feature = "vcpkg"), allow(unused_mut))]
+        let mut out = external_faces_cover(faces, environment, characters);
         #[cfg(all(feature = "vcpkg", not(windows)))]
         {
             fontconfig::fill_system_coverage(faces, characters, &mut out);
@@ -320,48 +311,33 @@ impl FontServicePort for LibassFontService {
     }
 }
 
+fn face_info(face: SystemFace) -> FontFaceInfo {
+    FontFaceInfo {
+        family: listed_family(&face).to_owned(),
+        style: face.style,
+        weight: face.weight.clamp(0, u16::MAX as i32) as u16,
+        italic: face.italic,
+        path: (!face.path.is_empty()).then(|| PathBuf::from(face.path)),
+        face_index: face.index.max(0) as u32,
+    }
+}
+
 impl FontResolver for LibassFontService {
     fn list_faces(&self) -> Vec<FontFaceInfo> {
-        self.system_faces()
-            .into_iter()
-            .map(|face| FontFaceInfo {
-                family: if !face.listed_family.is_empty() {
-                    face.listed_family
-                } else {
-                    face.families.into_iter().next().unwrap_or_default()
-                },
-                style: face.style,
-                weight: face.weight.clamp(0, u16::MAX as i32) as u16,
-                italic: face.italic,
-                path: (!face.path.is_empty()).then(|| PathBuf::from(face.path)),
-                face_index: face.index.max(0) as u32,
-            })
-            .collect()
+        self.system_faces().into_iter().map(face_info).collect()
     }
 
     fn resolve(&self, query: &FontQuery) -> Option<FontFaceInfo> {
         let want = query.family.to_lowercase();
-        let faces = self.system_faces();
-        let best = faces
+        self.system_faces()
             .into_iter()
             .filter(|f| f.families.iter().any(|n| n.to_lowercase() == want))
             .min_by_key(|f| {
                 let italic_penalty = if f.italic == query.italic { 0 } else { 1000 };
                 let weight_diff = (f.weight - query.weight as i32).abs();
                 (italic_penalty + weight_diff, (f.width - 100).abs())
-            })?;
-        Some(FontFaceInfo {
-            family: if !best.listed_family.is_empty() {
-                best.listed_family
-            } else {
-                best.families.into_iter().next().unwrap_or_default()
-            },
-            style: best.style,
-            weight: best.weight.clamp(0, u16::MAX as i32) as u16,
-            italic: best.italic,
-            path: (!best.path.is_empty()).then(|| PathBuf::from(best.path)),
-            face_index: best.index.max(0) as u32,
-        })
+            })
+            .map(face_info)
     }
 }
 

@@ -34,7 +34,7 @@ use hikari_workspace::PROJECT_FOLDER;
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::explorer_model::{
     EntryTransfer, ExplorerModel, ExplorerOpError, ExplorerRow, ExplorerRowKind, NameProblem,
-    ScannedFile,
+    ScannedFile, clean_path,
 };
 use serde_json::json;
 
@@ -125,15 +125,6 @@ pub struct ExplorerMenuItem {
 }
 
 impl ExplorerMenuItem {
-    fn action(id: &str, label: String, enabled: bool) -> Self {
-        Self {
-            id: id.to_owned(),
-            label,
-            separator: false,
-            enabled,
-        }
-    }
-
     fn separator() -> Self {
         Self {
             id: "|".to_owned(),
@@ -225,16 +216,6 @@ fn format_name_problem(i18n: &I18n, name: &str, problem: &NameProblem) -> String
 
 fn stem_len(name: &str) -> usize {
     name.rfind('.').filter(|&dot| dot > 0).unwrap_or(name.len())
-}
-
-fn clean_compare_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        if !matches!(comp, std::path::Component::CurDir) {
-            out.push(comp);
-        }
-    }
-    out
 }
 
 /// Controller coordinating the L0 [`ExplorerModel`], inline rename/new-file fields, menus, and
@@ -370,101 +351,24 @@ impl ExplorerPanelController {
             return Vec::new();
         };
         if entry.kind == ExplorerRowKind::ProjectSettings {
-            return vec![
-                ExplorerMenuItem::action(
-                    "explorerMenuOpen",
-                    self.i18n.get("explorer-open").into_owned(),
-                    true,
-                ),
+            let mut items = vec![
+                self.ftl_item("explorer-open", "explorerMenuOpen"),
                 ExplorerMenuItem::separator(),
-                ExplorerMenuItem::action(
-                    "explorerMenuCopyPath",
-                    self.i18n.get("explorer-copy-path").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuCopyRelativePath",
-                    self.i18n.get("explorer-copy-relative-path").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuShowInFolder",
-                    self.i18n.get("explorer-show-in-folder").into_owned(),
-                    true,
-                ),
             ];
+            items.extend(self.path_items());
+            return items;
         }
-        let has_clipboard = self.clipboard.is_some();
         if entry.kind == ExplorerRowKind::Folder {
-            return vec![
-                ExplorerMenuItem::action(
-                    "explorerMenuNewFile",
-                    self.i18n.get("explorer-new-file-menu").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuNewFolder",
-                    self.i18n.get("explorer-new-folder-menu").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
+            let mut items = vec![
+                self.ftl_item("explorer-new-file-menu", "explorerMenuNewFile"),
+                self.ftl_item("explorer-new-folder-menu", "explorerMenuNewFolder"),
+                self.ftl_item(
+                    "explorer-new-subtitle-file-here",
                     "explorerMenuNewSubtitleFile",
-                    self.i18n
-                        .get("explorer-new-subtitle-file-here")
-                        .into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::separator(),
-                ExplorerMenuItem::action(
-                    "explorerMenuCut",
-                    self.i18n.get("explorer-cut").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuCopy",
-                    self.i18n.get("explorer-copy").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuPaste",
-                    self.i18n.get("explorer-paste").into_owned(),
-                    has_clipboard,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuDuplicate",
-                    self.i18n.get("explorer-duplicate").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::separator(),
-                ExplorerMenuItem::action(
-                    "explorerMenuRename",
-                    self.i18n.get("explorer-rename").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuTrash",
-                    self.i18n
-                        .get("explorer-move-to-the-trash-fc3ba86b")
-                        .into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::separator(),
-                ExplorerMenuItem::action(
-                    "explorerMenuCopyPath",
-                    self.i18n.get("explorer-copy-path").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuCopyRelativePath",
-                    self.i18n.get("explorer-copy-relative-path").into_owned(),
-                    true,
-                ),
-                ExplorerMenuItem::action(
-                    "explorerMenuShowInFolder",
-                    self.i18n.get("explorer-show-in-folder").into_owned(),
-                    true,
                 ),
             ];
+            items.extend(self.row_edit_items());
+            return items;
         }
         let subtitles = entry.kind == ExplorerRowKind::Subtitles;
         let media = matches!(
@@ -480,110 +384,75 @@ impl ExplorerPanelController {
         );
         let mut items = Vec::with_capacity(18);
         if subtitles {
-            items.push(ExplorerMenuItem::action(
-                "explorerMenuOpenNewTab",
-                self.i18n.get("explorer-open-in-a-new-tab").into_owned(),
-                true,
-            ));
-            items.push(ExplorerMenuItem::action(
-                "explorerMenuOpenHere",
-                self.i18n.get("explorer-open-in-this-tab").into_owned(),
-                true,
-            ));
-            items.push(ExplorerMenuItem::action(
-                "explorerMenuOpenAsText",
-                self.i18n.get("explorer-open-as-text").into_owned(),
-                true,
-            ));
+            items.extend([
+                self.ftl_item("explorer-open-in-a-new-tab", "explorerMenuOpenNewTab"),
+                self.ftl_item("explorer-open-in-this-tab", "explorerMenuOpenHere"),
+                self.ftl_item("explorer-open-as-text", "explorerMenuOpenAsText"),
+            ]);
         } else if media {
-            items.push(ExplorerMenuItem::action(
-                "explorerMenuOpenHere",
-                self.i18n.get("explorer-open-in-this-tab").into_owned(),
-                true,
-            ));
+            items.push(self.ftl_item("explorer-open-in-this-tab", "explorerMenuOpenHere"));
             if text_media {
-                items.push(ExplorerMenuItem::action(
-                    "explorerMenuOpenAsText",
-                    self.i18n.get("explorer-open-as-text").into_owned(),
-                    true,
-                ));
+                items.push(self.ftl_item("explorer-open-as-text", "explorerMenuOpenAsText"));
             }
         } else if entry.kind != ExplorerRowKind::Fonts && !is_known_binary_file(&entry.path) {
-            items.push(ExplorerMenuItem::action(
-                "explorerMenuOpenAsText",
-                self.i18n.get("explorer-open-as-text").into_owned(),
-                true,
-            ));
+            items.push(self.ftl_item("explorer-open-as-text", "explorerMenuOpenAsText"));
         } else {
-            items.push(ExplorerMenuItem::action(
-                "explorerMenuOpen",
-                self.i18n.get("explorer-open").into_owned(),
-                true,
-            ));
+            items.push(self.ftl_item("explorer-open", "explorerMenuOpen"));
         }
         items.extend([
-            ExplorerMenuItem::action(
-                "explorerMenuNewFile",
-                self.i18n.get("explorer-new-file-menu").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuNewFolder",
-                self.i18n.get("explorer-new-folder-menu").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "explorerMenuCut",
-                self.i18n.get("explorer-cut").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuCopy",
-                self.i18n.get("explorer-copy").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuPaste",
-                self.i18n.get("explorer-paste").into_owned(),
-                has_clipboard,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuDuplicate",
-                self.i18n.get("explorer-duplicate").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "explorerMenuRename",
-                self.i18n.get("explorer-rename").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuTrash",
-                self.i18n
-                    .get("explorer-move-to-the-trash-fc3ba86b")
-                    .into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "explorerMenuCopyPath",
-                self.i18n.get("explorer-copy-path").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuCopyRelativePath",
-                self.i18n.get("explorer-copy-relative-path").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuShowInFolder",
-                self.i18n.get("explorer-show-in-folder").into_owned(),
-                true,
-            ),
+            self.ftl_item("explorer-new-file-menu", "explorerMenuNewFile"),
+            self.ftl_item("explorer-new-folder-menu", "explorerMenuNewFolder"),
         ]);
+        items.extend(self.row_edit_items());
         items
+    }
+
+    fn ftl_item(&self, key: &str, id: &str) -> ExplorerMenuItem {
+        self.ftl_item_if(key, id, true)
+    }
+
+    fn ftl_item_if(&self, key: &str, id: &str, enabled: bool) -> ExplorerMenuItem {
+        ExplorerMenuItem {
+            id: id.to_owned(),
+            label: self.i18n.get(key).into_owned(),
+            separator: false,
+            enabled,
+        }
+    }
+
+    fn paste_item(&self) -> ExplorerMenuItem {
+        self.ftl_item_if(
+            "explorer-paste",
+            "explorerMenuPaste",
+            self.clipboard.is_some(),
+        )
+    }
+
+    fn row_edit_items(&self) -> Vec<ExplorerMenuItem> {
+        let mut items = vec![
+            ExplorerMenuItem::separator(),
+            self.ftl_item("explorer-cut", "explorerMenuCut"),
+            self.ftl_item("explorer-copy", "explorerMenuCopy"),
+            self.paste_item(),
+            self.ftl_item("explorer-duplicate", "explorerMenuDuplicate"),
+            ExplorerMenuItem::separator(),
+            self.ftl_item("explorer-rename", "explorerMenuRename"),
+            self.ftl_item("explorer-move-to-the-trash-fc3ba86b", "explorerMenuTrash"),
+            ExplorerMenuItem::separator(),
+        ];
+        items.extend(self.path_items());
+        items
+    }
+
+    fn path_items(&self) -> [ExplorerMenuItem; 3] {
+        [
+            self.ftl_item("explorer-copy-path", "explorerMenuCopyPath"),
+            self.ftl_item(
+                "explorer-copy-relative-path",
+                "explorerMenuCopyRelativePath",
+            ),
+            self.ftl_item("explorer-show-in-folder", "explorerMenuShowInFolder"),
+        ]
     }
 
     /// Returns the context menu items for empty space / project root in the Explorer panel.
@@ -592,46 +461,19 @@ impl ExplorerPanelController {
             return Vec::new();
         }
         vec![
-            ExplorerMenuItem::action(
-                "explorerMenuNewFile",
-                self.i18n.get("explorer-new-file-menu").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuNewFolder",
-                self.i18n.get("explorer-new-folder-menu").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
+            self.ftl_item("explorer-new-file-menu", "explorerMenuNewFile"),
+            self.ftl_item("explorer-new-folder-menu", "explorerMenuNewFolder"),
+            self.ftl_item(
+                "explorer-new-subtitle-file-here",
                 "explorerMenuNewSubtitleFile",
-                self.i18n
-                    .get("explorer-new-subtitle-file-here")
-                    .into_owned(),
-                true,
             ),
             ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "explorerMenuPaste",
-                self.i18n.get("explorer-paste").into_owned(),
-                self.clipboard.is_some(),
-            ),
+            self.paste_item(),
             ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "explorerMenuRefresh",
-                self.i18n.get("explorer-refresh").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "explorerMenuCollapseAll",
-                self.i18n.get("explorer-collapse-all").into_owned(),
-                true,
-            ),
+            self.ftl_item("explorer-refresh", "explorerMenuRefresh"),
+            self.ftl_item("explorer-collapse-all", "explorerMenuCollapseAll"),
             ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "explorerMenuShowInFolder",
-                self.i18n.get("explorer-show-in-folder").into_owned(),
-                true,
-            ),
+            self.ftl_item("explorer-show-in-folder", "explorerMenuShowInFolder"),
         ]
     }
 
@@ -639,43 +481,35 @@ impl ExplorerPanelController {
     pub fn panel_options_menu(&self) -> Vec<ExplorerMenuItem> {
         let has_project = !self.model.folder().as_os_str().is_empty();
         vec![
-            ExplorerMenuItem::action(
+            self.ftl_item_if(
+                "explorer-new-file",
                 "panelOptions_explorerNewFile",
-                self.i18n.get("explorer-new-file").into_owned(),
                 has_project,
             ),
-            ExplorerMenuItem::action(
+            self.ftl_item_if(
+                "explorer-new-folder",
                 "panelOptions_explorerNewFolder",
-                self.i18n.get("explorer-new-folder").into_owned(),
                 has_project,
             ),
-            ExplorerMenuItem::action(
+            self.ftl_item_if(
+                "explorer-new-subtitle-file",
                 "panelOptions_explorerNewSubtitleFile",
-                self.i18n.get("explorer-new-subtitle-file").into_owned(),
                 has_project,
             ),
             ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
+            self.ftl_item_if(
+                "explorer-refresh",
                 "panelOptions_explorerRefresh",
-                self.i18n.get("explorer-refresh").into_owned(),
                 has_project,
             ),
-            ExplorerMenuItem::action(
+            self.ftl_item_if(
+                "explorer-collapse-all",
                 "panelOptions_explorerCollapseAll",
-                self.i18n.get("explorer-collapse-all").into_owned(),
                 has_project,
             ),
             ExplorerMenuItem::separator(),
-            ExplorerMenuItem::action(
-                "panelOptions_explorerGroupByName",
-                self.i18n.get("explorer-group-by-name").into_owned(),
-                true,
-            ),
-            ExplorerMenuItem::action(
-                "panelOptions_explorerAllFiles",
-                self.i18n.get("explorer-show-all-files").into_owned(),
-                true,
-            ),
+            self.ftl_item("explorer-group-by-name", "panelOptions_explorerGroupByName"),
+            self.ftl_item("explorer-show-all-files", "panelOptions_explorerAllFiles"),
         ]
     }
 
@@ -1133,20 +967,14 @@ impl ExplorerPanelController {
         }
         let kind = edit.kind.clone();
         let name = edit.text.trim().to_owned();
-        match kind {
-            ExplorerInlineEditKind::Rename { target } => {
-                if self.model.rename(&target, &name).is_ok() {
-                    self.inline_edit = None;
-                } else {
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", name.as_str());
-                    if let Some(edit_mut) = self.inline_edit.as_mut() {
-                        edit_mut.problem =
-                            Some(self.i18n.format("explorer-couldn-t-rename", &args));
-                    }
-                }
-                ExplorerOpenOutcome::None
-            }
+        let mut args = FluentArgs::new();
+        args.set("arg1", name.as_str());
+        let committed = match kind {
+            ExplorerInlineEditKind::Rename { target } => self
+                .model
+                .rename(&target, &name)
+                .map(|_| ExplorerOpenOutcome::None)
+                .map_err(|_| self.i18n.format("explorer-couldn-t-rename", &args)),
             ExplorerInlineEditKind::NewFile {
                 folder,
                 subtitle_only,
@@ -1156,42 +984,32 @@ impl ExplorerPanelController {
                 } else {
                     self.model.create_file(&folder, &name)
                 };
-                match created {
-                    Ok(created) => {
-                        self.inline_edit = None;
+                created
+                    .map(|created| {
                         if subtitle_only || classify(&name) == FileKind::Subtitles {
                             ExplorerOpenOutcome::OpenedSubtitle
                         } else {
                             ExplorerOpenOutcome::OpenedOther(created)
                         }
-                    }
-                    Err(_) => {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", name.as_str());
-                        if let Some(edit_mut) = self.inline_edit.as_mut() {
-                            edit_mut.problem =
-                                Some(self.i18n.format("explorer-couldn-t-create", &args));
-                        }
-                        ExplorerOpenOutcome::None
-                    }
-                }
+                    })
+                    .map_err(|_| self.i18n.format("explorer-couldn-t-create", &args))
             }
-            ExplorerInlineEditKind::NewFolder { folder } => {
-                match self.model.create_folder(&folder, &name) {
-                    Ok(_) => {
-                        self.inline_edit = None;
-                        ExplorerOpenOutcome::None
-                    }
-                    Err(_) => {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", name.as_str());
-                        if let Some(edit_mut) = self.inline_edit.as_mut() {
-                            edit_mut.problem =
-                                Some(self.i18n.format("explorer-couldn-t-create", &args));
-                        }
-                        ExplorerOpenOutcome::None
-                    }
+            ExplorerInlineEditKind::NewFolder { folder } => self
+                .model
+                .create_folder(&folder, &name)
+                .map(|_| ExplorerOpenOutcome::None)
+                .map_err(|_| self.i18n.format("explorer-couldn-t-create", &args)),
+        };
+        match committed {
+            Ok(outcome) => {
+                self.inline_edit = None;
+                outcome
+            }
+            Err(problem) => {
+                if let Some(edit) = self.inline_edit.as_mut() {
+                    edit.problem = Some(problem);
                 }
+                ExplorerOpenOutcome::None
             }
         }
     }
@@ -1218,20 +1036,7 @@ fn kind_icon(kind: ExplorerRowKind) -> &'static str {
 /// Returns the bundled icon name for a visible Explorer row (open/closed folders, Git dotfiles, `.hss`, code/config/text, media).
 pub fn row_icon(row: &ExplorerRow) -> &'static str {
     match row.kind {
-        ExplorerRowKind::ProjectSettings => "settings",
-        ExplorerRowKind::Folder => {
-            if row.expanded {
-                "folder-open"
-            } else {
-                "file-folder"
-            }
-        }
-        ExplorerRowKind::Video => "file-video",
-        ExplorerRowKind::Audio => "file-audio",
-        ExplorerRowKind::Keyframes => "file-keyframes",
-        ExplorerRowKind::Timecodes => "file-timecodes",
-        ExplorerRowKind::Fonts => "tag-font",
-        ExplorerRowKind::Chapters => "chapters",
+        ExplorerRowKind::Folder if row.expanded => "folder-open",
         ExplorerRowKind::Subtitles | ExplorerRowKind::Other => {
             let lower = row.name.to_ascii_lowercase();
             if matches!(
@@ -1267,6 +1072,7 @@ pub fn row_icon(row: &ExplorerRow) -> &'static str {
                 _ => kind_icon(row.kind),
             }
         }
+        kind => kind_icon(kind),
     }
 }
 
@@ -2282,12 +2088,12 @@ fn dispatch(command: &str, args: serde_json::Value, window: &mut Window, cx: &mu
 /// The tab of the shell window `window` whose file is `path`, as qt-final's `tabOfFile`.
 pub fn tab_of_file(window: SettingsWindowId, path: &Path, cx: &App) -> Option<DocumentId> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let wanted = clean_compare_path(path);
+    let wanted = clean_path(path);
     let mut tabs = workspace.documents_in(window);
     tabs.find(|id| {
         workspace
             .destination(*id)
-            .is_some_and(|dest| clean_compare_path(dest) == wanted)
+            .is_some_and(|dest| clean_path(dest) == wanted)
     })
 }
 
@@ -2634,7 +2440,7 @@ pub fn refresh_explorers_for_repository(repo_root: &Path, cx: &mut App) {
     if views.is_empty() {
         return;
     }
-    let raw_repo = clean_compare_path(repo_root);
+    let raw_repo = clean_path(repo_root);
     let canon_repo = canonical_folder_path(repo_root);
     for explorer in views {
         explorer.update(cx, |view, cx| {
@@ -2642,7 +2448,7 @@ pub fn refresh_explorers_for_repository(repo_root: &Path, cx: &mut App) {
                 return;
             }
             let folder = view.controller.model().folder();
-            let raw_folder = clean_compare_path(folder);
+            let raw_folder = clean_path(folder);
             let overlaps =
                 raw_folder.starts_with(&raw_repo) || raw_repo.starts_with(&raw_folder) || {
                     let canon_folder = canonical_folder_path(folder);
@@ -2784,7 +2590,6 @@ impl PanelRegistration for ExplorerPanelRegistration {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use gpui::AppContext as _;
     use hikari_i18n::I18n;
@@ -2794,18 +2599,11 @@ mod tests {
     };
 
     use super::{ExplorerPanelController, ExplorerPanelView, FolderChange};
-
-    static SEQ: AtomicU64 = AtomicU64::new(0);
+    use crate::test_dir::temp_dir;
 
     #[test]
     fn explorer_view_follows_changed_excludes_and_language() {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-live-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("live");
         fs::write(dir.join("ep01.ass"), b"").unwrap();
         fs::write(dir.join("ep01.draft.ass"), b"").unwrap();
 
@@ -2876,13 +2674,7 @@ mod tests {
 
     #[test]
     fn a_change_outside_the_app_updates_the_rows_and_ends_a_rename_of_a_lost_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-rescan-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("rescan");
         fs::write(dir.join("ep02.ass"), b"").unwrap();
 
         let folder = dir.clone();
@@ -2929,13 +2721,7 @@ mod tests {
         use super::{ExplorerClipboard, ExplorerKey, ExplorerOpenOutcome, row_icon};
         use hikari_workspace::explorer_model::ExplorerOpError;
 
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-ops-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("ops");
         fs::write(dir.join("ep01.ass"), b"").unwrap();
         fs::write(dir.join(".gitignore"), b"*.tmp\n").unwrap();
 
@@ -3057,22 +2843,11 @@ mod tests {
     fn git_status_query_reports_real_repo_changes_ignored_and_folder_dots() {
         use crate::git_status::{ExplorerGitMap, GitDecoration, RowGitDecoration};
 
-        let plain = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-nongit-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&plain);
-        fs::create_dir_all(&plain).unwrap();
+        let plain = temp_dir("nongit");
         assert!(ExplorerGitMap::query_folder(&plain).is_none());
         let _ = fs::remove_dir_all(&plain);
 
-        let repo = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-git-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&repo);
+        let repo = temp_dir("git");
         fs::create_dir_all(repo.join("sub")).unwrap();
         fs::create_dir_all(repo.join("build")).unwrap();
 
@@ -3129,12 +2904,7 @@ mod tests {
     fn pastes_run_in_the_background_one_after_another(cx: &mut gpui::TestAppContext) {
         use super::ExplorerClipboard;
 
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-paste-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = temp_dir("paste");
         for folder in ["a", "b", "c"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
@@ -3193,15 +2963,10 @@ mod tests {
 
         use super::{ExplorerPanels, refresh_explorers_for_repository};
 
-        let base = std::env::temp_dir().join(format!(
-            "hikari-panel-explorer-repo-refresh-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
+        let base = temp_dir("repo-refresh");
         let repo = base.join("repo");
         let sub = repo.join("season1");
         let other_repo = base.join("other_repo");
-        let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&sub).unwrap();
         fs::create_dir_all(&other_repo).unwrap();
 

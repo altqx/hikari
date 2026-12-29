@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
-use hikari_seams::{ShapeClipper, TextMeasurePort};
+use hikari_seams::{LegacyTimebase, ShapeClipper, TextMeasurePort};
 use hikari_subtitle::{
     Chunked, DocumentParts, DocumentTime, Extradata, Line, LineId, Record, Section, SectionKind,
     Sections, SharedLine,
@@ -14,7 +14,6 @@ use crate::clipper::HikariShapeClipper;
 use crate::gradient;
 use crate::script_resolution::{script_resolution, stamp_script_resolution};
 use crate::shape_presets::ShapePreset;
-use crate::timebase::LegacyTimebase;
 use crate::view::{IntRect, PointF, VideoView};
 use crate::visual_gradient::{GradientRefusal, KeptGradient};
 
@@ -975,11 +974,65 @@ pub enum PointerShape {
     Sizing,
 }
 
+pub(crate) const LEFT: i32 = 1;
+pub(crate) const RIGHT: i32 = 2;
+pub(crate) const TOP: i32 = 4;
+pub(crate) const BOTTOM: i32 = 8;
+pub(crate) const INSIDE: i32 = 16;
+pub(crate) const OUTSIDE: i32 = 32;
+
+pub(crate) fn hit_corners(
+    corners: [PointF; 2],
+    pos: PointF,
+    reach: f32,
+    mut diffs: Option<&mut PointF>,
+) -> i32 {
+    let (mut on_x, mut on_y) = (0, 0);
+    for (corner, side) in corners.iter().zip(1..) {
+        if (pos.x - corner.x).abs() < reach {
+            if let Some(diffs) = diffs.as_deref_mut() {
+                diffs.x = corner.x - pos.x;
+            }
+            on_x |= side;
+        }
+        if (pos.y - corner.y).abs() < reach {
+            if let Some(diffs) = diffs.as_deref_mut() {
+                diffs.y = corner.y - pos.y;
+            }
+            on_y |= side * TOP;
+        }
+    }
+    let [first, last] = corners;
+    let (first_x, first_y) = (first.x as i32 as f32, first.y as i32 as f32);
+    let in_x = on_x != 0
+        || (first_x <= last.x && first_x <= pos.x && last.x >= pos.x)
+        || (first_x >= last.x && first_x >= pos.x && last.x <= pos.x);
+    // MUST KILL: the y test compares the corners' x values
+    let in_y = on_y != 0
+        || (first_x <= last.x && first_y <= pos.y && last.y >= pos.y)
+        || (first_x >= last.x && first_y >= pos.y && last.y <= pos.y);
+    if !in_x || !in_y {
+        OUTSIDE
+    } else if on_x | on_y != 0 {
+        on_x | on_y
+    } else {
+        INSIDE
+    }
+}
+
+pub(crate) fn sort_corners(corners: &mut [PointF]) {
+    let [first, last] = corners else {
+        return;
+    };
+    if last.y < first.y {
+        std::mem::swap(&mut first.y, &mut last.y);
+    }
+    if last.x < first.x {
+        std::mem::swap(&mut first.x, &mut last.x);
+    }
+}
+
 pub fn edge_pointer_shape(hit: i32) -> PointerShape {
-    const LEFT: i32 = 1;
-    const RIGHT: i32 = 2;
-    const TOP: i32 = 4;
-    const BOTTOM: i32 = 8;
     if hit < 4 {
         PointerShape::SizeWE
     } else if hit % 4 == 0 {
@@ -1129,6 +1182,19 @@ pub trait VisualHost {
 
 pub fn unit_of(host: &dyn VisualHost) -> f32 {
     host.view().device_pixel_ratio() as f32 * host.handle_scale()
+}
+
+pub(crate) fn toggles_to_bits(toggles: &[bool]) -> i32 {
+    toggles
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (i, &on)| bits | (i32::from(on) << i))
+}
+
+pub(crate) fn set_toggles_from_bits(toggles: &mut [bool], bits: i32) {
+    for (i, slot) in toggles.iter_mut().enumerate() {
+        *slot = (bits & (1 << i)) != 0;
+    }
 }
 
 /// Pure-logic visual tool state machine driven by pointer/key events and emitting [`Overlay`]s.

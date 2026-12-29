@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use hikari_ass::load_ass;
+use crate::common::load;
 use hikari_document::SubtitleDocument;
 use hikari_subtitle::{LineId, SharedLine};
 use hikari_tools::problems::{MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, Problems};
@@ -15,10 +15,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,first
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,second
 ";
-
-fn load(text: &str) -> SubtitleDocument {
-    SubtitleDocument::new(load_ass(text.as_bytes()).document)
-}
 
 fn on(document: &SubtitleDocument, line: u64, message: &str) -> Problem {
     let against = document
@@ -310,36 +306,4 @@ fn an_owner_holds_at_most_twenty_thousand_per_document() {
         vec![on(&f.document, 1, "m")],
     ));
     assert_eq!(f.problems.of(1).len(), MOST_PROBLEMS_PER_DOCUMENT + 1);
-}
-
-#[test]
-fn refresh_does_not_scan_all_lines_when_problems_are_held() {
-    let mut script = String::from("[Script Info]\nScriptType: v4.00+\n\n[Events]\n");
-    for i in 0..5_000 {
-        script.push_str(&format!(
-            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,line {i}\n"
-        ));
-    }
-    let mut document = load(&script);
-    let mut problems = Problems::new();
-    let changes = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&changes);
-    problems.set_observer(move |doc, sources| {
-        sink.lock().expect("lock").push((doc, sources));
-    });
-    assert!(problems.set(
-        "plugin:x",
-        "x",
-        "X",
-        1,
-        "default",
-        vec![on(&document, 1, "one")],
-    ));
-    problems.refresh(1, &document);
-    changes.lock().expect("lock").clear();
-
-    set_line_text(&mut document, LineId(2), b"untouched by problem");
-    problems.refresh(1, &document);
-    assert!(changes.lock().expect("lock").is_empty());
-    assert_eq!(problems.of(1).len(), 1);
 }

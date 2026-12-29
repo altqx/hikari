@@ -1,3 +1,5 @@
+use hikari_base64::percent;
+
 /// What a `GIT_ASKPASS` or `SSH_ASKPASS` prompt asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInPrompt {
@@ -54,24 +56,9 @@ fn split_user(address: &str) -> (String, String) {
         .split_once("://")
         .and_then(|(scheme, rest)| Some((scheme, rest.split_once('@')?)));
     match parts {
-        Some((scheme, (user, host))) => (percent_decoded(user), format!("{scheme}://{host}")),
+        Some((scheme, (user, host))) => (percent::decode_lossy(user), format!("{scheme}://{host}")),
         None => (String::new(), address.to_owned()),
     }
-}
-
-fn percent_decoded(text: &str) -> String {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&first, after)) = rest.split_first() {
-        let code = after
-            .get(..2)
-            .filter(|hex| first == b'%' && hex.iter().all(u8::is_ascii_hexdigit))
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        bytes.push(code.unwrap_or(first));
-        rest = if code.is_some() { &after[2..] } else { after };
-    }
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn new_host(text: &str) -> Option<SignInPrompt> {

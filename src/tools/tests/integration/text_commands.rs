@@ -1,17 +1,8 @@
+use crate::common::repo_root;
 use hikari_tools::text_commands::{
     Case, TextServices, Width, change_case, change_width, remove_breaks, swap_alternatives,
 };
 use std::fs;
-use std::path::PathBuf;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn ascii_upper(t: &[u16]) -> Vec<u16> {
     t.iter()

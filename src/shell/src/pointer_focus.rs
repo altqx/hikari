@@ -183,9 +183,9 @@ fn key_of_hovered_panel(
     let registry = cx.try_global::<CommandRegistry>()?;
     let scope_of = cx.try_global::<PanelScopes>()?.0;
     let command = scope_of(hovered)
-        .and_then(|scope| keymap.resolve_in_scope(scope, ks))
+        .and_then(|scope| keymap.own_shortcut(scope, ks))
         .or_else(|| {
-            let command = keymap.resolve_in_scope(HotkeyWindow::Video, ks);
+            let command = keymap.own_shortcut(HotkeyWindow::Video, ks);
             command.filter(|command| *command == PLAY_PAUSE_COMMAND)
         })
         .map(command_id_of)
@@ -196,7 +196,7 @@ fn key_of_hovered_panel(
     if focused.scope == HotkeyWindow::Global {
         return None;
     }
-    keymap.resolve_in_scope(focused.scope, ks)?;
+    keymap.own_shortcut(focused.scope, ks)?;
     let numpad = focused.allow_numpad_hotkeys;
     let global = keymap.resolve_keystroke(HotkeyWindow::Global, ks, false, numpad);
     Some(global.map_or(HoveredKey::Swallow, |command| {

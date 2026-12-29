@@ -2,47 +2,22 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_api::{
-    AiReviewHost, Api, ApiHost, AttachedMotionTrack, Caller, DocumentHost, MediaHost, MotionHost,
-    MotionTrackKind, OverlayFrame, PixelRect, ProjectHost, ProjectList, ProjectState, RenderHost,
-    SettingInfo, SettingRefusal, SettingsHost, StagedFile, TypesetHost, VideoFrameData,
-    WorkspaceDocument, errors,
+    Api, ApiHost, AttachedMotionTrack, Caller, DocumentHost, MediaHost, MotionHost,
+    MotionTrackKind, OverlayFrame, PixelRect, ProjectList, RenderHost, TypesetHost, VideoFrameData,
+    errors,
 };
 use hikari_ass::load_ass;
-use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, SubtitleDocument};
 use hikari_hss_session::open_hss;
 use hikari_motion_data::Track as MotionTrack;
 use hikari_seams::{TextExtents, TextMeasurePort, TextMeasureStyle};
 use hikari_subtitle::LineId;
 use hikari_visual_tools::{PerspectiveTextMeasure, PointF, PowerPin};
-use serde_json::{Value, json};
+use serde_json::json;
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hikari-api-visual-{tag}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self { path }
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
+use crate::support::{ExcludeSetting, RecordingReview, TempDir, TestDocs, TestProject};
 
 fn make_bmp_24(width: u32, height: u32, pixel_rgb: impl Fn(u32, u32) -> (u8, u8, u8)) -> Vec<u8> {
     let row_raw = (width as usize) * 3;
@@ -71,88 +46,6 @@ fn make_bmp_24(width: u32, height: u32, pixel_rgb: impl Fn(u32, u32) -> (u8, u8,
         }
     }
     out
-}
-
-struct FakeDocs {
-    docs: HashMap<DocumentId, DocumentSession>,
-    active: DocumentId,
-    committed: Vec<DocumentId>,
-}
-
-impl FakeDocs {
-    fn single(session: DocumentSession) -> Self {
-        let id = DocumentId(1);
-        let mut docs = HashMap::new();
-        docs.insert(id, session);
-        Self {
-            docs,
-            active: id,
-            committed: Vec::new(),
-        }
-    }
-}
-
-impl DocumentHost for FakeDocs {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.docs
-            .keys()
-            .map(|&id| WorkspaceDocument {
-                id,
-                title: format!("doc-{}.ass", id.0),
-                path: None,
-                plugin_format: None,
-            })
-            .collect()
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        Some(self.active)
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.docs.get(&document)
-    }
-
-    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        self.docs.get_mut(&document)
-    }
-
-    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        let Some(s) = self.docs.get_mut(&document) else {
-            return false;
-        };
-        s.set_selection(selection);
-        true
-    }
-
-    fn committed(&mut self, document: DocumentId) {
-        self.committed.push(document);
-    }
-}
-
-#[derive(Default)]
-struct RecordingReview {
-    edits: Vec<(DocumentId, String, ContentId)>,
-}
-
-impl AiReviewHost for RecordingReview {
-    fn stage_file(&mut self, _file: StagedFile<'_>) {}
-    fn staged(&self, _path: &str) -> Option<Vec<u8>> {
-        None
-    }
-
-    fn record_document_edit(
-        &mut self,
-        document: DocumentId,
-        _caller_id: &str,
-        _caller_label: &str,
-        name: &str,
-        _before: &SubtitleDocument,
-        previous: ContentId,
-        _session: &DocumentSession,
-    ) {
-        self.edits.push((document, name.to_owned(), previous));
-    }
 }
 
 struct FakeMedia {
@@ -348,30 +241,6 @@ impl TypesetHost for FakeTypeset {
     }
 }
 
-struct FakeProject(String);
-
-impl ProjectHost for FakeProject {
-    fn project(&self) -> Option<ProjectState> {
-        Some(ProjectState {
-            name: "host-proj".to_owned(),
-            root: self.0.clone(),
-            trusted: true,
-        })
-    }
-
-    fn project_of(&self, _document: DocumentId) -> Option<ProjectState> {
-        self.project()
-    }
-
-    fn kept_from_ai(&self, _folder: &Path) -> ProjectList {
-        ProjectList::NoProject
-    }
-
-    fn unreadable_settings(&self, _settings_file: &Path) -> String {
-        String::new()
-    }
-}
-
 struct FakeMotion {
     tracks: Vec<AttachedMotionTrack>,
     seen_projects: RefCell<Vec<Option<PathBuf>>>,
@@ -401,24 +270,6 @@ impl MotionHost for FakeMotion {
             .cloned()
             .collect()
     }
-}
-
-struct ExcludeSetting(Value);
-
-impl SettingsHost for ExcludeSetting {
-    fn list(&self) -> Vec<SettingInfo> {
-        vec![SettingInfo {
-            key: "ai.exclude".to_owned(),
-            value: self.0.clone(),
-            ..Default::default()
-        }]
-    }
-
-    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
-        Err(SettingRefusal::Refused)
-    }
-
-    fn open(&mut self, _setting: &str, _project: bool) {}
 }
 
 fn ass_session(script: &str) -> DocumentSession {
@@ -546,7 +397,7 @@ Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,OTHER\n";
     let session = ass_session(script);
     let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
     let rev_before = session.revision();
-    let mut docs = FakeDocs::single(session);
+    let mut docs = TestDocs::single(session);
     let mut render = BoxRenderer::new();
     let mut media = FakeMedia {
         width: 1280,
@@ -719,7 +570,7 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
     let session = ass_session(script);
     let line_id = session.document().lines().next().unwrap().id;
     let orig_text = session.document().line(line_id).unwrap().text.clone();
-    let mut docs = FakeDocs::single(session);
+    let mut docs = TestDocs::single(session);
     let mut review = RecordingReview::default();
     let typeset = FakeTypeset(FixedMeasure);
 
@@ -772,7 +623,10 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
             kind: MotionTrackKind::AfterEffects(ae_track),
         },
     ]);
-    let host_project = FakeProject("/host/secret/project".to_owned());
+    let host_project = TestProject {
+        root: PathBuf::from("/host/secret/project"),
+        kept: ProjectList::NoProject,
+    };
 
     let mut api = Api::new();
     let caller = ai_caller("");
@@ -870,7 +724,7 @@ Dialogue: 0,0:00:00.00,0:00:00.20,Sign,,0,0,0,,{\\pos(400,300)\\clip(350,250,450
     assert_eq!(live["applied"], true);
     assert_eq!(live["generatedLines"], 5);
     assert_eq!(review.edits.len(), 1);
-    assert_eq!(review.edits[0].1, "Track sign");
+    assert_eq!(review.edits[0].2, "Track sign");
     assert_eq!(
         docs.session(DocumentId(1))
             .unwrap()
@@ -958,7 +812,7 @@ Style: Sign,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100
 Dialogue: 0,0:20:00.00,0:20:01.00,Sign,,0,0,0,,{\\pos(400,300)}LONG\n";
     let long_session = ass_session(long_script);
     let long_line_id = long_session.document().lines().next().unwrap().id;
-    let mut long_docs = FakeDocs::single(long_session);
+    let mut long_docs = TestDocs::single(long_session);
     let mut long_host = ApiHost {
         documents: Some(&mut long_docs),
         motion: Some(&motion_host),
@@ -1012,7 +866,7 @@ fn node_trace_image_drawing_graph_dry_run_atomic_undo_and_confinement() {
     let hss_src = "HikariSub Source 1\nseed: a2b3c4d5\nplayres: 1920 1080\n\n[style Default]\nfont: 60 Arial\nborder: 1 3 2\n\n@p7d4n2ce 0:00 0:05\nstyle: Default\n> base\n";
     let opened = open_hss(hss_src.as_bytes(), None);
     let session = DocumentSession::new(SubtitleDocument::new(opened.document), false);
-    let mut docs = FakeDocs::single(session);
+    let mut docs = TestDocs::single(session);
     let mut review = RecordingReview::default();
     let mut exclude = ExcludeSetting(json!([".env*"]));
 
@@ -1073,7 +927,7 @@ fn node_trace_image_drawing_graph_dry_run_atomic_undo_and_confinement() {
     assert_eq!(committed["applied"], true);
     assert_eq!(committed["lineIds"].as_array().unwrap().len(), 1);
     assert_eq!(review.edits.len(), 1);
-    assert_eq!(review.edits[0].1, "Trace logo");
+    assert_eq!(review.edits[0].2, "Trace logo");
     assert_eq!(
         docs.session(DocumentId(1))
             .unwrap()

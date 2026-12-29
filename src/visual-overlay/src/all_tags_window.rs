@@ -10,7 +10,6 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
-use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     BODY_TEXT, Button, ComboBox, ControlColours, Segment, SegmentedButtons, TextField, TierChip,
@@ -18,7 +17,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DialogButtonRole, DialogContent, DialogSpec, DialogWindowSpec, I18nHandle, LayoutDirection,
-    LocaleDirectionExt as _, Modality, WorkspaceHandle, open_dialog_window,
+    LocaleDirectionExt as _, Modality, WorkspaceHandle,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
@@ -27,17 +26,19 @@ use hikari_visual_tools::{
     num_ctrl_text,
 };
 
-use crate::dialog_kit::{DialogHandle, InputsHome, ask, history_buttons, question_button};
+use crate::dialog_kit::{
+    DialogHandle, InputsHome, accept_dialog, ask, history_buttons, question_button,
+};
 use crate::dialogs::AllTagsEditorState;
-use crate::host::{editable_session_entity, session_entity};
+use crate::fullscreen_typesetting::translate_args;
+use crate::host::{editable_session_entity, follow_session};
 use crate::tiered_editor::{
     EditorWords, TieredEditor, is_menu_key, more_button, new_item_button, open_tier_menu,
-    settings_tier,
 };
 use crate::views::{entry_text, translate, translate_count};
 use crate::widgets::{BoundsCell, MenuButton, Palette, icon};
 use crate::window_tools::{
-    ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in, visual_tools,
+    ToolDialog, open_dialog, set_view_in, shell_of, show_tool_dialog, view_in, visual_tools,
 };
 
 pub(crate) fn open_editor(shell: WindowId, cx: &App) -> Option<Entity<AllTagsWindow>> {
@@ -105,21 +106,14 @@ pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
         if let Some(view) = enter_view.upgrade() {
             view.update(cx, |this, cx| this.leave(cx));
         }
-        if let Some(handle) = enter_handle.borrow().clone() {
-            handle.accept(cx);
-        }
+        accept_dialog(&enter_handle, cx);
     }));
     spec.on_reject = Some(Rc::new(move |_, cx| {
         if let Some(view) = reject_view.upgrade() {
             view.update(cx, |this, cx| this.leave(cx));
         }
     }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::AllTags, opened, cx);
-    true
+    show_tool_dialog(shell, ToolDialog::AllTags, &handle, view, spec, window, cx)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -274,14 +268,6 @@ fn variants_of(change: usize) -> &'static [&'static str] {
     }
 }
 
-fn with_arg(cx: &App, id: &'static str, arg: &str) -> String {
-    let mut args = FluentArgs::new();
-    args.set("arg1", arg.to_owned());
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(id, &args))
-        .unwrap_or_else(|| id.to_owned())
-}
-
 fn section_name(cx: &App, section: i32) -> SharedString {
     translate(
         cx,
@@ -393,7 +379,7 @@ impl TieredEditor for AllTagsWindow {
     fn send(&mut self, transfer: TierTransfer, clash: &ClashChoice, cx: &mut Context<Self>) {
         self.leave(cx);
         let moves = transfer == TierTransfer::Move;
-        self.mutate(cx, |e| e.send_to_other_tier(moves, clash, &clash.new_name));
+        self.mutate(cx, |e| e.send_to_other_tier(moves, clash));
         self.show_fields();
         self.open_more_for_selection();
         self.scroll_pending = true;
@@ -508,27 +494,10 @@ impl AllTagsWindow {
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host {
-            Host::Window => {
-                if let Some(handle) = self.handle.borrow().clone() {
-                    handle.accept(cx);
-                }
-            }
+            Host::Window => accept_dialog(&self.handle, cx),
             Host::Inspector => {
                 crate::fullscreen_typesetting::close_tool(self.shell(cx), window, cx)
             }
-        }
-    }
-
-    fn observe_session(&mut self, cx: &mut Context<Self>) {
-        let current = session_entity(self.shell(cx), cx);
-        match (current, &self.session) {
-            (Some(ent), Some((id, _))) if ent.entity_id() == *id => {}
-            (Some(ent), _) => {
-                let id = ent.entity_id();
-                let sub = cx.observe(&ent, |_, _, cx| cx.notify());
-                self.session = Some((id, sub));
-            }
-            (None, _) => self.session = None,
         }
     }
 
@@ -646,18 +615,16 @@ impl AllTagsWindow {
 
     fn check_text(&self, check: AllTagsCheck, field: Field, cx: &App) -> String {
         let t = |id: &'static str| translate(cx, id).to_string();
+        let taken = |id: &str| translate_args(cx, id, &[&self.taken]);
+        let limited = |id: &str| translate_args(cx, id, &[&self.limit]);
         match check {
             AllTagsCheck::Ok => String::new(),
             AllTagsCheck::Empty if field == Field::Tag => {
                 t("visual-tools-type-the-tag-without-the")
             }
             AllTagsCheck::Empty => t("visual-tools-type-a-name"),
-            AllTagsCheck::Taken => {
-                with_arg(cx, "visual-tools-another-tag-is-named-press", &self.taken)
-            }
-            AllTagsCheck::TakenLastUsable => {
-                with_arg(cx, "visual-tools-another-tag-is-named-fill", &self.taken)
-            }
+            AllTagsCheck::Taken => taken("visual-tools-another-tag-is-named-press"),
+            AllTagsCheck::TakenLastUsable => taken("visual-tools-another-tag-is-named-fill"),
             AllTagsCheck::Separator if field == Field::Tag => t("visual-tools-a-tag-can-t-contain"),
             AllTagsCheck::Separator => t("visual-tools-a-name-can-t-contain-7a7ed758"),
             AllTagsCheck::NotANumber => t("visual-tools-type-a-number"),
@@ -665,16 +632,10 @@ impl AllTagsWindow {
                 t("visual-tools-type-a-whole-number-from")
             }
             AllTagsCheck::OutOfRange => t("visual-tools-type-a-number-from-10000"),
-            AllTagsCheck::MaxNotAboveMin => {
-                with_arg(cx, "visual-tools-the-maximum-must-be-greater", &self.limit)
-            }
-            AllTagsCheck::MinNotBelowMax => {
-                with_arg(cx, "visual-tools-the-minimum-must-be-less", &self.limit)
-            }
+            AllTagsCheck::MaxNotAboveMin => limited("visual-tools-the-maximum-must-be-greater"),
+            AllTagsCheck::MinNotBelowMax => limited("visual-tools-the-minimum-must-be-less"),
             AllTagsCheck::StepNotPositive => t("visual-tools-the-step-must-be-greater"),
-            AllTagsCheck::StepTooLarge => {
-                with_arg(cx, "visual-tools-the-step-must-be-at", &self.limit)
-            }
+            AllTagsCheck::StepTooLarge => limited("visual-tools-the-step-must-be-at"),
         }
     }
 
@@ -762,8 +723,16 @@ impl AllTagsWindow {
             return;
         }
         let spec = DialogSpec::new("tagsReplace", TITLE)
-            .message(with_arg(cx, "visual-tools-replace-the-tag", &taken))
-            .detail(with_arg(cx, "visual-tools-takes-its-name-and-its", &name))
+            .message(translate_args(
+                cx,
+                "visual-tools-replace-the-tag",
+                &[&taken],
+            ))
+            .detail(translate_args(
+                cx,
+                "visual-tools-takes-its-name-and-its",
+                &[&name],
+            ))
             .buttons(vec![
                 question_button("replace", "visual-tools-replace", DialogButtonRole::Danger),
                 question_button(
@@ -964,10 +933,10 @@ impl AllTagsWindow {
     fn row_name(&self, index: usize, cx: &App) -> SharedString {
         let tag = &self.edition().tags()[index];
         if tag.mark.hidden {
-            with_arg(
+            translate_args(
                 cx,
                 "visual-tools-hidden-by-the-project-s-d69aeb14",
-                &tag.name,
+                &[&tag.name],
             )
             .into()
         } else {
@@ -1094,12 +1063,8 @@ impl AllTagsWindow {
                                     .child(SharedString::from(tag.name.clone())),
                             )
                             .children(i18n.as_ref().map(|i18n| {
-                                TierChip::new(
-                                    ("tags-row-tier", index),
-                                    i18n,
-                                    settings_tier(tag.mark.tier),
-                                )
-                                .disabled(tag.mark.hidden)
+                                TierChip::new(("tags-row-tier", index), i18n, tag.mark.tier)
+                                    .disabled(tag.mark.hidden)
                             }))
                             .child(
                                 div()
@@ -1359,6 +1324,14 @@ impl AllTagsWindow {
                         cx.notify();
                     })),
             );
+        let change = change_of(current.tag_mode);
+        let variants = variants_of(change);
+        let variant = match change {
+            0 => i32::from(current.mode),
+            2 => current.tag_mode - 2,
+            3 => current.tag_mode - 4,
+            _ => -1,
+        };
         if open {
             let mut adv = div().flex().flex_col().gap(px(8.0));
             adv = adv.child(form_row(
@@ -1444,14 +1417,6 @@ impl AllTagsWindow {
                 div().flex_none().child(count_buttons),
                 p,
             ));
-            let change = change_of(current.tag_mode);
-            let variants = variants_of(change);
-            let variant = match change {
-                0 => i32::from(current.mode),
-                2 => current.tag_mode - 2,
-                3 => current.tag_mode - 4,
-                _ => -1,
-            };
             let mut starts = div()
                 .when(column_mode, |d| d.flex_1().min_w_0())
                 .flex()
@@ -1541,14 +1506,6 @@ impl AllTagsWindow {
                     .child(translate(cx, "visual-tools-in-the-inspector-bar")),
             );
 
-        let change = change_of(current.tag_mode);
-        let variants = variants_of(change);
-        let variant = match change {
-            0 => i32::from(current.mode),
-            2 => current.tag_mode - 2,
-            3 => current.tag_mode - 4,
-            _ => -1,
-        };
         let mut summary = translate(cx, CHANGE_IDS[change]).to_string();
         if variant >= 0
             && let Some(v) = variants.get(variant as usize)
@@ -1670,7 +1627,8 @@ impl AllTagsWindow {
 
 impl Render for AllTagsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.observe_session(cx);
+        let shell = self.shell(cx);
+        follow_session(&mut self.session, shell, cx);
         self.sync_inputs(window, cx);
         let p = Palette::of(cx);
         let column_mode = self.is_column();

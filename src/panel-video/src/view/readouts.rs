@@ -10,30 +10,14 @@ use hikari_shell::controls::{
     ControlColours, HkTooltip as _, control_focus, focus_outline, tab_focused,
 };
 use hikari_shell::{
-    ContextMenuEvent, ContextMenuSpec, MenuItem, colour_to_rgba, context_menu_for,
-    show_context_menu, shown_session,
+    ContextMenuEvent, ContextMenuSpec, colour_to_rgba, context_menu_for, show_context_menu,
+    shown_session, video_zoom_levels,
 };
 
 use super::{VideoPanelView, active_line_span_ms};
 use crate::transport::TransportPalette;
 
 const READOUT_RADIUS: f32 = 2.0;
-
-fn zoom_levels() -> Vec<MenuItem> {
-    vec![
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_FIT", "main-window-fit-to-panel"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_50", "video-50"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_100", "video-100"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_200", "video-200"),
-        MenuItem::command(
-            "GLOBAL_VIDEO_ZOOM_DEVICE_PIXELS",
-            "main-window-1-1-device-pixels",
-        ),
-        MenuItem::Separator,
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_IN", "main-window-zoom-in"),
-        MenuItem::command("GLOBAL_VIDEO_ZOOM_OUT", "main-window-zoom-out"),
-    ]
-}
 
 fn signed(number: i64, zero: &str) -> String {
     match number {
@@ -126,7 +110,7 @@ impl VideoPanelView {
             return;
         };
         let video = cx.entity().downgrade();
-        let mut spec = ContextMenuSpec::new(pointer, zoom_levels()).on_activate(
+        let mut spec = ContextMenuSpec::new(pointer, video_zoom_levels()).on_activate(
             move |level, _, window, cx| {
                 video
                     .update(cx, |video, cx| {
@@ -155,8 +139,7 @@ impl VideoPanelView {
             return;
         }
         if self.fullscreen {
-            self.fullscreen_bar_awake = true;
-            self.restart_fullscreen_idle_timer(cx);
+            self.wake_fullscreen_bar(cx);
         }
         cx.notify();
     }

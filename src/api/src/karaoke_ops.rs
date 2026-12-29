@@ -23,19 +23,12 @@ use crate::effects_ops::check_writable;
 use crate::host::{AlignRequest, ApiHost, HssTemplatePreviewOutcome};
 use crate::hss_patch_ops::{ConfinedIncludeResolver, DenyIncludeResolver};
 use crate::media_ops::no_line;
-use crate::operations::resolve_document;
-use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
-use crate::timing_ops::strip_ass_text;
+use crate::operations::{finish_edit, target};
+use crate::problem_ops::utf16;
+use crate::registry::{Api, ApiError, ApiResult, Caller, bad_param, errors, fail, fail_with};
+use crate::timing_ops::{ms_of, strip_ass_text};
 
 const MIN_SYLLABLE_MS: i32 = 10;
-
-fn ms_of(line_time: &hikari_subtitle::TimeField) -> i64 {
-    line_time.value.microseconds() / 1000
-}
-
-fn to_u16(bytes: &[u8]) -> Vec<u16> {
-    String::from_utf8_lossy(bytes).encode_utf16().collect()
-}
 
 fn from_u16(units: &[u16]) -> String {
     String::from_utf16_lossy(units)
@@ -43,7 +36,7 @@ fn from_u16(units: &[u16]) -> String {
 
 fn karaoke_line(line: &Line) -> KaraokeLine {
     KaraokeLine {
-        text: to_u16(&line.text),
+        text: utf16(&line.text),
         start_ms: ms_of(&line.start) as i32,
         end_ms: ms_of(&line.end) as i32,
     }
@@ -132,16 +125,6 @@ pub(crate) fn check_macro_may_run(host: &ApiHost<'_>, file: &str) -> Result<(), 
     }
 }
 
-fn bad_param(pointer: impl Into<String>, why: impl Into<String>) -> ApiResult {
-    let ptr = pointer.into();
-    let msg = why.into();
-    fail_with(
-        errors::INVALID_PARAMS,
-        format!("Parameter {ptr}: {msg}."),
-        json!({ "pointer": ptr }),
-    )
-}
-
 fn line_text_json(id: LineId, text: &[u16]) -> Value {
     json!({
         "line": id.0,
@@ -161,20 +144,7 @@ fn one_line(
     params: &Value,
     key: &str,
 ) -> Result<(DocumentId, Line), Box<ApiError>> {
-    let Some(docs) = host.documents.as_deref() else {
-        return Err(Box::new(ApiError::new(
-            errors::UNAVAILABLE,
-            "No documents are available.",
-        )));
-    };
-    let doc_id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(doc_id) else {
-        return Err(Box::new(ApiError::with_data(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", doc_id.0),
-            json!({ "document": doc_id.0 }),
-        )));
-    };
+    let (doc_id, session) = target(host, caller, params)?;
     let line_id = LineId(params[key].as_u64().unwrap_or(0));
     let Some(line) = session.document().line(line_id) else {
         return Err(no_line(line_id));
@@ -243,17 +213,7 @@ pub(crate) fn op_karaoke_syllables(
 }
 
 pub(crate) fn op_karaoke_split(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let doc_id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(doc_id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", doc_id.0),
-            json!({ "document": doc_id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let lines = lines_of(session.document(), &params["lines"])?;
     let syllabic = params
         .get("bySyllable")
@@ -301,19 +261,19 @@ pub(crate) fn op_karaoke_time(host: &ApiHost<'_>, caller: &Caller, params: &Valu
     }
     let count = kara.count() as usize;
     if ends.len() != count {
-        return bad_param(
+        return Err(bad_param(
             "/ends",
             format!("the Line has {count} syllables, so give {count} ends"),
-        );
+        ));
     }
     let mut previous = i64::from(read.start_ms);
     for (i, raw_end) in ends.iter().enumerate() {
         let end = raw_end.as_i64().unwrap_or(0);
         if end < previous {
-            return bad_param(
+            return Err(bad_param(
                 format!("/ends/{i}"),
                 "each end must be at or after the one before and the Line's start",
-            );
+            ));
         }
         kara.times_mut()[i] = end.clamp(0, i64::from(i32::MAX)) as i32;
         previous = end;
@@ -380,17 +340,7 @@ pub(crate) fn op_karaoke_snap(
         return no_karaoke_host();
     }
     let timed: Vec<(LineId, KaraokeLine)> = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let doc_id = resolve_document(docs, caller, params)?;
-        let Some(session) = docs.session(doc_id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            );
-        };
+        let (_, session) = target(host, caller, params)?;
         lines_of(session.document(), &params["lines"])?
             .into_iter()
             .map(|l| (l.id, karaoke_line(&l)))
@@ -424,7 +374,7 @@ pub(crate) fn op_karaoke_kanji(host: &ApiHost<'_>, caller: &Caller, params: &Val
             json!({ "reason": "no_syllables" }),
         );
     }
-    let text = kanji_text(&to_u16(&kanji_line.text));
+    let text = kanji_text(&utf16(&kanji_line.text));
     let classes = classes_of(host);
     let suggestion = suggest_groups(&syllables, 0, &text, 0, &classes);
     let multi = params
@@ -455,7 +405,7 @@ pub(crate) fn op_karaoke_furigana(
             json!({ "reason": "no_dictionary" }),
         );
     };
-    let text = without_blocks(&to_u16(&line.text));
+    let text = without_blocks(&utf16(&line.text));
     let runs: Vec<Value> = suggest_readings(&text, analyzer)
         .into_iter()
         .map(|run| {
@@ -483,17 +433,7 @@ fn problem_kind_name(kind: KaraokeProblemKind) -> &'static str {
 }
 
 pub(crate) fn op_karaoke_check(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
-    let Some(docs) = host.documents.as_deref() else {
-        return fail(errors::UNAVAILABLE, "No documents are available.");
-    };
-    let doc_id = resolve_document(docs, caller, params)?;
-    let Some(session) = docs.session(doc_id) else {
-        return fail_with(
-            errors::NOT_FOUND,
-            format!("No open Document has id {}.", doc_id.0),
-            json!({ "document": doc_id.0 }),
-        );
-    };
+    let (_, session) = target(host, caller, params)?;
     let checked = check_karaoke_default(session.document());
     let problems: Vec<Value> = checked
         .problems
@@ -684,16 +624,7 @@ pub(crate) fn op_karaoke_template_preview(
         return no_templater();
     }
     let snapshot = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let Some(session) = docs.session(doc_id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            );
-        };
+        let (_, session) = target(host, caller, params)?;
         check_templater_may_run(host, session)?;
         let empty = BTreeMap::new();
         template_preview_snapshot(session.document(), source, &empty)
@@ -735,17 +666,8 @@ pub(crate) fn op_karaoke_apply_template(
         return no_templater();
     }
     let (doc_id, snapshot) = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let doc_id = check_writable(host, caller, params)?;
-        let Some(session) = docs.session(doc_id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            );
-        };
+        check_writable(host, caller, params)?;
+        let (doc_id, session) = target(host, caller, params)?;
         let revision = params["revision"].as_u64().unwrap_or(0);
         if revision != session.revision() {
             return fail_with(
@@ -826,26 +748,7 @@ pub(crate) fn op_karaoke_apply_template(
     };
 
     if changed {
-        if let (Some(before_doc), Some(review), Some(docs)) = (
-            before,
-            host.review.as_deref_mut(),
-            host.documents.as_deref(),
-        ) && let Some(session) = docs.session(doc_id)
-        {
-            review.record_document_edit(
-                doc_id,
-                &caller.id,
-                &caller.label,
-                name,
-                &before_doc,
-                previous,
-                session,
-            );
-        }
-        if let Some(docs) = host.documents.as_deref_mut() {
-            docs.committed(doc_id);
-        }
-        api.document_changed(host, doc_id);
+        finish_edit(api, host, caller, doc_id, name, before, previous);
     }
 
     Ok(json!({
@@ -859,21 +762,11 @@ pub(crate) fn op_karaoke_align(
     caller: &Caller,
     params: &Value,
 ) -> ApiResult {
-    if host.karaoke.is_none() {
+    if host.align.is_none() {
         return no_karaoke_host();
     }
     let lines = {
-        let Some(docs) = host.documents.as_deref() else {
-            return fail(errors::UNAVAILABLE, "No documents are available.");
-        };
-        let doc_id = resolve_document(docs, caller, params)?;
-        let Some(session) = docs.session(doc_id) else {
-            return fail_with(
-                errors::NOT_FOUND,
-                format!("No open Document has id {}.", doc_id.0),
-                json!({ "document": doc_id.0 }),
-            );
-        };
+        let (_, session) = target(host, caller, params)?;
         lines_of(session.document(), &params["lines"])?
     };
     let mut request = AlignRequest {
@@ -892,7 +785,7 @@ pub(crate) fn op_karaoke_align(
         request.text.push_str(words.trim());
     }
     if request.end_ms <= request.start_ms {
-        return bad_param("/lines", "the Lines last no time");
+        return Err(bad_param("/lines", "the Lines last no time"));
     }
     if let Some(v) = params.get("language").and_then(Value::as_str) {
         request.language = v.to_owned();
@@ -909,21 +802,21 @@ pub(crate) fn op_karaoke_align(
         ("/acousticModel", &request.acoustic_model),
     ] {
         if value.starts_with('-') {
-            return bad_param(ptr, "must not start with -");
+            return Err(bad_param(ptr, "must not start with -"));
         }
     }
     if request.program == "mfa"
         && (request.dictionary.is_empty() || request.acoustic_model.is_empty())
     {
-        return bad_param(
+        return Err(bad_param(
             "/dictionary",
             "MFA needs dictionary and acousticModel, such as english_mfa",
-        );
+        ));
     }
-    let Some(karaoke) = host.karaoke.as_deref_mut() else {
+    let Some(align) = host.align.as_deref_mut() else {
         return no_karaoke_host();
     };
-    let result = karaoke.align(&request);
+    let result = align.align(&request);
     if result.outcome != "aligned" {
         let code = if result.outcome == "failed" {
             errors::REFUSED

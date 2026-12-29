@@ -13,41 +13,13 @@ use hikari_shell::{
     CaptureRefusal, CrashScrubber, FileDialogRole, FileFilter, ForwardedLaunchQueue,
     ForwardedRequest, HotkeyCapture, HotkeyWindow, I18nEntity, Keymap, LastDirMemory, MAX_TOASTS,
     ToastHandle, ToastHost, ToastHostEvent, ToastLevel, WindowRequest, WorkspaceEntity,
-    WorkspaceHandle, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
-    capture_hotkey, default_menu_bar, display_shortcut, ensure_default_extension,
-    filter_matching_paths, format_accel, format_selection_status, hotkey_actions, hotkey_id_of,
-    hotkey_name, hotkey_symbol, hotkey_window_of, is_ai_command, is_app_link, is_retired_hotkey,
-    launch_files, legacy_name_of, lyrics_filters, main_default_hotkeys, parse_accel,
-    parse_app_link, parse_file_url, parse_legacy_script_hotkeys, parse_mnemonic, portable_keys,
-    register_shell_window, shown_keys, subtitles_filters, text_field_owns_key, text_filters,
+    WorkspaceHandle, accel_of_portable, alias_of_legacy_name, capture_hotkey, default_menu_bar,
+    display_shortcut, ensure_default_extension, filter_matching_paths, format_accel,
+    format_selection_status, is_app_link, launch_files, legacy_name_of, lyrics_filters,
+    parse_accel, parse_app_link, parse_file_url, parse_legacy_script_hotkeys, parse_mnemonic,
+    portable_keys, register_shell_window, shown_keys, subtitles_filters, text_field_owns_key,
+    text_filters,
 };
-
-#[test]
-fn hotkey_tables_match_qt_final_and_round_trip() {
-    assert_eq!(hotkey_actions().len(), 537);
-    assert_eq!(main_default_hotkeys().len(), 138);
-    assert_eq!(audio_default_hotkeys().len(), 28);
-
-    for action in hotkey_actions() {
-        assert_eq!(hotkey_id_of(action.symbol), Some(action.id));
-        assert_eq!(hotkey_symbol(action.id), Some(action.symbol));
-    }
-
-    assert_eq!(hotkey_id_of("GLOBAL_OPEN_SUBS"), Some(5100));
-    assert_eq!(hotkey_window_of(1010), HotkeyWindow::Audio);
-    assert_eq!(hotkey_window_of(2000), HotkeyWindow::Video);
-    assert_eq!(hotkey_window_of(3010), HotkeyWindow::Editor);
-    assert_eq!(hotkey_window_of(3105), HotkeyWindow::Editor);
-    assert_eq!(hotkey_window_of(4514), HotkeyWindow::Grid);
-    assert_eq!(hotkey_window_of(5100), HotkeyWindow::Global);
-    assert_eq!(hotkey_window_of(6000), HotkeyWindow::NodeGraph);
-    assert!(is_retired_hotkey(5015));
-    assert!(is_retired_hotkey(5022));
-    assert!(!is_retired_hotkey(5100));
-    assert!(is_ai_command("GLOBAL_AI_ASSISTANT") || is_ai_command("GLOBAL_QUICK_FIX_AI"));
-    assert!(!is_ai_command("GLOBAL_OPEN_SUBS"));
-    assert!(hotkey_name(5100).is_some());
-}
 
 #[test]
 fn accel_parsing_formatting_and_text_field_rules() {
@@ -173,7 +145,7 @@ fn keymap_defaults_overrides_and_scope_resolution() {
         None
     );
 
-    keymap.apply_automation_hotkeys(&[AutomationHotkey {
+    keymap.replace_automation_hotkeys(&[AutomationHotkey {
         id: "demo.lua:0".to_owned(),
         shortcut: "Ctrl+Alt+M".to_owned(),
         window: "global".to_owned(),

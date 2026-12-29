@@ -6,44 +6,35 @@ use gpui::{
     div, font, prelude::*, px, rgb,
 };
 use hikari_document::DocumentId;
-use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{CheckBox, FieldInput, ScrollBar, with_tooltip};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    LocaleDirectionExt as _, Modality, PreviewSource, WorkspaceHandle, hide_from_video,
-    open_dialog_window, show_on_video,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowSpec, LocaleDirectionExt as _,
+    Modality, PreviewSource, WorkspaceHandle, hide_from_video, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::interpolate::{
     self, Options, Plan, Problem, Run, Skip, apply_plan, selected_run,
 };
-use hikari_tools::tag_lerp::{Kind, tag_spec};
+use hikari_visual_tools::tag_lerp::{Kind, tag_spec};
 use serde_json::json;
 
-use crate::dialog_kit::{DialogHandle, TextBoxes, check_box, flipping, push_button};
+use crate::dialog_kit::{
+    DialogHandle, TextBoxes, accept_dialog, check_box, flipping, on_enter, push_button,
+    reject_dialog,
+};
 use crate::grid_lines::ShownLines;
 use crate::host::{commit_typed_text, editable_session_entity, line_texts};
+use crate::motion_window::tr;
 use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
 use crate::widgets::{Palette, column, icon, row};
-use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, set_view_in, shell_of, view_in};
+use crate::window_tools::{
+    ToolDialog, open_dialog, set_view_in, shell_of, show_tool_dialog, view_in,
+};
 
 const COMMAND: &str = "GLOBAL_INTERPOLATE_LINES";
-
-fn format(cx: &App, id: &str, count: Option<i64>, args: &[(&'static str, String)]) -> String {
-    let mut fa = FluentArgs::new();
-    if let Some(n) = count {
-        fa.set("count", n);
-    }
-    for (k, v) in args {
-        fa.set(*k, v.clone());
-    }
-    cx.try_global::<I18nHandle>()
-        .map(|h| h.0.read(cx).format(id, &fa))
-        .unwrap_or_else(|| id.to_owned())
-}
 
 const BODY_WIDTH: f32 = 560.0;
 const NOTICE_ICON: f32 = 14.0;
@@ -333,9 +324,7 @@ impl InterpolateLinesWindow {
 
     fn accept(&mut self, cx: &mut Context<Self>) {
         self.closing = true;
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.accept(cx);
-        }
+        accept_dialog(&self.handle, cx);
     }
 
     fn reject(&mut self, cx: &mut Context<Self>) {
@@ -344,9 +333,7 @@ impl InterpolateLinesWindow {
             self.preview_shown = false;
             set_preview(self.shell, None, cx);
         }
-        if let Some(handle) = self.handle.borrow().clone() {
-            handle.reject(cx);
-        }
+        reject_dialog(&self.handle, cx);
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
@@ -445,7 +432,7 @@ impl InterpolateLinesWindow {
                     return c.tag.clone().into();
                 }
                 let args = [("arg1", c.tag.clone()), ("arg2", c.before.clone())];
-                format(cx, "interpolate-before", None, &args).into()
+                tr(cx, "interpolate-before", None, &args).into()
             })
             .collect();
         let small = UiFont::current(cx).role_size(TypeRole::SMALL_STRONG);
@@ -503,7 +490,7 @@ impl InterpolateLinesWindow {
                             v.to_owned()
                         }
                     };
-                    let span = format(
+                    let span = tr(
                         cx,
                         "interpolate-text",
                         None,
@@ -562,17 +549,20 @@ impl Render for InterpolateLinesWindow {
         let mut body = column(10.0, dir).w(px(BODY_WIDTH));
 
         if self.plan.count > 0 {
-            body = body.child(div().w_full().text_color(p.muted).child(SharedString::from(
-                format(
-                    cx,
-                    "interpolate-line-s-from-line-to",
-                    Some(self.plan.count as i64),
-                    &[
-                        ("arg1", self.plan.first_row.to_string()),
-                        ("arg2", self.plan.last_row.to_string()),
-                    ],
-                ),
-            )));
+            body = body.child(
+                div()
+                    .w_full()
+                    .text_color(p.muted)
+                    .child(SharedString::from(tr(
+                        cx,
+                        "interpolate-line-s-from-line-to",
+                        Some(self.plan.count as i64),
+                        &[
+                            ("arg1", self.plan.first_row.to_string()),
+                            ("arg2", self.plan.last_row.to_string()),
+                        ],
+                    ))),
+            );
         }
 
         let (notice, error) = if !self.failure.is_empty() {
@@ -662,7 +652,7 @@ impl Render for InterpolateLinesWindow {
                 this.replan(cx);
             },
         ));
-        let cascade_tip = format(
+        let cascade_tip = tr(
             cx,
             "interpolate-each-line-s-tags-run",
             None,
@@ -804,7 +794,6 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
     }
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| InterpolateLinesWindow::new(shell, handle.clone(), cx));
-    let enter = view.downgrade();
     let weak = view.downgrade();
     let mut spec =
         DialogWindowSpec::titled("interpolateLines", "interpolate-interpolate-across-lines");
@@ -814,21 +803,23 @@ fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
     if !view.read(cx).can_apply() {
         spec.initial_focus = Some(view.read(cx).focus.clone());
     }
-    spec.on_enter = Some(Rc::new(move |_, cx| {
-        if let Some(view) = enter.upgrade() {
-            view.update(cx, |this, cx| this.apply(cx));
-        }
-    }));
+    spec.on_enter = on_enter(&view, InterpolateLinesWindow::apply);
     spec.on_reject = Some(Rc::new(move |_, cx| {
         set_preview(shell, None, cx);
     }));
-    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
-        return false;
-    };
-    *handle.borrow_mut() = Some(opened.clone());
-    dialog_opened(shell, ToolDialog::Interpolate, opened, cx);
-    set_view_in(shell, weak, cx);
-    true
+    let opened = show_tool_dialog(
+        shell,
+        ToolDialog::Interpolate,
+        &handle,
+        view,
+        spec,
+        window,
+        cx,
+    );
+    if opened {
+        set_view_in(shell, weak, cx);
+    }
+    opened
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {

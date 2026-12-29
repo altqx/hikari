@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Builds the HikariSub NSIS installer from a staged Windows payload, on Linux.
-# Same bytes on the main and legacy branches.
 #
 #   build-installer.sh --payload <dir> --version <V> --codebase legacy|qt
 #                      --out <setup.exe> [--icon <file.ico>]
@@ -26,8 +25,8 @@ while (($#)); do
   esac
 done
 if [[ -z $payload || -z $version || -z $codebase || -z $out ]]; then
-  # MUST KILL: the usage text is read from lines 5-7 of this file's header.
-  sed -n '5,7p' "${BASH_SOURCE[0]}" >&2
+  # MUST KILL: the usage text is read from lines 4-6 of this file's header.
+  sed -n '4,6p' "${BASH_SOURCE[0]}" >&2
   exit 2
 fi
 work=${work:-$(dirname "$out")/nsis-work}
@@ -35,15 +34,8 @@ mkdir -p "$work" "$(dirname "$out")"
 work=$(cd "$work" && pwd)
 out=$(cd "$(dirname "$out")" && pwd)/$(basename "$out")
 
-lock_value() {
-  local value
-  value=$(sed -n "s/^$1=//p" "$here/tools.lock")
-  [[ -n $value ]] || { echo "tools.lock has no $1" >&2; exit 1; }
-  printf '%s' "$value"
-}
-
 makensis=${HS_MAKENSIS:-$("$here/build-makensis.sh" "$work")}
-want_nsis=$(lock_value MAKENSIS_VERSION)
+want_nsis=$(sed -n 's/^MAKENSIS_VERSION=//p' "$here/tools.lock")
 have_nsis=$("$makensis" -VERSION)
 if [[ $have_nsis != "v$want_nsis" ]]; then
   echo "makensis is $have_nsis; tools.lock wants $want_nsis" >&2

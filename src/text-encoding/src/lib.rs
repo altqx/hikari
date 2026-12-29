@@ -9,7 +9,7 @@ pub use encoding::{
     suggested_encoding, utf8_from,
 };
 pub use legacy::{
-    CURRENT_LEGACY_TEXT_PLATFORM, LegacyTextPlatform, decode_legacy_text, legacy_detect_charset,
-    legacy_is_utf8_without_bom, read_legacy_text_file,
+    CURRENT_LEGACY_TEXT_PLATFORM, LegacyTextPlatform, decode_legacy_text, decode_wx_conv_auto,
+    legacy_detect_charset, legacy_is_utf8_without_bom, read_legacy_text_file,
 };
 pub use lyrics::{LyricsEncoding, detect_lyrics_encoding, evident_lyrics_encoding, lyrics_utf8};

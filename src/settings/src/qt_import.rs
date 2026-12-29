@@ -10,6 +10,7 @@ use crate::schema::{SettingDisposition, find_setting};
 use crate::settings::Defaults;
 use crate::storage::SettingsStorage;
 use crate::value::{SettingType, SettingValue};
+use hikari_base64::percent;
 use std::collections::BTreeMap;
 
 /// One entry parsed from a Qt `QSettings::IniFormat` file (`hikari.ini`).
@@ -54,34 +55,6 @@ impl IniValue {
             SettingType::StringList => SettingValue::List(self.as_list()),
         }
     }
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn unescape_ini_key(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn unescape_ini_string(raw: &str) -> String {
@@ -196,7 +169,7 @@ pub fn parse_qt_ini(text: &str) -> BTreeMap<String, IniValue> {
             continue;
         }
         if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() >= 2 {
-            let raw_section = unescape_ini_key(trimmed[1..trimmed.len() - 1].trim());
+            let raw_section = percent::decode_lossy(trimmed[1..trimmed.len() - 1].trim());
             section = if raw_section == "General" {
                 String::new()
             } else {
@@ -207,7 +180,7 @@ pub fn parse_qt_ini(text: &str) -> BTreeMap<String, IniValue> {
         let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
             continue;
         };
-        let key = unescape_ini_key(raw_key.trim());
+        let key = percent::decode_lossy(raw_key.trim());
         if key.is_empty() {
             continue;
         }

@@ -1,6 +1,6 @@
 use crate::accel::same_chord;
-use crate::ids::{GLOBAL_CLOSE_WINDOW_ID, GLOBAL_QUIT_ID, HotkeyWindow, hotkey_id_of};
-use crate::map::hotkey_label_number;
+use crate::ids::{GLOBAL_CLOSE_WINDOW_ID, GLOBAL_QUIT_ID, HotkeyWindow};
+use crate::map::{hotkey_label_number, labelled_action_id};
 
 /// Upper bound on bytes read from untrusted legacy `Hotkeys.txt` / `AudioHotkeys.txt` files.
 pub const MAX_LEGACY_HOTKEY_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -320,21 +320,9 @@ pub fn read_hotkey_file(text: &str, windows: bool) -> HotkeyFile {
     file
 }
 
-fn is_number_label(label: &str) -> bool {
-    let digits = label
-        .strip_prefix('-')
-        .or_else(|| label.strip_prefix('+'))
-        .unwrap_or(label);
-    digits.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// Resolves the destination command ID for a legacy hotkey record (moving `Exit` on `Alt-F4` to `Close window`).
 pub fn imported_action_id(record: &HotkeyRecord, windows: bool) -> i32 {
-    let id = if is_number_label(&record.label) {
-        hotkey_label_number(&record.label, windows)
-    } else {
-        hotkey_id_of(&record.label).unwrap_or(0)
-    };
+    let id = labelled_action_id(&record.label, windows);
     if id == GLOBAL_QUIT_ID && same_chord(&record.accel, "Alt-F4") {
         GLOBAL_CLOSE_WINDOW_ID
     } else {

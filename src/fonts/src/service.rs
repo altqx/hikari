@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::sfnt::has_glyph;
+use crate::sfnt::{face_covers_all, has_glyph};
 use crate::subset::SubsetNames;
 use crate::text_outline::FaceBytes;
 
@@ -222,6 +222,26 @@ pub struct ReimportCheck {
     pub differing_frames: Vec<usize>,
 }
 
+pub fn external_faces_cover(
+    faces: &[SystemFace],
+    environment: &FontServiceEnvironment,
+    characters: &[char],
+) -> Vec<bool> {
+    faces
+        .iter()
+        .map(|face| {
+            !face.external_file.is_empty()
+                && environment
+                    .external_fonts
+                    .iter()
+                    .find(|font| font.name == face.external_file)
+                    .is_some_and(|font| {
+                        face_covers_all(&font.bytes, face.index.max(0) as u32, characters)
+                    })
+        })
+        .collect()
+}
+
 /// Progress callback invoked during system face listing; return `false` to stop early.
 pub type FaceListProgress<'a> = &'a mut dyn FnMut(usize, i32) -> bool;
 
@@ -245,19 +265,7 @@ pub trait FontServicePort: Send + Sync {
         environment: &FontServiceEnvironment,
         characters: &[char],
     ) -> Vec<bool> {
-        let mut out = vec![false; faces.len()];
-        for (idx, face) in faces.iter().enumerate() {
-            if !face.external_file.is_empty()
-                && let Some(ext) = environment
-                    .external_fonts
-                    .iter()
-                    .find(|f| f.name == face.external_file)
-            {
-                out[idx] =
-                    crate::sfnt::face_covers_all(&ext.bytes, face.index.max(0) as u32, characters);
-            }
-        }
-        out
+        external_faces_cover(faces, environment, characters)
     }
 
     fn collect(

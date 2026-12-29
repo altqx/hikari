@@ -7,7 +7,7 @@ use hikari_helper_framing::{Decoder, Header, Outcome, encode_header, kind};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -60,9 +60,9 @@ impl Exit {
     }
 }
 
-struct Frame {
-    header: Header,
-    payload: Vec<u8>,
+pub struct Frame {
+    pub header: Header,
+    pub payload: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -70,21 +70,66 @@ struct State {
     frames: VecDeque<Frame>,
     service_replies: BTreeMap<u64, Frame>,
     closed: bool,
+    active: u64,
     cancelled: u64,
 }
 
-#[derive(Default)]
-struct Inbox {
+pub struct Inbox {
     state: Mutex<State>,
     ready: Condvar,
+    cancel_flag: Option<Arc<AtomicBool>>,
 }
 
 impl Inbox {
+    pub fn new(cancel_flag: Option<Arc<AtomicBool>>) -> Self {
+        Self {
+            state: Mutex::default(),
+            ready: Condvar::new(),
+            cancel_flag,
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn take(&self) -> Option<Frame> {
+    fn set_cancel_flag(&self, cancelled: bool) {
+        if let Some(flag) = &self.cancel_flag {
+            flag.store(cancelled, Ordering::Release);
+        }
+    }
+
+    pub fn begin(&self, request: u64) {
+        let mut state = self.lock();
+        state.active = request;
+        self.set_cancel_flag(state.cancelled == request || state.closed);
+    }
+
+    pub fn end(&self) {
+        let mut state = self.lock();
+        state.active = 0;
+        state.service_replies.clear();
+    }
+
+    pub fn wait_reply(&self, request: u64, call: u64) -> Result<Vec<u8>, Outcome> {
+        let mut state = self
+            .ready
+            .wait_while(self.lock(), |state| {
+                !state.service_replies.contains_key(&call)
+                    && !state.closed
+                    && state.cancelled != request
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(reply) = state.service_replies.remove(&call) else {
+            return Err(Outcome::Cancelled);
+        };
+        match Outcome::from_u16(reply.header.code).unwrap_or(Outcome::Failed) {
+            Outcome::Ok => Ok(reply.payload),
+            outcome => Err(outcome),
+        }
+    }
+
+    pub fn take(&self) -> Option<Frame> {
         let mut state = self
             .ready
             .wait_while(self.lock(), |state| {
@@ -94,7 +139,7 @@ impl Inbox {
         state.frames.pop_front()
     }
 
-    fn read_from(&self, mut input: impl Read) {
+    pub fn read_from(&self, mut input: impl Read) {
         let mut decoder = Decoder::new();
         let mut buffer = vec![0; READ_CHUNK];
         loop {
@@ -110,7 +155,12 @@ impl Inbox {
             while let Some(frame) = decoder.take_frame() {
                 arrived = true;
                 match frame.header.kind {
-                    kind::CANCEL => state.cancelled = frame.header.request,
+                    kind::CANCEL => {
+                        state.cancelled = frame.header.request;
+                        if state.active == frame.header.request {
+                            self.set_cancel_flag(true);
+                        }
+                    }
                     kind::SERVICE_REPLY => {
                         let payload = decoder.payload(&frame);
                         if let Some(call_bytes) = payload.get(..8) {
@@ -140,6 +190,7 @@ impl Inbox {
             }
         }
         self.lock().closed = true;
+        self.set_cancel_flag(true);
         self.ready.notify_all();
     }
 }
@@ -190,23 +241,8 @@ impl Responder<'_> {
         if !self.send_checked(kind::SERVICE, 0, &body) {
             return Err(Outcome::Failed);
         }
-        let mut state = self
-            .inbox
-            .ready
-            .wait_while(self.inbox.lock(), |state| {
-                !state.service_replies.contains_key(&call)
-                    && !state.closed
-                    && state.cancelled != self.header.request
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some(reply) = state.service_replies.remove(&call) else {
-            return Err(Outcome::Cancelled);
-        };
-        let outcome = Outcome::from_u16(reply.header.code).unwrap_or(Outcome::Failed);
-        if outcome != Outcome::Ok {
-            return Err(outcome);
-        }
-        Ok(reply.payload.get(8..).unwrap_or_default().to_vec())
+        let reply = self.inbox.wait_reply(self.header.request, call)?;
+        Ok(reply.get(8..).unwrap_or_default().to_vec())
     }
 
     pub fn ended(&self) -> bool {
@@ -272,7 +308,7 @@ pub fn run<H: Handler + ?Sized>(
         ..Header::default()
     };
     write_frame(&mut output, hello, name);
-    let inbox = Arc::new(Inbox::default());
+    let inbox = Arc::new(Inbox::new(None));
     let reader = Arc::clone(&inbox);
     thread::spawn(move || reader.read_from(input));
 
@@ -312,7 +348,7 @@ pub fn run<H: Handler + ?Sized>(
                 handler.request(&request, &mut responder);
             }
         }));
-        inbox.lock().service_replies.clear();
+        inbox.end();
         if result.is_err() {
             responder.finish(Outcome::Failed, PANICKED);
             return Exit::Panicked;

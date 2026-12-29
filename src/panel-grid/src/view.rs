@@ -5,11 +5,11 @@ use std::time::Duration;
 use gpui::{
     Anchor, AnchoredPositionMode, AnyView, App, AppContext as _, BorrowAppContext as _, Bounds,
     ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, Keystroke, LayoutId, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render,
-    ScrollEvent, ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window,
-    anchored, deferred, div, fill, outline, point, prelude::*, px, relative, size,
+    FocusHandle, Focusable, Font, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior,
+    InspectorElementId, IntoElement, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent,
+    ShapedLine, SharedString, Style, Subscription, Task, TextAlign, TextRun, Window, anchored,
+    deferred, div, fill, outline, point, prelude::*, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{GridAnnouncementTracker, LivePoliteness, ViewportWindow};
@@ -28,9 +28,10 @@ use hikari_grid_core::{
 };
 use hikari_hss_generate::uses_chance;
 use hikari_hss_session::{HssBinding, is_split_group, move_together};
-use hikari_i18n::{FluentArgs, FluentValue, I18n};
+use hikari_i18n::{FluentArgs, FluentValue, I18n, with_bundled};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::status_bar::tabular_figures;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry, CommandVia,
     ContextMenuSpec, CurrentMisspellGlobal, DocumentSessionChanged, DocumentSessionEntity,
@@ -56,7 +57,6 @@ use serde_json::{Value, json};
 
 use crate::a11y::{
     GridA11yStrings, GridTableSource, column_from_a11y_key, format_selection_announcement,
-    with_bundled_i18n,
 };
 
 use crate::added_words::added_words;
@@ -484,13 +484,7 @@ impl GridView {
             self.set_lines_on_frame(&[], cx);
         }
         if !was_managed || prev.show_frames != self.prefs.show_frames {
-            let frames = self
-                .prefs
-                .show_frames
-                .then(|| crate::commands::timebase(cx));
-            if self.model.set_frame_timebase(frames) {
-                self.clear_shaped_lines();
-            }
+            self.sync_frame_timebase(cx);
         }
         self.sync_i18n_headers(cx);
 
@@ -568,14 +562,7 @@ impl GridView {
     }
 
     fn store_setting(&mut self, id: &'static str, value: SettingValue, cx: &mut Context<Self>) {
-        if let Some(settings) = self.settings.clone() {
-            let prev = self.pending_self_writes;
-            self.pending_self_writes += 1;
-            let res = settings.update(cx, |s, cx| s.set(id, value, cx));
-            if res.is_err() && self.pending_self_writes > prev {
-                self.pending_self_writes = self.pending_self_writes.saturating_sub(1);
-            }
-        }
+        self.store_settings_batch(vec![(id, value)], cx);
     }
 
     fn store_settings_batch(
@@ -1562,16 +1549,7 @@ impl GridView {
 
         if self.on_vertical_bar(local_x) {
             self.clear_hover(cx);
-            let track_top = self.layout.geometry.header_height;
-            let track_h = (self.layout.viewport_height() - track_top).max(1.0);
-            let (_, target_y) = MinimapState::scroll_y_for_track_y(
-                local_y,
-                track_top,
-                track_h,
-                &self.layout,
-                self.row_count(),
-            );
-            self.layout.set_content_y(target_y, self.row_count());
+            self.scroll_to_track_y(local_y);
             self.minimap.set_dragging(true);
             cx.notify();
             return None;
@@ -1677,18 +1655,22 @@ impl GridView {
         if let Some(grab) = self.scroll_handle_grab {
             self.layout.move_scroll_handle(x - grab);
         } else {
-            let track_top = self.layout.geometry.header_height;
-            let track_h = (self.layout.viewport_height() - track_top).max(1.0);
-            let (_, target_y) = MinimapState::scroll_y_for_track_y(
-                y,
-                track_top,
-                track_h,
-                &self.layout,
-                self.row_count(),
-            );
-            self.layout.set_content_y(target_y, self.row_count());
+            self.scroll_to_track_y(y);
         }
         cx.notify();
+    }
+
+    fn scroll_to_track_y(&mut self, y: f32) {
+        let track_top = self.layout.geometry.header_height;
+        let track_h = (self.layout.viewport_height() - track_top).max(1.0);
+        let (_, target_y) = MinimapState::scroll_y_for_track_y(
+            y,
+            track_top,
+            track_h,
+            &self.layout,
+            self.row_count(),
+        );
+        self.layout.set_content_y(target_y, self.row_count());
     }
 
     fn release_scroll_bar(&mut self, cx: &mut Context<Self>) {
@@ -1934,7 +1916,7 @@ impl GridView {
     pub(crate) fn with_menu_i18n<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
         match &self.i18n {
             Some(entity) => f(entity.read(cx).runtime()),
-            None => with_bundled_i18n(f),
+            None => with_bundled(f),
         }
     }
 
@@ -2239,9 +2221,6 @@ impl GridView {
     }
 
     pub fn build_quick_action_context(&self, cx: &App) -> QuickActionContext {
-        const MAX_PREVIEW_LINES: usize = 64;
-        const MAX_PREVIEW_BYTES: usize = 512;
-
         let selection = self.model.selection();
         let mut selected_set: HashSet<LineId> = selection.selected.iter().copied().collect();
         if selected_set.is_empty()
@@ -2252,46 +2231,25 @@ impl GridView {
         let document_id = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).active_in(self.window));
-        let mut selected_line_ids = Vec::with_capacity(selected_set.len());
-        let mut selected_lines_preview =
-            Vec::with_capacity(selected_set.len().min(MAX_PREVIEW_LINES));
-        if let Some(session_entity) = self.own_session(cx) {
-            let session_ref = session_entity.read(cx);
-            let doc = session_ref.session().document();
-            for line in doc.lines() {
-                if selected_set.contains(&line.id) {
-                    selected_line_ids.push(line.id);
-                    if selected_lines_preview.len() < MAX_PREVIEW_LINES {
-                        let raw = String::from_utf8_lossy(&line.text);
-                        let preview = if raw.len() > MAX_PREVIEW_BYTES {
-                            let mut end = MAX_PREVIEW_BYTES;
-                            while end > 0 && !raw.is_char_boundary(end) {
-                                end -= 1;
-                            }
-                            raw[..end].to_owned()
-                        } else {
-                            raw.into_owned()
-                        };
-                        selected_lines_preview.push((line.id, preview));
-                    }
-                }
-            }
-        }
-        if selected_line_ids.is_empty() {
-            selected_line_ids.extend(selected_set);
-        }
         let playhead_ms = cx.try_global::<MediaSessionHandle>().and_then(|media| {
             let timeline = media.0.read(cx).timeline();
             timeline.ms_at_frame(timeline.current_frame()?)
         });
         let anchor_origin = self.keyboard_menu_anchor();
-        QuickActionContext {
+        let mut context = QuickActionContext {
             document_id,
-            selected_line_ids,
-            selected_lines_preview,
             playhead_ms,
             anchor: Bounds::new(anchor_origin, size(px(180.0), px(22.0))),
+            ..QuickActionContext::default()
+        };
+        if let Some(session_entity) = self.own_session(cx) {
+            let lines = session_entity.read(cx).session().document().lines();
+            context.add_lines(lines.filter(|line| selected_set.contains(&line.id)));
         }
+        if context.selected_line_ids.is_empty() {
+            context.selected_line_ids.extend(selected_set);
+        }
+        context
     }
 
     fn run_menu_action(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
@@ -2617,7 +2575,7 @@ impl GridView {
             self.selection_announcements
                 .on_selection_update(shown, hidden, |s, h| match i18n {
                     Some(entity) => format_selection_announcement(entity.read(cx).runtime(), s, h),
-                    None => with_bundled_i18n(|rt| format_selection_announcement(rt, s, h)),
+                    None => with_bundled(|rt| format_selection_announcement(rt, s, h)),
                 });
         if let Some(pending) = announcement
             && let Some(host) = self.announcements.clone()
@@ -2681,21 +2639,10 @@ impl GridView {
                     "grid-clear-or-adjust-the-active-filter",
                 )
             };
-            let (title, detail) = match &self.i18n {
-                Some(entity) => {
-                    let rt = entity.read(cx).runtime();
-                    (
-                        SharedString::from(rt.get(title_id).into_owned()),
-                        SharedString::from(rt.get(detail_id).into_owned()),
-                    )
-                }
-                None => with_bundled_i18n(|rt| {
-                    (
-                        SharedString::from(rt.get(title_id).into_owned()),
-                        SharedString::from(rt.get(detail_id).into_owned()),
-                    )
-                }),
-            };
+            let (title, detail) = self.with_menu_i18n(cx, |i18n| {
+                let text = |id: &str| SharedString::from(i18n.get(id).into_owned());
+                (text(title_id), text(detail_id))
+            });
             return div()
                 .id("subtitle-grid-empty")
                 .size_full()
@@ -2990,7 +2937,7 @@ impl Element for SubtitleGridElement {
         };
         let pill_font = Font {
             weight: FontWeight::MEDIUM,
-            features: FontFeatures(Arc::new(vec![("tnum".into(), 1)])),
+            features: tabular_figures(),
             ..ui_font.clone()
         };
         let pill_font_size = px(points_to_px((program_font.points * 11.0 / 13.0).max(8.0)));
@@ -3345,59 +3292,20 @@ impl Element for SubtitleGridElement {
                             group_band_span = None;
                             base_room.max(40.0)
                         };
-                        let ink_colour = palette.text;
-                        let ink = colour_to_hsla(ink_colour);
-                        let shaped = view.text_shape_cache.get_or_shape(
-                            2,
-                            ink_colour.0,
-                            u32::MAX,
+                        let look = CellLook {
+                            text_system: &text_system,
+                            font: &folded_run_font,
+                            font_size,
+                            font_slot: 2,
+                            ink: palette.text,
                             theme_gen,
-                            &title,
-                            || {
-                                shape_one_line(
-                                    &text_system,
-                                    &title,
-                                    &folded_run_font,
-                                    ink,
-                                    font_size,
-                                )
-                            },
-                        );
-                        let shaped = if f32::from(shaped.width) > band_room {
-                            let tail_width = *view.ellipsis_widths[2].get_or_insert_with(|| {
-                                f32::from(
-                                    shape_one_line(
-                                        &text_system,
-                                        "\u{2026}",
-                                        &folded_run_font,
-                                        ink,
-                                        font_size,
-                                    )
-                                    .width,
-                                )
-                            });
-                            view.text_shape_cache.get_or_shape(
-                                2,
-                                ink_colour.0,
-                                band_room.to_bits(),
-                                theme_gen,
-                                &title,
-                                || {
-                                    elided_with_tail_width(
-                                        &shaped,
-                                        band_room,
-                                        &folded_run_font,
-                                        font_size,
-                                        ink,
-                                        &text_system,
-                                        Some(tail_width),
-                                    )
-                                },
-                            )
-                        } else {
-                            shaped
                         };
-                        Some(shaped)
+                        Some(look.shape_to_fit(
+                            &mut view.text_shape_cache,
+                            &mut view.ellipsis_widths,
+                            &title,
+                            band_room,
+                        ))
                     }
                 } else {
                     None
@@ -3464,6 +3372,14 @@ impl Element for SubtitleGridElement {
                     } else {
                         (&ui_font, font_size, 0usize)
                     };
+                    let look = CellLook {
+                        text_system: &text_system,
+                        font: cell_font,
+                        font_size: cell_font_size,
+                        font_slot,
+                        ink: ink_colour,
+                        theme_gen,
+                    };
                     let (indent, gutter) = match col {
                         GridColumn::Number => (qc_gutter, marks_gutter + karaoke_gutter),
                         GridColumn::Text => (row_text_indent, label_room),
@@ -3490,50 +3406,12 @@ impl Element for SubtitleGridElement {
                             cells.push(Arc::clone(&view.empty_line));
                             continue;
                         }
-                        let shaped = view.text_shape_cache.get_or_shape(
-                            font_slot as u8,
-                            ink_colour.0,
-                            u32::MAX,
-                            theme_gen,
+                        cells.push(look.shape_to_fit(
+                            &mut view.text_shape_cache,
+                            &mut view.ellipsis_widths,
                             &text,
-                            || shape_one_line(&text_system, &text, cell_font, ink, cell_font_size),
-                        );
-                        let shaped = if f32::from(shaped.width) > room {
-                            let tail_width =
-                                *view.ellipsis_widths[font_slot].get_or_insert_with(|| {
-                                    f32::from(
-                                        shape_one_line(
-                                            &text_system,
-                                            "\u{2026}",
-                                            cell_font,
-                                            ink,
-                                            cell_font_size,
-                                        )
-                                        .width,
-                                    )
-                                });
-                            view.text_shape_cache.get_or_shape(
-                                font_slot as u8,
-                                ink_colour.0,
-                                room.to_bits(),
-                                theme_gen,
-                                &text,
-                                || {
-                                    elided_with_tail_width(
-                                        &shaped,
-                                        room,
-                                        cell_font,
-                                        cell_font_size,
-                                        ink,
-                                        &text_system,
-                                        Some(tail_width),
-                                    )
-                                },
-                            )
-                        } else {
-                            shaped
-                        };
-                        cells.push(shaped);
+                            room,
+                        ));
                         continue;
                     }
                     let target_width = prefix_target_width(room, f32::from(cell_font_size));
@@ -3604,30 +3482,9 @@ impl Element for SubtitleGridElement {
                             cell: key,
                             room_bits: room.to_bits(),
                         };
-                        let tail_width =
-                            *view.ellipsis_widths[font_slot].get_or_insert_with(|| {
-                                f32::from(
-                                    shape_one_line(
-                                        &text_system,
-                                        "\u{2026}",
-                                        cell_font,
-                                        ink,
-                                        cell_font_size,
-                                    )
-                                    .width,
-                                )
-                            });
-                        view.elided_cache.get_or_shape(elided_key, || {
-                            elided_with_tail_width(
-                                &shaped,
-                                room,
-                                cell_font,
-                                cell_font_size,
-                                ink,
-                                &text_system,
-                                Some(tail_width),
-                            )
-                        })
+                        let tail_width = look.ellipsis_width(&mut view.ellipsis_widths);
+                        view.elided_cache
+                            .get_or_shape(elided_key, || look.elide(&shaped, room, tail_width))
                     } else {
                         shaped
                     };
@@ -3922,56 +3779,29 @@ impl Element for SubtitleGridElement {
             |window| {
                 let row_y_of =
                     |proxy_row: usize| oy + hh + (proxy_row as f32) * rh - prepaint.content_y;
-                let number_col = prepaint
-                    .columns
-                    .iter()
-                    .enumerate()
-                    .find_map(|(vis_col, &col)| {
-                        if col != GridColumn::Number {
-                            return None;
-                        }
-                        let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
-                        let w = prepaint.widths[vis_col];
-                        (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
-                    });
-                let cps_col = prepaint
-                    .columns
-                    .iter()
-                    .enumerate()
-                    .find_map(|(vis_col, &col)| {
-                        if col != GridColumn::Cps {
-                            return None;
-                        }
-                        let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
-                        let w = prepaint.widths[vis_col];
-                        (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
-                    });
-                let wraps_col = prepaint
-                    .columns
-                    .iter()
-                    .enumerate()
-                    .find_map(|(vis_col, &col)| {
-                        if col != GridColumn::Wraps {
-                            return None;
-                        }
-                        let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
-                        let w = prepaint.widths[vis_col];
-                        (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
-                    });
+                let shown_column = |wanted: GridColumn| {
+                    let vis_col = prepaint.columns.iter().position(|&col| col == wanted)?;
+                    let col_x = columns_left + prepaint.widths[..vis_col].iter().sum::<f32>();
+                    let w = prepaint.widths[vis_col];
+                    (col_x + w >= ox + strip && col_x <= ox + vw).then_some((col_x, w))
+                };
+                let row_background_of = |row: &PreparedRow| {
+                    if row.group_closed.is_some()
+                        && !row.selected
+                        && prepaint.hovered_group == row.line_id
+                    {
+                        palette.group_header_hover_bg
+                    } else {
+                        row.background
+                    }
+                };
 
                 window.paint_layer(|window| {
                     for (proxy_row, row) in &prepaint.rows {
                         let row_y = row_y_of(*proxy_row);
                         let row_bounds =
                             Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
-                        let bg = if row.group_closed.is_some()
-                            && !row.selected
-                            && prepaint.hovered_group == row.line_id
-                        {
-                            palette.group_header_hover_bg
-                        } else {
-                            row.background
-                        };
+                        let bg = row_background_of(row);
                         if bg != palette.panel {
                             window.paint_quad(fill(row_bounds, colour_to_hsla(bg)));
                         }
@@ -4011,19 +3841,23 @@ impl Element for SubtitleGridElement {
                         }
                     }
 
-                    if let Some((num_x, num_w)) = number_col {
-                        let mut run: Option<(f32, f32, hikari_grid_core::Rgb)> = None;
+                    if let Some((num_x, num_w)) = shown_column(GridColumn::Number) {
+                        type LabelRun = (f32, f32, hikari_grid_core::Rgb);
+                        let paint_run = |window: &mut Window, (start_y, end_y, bg): LabelRun| {
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(px(num_x), px(start_y)),
+                                    size(px(num_w), px(end_y - start_y)),
+                                ),
+                                rgb_to_hsla(bg),
+                            ));
+                        };
+                        let mut run: Option<LabelRun> = None;
                         for (proxy_row, row) in &prepaint.rows {
                             let row_y = row_y_of(*proxy_row);
                             if row.group_closed.is_some() {
-                                if let Some((start_y, end_y, bg)) = run.take() {
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(px(num_x), px(start_y)),
-                                            size(px(num_w), px(end_y - start_y)),
-                                        ),
-                                        rgb_to_hsla(bg),
-                                    ));
+                                if let Some(done) = run.take() {
+                                    paint_run(window, done);
                                 }
                                 continue;
                             }
@@ -4033,31 +3867,19 @@ impl Element for SubtitleGridElement {
                                 {
                                     run = Some((start_y, row_y + rh, bg));
                                 }
-                                Some((start_y, end_y, bg)) => {
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(px(num_x), px(start_y)),
-                                            size(px(num_w), px(end_y - start_y)),
-                                        ),
-                                        rgb_to_hsla(bg),
-                                    ));
+                                Some(done) => {
+                                    paint_run(window, done);
                                     run = Some((row_y, row_y + rh, row.label_bg));
                                 }
                                 None => run = Some((row_y, row_y + rh, row.label_bg)),
                             }
                         }
-                        if let Some((start_y, end_y, bg)) = run {
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    point(px(num_x), px(start_y)),
-                                    size(px(num_w), px(end_y - start_y)),
-                                ),
-                                rgb_to_hsla(bg),
-                            ));
+                        if let Some(done) = run {
+                            paint_run(window, done);
                         }
                     }
 
-                    if let Some((col_x, w)) = cps_col {
+                    if let Some((col_x, w)) = shown_column(GridColumn::Cps) {
                         for (proxy_row, row) in &prepaint.rows {
                             if row.cps_severity > 0.0 {
                                 let row_y = row_y_of(*proxy_row);
@@ -4072,7 +3894,7 @@ impl Element for SubtitleGridElement {
                             }
                         }
                     }
-                    if let Some((col_x, w)) = wraps_col {
+                    if let Some((col_x, w)) = shown_column(GridColumn::Wraps) {
                         for (proxy_row, row) in &prepaint.rows {
                             if row.bad_wraps {
                                 let row_y = row_y_of(*proxy_row);
@@ -4089,14 +3911,7 @@ impl Element for SubtitleGridElement {
                 for (proxy_row, row) in &prepaint.rows {
                     let row_y = row_y_of(*proxy_row);
                     let row_bounds = Bounds::new(point(px(ox), px(row_y)), size(px(vw), px(rh)));
-                    let row_bg = if row.group_closed.is_some()
-                        && !row.selected
-                        && prepaint.hovered_group == row.line_id
-                    {
-                        palette.group_header_hover_bg
-                    } else {
-                        row.background
-                    };
+                    let row_bg = row_background_of(row);
 
                     let mut col_x = columns_left;
                     for (vis_col, &w) in prepaint.widths.iter().enumerate() {
@@ -4147,18 +3962,12 @@ impl Element for SubtitleGridElement {
                                 );
                             }
                             if let Some(closed) = row.group_closed {
-                                let chevron_bg =
-                                    if !row.selected && prepaint.hovered_group == row.line_id {
-                                        palette.group_header_hover_bg
-                                    } else {
-                                        row.background
-                                    };
                                 let chevron_ink = if row.selected
                                     || prepaint.hovered_group == row.line_id
                                     || palette.is_high_contrast
                                 {
                                     palette.text
-                                } else if palette.accent.contrast_ratio(chevron_bg) >= 4.5 {
+                                } else if palette.accent.contrast_ratio(row_bg) >= 4.5 {
                                     palette.accent
                                 } else {
                                     palette.text
@@ -4906,6 +4715,57 @@ fn fitted_column_widths(
             (col, own.max(header))
         })
         .collect()
+}
+
+struct CellLook<'a> {
+    text_system: &'a gpui::WindowTextSystem,
+    font: &'a Font,
+    font_size: Pixels,
+    font_slot: usize,
+    ink: Colour,
+    theme_gen: u64,
+}
+
+impl CellLook<'_> {
+    fn shape(&self, text: &str) -> ShapedLine {
+        let ink = colour_to_hsla(self.ink);
+        shape_one_line(self.text_system, text, self.font, ink, self.font_size)
+    }
+
+    fn ellipsis_width(&self, widths: &mut [Option<f32>; 4]) -> f32 {
+        *widths[self.font_slot].get_or_insert_with(|| f32::from(self.shape("\u{2026}").width))
+    }
+
+    fn elide(&self, shaped: &ShapedLine, room: f32, tail_width: f32) -> ShapedLine {
+        elided_with_tail_width(
+            shaped,
+            room,
+            self.font,
+            self.font_size,
+            colour_to_hsla(self.ink),
+            self.text_system,
+            Some(tail_width),
+        )
+    }
+
+    fn shape_to_fit(
+        &self,
+        cache: &mut TextShapeCache,
+        ellipsis_widths: &mut [Option<f32>; 4],
+        text: &str,
+        room: f32,
+    ) -> Arc<ShapedLine> {
+        let mut cached = |room_bits, shape: &dyn Fn() -> ShapedLine| {
+            let slot = self.font_slot as u8;
+            cache.get_or_shape(slot, self.ink.0, room_bits, self.theme_gen, text, shape)
+        };
+        let shaped = cached(u32::MAX, &|| self.shape(text));
+        if f32::from(shaped.width) <= room {
+            return shaped;
+        }
+        let tail_width = self.ellipsis_width(ellipsis_widths);
+        cached(room.to_bits(), &|| self.elide(&shaped, room, tail_width))
+    }
 }
 
 pub(crate) fn elided(
@@ -6148,7 +6008,7 @@ impl Panel for GridPanelView {
                 (text, color)
             })
         };
-        let tabular_digits = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+        let tabular_digits = tabular_figures();
         let program_font = UiFont::current(cx);
         let progress_room = progress.as_ref().map_or(0.0, |(text, color)| {
             let ui_font = Font {
@@ -6761,6 +6621,19 @@ mod prefix_shaping_tests {
         }
     }
 
+    const TWO_LINE_SCRIPT: &str = concat!(
+        "[Script Info]\nScriptType: v4.00+\n\n",
+        "[V4+ Styles]\n",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, ",
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
+        "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
+        "[Events]\n",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,First line\n",
+        "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Second line\n",
+    );
+
     #[gpui::test]
     fn ai_active_lines_highlight_only_invalidates_on_change_and_manual_input_notifies(
         cx: &mut TestAppContext,
@@ -6772,19 +6645,7 @@ mod prefix_shaping_tests {
             gpui_component::init(cx);
             install_shell_globals(cx);
         });
-        let ass = concat!(
-            "[Script Info]\nScriptType: v4.00+\n\n",
-            "[V4+ Styles]\n",
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
-            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, ",
-            "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
-            "[Events]\n",
-            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,First line\n",
-            "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Second line\n",
-        );
-        let doc = Document::new(load_ass(ass.as_bytes()).document);
+        let doc = Document::new(load_ass(TWO_LINE_SCRIPT.as_bytes()).document);
         let line0 = doc.lines().next().expect("line 0").id;
         let line1 = doc.lines().nth(1).expect("line 1").id;
 
@@ -6873,19 +6734,8 @@ mod prefix_shaping_tests {
             gpui_component::init(cx);
             install_shell_globals(cx);
         });
-        let ass = concat!(
-            "[Script Info]\nScriptType: v4.00+\n\n",
-            "[V4+ Styles]\n",
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, ",
-            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, ",
-            "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n",
-            "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n",
-            "[Events]\n",
-            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,First line\n",
-            "Dialogue: 0,0:00:02.00,0:00:04.00,Default,,0,0,0,,Second line\n",
-            "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Third line\n",
-        );
+        let third = "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Third line\n";
+        let ass = format!("{TWO_LINE_SCRIPT}{third}");
         let doc = Document::new(load_ass(ass.as_bytes()).document);
         let line0 = doc.lines().next().expect("line 0").id;
         let line2 = doc.lines().nth(2).expect("line 2").id;

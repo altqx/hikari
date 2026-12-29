@@ -3,6 +3,8 @@
 pub mod explorer;
 mod folder_watch;
 pub mod git_status;
+#[cfg(test)]
+mod test_dir;
 pub mod text_file;
 pub mod text_file_tab;
 

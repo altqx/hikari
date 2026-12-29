@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::hint::black_box;
-use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{
@@ -14,8 +13,8 @@ use hikari_ass::load_ass;
 use hikari_document::{Document, SubtitleDocument};
 use hikari_panel_grid::GridView;
 use hikari_perf::bench::{
-    BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, RunSummary, WARM_WARMUP,
-    wants_workload, write_report,
+    BenchArgs, BenchUnit, BenchmarkResult, MINIMUM_RUNS, MINIMUM_SAMPLES_PER_RUN, RunSummary,
+    WARM_WARMUP, wants_workload, write_report,
 };
 use hikari_perf::host;
 use hikari_perf::stats::distribution_of;
@@ -133,20 +132,6 @@ fn bench_grid_paint_50k() -> BenchmarkResult {
         run_summaries.push(RunSummary::from(distribution_of(samples_us)));
     }
 
-    let p50s: Vec<f64> = run_summaries.iter().map(|r| r.p50).collect();
-    let p95s: Vec<f64> = run_summaries.iter().map(|r| r.p95).collect();
-    let maxs: Vec<f64> = run_summaries.iter().map(|r| r.max).collect();
-    let p50_dist = distribution_of(p50s);
-    let p95_dist = distribution_of(p95s.clone());
-    let max_dist = distribution_of(maxs);
-    let min_p95 = p95s.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_p95 = p95s.iter().copied().fold(0.0_f64, f64::max);
-    let spread = if min_p95 > 0.0 {
-        (max_p95 - min_p95) / min_p95 * 100.0
-    } else {
-        0.0
-    };
-
     let mut observations = BTreeMap::new();
     observations.insert(
         "paintedRowsMedian".to_owned(),
@@ -158,16 +143,12 @@ fn bench_grid_paint_50k() -> BenchmarkResult {
     );
     observations.insert("paintMsP95".to_owned(), distribution_of(paint_samples).p95);
 
-    let result = BenchmarkResult {
-        name: "ui.grid_paint.50k_lines.1280x720".to_owned(),
-        unit: BenchUnit::Us,
-        p50: p50_dist.p50,
-        p95: p95_dist.p50,
-        max: max_dist.max,
-        p95_spread_percent: spread,
-        runs: run_summaries,
+    let result = BenchmarkResult::from_runs(
+        "ui.grid_paint.50k_lines.1280x720",
+        BenchUnit::Us,
+        run_summaries,
         observations,
-    };
+    );
     println!(
         "{}: p50={:.2} µs  p95={:.2} µs  max={:.2} µs  spread={:.1}%",
         result.name, result.p50, result.p95, result.max, result.p95_spread_percent
@@ -176,24 +157,14 @@ fn bench_grid_paint_50k() -> BenchmarkResult {
 }
 
 fn main() {
-    let mut out_path: Option<PathBuf> = None;
-    let mut only: Option<String> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--out" => out_path = args.next().map(PathBuf::from),
-            "--only" => only = args.next(),
-            "--bench" => {}
-            _ => {}
-        }
-    }
+    let args = BenchArgs::parse();
 
     let mut results = Vec::new();
-    if wants_workload(only.as_deref(), "ui.grid_paint.50k_lines.1280x720") {
+    if wants_workload(args.only.as_deref(), "ui.grid_paint.50k_lines.1280x720") {
         results.push(bench_grid_paint_50k());
     }
 
-    if let Some(path) = out_path {
+    if let Some(path) = args.out {
         let current = host::current();
         write_report(&path, &current, true, results).expect("write grid_paint_perf report");
     }

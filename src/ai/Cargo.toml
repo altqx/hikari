@@ -15,16 +15,19 @@ flate2.workspace = true
 getrandom.workspace = true
 hikari-agent-catalog.workspace = true
 hikari-api = { path = "../api" }
+hikari-ass.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
 hikari-hotkeys.workspace = true
 hikari-line-measures.workspace = true
 hikari-net-sys = { path = "../net-sys" }
+hikari-package-info.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-text-encoding = { path = "../text-encoding" }
 hikari-thread-store.workspace = true
+hikari-tool-process.workspace = true
 httparse.workspace = true
 jiff = "=1.1.1"
 rustls.workspace = true
@@ -40,7 +43,6 @@ wait-timeout.workspace = true
 rustix = { version = "=1.1.6", features = ["net", "process"] }
 
 [dev-dependencies]
-hikari-ass.workspace = true
 hikari-perf.workspace = true
 
 [[bin]]

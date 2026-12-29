@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hikari_document::{Command, CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_hss::{BlockMeta, GraphBlock, HssBlock, HssDocument, HssId, derive_line_seed};
-use hikari_hss_session::{HssBinding, edit_hss, insert_block, shown_style_name};
+use hikari_hss_session::{HssBinding, edit_hss, insert_block, shown_style_name, sources_of};
 use hikari_subtitle::{Line, LineId};
 
 use crate::eval::graph_candidates;
@@ -62,12 +62,7 @@ pub fn lines_with_a_maker(document: &SubtitleDocument) -> BTreeSet<LineId> {
     let Some(binding) = HssBinding::of(document) else {
         return BTreeSet::new();
     };
-    let sources = binding.hss().blocks.iter().flat_map(|block| match block {
-        HssBlock::Effect(effect) => &effect.sources[..],
-        HssBlock::Motion(motion) => &motion.sources[..],
-        _ => &[],
-    });
-    let sources: HashSet<&HssId> = sources.collect();
+    let sources: HashSet<&HssId> = binding.hss().blocks.iter().flat_map(sources_of).collect();
     if sources.is_empty() {
         return BTreeSet::new();
     }

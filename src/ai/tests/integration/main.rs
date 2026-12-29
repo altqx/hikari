@@ -18,4 +18,5 @@ mod requests_tests;
 mod search_services_tests;
 mod settings_controller_tests;
 mod sidecar_host_tests;
+mod support;
 mod ui_controllers_tests;

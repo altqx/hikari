@@ -157,7 +157,11 @@ impl GitEngine {
         }
     }
 
-    fn commit_named(&self, repo: &Path, name: &str) -> Result<Option<String>, VcsFailure> {
+    pub(crate) fn commit_named(
+        &self,
+        repo: &Path,
+        name: &str,
+    ) -> Result<Option<String>, VcsFailure> {
         let args = svec(&["rev-parse", "--verify", "--quiet", name]);
         let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
         let commit = String::from_utf8_lossy(&out.stdout).trim().to_owned();

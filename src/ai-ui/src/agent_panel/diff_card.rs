@@ -7,19 +7,17 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_ai::agent_controller::AgentController;
-use hikari_document::DocumentId;
 use hikari_shell::controls::{Button, ButtonKind, theme_icon};
 use hikari_shell::{CommandRegistry, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
+use super::TimelineAction;
 use super::items::{DIFF_ROWS_SHOWN, TAG_ROWS, args1, arr, count, s};
 use super::threads::chip;
-use super::timeline::{TimelineView, card, link_button, str_of};
-use super::{TimelineAction, TimelineActionCb};
+use super::timeline::{TimelineView, card, link_button};
 use crate::commands::CMD_SHOW_AI_REVIEW;
 use crate::direction::flow_row;
-use crate::review::AiReviewHub;
 use crate::review_strip::DiffRun;
 use crate::{tr_cx, tr_fmt_cx};
 
@@ -375,52 +373,6 @@ pub(super) fn render_word_diff_rows(
     list
 }
 
-fn dispatch_keep_change(
-    cb: Option<&TimelineActionCb>,
-    change_id: u64,
-    document: Option<u64>,
-    cx: &mut App,
-) -> bool {
-    if let Some(cb) = cb {
-        return cb(
-            TimelineAction::KeepChange {
-                change_id,
-                document,
-            },
-            cx,
-        );
-    }
-    if let Some(hub) = AiReviewHub::global(cx) {
-        return hub.update(cx, |hub, cx| {
-            hub.keep_change(change_id, document.map(DocumentId), cx)
-        });
-    }
-    false
-}
-
-fn dispatch_undo_change(
-    cb: Option<&TimelineActionCb>,
-    change_id: u64,
-    document: Option<u64>,
-    cx: &mut App,
-) -> bool {
-    if let Some(cb) = cb {
-        return cb(
-            TimelineAction::UndoChange {
-                change_id,
-                document,
-            },
-            cx,
-        );
-    }
-    if let Some(hub) = AiReviewHub::global(cx) {
-        return hub.update(cx, |hub, cx| {
-            hub.undo_change(change_id, document.map(DocumentId), false, cx)
-        });
-    }
-    false
-}
-
 impl TimelineView {
     pub(super) fn render_inline_change_card(
         &self,
@@ -430,8 +382,8 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let name = str_of(item, "name");
-        let title = str_of(item, "title");
+        let name = s(item, "name");
+        let title = s(item, "title");
         let label = if title.is_empty() {
             name.to_owned()
         } else {
@@ -547,7 +499,13 @@ impl TimelineView {
                             .kind(ButtonKind::Highlighted)
                             .disabled(!scoped)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                let _ = this.keep_inline_change(index, change_id, document, cx);
+                                this.resolve_inline_change(
+                                    index,
+                                    change_id,
+                                    document,
+                                    ChangeCardState::Kept,
+                                    cx,
+                                );
                             })),
                     )
                     .child(
@@ -555,7 +513,13 @@ impl TimelineView {
                             .icon("undo")
                             .disabled(!scoped)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                let _ = this.undo_inline_change(index, change_id, document, cx);
+                                this.resolve_inline_change(
+                                    index,
+                                    change_id,
+                                    document,
+                                    ChangeCardState::Undone,
+                                    cx,
+                                );
                             })),
                     ),
             );
@@ -564,11 +528,12 @@ impl TimelineView {
         view.into_any_element()
     }
 
-    pub fn keep_inline_change(
+    pub fn resolve_inline_change(
         &mut self,
         index: usize,
         change_id: Option<u64>,
         document: Option<u64>,
+        resolution: ChangeCardState,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.change_card_states.contains_key(&index) {
@@ -577,36 +542,22 @@ impl TimelineView {
         let Some(change_id) = change_id else {
             return false;
         };
-        let cb = self.timeline_action_cb.clone();
-        let kept = dispatch_keep_change(cb.as_ref(), change_id, document, cx);
-        if kept {
-            self.change_card_states.insert(index, ChangeCardState::Kept);
-            cx.notify();
-        }
-        kept
-    }
-
-    pub fn undo_inline_change(
-        &mut self,
-        index: usize,
-        change_id: Option<u64>,
-        document: Option<u64>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.change_card_states.contains_key(&index) {
-            return false;
-        }
-        let Some(change_id) = change_id else {
-            return false;
+        let action = match resolution {
+            ChangeCardState::Kept => TimelineAction::KeepChange {
+                change_id,
+                document,
+            },
+            ChangeCardState::Undone => TimelineAction::UndoChange {
+                change_id,
+                document,
+            },
         };
-        let cb = self.timeline_action_cb.clone();
-        let undone = dispatch_undo_change(cb.as_ref(), change_id, document, cx);
-        if undone {
-            self.change_card_states
-                .insert(index, ChangeCardState::Undone);
+        let resolved = self.dispatch_timeline_action(action, cx);
+        if resolved {
+            self.change_card_states.insert(index, resolution);
             cx.notify();
         }
-        undone
+        resolved
     }
 }
 

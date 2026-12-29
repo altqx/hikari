@@ -157,6 +157,16 @@ pub struct Model {
     pub context_tokens: Option<i64>,
 }
 
+impl Model {
+    pub(crate) fn name_or_id(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub id: String,
@@ -395,14 +405,7 @@ pub fn role_id(role: Role) -> &'static str {
 }
 
 pub fn role_from_id(id: &str) -> Option<Role> {
-    match id {
-        "chat" => Some(Role::Chat),
-        "translator" => Some(Role::Translator),
-        "reviewer" => Some(Role::Reviewer),
-        "vision" => Some(Role::Vision),
-        "judge" => Some(Role::Judge),
-        _ => None,
-    }
+    ROLES.into_iter().find(|&role| role_id(role) == id)
 }
 
 pub fn search_service_id(service: SearchService) -> &'static str {
@@ -466,21 +469,9 @@ pub fn error_kind_id(kind: ErrorKind) -> &'static str {
 }
 
 pub fn error_kind_from_id(id: &str) -> Option<ErrorKind> {
-    match id {
-        "noProvider" => Some(ErrorKind::NoProvider),
-        "noModel" => Some(ErrorKind::NoModel),
-        "key" => Some(ErrorKind::Key),
-        "insecureKey" => Some(ErrorKind::InsecureKey),
-        "network" => Some(ErrorKind::Network),
-        "timeout" => Some(ErrorKind::Timeout),
-        "unauthorized" => Some(ErrorKind::Unauthorized),
-        "rateLimited" => Some(ErrorKind::RateLimited),
-        "rejected" => Some(ErrorKind::Rejected),
-        "server" => Some(ErrorKind::Server),
-        "malformed" => Some(ErrorKind::Malformed),
-        "cancelled" => Some(ErrorKind::Cancelled),
-        _ => None,
-    }
+    ALL_ERROR_KINDS
+        .into_iter()
+        .find(|&kind| error_kind_id(kind) == id)
 }
 
 pub fn preset_provider(preset: Preset, id: impl Into<String>, name: impl Into<String>) -> Provider {
@@ -927,11 +918,11 @@ impl<K: KeyStore> SearchKeys<K> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct MemoryConfigs {
+    pub(crate) struct MemoryConfigs {
         stored: Config,
         saves: usize,
         fail_save: bool,
@@ -953,7 +944,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct FakeKeys {
+    pub(crate) struct FakeKeys {
         keys: HashMap<String, String>,
         fail_with: Option<KeyError>,
         reads: usize,

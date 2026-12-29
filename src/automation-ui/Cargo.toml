@@ -35,7 +35,6 @@ hikari-tools = { path = "../tools" }
 hikari-theme.workspace = true
 serde_json.workspace = true
 sha1_smol.workspace = true
-unicode-segmentation.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

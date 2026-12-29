@@ -1,5 +1,7 @@
+mod common;
 mod karaoke_support;
 
+use common::{helper_path, include_dir};
 use hikari_ass::load_ass;
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, PreviewRun, RunOutcome, TemplaterRun,
@@ -9,9 +11,7 @@ use hikari_automation::{
 use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_lua_protocol::{HostService, MacroSnapshot};
 use hikari_subtitle::LineId;
-use karaoke_support::{
-    corpus_dir, fake_measure_reply, helper_path, include_dir, line_text, load_ass_file,
-};
+use karaoke_support::{corpus_dir, fake_measure_reply, line_text, load_ass_file};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;

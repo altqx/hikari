@@ -9,10 +9,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_settings::{
-    ClashAction as SavedClashAction, ClashChoice, Tier, WindowId, ids, remember_save_tier,
-    remembered_save_tier,
-};
+use hikari_settings::{ClashAction as SavedClashAction, ClashChoice, Tier};
 use hikari_shell::controls::{
     Button, ComboBox, ComboTier, ControlColours, LinkButton, Popover, ScrollBar, TextField,
     TierChip, TierSaveButton, ToolButton, rgba, with_tooltip,
@@ -21,8 +18,8 @@ use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
     LocaleChanged, LocaleDirectionExt as _, MenuItem, NoticeSeverity, PANEL_CONTENT_PADDING,
-    SettingsHandle, WorkspaceHandle, open_clash_review, panel_padding_px, program_direction,
-    show_context_menu, show_dialog, update_context_menu,
+    WorkspaceHandle, open_clash_review, panel_padding_px, program_direction, record_bounds,
+    remember_tier, remembered_tier, show_context_menu, show_dialog, tr, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
 use hikari_theme::UiFontStyled as _;
@@ -38,28 +35,8 @@ const GAP: f32 = 8.0;
 
 pub(crate) type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-pub(crate) fn remembered_tier(bucket: &str, cx: &App) -> Tier {
-    cx.try_global::<SettingsHandle>()
-        .and_then(|settings| {
-            let rows = (settings.0.read(cx)).list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-            remembered_save_tier(&rows, bucket)
-        })
-        .unwrap_or(Tier::Project)
-}
-
-pub(crate) fn remember_tier(bucket: &str, tier: Tier, cx: &mut App) {
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    settings.update(cx, |settings, cx| {
-        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-        let rows = remember_save_tier(rows, bucket, tier);
-        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
-    });
-}
-
 pub(crate) fn text(key: &str, cx: &App) -> SharedString {
-    crate::with_app_i18n(cx, |rt| rt.get(key).into_owned().into())
+    tr(cx, key)
 }
 
 pub(crate) fn text_with(key: &str, arg: impl Into<FluentValue<'static>>, cx: &App) -> SharedString {
@@ -72,13 +49,6 @@ pub(crate) fn count_text(key: &str, count: usize, cx: &App) -> SharedString {
     let mut args = FluentArgs::new();
     args.set("count", count as i64);
     crate::with_app_i18n(cx, |rt| rt.format(key, &args).into())
-}
-
-pub(crate) fn record_bounds(cell: &BoundsCell) -> impl IntoElement + use<> {
-    let cell = cell.clone();
-    canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
-        .absolute()
-        .inset_0()
 }
 
 struct Naming {
@@ -405,16 +375,8 @@ impl ShiftPresetBar {
             .message(question)
             .severity(NoticeSeverity::Warning)
             .buttons(vec![
-                DialogButton {
-                    id: "delete".into(),
-                    label_ftl: "time-shift-delete".into(),
-                    role: DialogButtonRole::Danger,
-                },
-                DialogButton {
-                    id: "cancel".into(),
-                    label_ftl: "time-shift-cancel".into(),
-                    role: DialogButtonRole::Cancel,
-                },
+                DialogButton::new("delete", "time-shift-delete", DialogButtonRole::Danger),
+                DialogButton::new("cancel", "time-shift-cancel", DialogButtonRole::Cancel),
             ])
             .default_button("cancel")
             .on_close(move |button, cx| {

@@ -6,8 +6,7 @@ use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_video::{ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt};
 use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, WindowDocumentChanged, WorkspaceChanged,
-    WorkspaceHandle,
+    CommandError, CommandRegistry, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle,
 };
 use hikari_workspace::{
     AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, association_load,
@@ -17,7 +16,9 @@ use serde_json::{Value, json};
 
 use crate::audio_wiring::main_dock;
 use crate::lifecycle::hss_video::with_files_on_this_computer;
-use crate::media_commands::{open_audio_with_track, open_keyframes, open_timecodes_path};
+use crate::media_commands::{
+    native_separators, open_audio_with_track, open_keyframes, open_timecodes_path, translate_args,
+};
 use crate::media_tabs::{is_dummy_media, seek_shown_video, window_showing};
 use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
 use crate::video_open::{VideoAudio, open_video_with_track_then};
@@ -112,14 +113,6 @@ pub(crate) fn is_offered_media(document: DocumentId, cx: &App) -> bool {
     cx.global::<PendingOffers>().0.contains_key(&document)
 }
 
-fn native_separators(path: &str) -> String {
-    if cfg!(windows) {
-        path.replace('/', "\\")
-    } else {
-        path.to_owned()
-    }
-}
-
 fn active_document(cx: &App) -> Option<DocumentId> {
     cx.try_global::<WorkspaceHandle>()?
         .0
@@ -163,14 +156,11 @@ pub(crate) fn withdraw_offer(cx: &mut App) {
 
 fn offer_prompt(offer: &AssociationOffer, cx: &App) -> AssociationOfferPrompt {
     let tr = |id: &str, arg: Option<&str>| -> String {
-        let Some(i18n) = cx.try_global::<I18nHandle>() else {
-            return String::new();
-        };
         let mut args = FluentArgs::new();
         if let Some(arg) = arg {
             args.set("arg1", arg.to_owned());
         }
-        i18n.0.read(cx).runtime().format(id, &args)
+        translate_args(id, &args, cx).into()
     };
     let mut text = String::new();
     if offer.associated() {

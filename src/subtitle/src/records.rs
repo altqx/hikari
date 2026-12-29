@@ -1,5 +1,5 @@
 use crate::chunked::Chunked;
-use crate::line::Line;
+use crate::line::{Line, LineFields};
 pub use libhss::types::{
     Extradata, ExtradataEntry, FormatRecord, OpaqueRecord, PropertyRecord, SectionKind, SourceSpan,
     StyleRecord, TextEncoding,
@@ -15,6 +15,18 @@ pub enum Record<L = Line> {
     Property(Box<PropertyRecord>),
     Format(Box<FormatRecord>),
     Opaque(OpaqueRecord),
+}
+
+impl<L: LineFields> Record<L> {
+    pub fn span(&self) -> SourceSpan {
+        match self {
+            Record::Line(line) => line.span(),
+            Record::Style(r) => r.span,
+            Record::Property(r) => r.span,
+            Record::Format(r) => r.span,
+            Record::Opaque(r) => r.span,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

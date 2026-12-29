@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
 use gpui::{App, SharedString};
-use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::I18nHandle;
+use hikari_i18n::FluentArgs;
+pub(crate) use hikari_shell::tr as tr_cx;
+use hikari_shell::with_i18n;
 
 pub mod agent_panel;
 pub mod commands;
@@ -21,24 +22,8 @@ pub mod settings_page;
 mod translation_run;
 mod widgets;
 
-thread_local! {
-    static BUNDLED_I18N: I18n = I18n::bundled();
-}
-
-pub(crate) fn tr_cx(cx: &App, id: &str) -> SharedString {
-    if let Some(handle) = cx.try_global::<I18nHandle>() {
-        SharedString::from(handle.0.read(cx).runtime().get(id).into_owned())
-    } else {
-        BUNDLED_I18N.with(|i18n| SharedString::from(i18n.get(id).into_owned()))
-    }
-}
-
 pub(crate) fn tr_fmt_cx(cx: &App, id: &str, args: &FluentArgs<'_>) -> SharedString {
-    if let Some(handle) = cx.try_global::<I18nHandle>() {
-        SharedString::from(handle.0.read(cx).runtime().format(id, args))
-    } else {
-        BUNDLED_I18N.with(|i18n| SharedString::from(i18n.format(id, args)))
-    }
+    with_i18n(cx, |i18n| i18n.format(id, args)).into()
 }
 
 pub use agent_panel::{

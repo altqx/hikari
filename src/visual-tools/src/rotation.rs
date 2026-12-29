@@ -1,18 +1,19 @@
 use hikari_cmath_sys::ExactMaths;
 use std::cell::Cell;
 
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::Line;
 
-use crate::script::{end_ms, start_ms};
+use crate::line_edit::{LineEdit, LineEditTool};
+use crate::script::start_ms;
 use crate::tools::{
     Family, NamedHandle, Overlay, OverlayLine, OverlayPolygon, Pointer, PointerKind, PointerShape,
-    ToolNotice, ToolOption, ToolValue, ValueEdit, VisualHost, VisualTool, family_info, parse_value,
-    unit_of,
+    ToolNotice, ToolOption, ToolValue, ValueEdit, VisualHost, VisualTool, parse_value,
+    set_toggles_from_bits, toggles_to_bits, unit_of,
 };
 use crate::transform::{
-    Context, FindData, TagFind, TagPattern, atof, calc_move_pos, change_clip_rotation_z,
-    change_org, draw_rect, edits_translation, getfloat3, line_position, line_style, line_text,
-    mouse, move_text, posn_scale, rotate_z, several_lines, to_double, utf16_to_byte_index,
+    Context, FindData, TagPattern, atof, calc_move_pos, change_clip_rotation_z, change_org,
+    draw_rect, getfloat3, line_position, line_style, mouse, move_text, posn_scale, rotate_z,
+    to_double, utf16_to_byte_index,
 };
 use crate::view::{PointF, VideoView};
 
@@ -25,24 +26,11 @@ fn turn(degrees: f64) -> f32 {
     (if t < 0.0 { t + 360.0 } else { t }) as f32
 }
 
-fn in_pos(p: PointF, coeff_w: f32, coeff_h: f32, zm: PointF, zs: PointF) -> PointF {
+fn org_offset(org: PointF, last_org: PointF, view: &VideoView) -> PointF {
+    let zs = view.zoom_scale();
     PointF::new(
-        ((p.x / coeff_w) - zm.x) * zs.x,
-        ((p.y / coeff_h) - zm.y) * zs.y,
-    )
-}
-
-fn out_pos(p: PointF, coeff_w: f32, coeff_h: f32, zm: PointF, zs: PointF) -> PointF {
-    PointF::new(
-        ((p.x / zs.x) + zm.x) * coeff_w,
-        ((p.y / zs.y) + zm.y) * coeff_h,
-    )
-}
-
-fn org_offset(org: PointF, last_org: PointF, coeff_w: f32, coeff_h: f32, zs: PointF) -> PointF {
-    PointF::new(
-        ((org.x - last_org.x) / zs.x) * coeff_w,
-        ((org.y - last_org.y) / zs.y) * coeff_h,
+        ((org.x - last_org.x) / zs.x) * view.coeff_w(),
+        ((org.y - last_org.y) / zs.y) * view.coeff_h(),
     )
 }
 
@@ -73,23 +61,9 @@ static Z_ITEMS: [ItemInfo; 3] = [
 #[derive(Clone, Debug)]
 pub struct RotationZTool {
     toggle: [bool; 3],
-    coeff_w: f32,
-    coeff_h: f32,
-    zoom_move: PointF,
-    zoom_scale: PointF,
-    from: Cell<PointF>,
-    to: Cell<PointF>,
+    view: VideoView,
+    edit: LineEdit,
     lastmove: PointF,
-    move_values: Cell<[f64; 7]>,
-    oldtime: Cell<i32>,
-    start: i32,
-    end: i32,
-    replace_tags_in_cursor_position: bool,
-    current_line_text: String,
-    find: TagFind,
-    editor_text: String,
-    editor_is_translation: bool,
-    editing: Option<LineId>,
     is_org: bool,
     org: Cell<PointF>,
     last_org: PointF,
@@ -111,23 +85,9 @@ impl Default for RotationZTool {
     fn default() -> Self {
         Self {
             toggle: [false, false, false],
-            coeff_w: 1.0,
-            coeff_h: 1.0,
-            zoom_move: PointF::new(0.0, 0.0),
-            zoom_scale: PointF::new(1.0, 1.0),
-            from: Cell::new(PointF::default()),
-            to: Cell::new(PointF::default()),
+            view: VideoView::default(),
+            edit: LineEdit::default(),
             lastmove: PointF::default(),
-            move_values: Cell::new([0.0; 7]),
-            oldtime: Cell::new(0),
-            start: 0,
-            end: 0,
-            replace_tags_in_cursor_position: true,
-            current_line_text: String::new(),
-            find: TagFind::default(),
-            editor_text: String::new(),
-            editor_is_translation: false,
-            editing: None,
             is_org: false,
             org: Cell::new(PointF::default()),
             last_org: PointF::default(),
@@ -153,19 +113,11 @@ impl RotationZTool {
     }
 
     pub fn toggled(&self) -> i32 {
-        let mut result = 0;
-        for (i, &on) in self.toggle.iter().enumerate() {
-            if on {
-                result |= 1 << i;
-            }
-        }
-        result
+        toggles_to_bits(&self.toggle)
     }
 
     pub fn set_toggled(&mut self, bits: i32, host: Option<&mut dyn VisualHost>) {
-        for (i, slot) in self.toggle.iter_mut().enumerate() {
-            *slot = (bits & (1 << i)) != 0;
-        }
+        set_toggles_from_bits(&mut self.toggle, bits);
         if let Some(h) = host {
             let tv = self.toggled();
             self.change_tool(tv, false, h);
@@ -176,18 +128,11 @@ impl RotationZTool {
         self.org.get()
     }
 
-    fn take_view(&mut self, view: &VideoView) {
-        self.coeff_w = view.coeff_w();
-        self.coeff_h = view.coeff_h();
-        self.zoom_move = view.zoom_move();
-        self.zoom_scale = view.zoom_scale();
-    }
-
     fn change_tool(&mut self, tool: i32, block_set_cur_visual: bool, host: &mut dyn VisualHost) {
         let two_points_tool = (tool & 1) != 0;
         let old_change_all = self.change_all_tags;
         self.change_all_tags = (tool & 2) != 0;
-        self.replace_tags_in_cursor_position = !self.change_all_tags;
+        self.edit.replace_tags_in_cursor_position = !self.change_all_tags;
         self.preserve_proportions = (tool & 4) != 0;
         let two_points_changed = two_points_tool != self.has_two_points;
         if two_points_changed {
@@ -206,40 +151,34 @@ impl RotationZTool {
 
     fn set_cur_visual(&mut self, host: &mut dyn VisualHost) {
         let ctx = Context::from_host(host, true);
-        let mut mv = self.move_values.get();
+        let mut mv = self.edit.move_values.get();
         let mut linepos = posn_scale(
             &ctx,
-            &mut self.find,
-            !self.replace_tags_in_cursor_position,
+            &mut self.edit.find,
+            !self.edit.replace_tags_in_cursor_position,
             None,
             None,
             Some(&mut mv),
         );
         if mv[6] > 3.0 {
-            linepos = calc_move_pos(&ctx, &mut mv, self.start, self.end);
+            linepos = calc_move_pos(&ctx, &mut mv, self.edit.start, self.edit.end);
         }
-        self.move_values.set(mv);
-        let from = in_pos(
-            linepos,
-            self.coeff_w,
-            self.coeff_h,
-            self.zoom_move,
-            self.zoom_scale,
-        );
-        self.from.set(from);
+        self.edit.move_values.set(mv);
+        let from = self.view.script_to_view(linepos);
+        self.edit.from.set(from);
         let lastfrz = f64::from(self.lastmove.y);
         self.lastmove = PointF::new(0.0, 0.0);
-        let search_text = if self.current_line_text.is_empty() {
+        let search_text = if self.edit.current_line_text.is_empty() {
             ctx.editor_text.as_str()
         } else {
-            self.current_line_text.as_str()
+            self.edit.current_line_text.as_str()
         };
-        if self.find.find_tag(
+        if self.edit.find.find_tag(
             TagPattern::FrzOpt,
             search_text,
             i32::from(self.change_all_tags),
         ) {
-            let result = self.find.get_double().unwrap_or(0.0);
+            let result = self.edit.find.get_double().unwrap_or(0.0);
             self.lastmove.y = result as f32;
             self.lastmove.x += self.lastmove.y;
         } else {
@@ -251,128 +190,19 @@ impl RotationZTool {
             self.lastmove.y = result as f32;
             self.lastmove.x += self.lastmove.y;
         }
-        let org = if self.find.find_tag(TagPattern::OrgOpen, search_text, 0)
-            && let Some((orx, ory)) = self.find.get_two_value_double()
+        let org = if self.edit.find.find_tag(TagPattern::OrgOpen, search_text, 0)
+            && let Some((orx, ory)) = self.edit.find.get_two_value_double()
         {
-            in_pos(
-                PointF::new(orx as f32, ory as f32),
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            )
+            self.view
+                .script_to_view(PointF::new(orx as f32, ory as f32))
         } else {
             from
         };
         self.org.set(org);
-        self.to.set(org);
+        self.edit.to.set(org);
         if self.has_two_points && (lastfrz - f64::from(self.lastmove.y)).abs() > 0.01 {
             self.visibility = [false, false];
         }
-    }
-
-    fn begin_edit(&mut self, host: &mut dyn VisualHost) -> bool {
-        if host.gesture().is_some() {
-            return true;
-        }
-        let targets = host.batch_targets();
-        if targets.is_empty() {
-            return false;
-        }
-        if host
-            .begin_gesture(
-                targets.clone(),
-                family_info(Family::RotationZ).history.to_owned(),
-            )
-            .is_err()
-        {
-            return false;
-        }
-        let several = several_lines(&targets, host.active_line());
-        self.find.set_several_lines(several);
-        self.editing = None;
-        if !several {
-            let ctx = Context::from_host(host, true);
-            self.editing = Some(targets[0]);
-            self.editor_text = ctx.editor_text;
-            self.editor_is_translation = ctx.editor_is_translation;
-            let (sel_from, sel_to) = host.editor_selection();
-            self.find.set_selection(sel_from as isize, sel_to as isize);
-        }
-        true
-    }
-
-    fn finish_edit(&mut self, host: &mut dyn VisualHost) -> bool {
-        if let Some(g) = host.gesture()
-            && !g.changes_any_line()
-        {
-            host.cancel_gesture();
-        }
-        let committed = host.gesture().is_none() || host.commit_gesture().is_ok();
-        self.editing = None;
-        if !committed {
-            self.reset(host);
-        }
-        committed
-    }
-
-    fn set_visual(&mut self, dummy: bool, host: &mut dyn VisualHost) {
-        if host.gesture().is_none() {
-            return;
-        }
-        if self.editing.is_none() {
-            let mut updates = Vec::new();
-            let mut notices = Vec::new();
-            {
-                let ctx = Context::from_host(host, true);
-                let g = host.gesture().unwrap();
-                let targets = g.targets().to_vec();
-                let mut log = |n: ToolNotice| notices.push(n);
-                for id in targets {
-                    let Some(line) = g.before(id) else {
-                        continue;
-                    };
-                    let mut txt = line_text(ctx.document, line);
-                    self.change_visual_line(&mut txt, line, &ctx, &mut log);
-                    let tl = edits_translation(ctx.document, line);
-                    updates.push((id, txt.into_bytes(), tl));
-                }
-            }
-            for n in notices {
-                host.log(n);
-            }
-            if let Some(g) = host.gesture_mut() {
-                for (id, bytes, tl) in updates {
-                    g.stage(id, bytes, tl);
-                }
-            }
-            if !dummy {
-                let _ = self.finish_edit(host);
-            }
-        } else if dummy {
-            let mut txt = if self.replace_tags_in_cursor_position {
-                self.editor_text.clone()
-            } else {
-                self.current_line_text.clone()
-            };
-            let pos = self.change_visual_editor(&mut txt);
-            self.editor_text = txt.clone();
-            self.find.set_selection(pos.0, pos.0);
-            let editing_id = self.editing.unwrap();
-            let tl = self.editor_is_translation;
-            if let Some(g) = host.gesture_mut() {
-                g.stage(editing_id, txt.into_bytes(), tl);
-            }
-        } else {
-            let written = self.editor_text.clone();
-            let (sel_from, sel_to) = self.find.selection();
-            if self.finish_edit(host) {
-                self.current_line_text = written;
-                self.find.set_selection(sel_from, sel_to);
-                host.set_editor_selection(sel_from.max(0) as usize, sel_to.max(0) as usize);
-            }
-        }
-        host.tool_changed();
     }
 
     fn current_angle(&self) -> f32 {
@@ -385,10 +215,16 @@ impl RotationZTool {
             -a + 180.0
         } else {
             let org = self.org.get();
-            let to = self.to.get();
+            let to = self.edit.to.get();
             self.lastmove.x - (org.y - to.y).exact_atan2(org.x - to.x) * DEGREES
         };
         (angle + 360.0) % 360.0
+    }
+}
+
+impl LineEditTool for RotationZTool {
+    fn line_edit(&mut self) -> &mut LineEdit {
+        &mut self.edit
     }
 
     fn change_visual_line(
@@ -406,14 +242,8 @@ impl RotationZTool {
             return;
         }
         if self.is_org {
-            let d = org_offset(
-                self.org.get(),
-                self.last_org,
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_scale,
-            );
-            change_org(ctx, &mut self.find, text, dial, d.x, d.y, log);
+            let d = org_offset(self.org.get(), self.last_org, &self.view);
+            change_org(ctx, &mut self.edit.find, text, dial, d.x, d.y, log);
             return;
         }
         let angle = self.current_angle();
@@ -422,22 +252,19 @@ impl RotationZTool {
                 let pos_rotation_angle = self.last_angle - angle;
                 let lp = line_position(ctx, dial, log);
                 let mut pos = lp.pos;
-                let mut orgpivot = out_pos(
-                    self.org.get(),
-                    self.coeff_w,
-                    self.coeff_h,
-                    self.zoom_move,
-                    self.zoom_scale,
-                );
-                if self.find.find_tag(TagPattern::OrgOpen, &ctx.editor_text, 0)
-                    && let Some((orx, ory)) = self.find.get_two_value_double()
+                let mut orgpivot = self.view.view_to_script(self.org.get());
+                if self
+                    .edit
+                    .find
+                    .find_tag(TagPattern::OrgOpen, &ctx.editor_text, 0)
+                    && let Some((orx, ory)) = self.edit.find.get_two_value_double()
                 {
                     orgpivot = PointF::new(orx as f32, ory as f32);
                 }
                 let s = (pos_rotation_angle * RAD).exact_sin();
                 let c = (pos_rotation_angle * RAD).exact_cos();
                 pos = rotate_z(pos, s, c, orgpivot);
-                let mv = self.move_values.get();
+                let mv = self.edit.move_values.get();
                 let mut posstr = if mv[6] > 2.0
                     && let Some(ref active) = ctx.active
                 {
@@ -451,12 +278,12 @@ impl RotationZTool {
                 let at = utf16_to_byte_index(text, lp.text_x.max(0) as usize);
                 let end = utf16_to_byte_index(text, (lp.text_x + lp.text_y).max(0) as usize);
                 text.replace_range(at..end, &posstr);
-                change_clip_rotation_z(&mut self.find, text, orgpivot, s, c);
+                change_clip_rotation_z(&mut self.edit.find, text, orgpivot, s, c);
             }
             let last_angle = self.last_angle;
             let mut isfirst = self.isfirst;
             let mut lastmove_y = self.lastmove.y;
-            self.find.replace_all(
+            self.edit.find.replace_all(
                 TagPattern::NumberTag("frz"),
                 "frz",
                 text,
@@ -481,8 +308,8 @@ impl RotationZTool {
         } else {
             self.lastmove.y = angle;
             let tag = format!("\\frz{}", getfloat3(angle));
-            self.find.find_tag(TagPattern::FrzOpt, text, 1);
-            self.find.replace(&tag, text);
+            self.edit.find.find_tag(TagPattern::FrzOpt, text, 1);
+            self.edit.find.replace(&tag, text);
         }
     }
 
@@ -495,24 +322,18 @@ impl RotationZTool {
             return (0, 0);
         }
         if self.is_org {
-            self.find.find_tag(TagPattern::OrgClosed, text, 1);
-            let o = out_pos(
-                self.org.get(),
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            );
+            self.edit.find.find_tag(TagPattern::OrgClosed, text, 1);
+            let o = self.view.view_to_script(self.org.get());
             let tag = format!("\\org({},{})", getfloat3(o.x), getfloat3(o.y));
-            self.find.replace(&tag, text);
-            return self.find.position_in_text();
+            self.edit.find.replace(&tag, text);
+            return self.edit.find.position_in_text();
         }
         let angle = self.current_angle();
         if self.change_all_tags {
             let last_angle = self.last_angle;
             let mut isfirst = self.isfirst;
             let mut lastmove_y = self.lastmove.y;
-            self.find.replace_all(
+            self.edit.find.replace_all(
                 TagPattern::NumberTag("frz"),
                 "frz",
                 text,
@@ -533,14 +354,14 @@ impl RotationZTool {
             );
             self.isfirst = isfirst;
             self.lastmove.y = lastmove_y;
-            self.find.find_tag(TagPattern::FrzOpt, text, 0);
+            self.edit.find.find_tag(TagPattern::FrzOpt, text, 0);
         } else {
             self.lastmove.y = angle;
             let tag = format!("\\frz{}", getfloat3(angle));
-            self.find.find_tag(TagPattern::FrzOpt, text, 0);
-            self.find.replace(&tag, text);
+            self.edit.find.find_tag(TagPattern::FrzOpt, text, 0);
+            self.edit.find.replace(&tag, text);
         }
-        self.find.position_in_text()
+        self.edit.find.position_in_text()
     }
 }
 
@@ -565,20 +386,8 @@ impl VisualTool for RotationZTool {
             self.is_org = false;
         }
         self.typed_angle = None;
-        let view = host.view().clone();
-        self.take_view(&view);
-        {
-            let ctx = Context::from_host(host, true);
-            if let Some(ref active) = ctx.active {
-                self.start = start_ms(active);
-                self.end = end_ms(active);
-            }
-            self.current_line_text = ctx.editor_text;
-        }
-        self.find
-            .set_several_lines(several_lines(&host.batch_targets(), host.active_line()));
-        let (sel_from, sel_to) = host.editor_selection();
-        self.find.set_selection(sel_from as isize, sel_to as isize);
+        self.view = host.view().clone();
+        self.edit.reload(host);
         let tv = self.toggled();
         self.change_tool(tv, true, host);
         self.set_cur_visual(host);
@@ -589,8 +398,7 @@ impl VisualTool for RotationZTool {
         if event.kind == PointerKind::Wheel {
             return;
         }
-        let view = host.view().clone();
-        self.take_view(&view);
+        self.view = host.view().clone();
         let e = mouse(event);
         let x = e.x as f32;
         let y = e.y as f32;
@@ -602,7 +410,7 @@ impl VisualTool for RotationZTool {
         if e.button_up {
             self.set_visual(false, host);
             let org = self.org.get();
-            self.to.set(org);
+            self.edit.to.set(org);
             if self.is_org {
                 self.lastmove.x = (org.y - y).exact_atan2(org.x - x) * DEGREES;
                 self.lastmove.x += self.lastmove.y;
@@ -689,7 +497,7 @@ impl VisualTool for RotationZTool {
                     self.set_visual(true, host);
                     return;
                 }
-                self.to.set(PointF::new(x, y));
+                self.edit.to.set(PointF::new(x, y));
                 self.set_visual(true, host);
             }
         }
@@ -732,31 +540,9 @@ impl VisualTool for RotationZTool {
             }
             return out;
         }
-        let time = host.video_time_ms() as i32;
-        let mut mv = self.move_values.get();
-        if time != self.oldtime.get() && mv[6] > 3.0 {
-            let no_org = self.org.get() == self.from.get();
-            let ctx = Context::from_host(host, true);
-            let f = calc_move_pos(&ctx, &mut mv, self.start, self.end);
-            self.move_values.set(mv);
-            let f = in_pos(
-                f,
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            );
-            self.from.set(f);
-            self.to.set(f);
-            if no_org {
-                self.org.set(f);
-            } else {
-                self.to.set(self.org.get());
-            }
-        }
-        self.oldtime.set(time);
+        self.edit.follow_move(host, &self.view, &self.org);
         let org = self.org.get();
-        let from = self.from.get();
+        let from = self.edit.from.get();
         let dx = (org.x - from.x).abs();
         let dy = (org.y - from.y).abs();
         let radius = (dx * dx + dy * dy).sqrt() + 40.0 * u;
@@ -859,7 +645,7 @@ impl VisualTool for RotationZTool {
         });
         out.lines.push(OverlayLine {
             from: org,
-            to: self.to.get(),
+            to: self.edit.to.get(),
             width: 2.0,
             argb: border,
         });
@@ -868,13 +654,7 @@ impl VisualTool for RotationZTool {
     }
 
     fn values(&self, _host: &dyn VisualHost) -> Vec<ToolValue> {
-        let o = out_pos(
-            self.org.get(),
-            self.coeff_w,
-            self.coeff_h,
-            self.zoom_move,
-            self.zoom_scale,
-        );
+        let o = self.view.view_to_script(self.org.get());
         vec![
             ToolValue {
                 name: "frz".to_owned(),
@@ -908,8 +688,7 @@ impl VisualTool for RotationZTool {
         let Some(value) = parse_value(text) else {
             return false;
         };
-        let view = host.view().clone();
-        self.take_view(&view);
+        self.view = host.view().clone();
         let first = host.gesture().is_none();
         if !self.begin_edit(host) {
             return false;
@@ -928,25 +707,13 @@ impl VisualTool for RotationZTool {
                 self.is_org = true;
                 self.last_org = self.org.get();
             }
-            let mut o = out_pos(
-                self.org.get(),
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            );
+            let mut o = self.view.view_to_script(self.org.get());
             if name == "orgx" {
                 o.x = value as f32;
             } else {
                 o.y = value as f32;
             }
-            self.org.set(in_pos(
-                o,
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            ));
+            self.org.set(self.view.script_to_view(o));
         }
         self.set_visual(true, host);
         if edit == ValueEdit::Sample {
@@ -957,7 +724,7 @@ impl VisualTool for RotationZTool {
         let before = host.session().map_or(0, |s| s.revision());
         self.set_visual(false, host);
         self.typed_angle = None;
-        self.to.set(self.org.get());
+        self.edit.to.set(self.org.get());
         self.is_org = false;
         if host.batch_targets().len() > 1 {
             let points = self.visibility;
@@ -1005,24 +772,10 @@ impl VisualTool for RotationZTool {
 #[derive(Clone, Debug)]
 pub struct RotationXYTool {
     toggled: i32,
-    coeff_w: f32,
-    coeff_h: f32,
-    zoom_move: PointF,
-    zoom_scale: PointF,
-    from: Cell<PointF>,
-    to: Cell<PointF>,
+    view: VideoView,
+    edit: LineEdit,
     firstmove: PointF,
     lastmove: PointF,
-    move_values: Cell<[f64; 7]>,
-    oldtime: Cell<i32>,
-    start: i32,
-    end: i32,
-    replace_tags_in_cursor_position: bool,
-    current_line_text: String,
-    find: TagFind,
-    editor_text: String,
-    editor_is_translation: bool,
-    editing: Option<LineId>,
     is_org: bool,
     angle: PointF,
     old_angle: PointF,
@@ -1041,24 +794,10 @@ impl Default for RotationXYTool {
     fn default() -> Self {
         Self {
             toggled: -1,
-            coeff_w: 1.0,
-            coeff_h: 1.0,
-            zoom_move: PointF::new(0.0, 0.0),
-            zoom_scale: PointF::new(1.0, 1.0),
-            from: Cell::new(PointF::default()),
-            to: Cell::new(PointF::default()),
+            view: VideoView::default(),
+            edit: LineEdit::default(),
             firstmove: PointF::default(),
             lastmove: PointF::default(),
-            move_values: Cell::new([0.0; 7]),
-            oldtime: Cell::new(0),
-            start: 0,
-            end: 0,
-            replace_tags_in_cursor_position: true,
-            current_line_text: String::new(),
-            find: TagFind::default(),
-            editor_text: String::new(),
-            editor_is_translation: false,
-            editing: None,
             is_org: false,
             angle: PointF::default(),
             old_angle: PointF::default(),
@@ -1094,17 +833,10 @@ impl RotationXYTool {
         self.org.get()
     }
 
-    fn take_view(&mut self, view: &VideoView) {
-        self.coeff_w = view.coeff_w();
-        self.coeff_h = view.coeff_h();
-        self.zoom_move = view.zoom_move();
-        self.zoom_scale = view.zoom_scale();
-    }
-
     fn change_tool(&mut self, tool: i32, block_set_cur_visual: bool, host: &mut dyn VisualHost) {
         let old_change_all = self.change_all_tags;
         self.change_all_tags = tool == 0;
-        self.replace_tags_in_cursor_position = !self.change_all_tags;
+        self.edit.replace_tags_in_cursor_position = !self.change_all_tags;
         if old_change_all != self.change_all_tags {
             if !block_set_cur_visual {
                 self.set_cur_visual(host);
@@ -1115,51 +847,48 @@ impl RotationXYTool {
 
     fn set_cur_visual(&mut self, host: &mut dyn VisualHost) {
         let ctx = Context::from_host(host, true);
-        let mut mv = self.move_values.get();
+        let mut mv = self.edit.move_values.get();
         let mut linepos = posn_scale(
             &ctx,
-            &mut self.find,
-            !self.replace_tags_in_cursor_position,
+            &mut self.edit.find,
+            !self.edit.replace_tags_in_cursor_position,
             None,
             Some(&mut self.an),
             Some(&mut mv),
         );
         if mv[6] > 3.0 {
-            linepos = calc_move_pos(&ctx, &mut mv, self.start, self.end);
+            linepos = calc_move_pos(&ctx, &mut mv, self.edit.start, self.edit.end);
         }
-        self.move_values.set(mv);
-        let from = in_pos(
-            linepos,
-            self.coeff_w,
-            self.coeff_h,
-            self.zoom_move,
-            self.zoom_scale,
-        );
-        self.from.set(from);
-        self.to.set(from);
+        self.edit.move_values.set(mv);
+        let from = self.view.script_to_view(linepos);
+        self.edit.from.set(from);
+        self.edit.to.set(from);
         self.old_angle = PointF::new(0.0, 0.0);
-        let text = if self.current_line_text.is_empty() {
+        let text = if self.edit.current_line_text.is_empty() {
             ctx.editor_text.as_str()
         } else {
-            self.current_line_text.as_str()
+            self.edit.current_line_text.as_str()
         };
         let mode = i32::from(self.change_all_tags);
-        if self.find.find_tag(TagPattern::NumberTag("frx"), text, mode) {
-            self.old_angle.y = self.find.get_double().unwrap_or(0.0) as f32;
-        }
-        if self.find.find_tag(TagPattern::NumberTag("fry"), text, mode) {
-            self.old_angle.x = self.find.get_double().unwrap_or(0.0) as f32;
-        }
-        let org = if self.find.find_tag(TagPattern::OrgOpen, text, 0)
-            && let Some((orx, ory)) = self.find.get_two_value_double()
+        if self
+            .edit
+            .find
+            .find_tag(TagPattern::NumberTag("frx"), text, mode)
         {
-            in_pos(
-                PointF::new(orx as f32, ory as f32),
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            )
+            self.old_angle.y = self.edit.find.get_double().unwrap_or(0.0) as f32;
+        }
+        if self
+            .edit
+            .find
+            .find_tag(TagPattern::NumberTag("fry"), text, mode)
+        {
+            self.old_angle.x = self.edit.find.get_double().unwrap_or(0.0) as f32;
+        }
+        let org = if self.edit.find.find_tag(TagPattern::OrgOpen, text, 0)
+            && let Some((orx, ory)) = self.edit.find.get_two_value_double()
+        {
+            self.view
+                .script_to_view(PointF::new(orx as f32, ory as f32))
         } else {
             from
         };
@@ -1169,108 +898,74 @@ impl RotationXYTool {
         self.lastmove = org;
     }
 
-    fn begin_edit(&mut self, host: &mut dyn VisualHost) -> bool {
-        if host.gesture().is_some() {
-            return true;
-        }
-        let targets = host.batch_targets();
-        if targets.is_empty() {
-            return false;
-        }
-        if host
-            .begin_gesture(
-                targets.clone(),
-                family_info(Family::RotationXY).history.to_owned(),
-            )
-            .is_err()
-        {
-            return false;
-        }
-        let several = several_lines(&targets, host.active_line());
-        self.find.set_several_lines(several);
-        self.editing = None;
-        if !several {
-            let ctx = Context::from_host(host, true);
-            self.editing = Some(targets[0]);
-            self.editor_text = ctx.editor_text;
-            self.editor_is_translation = ctx.editor_is_translation;
-            let (sel_from, sel_to) = host.editor_selection();
-            self.find.set_selection(sel_from as isize, sel_to as isize);
-        }
-        true
-    }
-
-    fn finish_edit(&mut self, host: &mut dyn VisualHost) -> bool {
-        if let Some(g) = host.gesture()
-            && !g.changes_any_line()
-        {
-            host.cancel_gesture();
-        }
-        let committed = host.gesture().is_none() || host.commit_gesture().is_ok();
-        self.editing = None;
-        if !committed {
-            self.reset(host);
-        }
-        committed
-    }
-
-    fn set_visual(&mut self, dummy: bool, host: &mut dyn VisualHost) {
-        if host.gesture().is_none() {
-            return;
-        }
-        if self.editing.is_none() {
-            let mut updates = Vec::new();
-            let mut notices = Vec::new();
-            {
-                let ctx = Context::from_host(host, true);
-                let g = host.gesture().unwrap();
-                let targets = g.targets().to_vec();
-                let mut log = |n: ToolNotice| notices.push(n);
-                for id in targets {
-                    let Some(line) = g.before(id) else {
-                        continue;
-                    };
-                    let mut txt = line_text(ctx.document, line);
-                    self.change_visual_line(&mut txt, line, &ctx, &mut log);
-                    let tl = edits_translation(ctx.document, line);
-                    updates.push((id, txt.into_bytes(), tl));
-                }
-            }
-            for n in notices {
-                host.log(n);
-            }
-            if let Some(g) = host.gesture_mut() {
-                for (id, bytes, tl) in updates {
-                    g.stage(id, bytes, tl);
-                }
-            }
-            if !dummy {
-                let _ = self.finish_edit(host);
-            }
-        } else if dummy {
-            let mut txt = if self.replace_tags_in_cursor_position {
-                self.editor_text.clone()
+    fn write_angles(&mut self, text: &mut String, find_mode: i32) {
+        let to = self.edit.to.get();
+        let firstmove = self.firstmove;
+        let old_angle = self.old_angle;
+        if self.kind != 1 {
+            if self.change_all_tags {
+                let mut angle_x = self.angle.x;
+                self.edit.find.replace_all(
+                    TagPattern::NumberTag("fry"),
+                    "fry",
+                    text,
+                    |data: &FindData, result: &mut String| {
+                        let old = if data.finding.is_empty() {
+                            old_angle.x
+                        } else {
+                            atof(&data.finding) as f32
+                        };
+                        angle_x = ((to.x - firstmove.x) + old + 360.0) % 360.0;
+                        *result = getfloat3(angle_x);
+                    },
+                    true,
+                );
+                self.angle.x = angle_x;
             } else {
-                self.current_line_text.clone()
-            };
-            let pos = self.change_visual_editor(&mut txt);
-            self.editor_text = txt.clone();
-            self.find.set_selection(pos.0, pos.0);
-            let editing_id = self.editing.unwrap();
-            let tl = self.editor_is_translation;
-            if let Some(g) = host.gesture_mut() {
-                g.stage(editing_id, txt.into_bytes(), tl);
-            }
-        } else {
-            let written = self.editor_text.clone();
-            let (sel_from, sel_to) = self.find.selection();
-            if self.finish_edit(host) {
-                self.current_line_text = written;
-                self.find.set_selection(sel_from, sel_to);
-                host.set_editor_selection(sel_from.max(0) as usize, sel_to.max(0) as usize);
+                self.angle.x = ((to.x - firstmove.x) + old_angle.x + 360.0) % 360.0;
+                let tag = format!("\\fry{}", getfloat3(self.angle.x));
+                self.edit
+                    .find
+                    .find_tag(TagPattern::NumberTag("fry"), text, find_mode);
+                self.edit.find.replace(&tag, text);
             }
         }
-        host.tool_changed();
+        if self.kind != 0 {
+            if self.change_all_tags {
+                let mut angle_y = self.angle.y;
+                self.edit.find.replace_all(
+                    TagPattern::NumberTag("frx"),
+                    "frx",
+                    text,
+                    |data: &FindData, result: &mut String| {
+                        let old = if data.finding.is_empty() {
+                            old_angle.y
+                        } else {
+                            atof(&data.finding) as f32
+                        };
+                        let angy = (to.y - firstmove.y) - old;
+                        angle_y = ((-angy) + 360.0) % 360.0;
+                        *result = getfloat3(angle_y);
+                    },
+                    true,
+                );
+                self.angle.y = angle_y;
+            } else {
+                let angy = (to.y - firstmove.y) - old_angle.y;
+                self.angle.y = ((-angy) + 360.0) % 360.0;
+                let tag = format!("\\frx{}", getfloat3(self.angle.y));
+                self.edit
+                    .find
+                    .find_tag(TagPattern::NumberTag("frx"), text, find_mode);
+                self.edit.find.replace(&tag, text);
+            }
+        }
+    }
+}
+
+impl LineEditTool for RotationXYTool {
+    fn line_edit(&mut self) -> &mut LineEdit {
+        &mut self.edit
     }
 
     fn change_visual_line(
@@ -1281,149 +976,26 @@ impl RotationXYTool {
         log: &mut dyn FnMut(ToolNotice),
     ) {
         if self.is_org {
-            let d = org_offset(
-                self.org.get(),
-                self.last_org,
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_scale,
-            );
-            change_org(ctx, &mut self.find, text, dial, d.x, d.y, log);
+            let d = org_offset(self.org.get(), self.last_org, &self.view);
+            change_org(ctx, &mut self.edit.find, text, dial, d.x, d.y, log);
             return;
         }
-        let to = self.to.get();
-        let firstmove = self.firstmove;
-        let old_angle = self.old_angle;
-        if self.kind != 1 {
-            if self.change_all_tags {
-                let mut angle_x = self.angle.x;
-                self.find.replace_all(
-                    TagPattern::NumberTag("fry"),
-                    "fry",
-                    text,
-                    |data: &FindData, result: &mut String| {
-                        let old = if data.finding.is_empty() {
-                            old_angle.x
-                        } else {
-                            atof(&data.finding) as f32
-                        };
-                        angle_x = ((to.x - firstmove.x) + old + 360.0) % 360.0;
-                        *result = getfloat3(angle_x);
-                    },
-                    true,
-                );
-                self.angle.x = angle_x;
-            } else {
-                self.angle.x = ((to.x - firstmove.x) + old_angle.x + 360.0) % 360.0;
-                let tag = format!("\\fry{}", getfloat3(self.angle.x));
-                self.find.find_tag(TagPattern::NumberTag("fry"), text, 1);
-                self.find.replace(&tag, text);
-            }
-        }
-        if self.kind != 0 {
-            if self.change_all_tags {
-                let mut angle_y = self.angle.y;
-                self.find.replace_all(
-                    TagPattern::NumberTag("frx"),
-                    "frx",
-                    text,
-                    |data: &FindData, result: &mut String| {
-                        let old = if data.finding.is_empty() {
-                            old_angle.y
-                        } else {
-                            atof(&data.finding) as f32
-                        };
-                        let angy = (to.y - firstmove.y) - old;
-                        angle_y = ((-angy) + 360.0) % 360.0;
-                        *result = getfloat3(angle_y);
-                    },
-                    true,
-                );
-                self.angle.y = angle_y;
-            } else {
-                let angy = (to.y - firstmove.y) - old_angle.y;
-                self.angle.y = ((-angy) + 360.0) % 360.0;
-                let tag = format!("\\frx{}", getfloat3(self.angle.y));
-                self.find.find_tag(TagPattern::NumberTag("frx"), text, 1);
-                self.find.replace(&tag, text);
-            }
-        }
+        self.write_angles(text, 1);
     }
 
     fn change_visual_editor(&mut self, text: &mut String) -> (isize, isize) {
         if self.is_org {
-            self.find.find_tag(TagPattern::OrgClosed, text, 1);
-            let o = out_pos(
-                self.org.get(),
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            );
+            self.edit.find.find_tag(TagPattern::OrgClosed, text, 1);
+            let o = self.view.view_to_script(self.org.get());
             let tag = format!("\\org({},{})", getfloat3(o.x), getfloat3(o.y));
-            self.find.replace(&tag, text);
-            return self.find.position_in_text();
+            self.edit.find.replace(&tag, text);
+            return self.edit.find.position_in_text();
         }
-        let to = self.to.get();
-        let firstmove = self.firstmove;
-        let old_angle = self.old_angle;
-        if self.kind != 1 {
-            if self.change_all_tags {
-                let mut angle_x = self.angle.x;
-                self.find.replace_all(
-                    TagPattern::NumberTag("fry"),
-                    "fry",
-                    text,
-                    |data: &FindData, result: &mut String| {
-                        let old = if data.finding.is_empty() {
-                            old_angle.x
-                        } else {
-                            atof(&data.finding) as f32
-                        };
-                        angle_x = ((to.x - firstmove.x) + old + 360.0) % 360.0;
-                        *result = getfloat3(angle_x);
-                    },
-                    true,
-                );
-                self.angle.x = angle_x;
-                self.find.find_tag(TagPattern::FrzOpt, text, 0);
-            } else {
-                self.angle.x = ((to.x - firstmove.x) + old_angle.x + 360.0) % 360.0;
-                let tag = format!("\\fry{}", getfloat3(self.angle.x));
-                self.find.find_tag(TagPattern::NumberTag("fry"), text, 0);
-                self.find.replace(&tag, text);
-            }
+        self.write_angles(text, 0);
+        if self.change_all_tags {
+            self.edit.find.find_tag(TagPattern::FrzOpt, text, 0);
         }
-        if self.kind != 0 {
-            if self.change_all_tags {
-                let mut angle_y = self.angle.y;
-                self.find.replace_all(
-                    TagPattern::NumberTag("frx"),
-                    "frx",
-                    text,
-                    |data: &FindData, result: &mut String| {
-                        let old = if data.finding.is_empty() {
-                            old_angle.y
-                        } else {
-                            atof(&data.finding) as f32
-                        };
-                        let angy = (to.y - firstmove.y) - old;
-                        angle_y = ((-angy) + 360.0) % 360.0;
-                        *result = getfloat3(angle_y);
-                    },
-                    true,
-                );
-                self.angle.y = angle_y;
-                self.find.find_tag(TagPattern::FrzOpt, text, 0);
-            } else {
-                let angy = (to.y - firstmove.y) - old_angle.y;
-                self.angle.y = ((-angy) + 360.0) % 360.0;
-                let tag = format!("\\frx{}", getfloat3(self.angle.y));
-                self.find.find_tag(TagPattern::NumberTag("frx"), text, 0);
-                self.find.replace(&tag, text);
-            }
-        }
-        self.find.position_in_text()
+        self.edit.find.position_in_text()
     }
 }
 
@@ -1451,20 +1023,8 @@ impl VisualTool for RotationXYTool {
             self.value_edit = false;
             self.is_org = false;
         }
-        let view = host.view().clone();
-        self.take_view(&view);
-        {
-            let ctx = Context::from_host(host, true);
-            if let Some(ref active) = ctx.active {
-                self.start = start_ms(active);
-                self.end = end_ms(active);
-            }
-            self.current_line_text = ctx.editor_text;
-        }
-        self.find
-            .set_several_lines(several_lines(&host.batch_targets(), host.active_line()));
-        let (sel_from, sel_to) = host.editor_selection();
-        self.find.set_selection(sel_from as isize, sel_to as isize);
+        self.view = host.view().clone();
+        self.edit.reload(host);
         self.change_tool(self.toggled, true, host);
         self.set_cur_visual(host);
         host.tool_changed();
@@ -1474,8 +1034,7 @@ impl VisualTool for RotationXYTool {
         if event.kind == PointerKind::Wheel {
             return;
         }
-        let view = host.view().clone();
-        self.take_view(&view);
+        self.view = host.view().clone();
         let e = mouse(event);
         let x = e.x;
         let y = e.y;
@@ -1528,7 +1087,7 @@ impl VisualTool for RotationXYTool {
                 self.set_visual(true, host);
                 return;
             }
-            self.to.set(PointF::new(x as f32, y as f32));
+            self.edit.to.set(PointF::new(x as f32, y as f32));
             self.set_visual(true, host);
         }
     }
@@ -1537,34 +1096,12 @@ impl VisualTool for RotationXYTool {
         let mut out = Overlay::with_handles(host.handle_colours());
         out.unit = unit_of(host);
         let view = host.view();
-        let time = host.video_time_ms() as i32;
-        let mut mv = self.move_values.get();
-        if time != self.oldtime.get() && mv[6] > 3.0 {
-            let no_org = self.org.get() == self.from.get();
-            let ctx = Context::from_host(host, true);
-            let f = calc_move_pos(&ctx, &mut mv, self.start, self.end);
-            self.move_values.set(mv);
-            let f = in_pos(
-                f,
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            );
-            self.from.set(f);
-            self.to.set(f);
-            if no_org {
-                self.org.set(f);
-            } else {
-                self.to.set(self.org.get());
-            }
-        }
-        self.oldtime.set(time);
+        self.edit.follow_move(host, &self.view, &self.org);
         let p = XYProjection {
             width: view.client_width() as f32,
             height: (view.client_height() - view.panel_height()) as f32,
             org: self.org.get(),
-            from: self.from.get(),
+            from: self.edit.from.get(),
             angle: self.angle,
         };
         if p.width > 0.0 && p.height > 0.0 {
@@ -1611,13 +1148,7 @@ impl VisualTool for RotationXYTool {
     }
 
     fn values(&self, _host: &dyn VisualHost) -> Vec<ToolValue> {
-        let o = out_pos(
-            self.org.get(),
-            self.coeff_w,
-            self.coeff_h,
-            self.zoom_move,
-            self.zoom_scale,
-        );
+        let o = self.view.view_to_script(self.org.get());
         vec![
             ToolValue {
                 name: "frx".to_owned(),
@@ -1658,8 +1189,7 @@ impl VisualTool for RotationXYTool {
         let Some(value) = parse_value(text) else {
             return false;
         };
-        let view = host.view().clone();
-        self.take_view(&view);
+        self.view = host.view().clone();
         let first = host.gesture().is_none();
         if !self.begin_edit(host) {
             return false;
@@ -1668,10 +1198,10 @@ impl VisualTool for RotationXYTool {
         if name == "fry" || name == "frx" {
             if first {
                 self.is_org = false;
-                self.firstmove = self.to.get();
+                self.firstmove = self.edit.to.get();
             }
             let angle = turn(value);
-            let mut to = self.to.get();
+            let mut to = self.edit.to.get();
             if name == "fry" {
                 self.kind = 0;
                 to.x = self.firstmove.x + (angle - self.old_angle.x);
@@ -1679,31 +1209,19 @@ impl VisualTool for RotationXYTool {
                 self.kind = 1;
                 to.y = self.firstmove.y + (self.old_angle.y - angle);
             }
-            self.to.set(to);
+            self.edit.to.set(to);
         } else {
             if first {
                 self.is_org = true;
                 self.last_org = self.org.get();
             }
-            let mut o = out_pos(
-                self.org.get(),
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            );
+            let mut o = self.view.view_to_script(self.org.get());
             if name == "orgx" {
                 o.x = v;
             } else {
                 o.y = v;
             }
-            self.org.set(in_pos(
-                o,
-                self.coeff_w,
-                self.coeff_h,
-                self.zoom_move,
-                self.zoom_scale,
-            ));
+            self.org.set(self.view.script_to_view(o));
         }
         self.set_visual(true, host);
         if edit == ValueEdit::Sample {

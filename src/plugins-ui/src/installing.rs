@@ -101,14 +101,16 @@ pub(crate) fn no_user_folder(cx: &App) -> String {
     tr(cx, "plugins-plugins-need-a-user-folder", &[])
 }
 
-fn picked(outcome: FileDialogOutcome) -> Option<PathBuf> {
+pub(crate) fn picked(outcome: FileDialogOutcome) -> Option<PathBuf> {
     match outcome {
         FileDialogOutcome::Selected(paths) => paths.into_iter().next(),
         _ => None,
     }
 }
 
-fn file_dialogs(cx: &App) -> Result<Arc<dyn hikari_shell::FileDialogBackend>, CommandError> {
+pub(crate) fn file_dialogs(
+    cx: &App,
+) -> Result<Arc<dyn hikari_shell::FileDialogBackend>, CommandError> {
     cx.try_global::<FileDialogService>()
         .map(|service| Arc::clone(service.backend()))
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))

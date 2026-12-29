@@ -12,13 +12,12 @@ use hikari_hss_session::{
 };
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, LogNoticeRequest, LogSeverity, WorkspaceHandle,
-    post_notice,
 };
 use hikari_subtitle::{LineId, SavePlace, SubtitleFormat};
 use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
-use crate::document_commands::window_of;
+use crate::document_commands::post_document_notice;
 
 const LISTED_IN_LOG: usize = 20;
 const LISTED_IN_NOTICE: usize = 3;
@@ -237,9 +236,8 @@ fn notify(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut notice = LogNoticeRequest::new(severity, title, text).details(details);
-    notice.window = window_of(id, cx);
-    post_notice(cx, notice);
+    let notice = LogNoticeRequest::new(severity, title, text).details(details);
+    post_document_notice(id, notice, cx);
 }
 
 pub(crate) fn tell_not_saved(

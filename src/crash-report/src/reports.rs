@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hikari_settings::{Settings, SettingsStorage, write_file_atomically};
+use hikari_settings::{Settings, SettingsStorage, uuid_v4, write_file_atomically};
+use hikari_telemetry::AI_VERSION_PROPERTIES;
+use hikari_telemetry::analytics::matches_version;
 use serde_json::{Map, Value};
 
 use crate::record::{CrashRecord, read_crash_record};
@@ -15,7 +17,6 @@ use crate::report::{
     windows_json, windows_of,
 };
 use crate::scrub::{CrashScrubber, NamesProvider, TextsKeyProvider, TextsProvider};
-use crate::uuid_v4;
 
 pub const ALWAYS_SEND_SETTING: &str = "privacy.alwaysSendCrashReports";
 pub const FREEZE_SEND_GAP_MS: i64 = 30 * 60 * 1000;
@@ -836,16 +837,9 @@ impl<S: SettingsStorage> CrashReports<S> {
 }
 
 fn filter_ai_versions(raw: &Map<String, Value>) -> Map<String, Value> {
-    const ALLOWED: [&str; 5] = [
-        "ai_component_version",
-        "ai_runtime_version",
-        "ai_anthropic_version",
-        "ai_openai_version",
-        "ai_google_version",
-    ];
     let mut kept = Map::new();
     for (k, v) in raw {
-        if ALLOWED.contains(&k.as_str()) && v.as_str().is_some_and(crate::record::matches_version) {
+        if AI_VERSION_PROPERTIES.contains(&k.as_str()) && v.as_str().is_some_and(matches_version) {
             kept.insert(k.clone(), v.clone());
         }
     }
@@ -987,7 +981,7 @@ fn build_single_entry_zip(name: &str, data: &[u8]) -> Option<Vec<u8>> {
     let name_bytes = name.as_bytes();
     let name_len = u16::try_from(name_bytes.len()).ok()?;
     let data_len = u32::try_from(data.len()).ok()?;
-    let crc = crc32_ieee(data);
+    let crc = crc32fast::hash(data);
 
     let mut out =
         Vec::with_capacity(30 + name_bytes.len() + data.len() + 46 + name_bytes.len() + 22);
@@ -1038,18 +1032,6 @@ fn build_single_entry_zip(name: &str, data: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(&cd_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     Some(out)
-}
-
-fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-        }
-    }
-    !crc
 }
 
 fn system_now_ms() -> i64 {

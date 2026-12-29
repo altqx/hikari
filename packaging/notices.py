@@ -29,41 +29,22 @@ VENDORED_SOURCES = {
 
 HELPER_FEATURES = "hikari-ffms2/vcpkg,hikari-lua-helper/vcpkg"
 HELPERS = ("hikari-ffms2", "hikari-plugin-host", "hikari-lua-helper")
+LINUX_BUILDS = (
+    (("--no-default-features", "--features", "hikari-app/vcpkg"), ("hikari-app",)),
+    (
+        ("--features", f"{HELPER_FEATURES},hikari-webview-addon-cdylib-sys/wry"),
+        (*HELPERS, "hikari-webview-addon-cdylib-sys"),
+    ),
+)
+WINDOWS_BUILDS = (
+    (("--features", "hikari-app/vcpkg"), ("hikari-app",)),
+    (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks")),
+)
 BUILDS = {
-    "linux-x86_64": (
-        "x86_64-unknown-linux-gnu",
-        (
-            (("--no-default-features", "--features", "hikari-app/vcpkg"), ("hikari-app",)),
-            (
-                ("--features", f"{HELPER_FEATURES},hikari-webview-addon-cdylib-sys/wry"),
-                (*HELPERS, "hikari-webview-addon-cdylib-sys"),
-            ),
-        ),
-    ),
-    "linux-aarch64": (
-        "aarch64-unknown-linux-gnu",
-        (
-            (("--no-default-features", "--features", "hikari-app/vcpkg"), ("hikari-app",)),
-            (
-                ("--features", f"{HELPER_FEATURES},hikari-webview-addon-cdylib-sys/wry"),
-                (*HELPERS, "hikari-webview-addon-cdylib-sys"),
-            ),
-        ),
-    ),
-    "windows-x86_64": (
-        "x86_64-pc-windows-msvc",
-        (
-            (("--features", "hikari-app/vcpkg"), ("hikari-app",)),
-            (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks")),
-        ),
-    ),
-    "windows-arm64": (
-        "aarch64-pc-windows-msvc",
-        (
-            (("--features", "hikari-app/vcpkg"), ("hikari-app",)),
-            (("--features", HELPER_FEATURES), (*HELPERS, "hikari-os-hooks")),
-        ),
-    ),
+    "linux-x86_64": ("x86_64-unknown-linux-gnu", LINUX_BUILDS),
+    "linux-aarch64": ("aarch64-unknown-linux-gnu", LINUX_BUILDS),
+    "windows-x86_64": ("x86_64-pc-windows-msvc", WINDOWS_BUILDS),
+    "windows-arm64": ("aarch64-pc-windows-msvc", WINDOWS_BUILDS),
 }
 
 LICENCE_NAME = re.compile(r"(un)?licen[sc]e|copying|copyright|notice", re.IGNORECASE)

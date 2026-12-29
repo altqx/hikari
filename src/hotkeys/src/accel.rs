@@ -228,7 +228,7 @@ pub fn portable_keys(accel: &str) -> String {
     out
 }
 
-fn split_accel_parts(accel: &str) -> (bool, bool, bool, bool, &str) {
+pub fn split_accel_parts(accel: &str) -> (bool, bool, bool, bool, &str) {
     let mut alt = false;
     let mut ctrl = false;
     let mut shift = false;

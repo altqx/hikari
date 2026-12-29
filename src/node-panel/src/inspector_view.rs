@@ -27,6 +27,7 @@ use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::{Map, Value, json};
 
+use crate::catalogue_text::spaced_label;
 use crate::controller::{
     FieldControl, FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow,
 };
@@ -40,7 +41,7 @@ use crate::text::{dispatch_global_key, field_title, tr, tr_args, tr_count};
 use crate::texture_swatch::TextureSwatch;
 use crate::widgets::{
     CONTROL_HEIGHT, Pal, RADIUS, alpha, button, code_spans, icon, icon_text_button, port_marker,
-    tool_button,
+    severity_notice, tool_button,
 };
 
 pub const PANEL_NODE_INSPECTOR: &str = "NodeInspector";
@@ -172,16 +173,7 @@ impl EventEmitter<PanelEvent> for NodeInspectorView {}
 fn row_title(f: &FormFieldRow, cx: &App) -> String {
     f.label
         .as_deref()
-        .map_or_else(|| field_title(cx, &f.name), label_text)
-}
-
-fn label_text(name: &str) -> String {
-    let spaced = name.replace('_', " ");
-    let mut c = spaced.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
+        .map_or_else(|| field_title(cx, &f.name), spaced_label)
 }
 
 fn choice_label(f: &FormFieldRow, index: usize) -> SharedString {
@@ -189,7 +181,7 @@ fn choice_label(f: &FormFieldRow, index: usize) -> SharedString {
         .get(index)
         .map(|item| item.label.clone())
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| label_text(&f.choices[index]))
+        .unwrap_or_else(|| spaced_label(&f.choices[index]))
         .into()
 }
 
@@ -275,6 +267,14 @@ fn point_values(v: Option<&Value>) -> Vec<f64> {
         Some(a) if a.len() == 2 => a.iter().map(|x| number_of(Some(x))).collect(),
         _ => vec![0.0, 0.0],
     }
+}
+
+fn list_values(f: &FormFieldRow) -> Vec<Value> {
+    f.value
+        .as_ref()
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn scrubbed(kind: &str) -> bool {
@@ -1007,12 +1007,7 @@ impl NodeInspectorView {
                 number,
             } => {
                 if let Some(f) = self.field(field, cx) {
-                    let mut list = f
-                        .value
-                        .as_ref()
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
+                    let mut list = list_values(&f);
                     let v = match typed_number(&text) {
                         Some(n) if *number => number_value(n),
                         _ => Value::String(text),
@@ -1693,6 +1688,11 @@ impl NodeInspectorView {
         };
         let mixed = f.mixed;
         let mixed_text = tr(cx, "node-effects-mixed");
+        let mixed_placeholder = if mixed {
+            mixed_text.clone()
+        } else {
+            String::new()
+        };
         let title = row_title(f, cx);
         let is_wired = wired(f);
         let port = f.kind == "Port";
@@ -1705,97 +1705,33 @@ impl NodeInspectorView {
             && !port;
         let top_aligned = f.code || f.kind == "List" || f.kind == "Fade7";
 
-        let editor: AnyElement = if is_wired || port {
-            let mut row = div()
+        let editor: AnyElement = if is_wired {
+            self.wired_row(
+                [format!("goto-{name}"), format!("disc-{name}")],
+                &f.from,
+                f.from_node.clone().unwrap_or_default(),
+                name.clone(),
+                8.0,
+                (!f.port_type.is_empty()).then(|| port_marker(&f.port_type, false, pal)),
+                pal,
+                window,
+                cx,
+            )
+        } else if port {
+            div()
                 .w_full()
                 .flex()
                 .flex_row_for(pal.dir)
                 .items_center()
-                .gap(px(4.0));
-            if is_wired {
-                row = row.child(
-                    div()
-                        .h(px(SMALL_CONTROL))
-                        .px(px(8.0))
-                        .min_w_0()
-                        .flex()
-                        .flex_row_for(pal.dir)
-                        .items_center()
-                        .gap(px(4.0))
-                        .rounded(px(RADIUS))
-                        .bg(pal.raised)
-                        .border_1()
-                        .border_color(pal.line)
-                        .when(!f.port_type.is_empty(), |d| {
-                            d.child(port_marker(&f.port_type, false, pal))
-                        })
-                        .child(
-                            div()
-                                .min_w_0()
-                                .mono_role(TypeRole::SMALL, cx)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(SharedString::from(f.from.clone())),
-                        ),
-                );
-            } else {
-                row = row.child(
+                .gap(px(4.0))
+                .child(
                     div()
                         .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(tr(cx, "node-effects-not-wired"))),
-                );
-            }
-            row = row.child(div().flex_1());
-            if is_wired {
-                let from = f.from_node.clone().unwrap_or_default();
-                let disconnect = name.clone();
-                row = row
-                    .child(
-                        tool_button(
-                            format!("goto-{name}"),
-                            "go-to-selection",
-                            tr_args(cx, "node-effects-go-to", &[&from]),
-                            true,
-                            false,
-                            pal,
-                            window,
-                            cx,
-                        )
-                        .on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| this.go_to(&from, cx)),
-                        ),
-                    )
-                    .child(
-                        tool_button(
-                            format!("disc-{name}"),
-                            "node-disconnect",
-                            tr(cx, "node-effects-disconnect"),
-                            editable,
-                            false,
-                            pal,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                let node = this
-                                    .effects
-                                    .read(cx)
-                                    .controller()
-                                    .selected()
-                                    .unwrap_or("")
-                                    .to_owned();
-                                let port = disconnect.clone();
-                                this.effects.update(cx, |e, cx| {
-                                    e.with_document(cx, |c, s| c.disconnect_input(&node, &port, s));
-                                });
-                            },
-                        )),
-                    );
-            }
-            row.into_any_element()
+                )
+                .child(div().flex_1())
+                .into_any_element()
         } else if f.code {
             let target = Target::Code(name.clone());
             let text = text_of(f.value.as_ref());
@@ -1831,12 +1767,7 @@ impl NodeInspectorView {
         } else if f.kind == "TagList" {
             self.tag_list(f, pal, window, cx)
         } else if f.kind == "List" {
-            let values = f
-                .value
-                .as_ref()
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let values = list_values(f);
             let mut col = div().w_full().flex().flex_col().gap(px(4.0));
             for (i, v) in values.iter().enumerate() {
                 let text = text_of(Some(v));
@@ -1885,12 +1816,7 @@ impl NodeInspectorView {
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
                                 if let Some(f) = this.field(&remove, cx) {
-                                    let mut list = f
-                                        .value
-                                        .as_ref()
-                                        .and_then(Value::as_array)
-                                        .cloned()
-                                        .unwrap_or_default();
+                                    let mut list = list_values(&f);
                                     if i < list.len() {
                                         list.remove(i);
                                     }
@@ -1917,12 +1843,7 @@ impl NodeInspectorView {
                     .on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
                             if let Some(f) = this.field(&add, cx) {
-                                let mut list = f
-                                    .value
-                                    .as_ref()
-                                    .and_then(Value::as_array)
-                                    .cloned()
-                                    .unwrap_or_default();
+                                let mut list = list_values(&f);
                                 list.push(match list_type.as_str() {
                                     "colour" => json!("#FFFFFF"),
                                     "number" => json!(0),
@@ -1951,11 +1872,7 @@ impl NodeInspectorView {
                         typed: false,
                     },
                     scrub,
-                    if mixed {
-                        mixed_text.clone()
-                    } else {
-                        String::new()
-                    },
+                    mixed_placeholder.clone(),
                     unit,
                     false,
                     editable,
@@ -2131,11 +2048,7 @@ impl NodeInspectorView {
                                 typed: true,
                             },
                             scrub,
-                            if mixed {
-                                mixed_text.clone()
-                            } else {
-                                String::new()
-                            },
+                            mixed_placeholder.clone(),
                             String::new(),
                             !refusal.is_empty(),
                             editable,
@@ -2268,11 +2181,7 @@ impl NodeInspectorView {
                     format!("colour-{name}"),
                     Target::Colour(name.clone()),
                     text,
-                    if mixed {
-                        mixed_text.clone()
-                    } else {
-                        String::new()
-                    },
+                    mixed_placeholder.clone(),
                     true,
                     false,
                     editable,
@@ -2307,11 +2216,7 @@ impl NodeInspectorView {
                         typed: true,
                     },
                     s,
-                    if mixed {
-                        mixed_text.clone()
-                    } else {
-                        String::new()
-                    },
+                    mixed_placeholder.clone(),
                     tr(
                         cx,
                         if i == 0 {
@@ -2351,11 +2256,7 @@ impl NodeInspectorView {
                 format!("style-{name}"),
                 Target::Style(name.clone()),
                 text,
-                if mixed {
-                    mixed_text.clone()
-                } else {
-                    String::new()
-                },
+                mixed_placeholder.clone(),
                 &f.choices,
                 editable,
                 window,
@@ -2615,6 +2516,92 @@ impl NodeInspectorView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn wired_row(
+        &self,
+        [go_to_id, disconnect_id]: [String; 2],
+        from: &str,
+        from_node: String,
+        port: String,
+        padding: f32,
+        marker: Option<AnyElement>,
+        pal: &Pal,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_row_for(pal.dir)
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .h(px(SMALL_CONTROL))
+                    .px(px(padding))
+                    .min_w_0()
+                    .flex()
+                    .flex_row_for(pal.dir)
+                    .items_center()
+                    .gap(px(4.0))
+                    .rounded(px(RADIUS))
+                    .bg(pal.raised)
+                    .border_1()
+                    .border_color(pal.line)
+                    .children(marker)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .mono_role(TypeRole::SMALL, cx)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(SharedString::from(from.to_owned())),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                tool_button(
+                    go_to_id,
+                    "go-to-selection",
+                    tr_args(cx, "node-effects-go-to", &[&from_node]),
+                    true,
+                    false,
+                    pal,
+                    window,
+                    cx,
+                )
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.go_to(&from_node, cx)),
+                ),
+            )
+            .child(
+                tool_button(
+                    disconnect_id,
+                    "node-disconnect",
+                    tr(cx, "node-effects-disconnect"),
+                    self.editable(cx),
+                    false,
+                    pal,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let node = this
+                        .effects
+                        .read(cx)
+                        .controller()
+                        .selected()
+                        .unwrap_or("")
+                        .to_owned();
+                    this.effects.update(cx, |e, cx| {
+                        e.with_document(cx, |c, s| c.disconnect_input(&node, &port, s));
+                    });
+                })),
+            )
+            .into_any_element()
+    }
+
     #[allow(clippy::too_many_lines)]
     fn tag_list(
         &mut self,
@@ -2657,87 +2644,23 @@ impl NodeInspectorView {
                     .on_select(move |tag, window, cx| pick(&tag, window, cx)),
                 );
             let value_el: AnyElement = if is_wired {
-                let from = r.from_node.clone().unwrap_or_default();
-                let node_port = tag.clone();
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row_for(pal.dir)
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .h(px(SMALL_CONTROL))
-                            .px(px(6.0))
-                            .min_w_0()
-                            .flex()
-                            .flex_row_for(pal.dir)
-                            .items_center()
-                            .gap(px(4.0))
-                            .rounded(px(RADIUS))
-                            .bg(pal.raised)
-                            .border_1()
-                            .border_color(pal.line)
-                            .child(
-                                div()
-                                    .size(px(10.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(5.0))
-                                    .bg(pal.port(&r.meta.port_type)),
-                            )
-                            .child(
-                                div()
-                                    .mono_role(TypeRole::SMALL, cx)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(SharedString::from(r.from.clone())),
-                            ),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        tool_button(
-                            format!("tag-goto-{i}"),
-                            "go-to-selection",
-                            tr_args(cx, "node-effects-go-to", &[&from]),
-                            true,
-                            false,
-                            pal,
-                            window,
-                            cx,
-                        )
-                        .on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| this.go_to(&from, cx)),
-                        ),
-                    )
-                    .child(
-                        tool_button(
-                            format!("tag-disc-{i}"),
-                            "node-disconnect",
-                            tr(cx, "node-effects-disconnect"),
-                            editable,
-                            false,
-                            pal,
-                            window,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                let node = this
-                                    .effects
-                                    .read(cx)
-                                    .controller()
-                                    .selected()
-                                    .unwrap_or("")
-                                    .to_owned();
-                                let port = node_port.clone();
-                                this.effects.update(cx, |e, cx| {
-                                    e.with_document(cx, |c, s| c.disconnect_input(&node, &port, s));
-                                });
-                            },
-                        )),
-                    )
-                    .into_any_element()
+                let marker = div()
+                    .size(px(10.0))
+                    .flex_shrink_0()
+                    .rounded(px(5.0))
+                    .bg(pal.port(&r.meta.port_type))
+                    .into_any_element();
+                self.wired_row(
+                    [format!("tag-goto-{i}"), format!("tag-disc-{i}")],
+                    &r.from,
+                    r.from_node.clone().unwrap_or_default(),
+                    tag.clone(),
+                    6.0,
+                    Some(marker),
+                    pal,
+                    window,
+                    cx,
+                )
             } else if multi {
                 div().h(px(CONTROL_HEIGHT)).into_any_element()
             } else if kind == "Colour" {
@@ -3371,17 +3294,7 @@ impl Render for NodeInspectorView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child({
-                let probes = Rc::clone(&self.probes);
-                canvas(
-                    move |b, _, _| {
-                        probes.borrow_mut().insert("body".into(), b);
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full()
-            });
+            .child(self.probe("body".into()));
 
         let title = if one {
             insp.as_ref().map(|i| i.title.clone()).unwrap_or_default()
@@ -3755,11 +3668,7 @@ impl Render for NodeInspectorView {
                 cx,
             ));
             for w in &i.warnings {
-                let (role, colour) = match w.severity.as_str() {
-                    "error" => ("notice-error", pal.danger),
-                    "info" => ("notice-info", pal.accent),
-                    _ => ("notice-warning", pal.warning),
-                };
+                let (role, colour) = severity_notice(&w.severity, &pal);
                 let mut text = div().flex_1().min_w_0().flex().flex_col();
                 if !w.port.is_empty() {
                     text = text.child(

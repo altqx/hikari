@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, CheckBox, ComboBox, ControlColours, FieldError, rgba};
-use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, LogSeverity};
+use hikari_shell::{DialogSpec, LogSeverity};
 use hikari_vcs::hosts::repositories::{NewRepository, Owner};
 use hikari_vcs::hosts::{HostInstance, parse_remote_url};
 use hikari_vcs::{VcsFailure, without_credentials};
@@ -13,7 +13,7 @@ use super::actions::Actions;
 use super::clone::signed_in_sites;
 use super::flow::{Action, Flow, Stop, ask, say};
 use super::panel::buttons;
-use super::questions::{Accepted, FIELD_WIDTH, GO, accept_on_enter, button, labelled};
+use super::questions::{Accepted, FIELD_WIDTH, form, labelled};
 use super::sync::{PUSH, push};
 use super::text::{tr, tr_name};
 use crate::accounts::{Accounts, accounts, sign_in_to};
@@ -21,6 +21,7 @@ use crate::pull_requests::explain;
 
 const DIALOG: &str = "publishRepository";
 const ADDRESS_DIALOG: &str = "publishAddress";
+const PUBLISH_NOW: &str = "source-control-publish-now";
 const REMOTE: &str = "origin";
 
 const PUBLISH: Action = Action {
@@ -241,22 +242,10 @@ impl Render for PublishFields {
 }
 
 fn dialog(fields: &Entity<PublishFields>, window: &mut Window, cx: &mut App) -> DialogSpec {
-    accept_on_enter(fields, DIALOG, window, cx);
-    let state = fields.clone();
-    DialogSpec::new(DIALOG, "source-control-publish-title")
-        .body(fields.clone())
-        .buttons(vec![
-            button(GO, "source-control-publish-now", DialogButtonRole::Primary),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: state.read(cx).wanted(cx).is_some(),
-            })
-        })
-        .default_button(GO)
-        .initial_focus(fields.read(cx).name.read(cx).focus_handle(cx))
+    let spec = DialogSpec::new(DIALOG, "source-control-publish-title")
+        .initial_focus(fields.read(cx).name.read(cx).focus_handle(cx));
+    let can_accept = |fields: &PublishFields, cx: &App| fields.wanted(cx).is_some();
+    form(spec, fields, PUBLISH_NOW, can_accept, window, cx)
 }
 
 struct AddressField {
@@ -302,22 +291,10 @@ impl Render for AddressField {
 }
 
 fn address_dialog(fields: &Entity<AddressField>, window: &mut Window, cx: &mut App) -> DialogSpec {
-    accept_on_enter(fields, ADDRESS_DIALOG, window, cx);
-    let state = fields.clone();
-    DialogSpec::new(ADDRESS_DIALOG, "source-control-publish-title")
-        .body(fields.clone())
-        .buttons(vec![
-            button(GO, "source-control-publish-now", DialogButtonRole::Primary),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: state.read(cx).typed(cx).is_some(),
-            })
-        })
-        .default_button(GO)
-        .initial_focus(fields.read(cx).address.read(cx).focus_handle(cx))
+    let spec = DialogSpec::new(ADDRESS_DIALOG, "source-control-publish-title")
+        .initial_focus(fields.read(cx).address.read(cx).focus_handle(cx));
+    let can_accept = |fields: &AddressField, cx: &App| fields.typed(cx).is_some();
+    form(spec, fields, PUBLISH_NOW, can_accept, window, cx)
 }
 
 impl Actions<'_> {

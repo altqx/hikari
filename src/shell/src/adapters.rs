@@ -346,35 +346,12 @@ impl SettingsEntity {
         shortcut: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        match &mut self.backend {
-            SettingsBackend::File(store) => {
-                store
-                    .files_mut()
-                    .set_hotkey_override(window, action, shortcut);
-            }
-            SettingsBackend::Memory {
-                hotkey_overrides, ..
-            } => {
-                if let Some(existing) = hotkey_overrides
-                    .iter_mut()
-                    .find(|ov| ov.window == window && ov.action == action)
-                {
-                    existing.shortcut = shortcut.to_owned();
-                } else {
-                    hotkey_overrides.push(HotkeyOverride {
-                        window: window.to_owned(),
-                        action: action.to_owned(),
-                        shortcut: shortcut.to_owned(),
-                    });
-                }
-            }
-        }
-        cx.emit(SettingsChanged {
-            changed_ids: Vec::new(),
-            full_reload: false,
-        });
-        cx.notify();
-        true
+        let change = (
+            window.to_owned(),
+            action.to_owned(),
+            Some(shortcut.to_owned()),
+        );
+        self.apply_hotkey_overrides(&[change], cx)
     }
 
     /// Applies multiple built-in hotkey override updates (`Some(shortcut)` sets, `None` removes) with one [`SettingsChanged`] event.
@@ -484,11 +461,7 @@ impl EventEmitter<LocaleChanged> for I18nEntity {}
 
 impl I18nEntity {
     pub fn bundled() -> Self {
-        Self {
-            runtime: I18n::bundled(),
-            generation: 1,
-            _settings_sub: None,
-        }
+        Self::new(I18n::bundled())
     }
 
     /// Bundled catalogs plus the developer switches `HIKARI_PSEUDOLOCALE` (`accents` or `rtl`)

@@ -1,9 +1,9 @@
+use crate::scan;
 use hikari_spelling::{
     SpellMarkKind, WordSegment, WordSegmenter, check_text, check_text_and_brackets,
     is_all_upper_case, legacy_spelling_text, right_case,
 };
 use hikari_subtitle::SubtitleFormat;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 fn words(text: &str) -> Vec<(&str, bool)> {
@@ -78,18 +78,13 @@ fn tag_aware_marks() {
     assert!(is_all_upper_case("ŻÓŁW"));
 }
 
-fn thai_dict(words: &[&str]) -> impl FnMut(&str) -> bool {
-    let set: BTreeSet<String> = words.iter().map(|s| (*s).to_owned()).collect();
-    move |w: &str| set.contains(w)
-}
-
 fn misspell_words_and_slices<'a>(
     text: &'a str,
     segmenter: &WordSegmenter,
     dict: &[&str],
 ) -> Vec<(String, &'a str)> {
     let marks =
-        check_text_and_brackets(text, SubtitleFormat::Ass, segmenter, Some(thai_dict(dict)));
+        check_text_and_brackets(text, SubtitleFormat::Ass, segmenter, Some(scan::dict(dict)));
     marks
         .marks
         .into_iter()
@@ -189,7 +184,7 @@ fn thai_spaceless_sentences_reconcile_without_false_positives() {
             "unexpected false positive in {line:?}"
         );
         assert!(
-            check_text(line, SubtitleFormat::Ass, &seg, Some(thai_dict(&dict))).is_empty(),
+            check_text(line, SubtitleFormat::Ass, &seg, Some(scan::dict(&dict))).is_empty(),
             "check_text flagged false positive in {line:?}"
         );
     }
@@ -256,7 +251,7 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
         typo_line,
         SubtitleFormat::Ass,
         &seg,
-        Some(thai_dict(&dict_with_mu)),
+        Some(scan::dict(&dict_with_mu)),
     );
     assert_eq!(walk_typo.len(), 1);
     assert_eq!(walk_typo[0].word, "มุท");
@@ -291,7 +286,7 @@ fn thai_typos_and_dictionary_boundary_reconciliation_preserve_exact_ranges() {
         mid_word_tagged,
         SubtitleFormat::Ass,
         &merged_seg,
-        Some(thai_dict(&dict_no_maeng)),
+        Some(scan::dict(&dict_no_maeng)),
     );
     assert_eq!(split_marks.marks.len(), 2);
     assert_eq!(&mid_word_tagged[split_marks.marks[0].range.clone()], "แมง");

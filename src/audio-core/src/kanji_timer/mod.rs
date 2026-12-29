@@ -1,15 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use hikari_ass::extradata_value;
+use hikari_ass::{extradata_value, with_extradata, without_extradata};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, LineId, SharedLine, SubtitleDocument,
 };
-use hikari_subtitle::Extradata;
 
-use crate::audio_karaoke::{AudioKaraoke, KaraokeLine, karaoke_letter_end};
+use crate::audio_karaoke::{AudioKaraoke, KaraokeLine, find_u16, karaoke_letter_end};
 use crate::furigana::{
-    FuriganaRun, ReadingWord, hiragana, is_kanji, split_reading, suggest_readings,
+    FuriganaRun, ReadingWord, code_point_at, hiragana, is_kanji, split_reading, suggest_readings,
 };
 use crate::kana::{is_kana, kana_readings, romaji_to_hiragana, to_hiragana};
 use crate::karaoke_split::KaraokeCharClass;
@@ -209,20 +208,16 @@ fn is_whitespace_unit(unit: &[u16]) -> bool {
         || (!unit.is_empty() && unit.iter().all(|&c| is_whitespace(c)))
 }
 
-fn is_class_space(classes: &KaraokeCharClass, c: u16) -> bool {
-    classes.space.as_ref().is_some_and(|f| f(c))
-}
-
 fn is_space_unit(unit: &[u16], classes: &KaraokeCharClass) -> bool {
     is_whitespace_unit(unit)
         || (!unit.is_empty()
             && unit
                 .iter()
-                .all(|&c| is_whitespace(c) || is_class_space(classes, c)))
+                .all(|&c| is_whitespace(c) || classes.is_space(c)))
 }
 
 fn space_at(text: &[u16], at: usize, classes: &KaraokeCharClass) -> usize {
-    if at < text.len() && (is_whitespace(text[at]) || is_class_space(classes, text[at])) {
+    if at < text.len() && (is_whitespace(text[at]) || classes.is_space(text[at])) {
         return 1;
     }
     if at + 1 < text.len()
@@ -307,14 +302,6 @@ pub fn kanji_syllables(text: &[u16], start_ms: i32, end_ms: i32) -> Vec<KanjiSyl
     out
 }
 
-fn find_u16(slice: &[u16], ch: u16, from: usize) -> Option<usize> {
-    slice
-        .get(from..)?
-        .iter()
-        .position(|&c| c == ch)
-        .map(|rel| from + rel)
-}
-
 fn units_of(t: &[u16]) -> Vec<KanjiTextUnit> {
     let mut units = Vec::new();
     let mut i = 0;
@@ -350,15 +337,7 @@ fn units_of(t: &[u16]) -> Vec<KanjiTextUnit> {
 }
 
 fn kanji_unit(unit: &KanjiTextUnit) -> bool {
-    let t = &unit.text;
-    if t.is_empty() {
-        return false;
-    }
-    if t.len() > 1 && (0xD800..0xDC00).contains(&t[0]) && (0xDC00..0xE000).contains(&t[1]) {
-        let cp = 0x10000 + ((u32::from(t[0]) - 0xD800) << 10) + (u32::from(t[1]) - 0xDC00);
-        return is_kanji(cp);
-    }
-    is_kanji(u32::from(t[0]))
+    !unit.text.is_empty() && is_kanji(code_point_at(&unit.text, 0).0)
 }
 
 fn kana_unit(unit: &KanjiTextUnit) -> bool {
@@ -1587,7 +1566,39 @@ struct Work {
     kanji_text: Vec<u16>,
 }
 
+impl Work {
+    fn select(&mut self, selection: Option<KanjiGroup>) {
+        self.selection = selection;
+        self.done = false;
+        self.applied = false;
+        self.changed = false;
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    Syllables,
+    Characters,
+}
+
+impl Axis {
+    fn count(self, group: &mut KanjiGroup) -> &mut usize {
+        match self {
+            Self::Syllables => &mut group.syllables,
+            Self::Characters => &mut group.characters,
+        }
+    }
+
+    fn total(self, syllables: &[KanjiSyllable], kanji: &KanjiText) -> usize {
+        match self {
+            Self::Syllables => syllables.len(),
+            Self::Characters => kanji.units.len(),
+        }
+    }
+}
+
 type Key = (u64, u64);
+type PairSide = fn(&KanjiTimerPair) -> &Option<KanjiTimerLine>;
 
 #[derive(Debug, Clone, Default)]
 struct State {
@@ -1925,31 +1936,42 @@ impl KanjiTimer {
             start_ms: i32,
             order: usize,
         }
+        impl Item {
+            fn romaji((line, order): (KanjiTimerLine, usize)) -> Self {
+                Self {
+                    start_ms: line.start_ms,
+                    romaji: Some(line),
+                    kanji: None,
+                    order,
+                }
+            }
+
+            fn kanji((line, order): (KanjiTimerLine, usize)) -> Self {
+                Self {
+                    start_ms: line.start_ms,
+                    romaji: None,
+                    kanji: Some(line),
+                    order,
+                }
+            }
+        }
         let mut items: Vec<Item> = Vec::new();
         let mut romaji: Vec<(KanjiTimerLine, usize)> = Vec::new();
         let mut kanji: Vec<(KanjiTimerLine, usize)> = Vec::new();
         for (i, line) in self.romaji.iter().enumerate() {
+            let entry = (line.clone(), i * 2);
             if self.is_skipped(line) {
-                items.push(Item {
-                    romaji: Some(line.clone()),
-                    kanji: None,
-                    start_ms: line.start_ms,
-                    order: i * 2,
-                });
+                items.push(Item::romaji(entry));
             } else {
-                romaji.push((line.clone(), i * 2));
+                romaji.push(entry);
             }
         }
         for (i, line) in self.kanji.iter().enumerate() {
+            let entry = (line.clone(), i * 2 + 1);
             if self.is_skipped(line) {
-                items.push(Item {
-                    romaji: None,
-                    kanji: Some(line.clone()),
-                    start_ms: line.start_ms,
-                    order: i * 2 + 1,
-                });
+                items.push(Item::kanji(entry));
             } else {
-                kanji.push((line.clone(), i * 2 + 1));
+                kanji.push(entry);
             }
         }
         let mut by_time = false;
@@ -1992,47 +2014,23 @@ impl KanjiTimer {
                 let o = overlap(r, k);
                 if o <= 0 {
                     if (r.start_ms, r.end_ms) <= (k.start_ms, k.end_ms) {
-                        let (line, order) = romaji[i].clone();
+                        items.push(Item::romaji(romaji[i].clone()));
                         i += 1;
-                        items.push(Item {
-                            romaji: Some(line.clone()),
-                            kanji: None,
-                            start_ms: line.start_ms,
-                            order,
-                        });
                     } else {
-                        let (line, order) = kanji[j].clone();
+                        items.push(Item::kanji(kanji[j].clone()));
                         j += 1;
-                        items.push(Item {
-                            romaji: None,
-                            kanji: Some(line.clone()),
-                            start_ms: line.start_ms,
-                            order,
-                        });
                     }
                     continue;
                 }
                 let mostly_outside = |line: &KanjiTimerLine| 2 * o < line.end_ms - line.start_ms;
                 if i + 1 < romaji.len() && overlap(&romaji[i + 1].0, k) > o && mostly_outside(r) {
-                    let (line, order) = romaji[i].clone();
+                    items.push(Item::romaji(romaji[i].clone()));
                     i += 1;
-                    items.push(Item {
-                        romaji: Some(line.clone()),
-                        kanji: None,
-                        start_ms: line.start_ms,
-                        order,
-                    });
                     continue;
                 }
                 if j + 1 < kanji.len() && overlap(r, &kanji[j + 1].0) > o && mostly_outside(k) {
-                    let (line, order) = kanji[j].clone();
+                    items.push(Item::kanji(kanji[j].clone()));
                     j += 1;
-                    items.push(Item {
-                        romaji: None,
-                        kanji: Some(line.clone()),
-                        start_ms: line.start_ms,
-                        order,
-                    });
                     continue;
                 }
             }
@@ -2045,26 +2043,8 @@ impl KanjiTimer {
             i += 1;
             j += 1;
         }
-        while i < romaji.len() {
-            let (line, order) = romaji[i].clone();
-            i += 1;
-            items.push(Item {
-                romaji: Some(line.clone()),
-                kanji: None,
-                start_ms: line.start_ms,
-                order,
-            });
-        }
-        while j < kanji.len() {
-            let (line, order) = kanji[j].clone();
-            j += 1;
-            items.push(Item {
-                romaji: None,
-                kanji: Some(line.clone()),
-                start_ms: line.start_ms,
-                order,
-            });
-        }
+        items.extend(romaji.into_iter().skip(i).map(Item::romaji));
+        items.extend(kanji.into_iter().skip(j).map(Item::kanji));
         items.sort_by(|a, b| {
             if by_time {
                 (a.start_ms, a.order).cmp(&(b.start_ms, b.order))
@@ -2331,68 +2311,37 @@ impl KanjiTimer {
         true
     }
 
-    pub fn grow_syllables(&mut self) -> bool {
+    fn resize_selection(&mut self, axis: Axis, by: isize) -> bool {
         self.edit_current(|this, w, syllables, kanji| {
             let mut s = this.selection_of(w, syllables, kanji, None);
-            if !resize(
-                &mut s.syllables,
-                1,
-                syllables.len() - syllables_in(&w.linked),
-            ) {
+            let left = if by > 0 {
+                let linked: usize = w.linked.iter_mut().map(|g| *axis.count(g)).sum();
+                axis.total(syllables, kanji) - linked
+            } else {
+                0
+            };
+            if !resize(axis.count(&mut s), by, left) {
                 return false;
             }
-            w.selection = Some(s);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
+            w.select(Some(s));
             true
         })
+    }
+
+    pub fn grow_syllables(&mut self) -> bool {
+        self.resize_selection(Axis::Syllables, 1)
     }
 
     pub fn shrink_syllables(&mut self) -> bool {
-        self.edit_current(|this, w, syllables, kanji| {
-            let mut s = this.selection_of(w, syllables, kanji, None);
-            if !resize(&mut s.syllables, -1, 0) {
-                return false;
-            }
-            w.selection = Some(s);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
-            true
-        })
+        self.resize_selection(Axis::Syllables, -1)
     }
 
     pub fn grow_characters(&mut self) -> bool {
-        self.edit_current(|this, w, syllables, kanji| {
-            let mut s = this.selection_of(w, syllables, kanji, None);
-            if !resize(
-                &mut s.characters,
-                1,
-                kanji.units.len() - characters_in(&w.linked),
-            ) {
-                return false;
-            }
-            w.selection = Some(s);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
-            true
-        })
+        self.resize_selection(Axis::Characters, 1)
     }
 
     pub fn shrink_characters(&mut self) -> bool {
-        self.edit_current(|this, w, syllables, kanji| {
-            let mut s = this.selection_of(w, syllables, kanji, None);
-            if !resize(&mut s.characters, -1, 0) {
-                return false;
-            }
-            w.selection = Some(s);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
-            true
-        })
+        self.resize_selection(Axis::Characters, -1)
     }
 
     pub fn link(&mut self) -> bool {
@@ -2402,10 +2351,7 @@ impl KanjiTimer {
                 return false;
             }
             w.linked.push(s);
-            w.selection = None;
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
+            w.select(None);
             true
         })
     }
@@ -2415,10 +2361,7 @@ impl KanjiTimer {
             let Some(last) = w.linked.pop() else {
                 return false;
             };
-            w.selection = Some(last);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
+            w.select(Some(last));
             true
         })
     }
@@ -2475,6 +2418,10 @@ impl KanjiTimer {
     }
 
     pub fn accept_line(&mut self) -> bool {
+        self.accept(true)
+    }
+
+    fn accept(&mut self, all: bool) -> bool {
         if self.current < 0 {
             return false;
         }
@@ -2482,7 +2429,7 @@ impl KanjiTimer {
         let at = self.current;
         let pair = self.pairs[at as usize].clone();
         let mut work = self.touch(&pair).clone();
-        if !self.accept_work(&pair, &mut work, true) {
+        if !self.accept_work(&pair, &mut work, all) {
             self.rollback();
             return false;
         }
@@ -2503,19 +2450,7 @@ impl KanjiTimer {
         let romaji = pair.romaji.as_ref().expect("romaji");
         let syllables = kanji_syllables(&romaji.text, romaji.start_ms, romaji.end_ms);
         if !syllables.is_empty() && syllables_in(&work.linked) >= syllables.len() {
-            self.begin();
-            let at = self.current;
-            let mut work = self.touch(&pair).clone();
-            if !self.accept_work(&pair, &mut work, false) {
-                self.rollback();
-                return false;
-            }
-            self.state.works.insert(Self::key_of(&pair), work);
-            self.derive();
-            self.move_on_from(at);
-            self.commit();
-            self.derive();
-            return true;
+            return self.accept(false);
         }
         self.link()
     }
@@ -2574,64 +2509,37 @@ impl KanjiTimer {
         })
     }
 
-    pub fn click_syllable(&mut self, syllable: usize) -> bool {
+    fn click(&mut self, axis: Axis, at: usize) -> bool {
         self.edit_current(|this, w, syllables, kanji| {
-            if syllable >= syllables.len() {
+            if at >= axis.total(syllables, kanji) {
                 return false;
             }
             let mut start = 0usize;
             for g in 0..w.linked.len() {
-                if syllable < start + w.linked[g].syllables {
-                    w.selection = Some(w.linked[g]);
+                let end = start + *axis.count(&mut w.linked[g]);
+                if at < end {
+                    w.select(Some(w.linked[g]));
                     w.linked.truncate(g);
-                    w.done = false;
-                    w.applied = false;
-                    w.changed = false;
                     return true;
                 }
-                start += w.linked[g].syllables;
+                start = end;
             }
             let mut s = this.selection_of(w, syllables, kanji, None);
-            s.syllables = syllable + 1 - start;
+            *axis.count(&mut s) = at + 1 - start;
             if w.selection == Some(s) {
                 return false;
             }
-            w.selection = Some(s);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
+            w.select(Some(s));
             true
         })
     }
 
+    pub fn click_syllable(&mut self, syllable: usize) -> bool {
+        self.click(Axis::Syllables, syllable)
+    }
+
     pub fn click_character(&mut self, character: usize) -> bool {
-        self.edit_current(|this, w, syllables, kanji| {
-            if character >= kanji.units.len() {
-                return false;
-            }
-            let mut start = 0usize;
-            for g in 0..w.linked.len() {
-                if character < start + w.linked[g].characters {
-                    w.selection = Some(w.linked[g]);
-                    w.linked.truncate(g);
-                    w.done = false;
-                    w.applied = false;
-                    w.changed = false;
-                    return true;
-                }
-                start += w.linked[g].characters;
-            }
-            let mut s = this.selection_of(w, syllables, kanji, None);
-            s.characters = character + 1 - start;
-            if w.selection == Some(s) {
-                return false;
-            }
-            w.selection = Some(s);
-            w.done = false;
-            w.applied = false;
-            w.changed = false;
-            true
-        })
+        self.click(Axis::Characters, character)
     }
 
     pub fn choose(&mut self, pair: isize) -> bool {
@@ -2660,37 +2568,25 @@ impl KanjiTimer {
     }
 
     pub fn skip_romaji(&mut self) -> bool {
-        if self.current < 0 {
-            return false;
-        }
-        let pair = self.pairs[self.current as usize].clone();
-        let romaji_id = pair.romaji.as_ref().expect("romaji").id;
-        let kanji_id = pair.kanji.as_ref().expect("kanji").id;
-        self.begin();
-        self.set_skip(romaji_id, true);
-        self.derive();
-        for p in &self.pairs {
-            if p.kanji.as_ref().is_some_and(|k| k.id == kanji_id) && p.romaji.is_some() {
-                self.state.current = Some(Self::key_of(p));
-            }
-        }
-        self.commit();
-        self.derive();
-        true
+        self.skip_side(|p| &p.romaji, |p| &p.kanji)
     }
 
     pub fn skip_kanji(&mut self) -> bool {
+        self.skip_side(|p| &p.kanji, |p| &p.romaji)
+    }
+
+    fn skip_side(&mut self, skipped: PairSide, kept: PairSide) -> bool {
         if self.current < 0 {
             return false;
         }
-        let pair = self.pairs[self.current as usize].clone();
-        let romaji_id = pair.romaji.as_ref().expect("romaji").id;
-        let kanji_id = pair.kanji.as_ref().expect("kanji").id;
+        let pair = &self.pairs[self.current as usize];
+        let skipped_id = skipped(pair).as_ref().expect("skipped line").id;
+        let kept_id = kept(pair).as_ref().expect("kept line").id;
         self.begin();
-        self.set_skip(kanji_id, true);
+        self.set_skip(skipped_id, true);
         self.derive();
         for p in &self.pairs {
-            if p.romaji.as_ref().is_some_and(|r| r.id == romaji_id) && p.kanji.is_some() {
+            if kept(p).as_ref().is_some_and(|line| line.id == kept_id) && skipped(p).is_some() {
                 self.state.current = Some(Self::key_of(p));
             }
         }
@@ -2906,19 +2802,6 @@ pub fn kanji_timer_lines(
         }
     }
     (romaji, kanji)
-}
-
-fn with_extradata(extra: &[Extradata], key: &[u8], value: &[u8]) -> Vec<Extradata> {
-    let mut out: Vec<Extradata> = extra.iter().filter(|e| e.key != key).cloned().collect();
-    out.push(Extradata {
-        key: key.to_vec(),
-        value: value.to_vec(),
-    });
-    out
-}
-
-fn without_extradata(extra: &[Extradata], key: &[u8]) -> Vec<Extradata> {
-    extra.iter().filter(|e| e.key != key).cloned().collect()
 }
 
 pub fn apply_kanji_timer(

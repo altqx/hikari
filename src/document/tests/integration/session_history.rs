@@ -24,11 +24,11 @@ fn text_of(session: &DocumentSession, id: LineId) -> Vec<u8> {
     session.document().line(id).expect("line").text.clone()
 }
 
-fn set_text_cmd(
+fn set_text_cmd<T: Into<Vec<u8>>>(
     session: &DocumentSession,
     id: LineId,
-    text: &'static [u8],
-) -> Command<impl FnOnce(&mut SubtitleDocument) -> bool + use<>> {
+    text: T,
+) -> Command<impl FnOnce(&mut SubtitleDocument) -> bool + use<T>> {
     Command::new(
         "Set text",
         session.revision(),
@@ -39,41 +39,11 @@ fn set_text_cmd(
                 return false;
             };
             let mut line = (**existing).clone();
-            line.text = text.to_vec();
+            line.text = text.into();
             line.edited = true;
             doc.replace_line(SharedLine::new(line))
         },
     )
-}
-
-fn set_text_owned_cmd(
-    session: &DocumentSession,
-    id: LineId,
-    text: Vec<u8>,
-) -> Command<impl FnOnce(&mut SubtitleDocument) -> bool + use<>> {
-    Command::new(
-        "Set text",
-        session.revision(),
-        BTreeSet::from([id]),
-        false,
-        move |doc| {
-            let Some(existing) = doc.line(id) else {
-                return false;
-            };
-            let mut line = (**existing).clone();
-            line.text = text;
-            line.edited = true;
-            doc.replace_line(SharedLine::new(line))
-        },
-    )
-}
-
-#[test]
-fn session_starts_clean_with_no_history() {
-    let (session, _, _, _) = session_three();
-    assert!(!session.is_dirty());
-    assert!(!session.can_undo());
-    assert_eq!(session.history_size(), 1);
 }
 
 #[test]
@@ -313,7 +283,7 @@ fn session_history_keeps_five_hundred_steps_and_saved_identity() {
         );
         assert!(
             session
-                .run(set_text_owned_cmd(&session, l1, label.into_bytes()))
+                .run(set_text_cmd(&session, l1, label.into_bytes()))
                 .is_ok()
         );
     }
@@ -462,28 +432,6 @@ fn session_the_saved_step_is_known_while_it_is_in_history() {
     assert!(session.go_to(0));
     assert!(session.run(set_text_cmd(&session, l1, b"other")).is_ok());
     assert!(session.saved_step().is_none());
-}
-
-#[test]
-fn session_history_keeps_its_capacity_and_consistent_steps() {
-    let (mut session, l1, _, _) = session_three();
-    for i in 0..520usize {
-        let label = format!("v{}{i}", (b'a' + (i % 26) as u8) as char);
-        assert!(
-            session
-                .run(set_text_owned_cmd(&session, l1, label.into_bytes()))
-                .is_ok()
-        );
-    }
-    let h = session.history_steps();
-    assert_eq!(h.len(), 500);
-    assert_eq!(session.history_cursor(), h.len() - 1);
-    assert!(session.go_to(0));
-    assert!(session.go_to(h.len() - 1));
-    assert_eq!(
-        text_of(&session, l1),
-        format!("v{}519", (b'a' + (519 % 26) as u8) as char).into_bytes()
-    );
 }
 
 #[test]

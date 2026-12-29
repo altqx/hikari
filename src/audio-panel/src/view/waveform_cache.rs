@@ -2,6 +2,8 @@ use std::sync::{Arc, Weak};
 
 use hikari_audio_core::{AudioView, DisplayAudio, WaveformColumns, legacy_waveform};
 
+use crate::paint::canonical_scale_bits;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WaveformCacheKey {
     audio_generation: u64,
@@ -13,16 +15,6 @@ struct WaveformCacheKey {
     height: i32,
     samples_per_px: i32,
     scale_bits: u32,
-}
-
-pub(super) fn canonical_scale_bits(scale: f32) -> u32 {
-    if scale.is_nan() {
-        f32::NAN.to_bits()
-    } else if scale == 0.0 {
-        0.0_f32.to_bits()
-    } else {
-        scale.to_bits()
-    }
 }
 
 impl WaveformCacheKey {
@@ -108,34 +100,14 @@ impl WaveformCache {
 
 #[cfg(test)]
 mod tests {
-    use hikari_audio_core::{audio_scale_from_slider, ram_audio_store};
+    use hikari_audio_core::audio_scale_from_slider;
 
     use super::*;
-
-    fn make_tone(rate: i32, seconds: i64, freq: f64, finish: bool) -> Arc<DisplayAudio> {
-        let count = i64::from(rate) * seconds;
-        let audio = Arc::new(DisplayAudio::new(rate, count, Some(ram_audio_store(1))));
-        let frames = if finish { count } else { count / 2 };
-        let mut chunk = vec![0i16; 4096];
-        let mut written = 0i64;
-        while written < frames {
-            let n = (frames - written).min(chunk.len() as i64) as usize;
-            for (i, sample) in chunk.iter_mut().take(n).enumerate() {
-                let t = (written + i as i64) as f64 / f64::from(rate);
-                *sample = ((2.0 * std::f64::consts::PI * freq * t).sin() * 20_000.0) as i16;
-            }
-            audio.append_frames(&chunk[..n], n as i64, 1);
-            written += n as i64;
-        }
-        if finish {
-            audio.finish();
-        }
-        audio
-    }
+    use crate::test_audio::{decoded_audio, partly_decoded_audio, sine};
 
     #[test]
     fn waveform_cache_hits_when_unchanged_and_invalidates_on_every_axis() {
-        let audio = make_tone(48_000, 30, 440.0, false);
+        let audio = partly_decoded_audio(48_000, 30, 15, sine(48_000, 440.0, 20_000.0));
         let mut view = AudioView::new();
         view.set_source(audio.sample_rate(), audio.sample_count());
         view.set_samples_percent(50, false, 0.5, 12);
@@ -192,7 +164,7 @@ mod tests {
         assert_eq!(cache.computations(), 7);
         assert_eq!(cache.columns(), &fresh(&audio, &view));
 
-        let audio2 = make_tone(48_000, 30, 880.0, true);
+        let audio2 = decoded_audio(48_000, 30, sine(48_000, 880.0, 20_000.0));
         cache.update(2, &audio2, &view);
         assert_eq!(cache.computations(), 8);
         assert_eq!(cache.columns(), &fresh(&audio2, &view));
@@ -202,11 +174,5 @@ mod tests {
         cache.update(2, &audio2, &view);
         assert_eq!(cache.computations(), 9);
         assert_eq!(cache.columns(), &fresh(&audio2, &view));
-
-        assert_eq!(
-            canonical_scale_bits(f32::from_bits(0x7fc0_0001)),
-            canonical_scale_bits(f32::from_bits(0xffc0_0002))
-        );
-        assert_eq!(canonical_scale_bits(-0.0), canonical_scale_bits(0.0));
     }
 }

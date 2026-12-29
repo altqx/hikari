@@ -1,20 +1,21 @@
 use crate::dialog::{ass_color, ass_of, format_lua_number, value_as_string};
 use crate::host_proxy::HostProxy;
-use hikari_automation::karaoke_syllables::{KaraokeSyllable, karaoke_syllables};
+use crate::karaskel_tables::parse_double_prefix;
+use hikari_automation::karaoke_layout::LayoutLine;
 use hikari_automation::script_resolution::{
     Resolution, lacks_script_resolution, layout_staged_resolution, set_staged_script_resolution,
     written_staged_script_resolution,
 };
+use hikari_automation::{KaraokeSyllable, karaoke_syllables};
 use hikari_lua_protocol::{
     HostService, HostServiceRequest, MacroDialogueLine, MacroInfoLine, MacroSnapshot,
     MacroStyleLine, MacroUndoStep, MadeAt, write_rebuilt_raw,
 };
 use hikari_luajit::mlua::{Error, Function, Lua, MultiValue, Result, Table, Value};
 use hikari_luajit::{
-    DialogueLuaView, FastDialogueSlots, FastInfoSlots, FastStyleSlots, FastSubsBackend,
-    FastSubsItem, FastSubsScratch, RawDialogueScratch, RawStyleField, StyleLuaView,
-    create_fast_subs_userdata, push_dialogue_table, push_info_table, push_style_table,
-    try_read_plain_dialogue_table,
+    ByteRange, DialogueFields, FastInfoSlots, FastStyleSlots, FastSubsBackend, FastSubsItem,
+    FastSubsScratch, RawDialogueScratch, RawStyleField, create_fast_subs_userdata,
+    push_dialogue_table, push_info_table, push_style_table, try_read_plain_dialogue_table,
 };
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, HashMap};
@@ -145,31 +146,6 @@ fn style_field(s: &MacroStyleLine, idx: usize) -> &str {
     s.fields.get(idx).map(String::as_str).unwrap_or("")
 }
 
-fn parse_f64_prefix(s: &str) -> f64 {
-    let trimmed = s.trim_start();
-    if let Ok(v) = trimmed.parse::<f64>() {
-        return v;
-    }
-    let mut end = 0;
-    let bytes = trimmed.as_bytes();
-    if end < bytes.len() && matches!(bytes[end], b'+' | b'-') {
-        end += 1;
-    }
-    let mut saw_dot = false;
-    while end < bytes.len() {
-        let b = bytes[end];
-        if b.is_ascii_digit() {
-            end += 1;
-        } else if b == b'.' && !saw_dot {
-            saw_dot = true;
-            end += 1;
-        } else {
-            break;
-        }
-    }
-    trimmed[..end].parse::<f64>().unwrap_or(0.0)
-}
-
 fn parse_i32_prefix(s: &str) -> i32 {
     let trimmed = s.trim_start();
     let bytes = trimmed.as_bytes();
@@ -181,6 +157,47 @@ fn parse_i32_prefix(s: &str) -> i32 {
         end += 1;
     }
     trimmed[..end].parse::<i32>().unwrap_or(0)
+}
+
+fn load_style(s: &MacroStyleLine, scratch: &mut FastSubsScratch) {
+    let start = scratch.bytes.len();
+    scratch.push_bytes(b"Style: ");
+    for (k, field) in s.fields.iter().enumerate() {
+        if k > 0 {
+            scratch.push_bytes(b",");
+        }
+        scratch.push_bytes(field.as_bytes());
+    }
+    let raw = ByteRange {
+        start,
+        len: scratch.bytes.len() - start,
+    };
+    scratch.style = FastStyleSlots {
+        raw,
+        name: scratch.push_bytes(style_field(s, 0).as_bytes()),
+        fontname: scratch.push_bytes(style_field(s, 1).as_bytes()),
+        fontsize: parse_double_prefix(style_field(s, 2)),
+        color1: scratch.push_bytes(ass_of(style_field(s, 3)).as_bytes()),
+        color2: scratch.push_bytes(ass_of(style_field(s, 4)).as_bytes()),
+        color3: scratch.push_bytes(ass_of(style_field(s, 5)).as_bytes()),
+        color4: scratch.push_bytes(ass_of(style_field(s, 6)).as_bytes()),
+        bold: parse_i32_prefix(style_field(s, 7)) != 0,
+        italic: parse_i32_prefix(style_field(s, 8)) != 0,
+        underline: parse_i32_prefix(style_field(s, 9)) != 0,
+        strikeout: parse_i32_prefix(style_field(s, 10)) != 0,
+        scale_x: f64::from(parse_i32_prefix(style_field(s, 11))),
+        scale_y: f64::from(parse_i32_prefix(style_field(s, 12))),
+        spacing: parse_double_prefix(style_field(s, 13)),
+        angle: parse_double_prefix(style_field(s, 14)),
+        borderstyle: f64::from(parse_i32_prefix(style_field(s, 15))),
+        outline: parse_double_prefix(style_field(s, 16)),
+        shadow: parse_double_prefix(style_field(s, 17)),
+        align: f64::from(parse_i32_prefix(style_field(s, 18))),
+        margin_l: f64::from(parse_i32_prefix(style_field(s, 19))),
+        margin_r: f64::from(parse_i32_prefix(style_field(s, 20))),
+        margin_v: f64::from(parse_i32_prefix(style_field(s, 21))),
+        encoding: f64::from(parse_i32_prefix(style_field(s, 22))),
+    };
 }
 
 pub(crate) fn line_to_lua(lua: &Lua, staged: &Staged, index: usize) -> Result<Option<Table>> {
@@ -201,48 +218,9 @@ pub(crate) fn line_to_lua(lua: &Lua, staged: &Staged, index: usize) -> Result<Op
         )?));
     }
     if index < styles {
-        let s = &lists.styles[index - sinfo];
-        let mut raw = String::from("Style: ");
-        for (k, field) in s.fields.iter().enumerate() {
-            if k > 0 {
-                raw.push(',');
-            }
-            raw.push_str(field);
-        }
-        let c1 = ass_of(style_field(s, 3));
-        let c2 = ass_of(style_field(s, 4));
-        let c3 = ass_of(style_field(s, 5));
-        let c4 = ass_of(style_field(s, 6));
-        let mv = f64::from(parse_i32_prefix(style_field(s, 21)));
-        return Ok(Some(push_style_table(
-            lua,
-            StyleLuaView {
-                raw: raw.as_bytes(),
-                name: style_field(s, 0).as_bytes(),
-                fontname: style_field(s, 1).as_bytes(),
-                fontsize: parse_f64_prefix(style_field(s, 2)),
-                color1: c1.as_bytes(),
-                color2: c2.as_bytes(),
-                color3: c3.as_bytes(),
-                color4: c4.as_bytes(),
-                bold: parse_i32_prefix(style_field(s, 7)) != 0,
-                italic: parse_i32_prefix(style_field(s, 8)) != 0,
-                underline: parse_i32_prefix(style_field(s, 9)) != 0,
-                strikeout: parse_i32_prefix(style_field(s, 10)) != 0,
-                scale_x: f64::from(parse_i32_prefix(style_field(s, 11))),
-                scale_y: f64::from(parse_i32_prefix(style_field(s, 12))),
-                spacing: parse_f64_prefix(style_field(s, 13)),
-                angle: parse_f64_prefix(style_field(s, 14)),
-                borderstyle: f64::from(parse_i32_prefix(style_field(s, 15))),
-                outline: parse_f64_prefix(style_field(s, 16)),
-                shadow: parse_f64_prefix(style_field(s, 17)),
-                align: f64::from(parse_i32_prefix(style_field(s, 18))),
-                margin_l: f64::from(parse_i32_prefix(style_field(s, 19))),
-                margin_r: f64::from(parse_i32_prefix(style_field(s, 20))),
-                margin_v: mv,
-                encoding: f64::from(parse_i32_prefix(style_field(s, 22))),
-            },
-        )?));
+        let mut scratch = FastSubsScratch::default();
+        load_style(&lists.styles[index - sinfo], &mut scratch);
+        return Ok(Some(push_style_table(lua, &scratch)?));
     }
     let d = staged.dialogue(index - styles);
     let mut raw_scratch = staged.raw_scratch.borrow_mut();
@@ -255,7 +233,7 @@ pub(crate) fn line_to_lua(lua: &Lua, staged: &Staged, index: usize) -> Result<Op
     };
     Ok(Some(push_dialogue_table(
         lua,
-        DialogueLuaView {
+        DialogueFields {
             raw: raw_bytes,
             comment: d.comment,
             layer: d.layer,
@@ -269,8 +247,8 @@ pub(crate) fn line_to_lua(lua: &Lua, staged: &Staged, index: usize) -> Result<Op
             effect: d.effect.as_bytes(),
             text: d.text.as_bytes(),
             translation: d.translation.as_bytes(),
-            extra: &d.extra,
         },
+        &d.extra,
     )?))
 }
 
@@ -480,17 +458,8 @@ pub(crate) fn push_syllable(lua: &Lua, syl: &KaraokeSyllable) -> Result<Table> {
     Ok(tbl)
 }
 
-pub(crate) fn fill_karaoke_data(
-    lua: &Lua,
-    line_tbl: &Table,
-    dialogue: &MacroDialogueLine,
-) -> Result<()> {
-    let text = if dialogue.text.is_empty() {
-        dialogue.translation.as_str()
-    } else {
-        dialogue.text.as_str()
-    };
-    let syllables = karaoke_syllables(text, dialogue.start_ms, dialogue.end_ms);
+pub(crate) fn fill_karaoke_data(lua: &Lua, line_tbl: &Table, source: &LayoutLine) -> Result<()> {
+    let syllables = karaoke_syllables(&source.text, source.start_ms, source.end_ms);
     for (idx, syl) in syllables.iter().enumerate() {
         line_tbl.raw_set(idx as i64, push_syllable(lua, syl)?)?;
     }
@@ -540,6 +509,14 @@ pub(crate) struct SubsHandle {
     pub proxy: Rc<RefCell<Option<HostProxy>>>,
 }
 
+fn line_index(v: &Value) -> Option<i64> {
+    match v {
+        Value::Integer(i) => Some(*i),
+        Value::Number(f) => Some(*f as i64),
+        _ => None,
+    }
+}
+
 impl SubsHandle {
     fn do_delete(&self, args: MultiValue) -> Result<()> {
         let mut staged = self.staged.borrow_mut();
@@ -552,11 +529,7 @@ impl SubsHandle {
         {
             for pair in tbl.pairs::<Value, Value>() {
                 let (_, v) = pair?;
-                let n = match v {
-                    Value::Integer(i) => i,
-                    Value::Number(f) => f as i64,
-                    _ => 0,
-                };
+                let n = line_index(&v).unwrap_or(0);
                 if n <= 0 || n > total {
                     return Err(Error::runtime("Line index is out of range"));
                 }
@@ -564,11 +537,8 @@ impl SubsHandle {
             }
         } else {
             for v in args.iter() {
-                let n = match v {
-                    Value::Integer(i) => *i,
-                    Value::Number(f) => *f as i64,
-                    _ => return Err(Error::runtime("You trying to delete non number line")),
-                };
+                let n = line_index(v)
+                    .ok_or_else(|| Error::runtime("You trying to delete non number line"))?;
                 if n <= 0 || n > total {
                     return Err(Error::runtime("Out of range line index"));
                 }
@@ -586,24 +556,11 @@ impl SubsHandle {
         let mut staged = self.staged.borrow_mut();
         check_live(&staged, &self.proxy.borrow())?;
         check_allow_modify(&mut staged)?;
-        let a = match a {
-            Value::Integer(i) => i,
-            Value::Number(f) => f as i64,
-            _ => {
-                return Err(Error::runtime(
-                    "Non number argument of function DeleteRange",
-                ));
-            }
+        let bound = |v: &Value| {
+            line_index(v)
+                .ok_or_else(|| Error::runtime("Non number argument of function DeleteRange"))
         };
-        let b = match b {
-            Value::Integer(i) => i,
-            Value::Number(f) => f as i64,
-            _ => {
-                return Err(Error::runtime(
-                    "Non number argument of function DeleteRange",
-                ));
-            }
-        };
+        let (a, b) = (bound(&a)?, bound(&b)?);
         let all = staged.size() as i64 + 1;
         let start = a.max(1);
         let end = b.min(all);
@@ -643,12 +600,9 @@ impl SubsHandle {
         let size = self.modify()?.size();
         let first = args
             .pop_front()
+            .and_then(|v| line_index(&v))
             .ok_or_else(|| Error::runtime("Cannot put non numeric index"))?;
-        let start = match first {
-            Value::Integer(i) => i as isize - 1,
-            Value::Number(f) => f as isize - 1,
-            _ => return Err(Error::runtime("Cannot put non numeric index")),
-        };
+        let start = first as isize - 1;
         if start < 0 || (start as usize) > size {
             return Err(Error::runtime("Out of range line index"));
         }
@@ -897,47 +851,7 @@ impl FastSubsBackend for SubsFastBackend {
             return FastSubsItem::Info;
         }
         if idx < styles {
-            let s = &lists.styles[idx - sinfo];
-            let mut raw = self.raw_buf.borrow_mut();
-            raw.clear();
-            raw.push_str("Style: ");
-            for (k, field) in s.fields.iter().enumerate() {
-                if k > 0 {
-                    raw.push(',');
-                }
-                raw.push_str(field);
-            }
-            let c1 = ass_of(style_field(s, 3));
-            let c2 = ass_of(style_field(s, 4));
-            let c3 = ass_of(style_field(s, 5));
-            let c4 = ass_of(style_field(s, 6));
-            let mv = f64::from(parse_i32_prefix(style_field(s, 21)));
-            scratch.style = FastStyleSlots {
-                raw: scratch.push_bytes(raw.as_bytes()),
-                name: scratch.push_bytes(style_field(s, 0).as_bytes()),
-                fontname: scratch.push_bytes(style_field(s, 1).as_bytes()),
-                fontsize: parse_f64_prefix(style_field(s, 2)),
-                color1: scratch.push_bytes(c1.as_bytes()),
-                color2: scratch.push_bytes(c2.as_bytes()),
-                color3: scratch.push_bytes(c3.as_bytes()),
-                color4: scratch.push_bytes(c4.as_bytes()),
-                bold: parse_i32_prefix(style_field(s, 7)) != 0,
-                italic: parse_i32_prefix(style_field(s, 8)) != 0,
-                underline: parse_i32_prefix(style_field(s, 9)) != 0,
-                strikeout: parse_i32_prefix(style_field(s, 10)) != 0,
-                scale_x: f64::from(parse_i32_prefix(style_field(s, 11))),
-                scale_y: f64::from(parse_i32_prefix(style_field(s, 12))),
-                spacing: parse_f64_prefix(style_field(s, 13)),
-                angle: parse_f64_prefix(style_field(s, 14)),
-                borderstyle: f64::from(parse_i32_prefix(style_field(s, 15))),
-                outline: parse_f64_prefix(style_field(s, 16)),
-                shadow: parse_f64_prefix(style_field(s, 17)),
-                align: f64::from(parse_i32_prefix(style_field(s, 18))),
-                margin_l: f64::from(parse_i32_prefix(style_field(s, 19))),
-                margin_r: f64::from(parse_i32_prefix(style_field(s, 20))),
-                margin_v: mv,
-                encoding: f64::from(parse_i32_prefix(style_field(s, 22))),
-            };
+            load_style(&lists.styles[idx - sinfo], scratch);
             return FastSubsItem::Style;
         }
         let d = staged.dialogue(idx - styles);
@@ -949,7 +863,7 @@ impl FastSubsBackend for SubsFastBackend {
         } else {
             scratch.push_bytes(d.raw.as_bytes())
         };
-        scratch.dialogue = FastDialogueSlots {
+        scratch.dialogue = DialogueFields {
             raw: raw_range,
             comment: d.comment,
             layer: d.layer,
@@ -1042,11 +956,8 @@ pub(crate) fn create_subtitles_userdata(lua: &Lua, handle: SubsHandle) -> Result
                 let staged = h.staged.borrow();
                 check_live(&staged, &h.proxy.borrow())?;
             }
-            let n = match key {
-                Value::Integer(i) => i,
-                Value::Number(f) => f as i64,
-                _ => return Err(Error::runtime("You cannot write usnig non number index")),
-            };
+            let n = line_index(&key)
+                .ok_or_else(|| Error::runtime("You cannot write usnig non number index"))?;
             if n < 0 {
                 let mut args = MultiValue::with_capacity(2);
                 args.push_back(Value::Integer(-n));

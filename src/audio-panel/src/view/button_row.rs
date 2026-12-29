@@ -9,9 +9,12 @@ use gpui::{
 use hikari_a11y::ControlA11yExt as _;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::with_tooltip;
-use hikari_shell::{HotkeyWindow, I18nEntity, open_button_shortcut_gesture, window_or_app_value};
+use hikari_shell::status_bar::tabular_figures;
+use hikari_shell::{
+    HotkeyWindow, I18nEntity, measured, open_button_shortcut_gesture, window_or_app_value,
+};
 
-use super::level_menus::{magnification_text_for, measured, tabular_figures};
+use super::level_menus::magnification_text_for;
 use super::tap::TapPalette;
 use super::tap_menu::CMD_TAP;
 use super::{
@@ -107,6 +110,13 @@ pub(super) const EXTRAS: [&str; 10] = [
 
 pub(super) fn play_of(id: &str) -> Option<&'static PlayAround> {
     PLAY_AROUNDS.iter().find(|play| play.id == id)
+}
+
+pub(super) fn play_around_choice(symbol: &str) -> &'static PlayAround {
+    PLAY_AROUNDS
+        .iter()
+        .find(|play| play.symbol == symbol)
+        .unwrap_or(&PLAY_AROUNDS[0])
 }
 
 const BUTTON: f32 = buttons::BUTTON_SIZE;
@@ -277,13 +287,6 @@ impl ButtonRowSnapshot {
         self.panel_controls.iter().any(|c| c == id)
     }
 
-    fn play_around_choice(&self) -> &'static PlayAround {
-        PLAY_AROUNDS
-            .iter()
-            .find(|play| play.symbol == self.play_around)
-            .unwrap_or(&PLAY_AROUNDS[0])
-    }
-
     fn shown_extras(&self) -> Vec<&'static str> {
         EXTRAS
             .into_iter()
@@ -325,10 +328,7 @@ impl AudioButtonRowView {
     }
 
     pub(super) fn cached_style() -> StyleRefinement {
-        let mut style = StyleRefinement::default();
-        style.size.width = Some(gpui::relative(1.0).into());
-        style.size.height = Some(gpui::relative(1.0).into());
-        style
+        StyleRefinement::default().size_full()
     }
 
     pub(super) fn snapshot(&self) -> &ButtonRowSnapshot {
@@ -624,7 +624,7 @@ impl AudioButtonRowView {
             ))
             .child(buttons::gap());
         if shows_play_around {
-            let choice = self.snapshot.play_around_choice();
+            let choice = play_around_choice(&self.snapshot.play_around);
             row = row.child(self.split_button(
                 self.action_button(
                     "audio-play-around",
@@ -1003,8 +1003,8 @@ impl AudioButtonRowView {
             });
         let tip = self.tr("audio-zoom-horizontal-and-vertical-stretching", cx);
         measured(
-            with_tooltip(button, Some(tip)),
-            self.face_bounds.get(AudioMenu::Zoom),
+            &self.face_bounds.get(AudioMenu::Zoom),
+            div().flex_shrink_0().child(with_tooltip(button, Some(tip))),
         )
     }
 
@@ -1073,7 +1073,10 @@ impl AudioButtonRowView {
                     .child(buttons::commit_mark(speed.to_string(), ink)),
             );
         }
-        measured(button, self.face_bounds.get(AudioMenu::Output))
+        measured(
+            &self.face_bounds.get(AudioMenu::Output),
+            div().flex_shrink_0().child(button),
+        )
     }
 
     fn render_tail(&self, ink: &buttons::Ink, window: &Window, cx: &App) -> Div {
@@ -1127,7 +1130,10 @@ impl AudioButtonRowView {
                     this.open_split_menu(menu, event.position(), window, cx);
                 });
             });
-        measured(button, self.face_bounds.get(menu))
+        measured(
+            &self.face_bounds.get(menu),
+            div().flex_shrink_0().child(button),
+        )
     }
 }
 
@@ -1153,15 +1159,6 @@ impl Render for AudioButtonRowView {
                 )
                 .size_full(),
             )
-    }
-}
-
-impl AudioPanelView {
-    pub(super) fn play_around_choice(&self) -> &'static PlayAround {
-        PLAY_AROUNDS
-            .iter()
-            .find(|play| play.symbol == self.audio_settings.play_around)
-            .unwrap_or(&PLAY_AROUNDS[0])
     }
 }
 

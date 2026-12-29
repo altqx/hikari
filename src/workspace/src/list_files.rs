@@ -1,4 +1,5 @@
-use crate::toml_file::{format_toml_file, parse_toml_file};
+use crate::toml_file::format_toml_file;
+use hikari_settings::files::parse_toml_document;
 use hikari_settings::{
     Conversion, FileProblem, FileState, FolderLock, ParseFailure, convert_once, load_owned_file,
     read_owned_file, resolve_in_project, write_file_atomically,
@@ -472,7 +473,7 @@ pub fn font_catalogs_to_toml(catalogs: &[FontCatalogItem]) -> Vec<toml::Value> {
 }
 
 pub fn font_catalogs_from_text(text: &str) -> Option<Vec<FontCatalogItem>> {
-    let table = parse_toml_file(text, ListFile::VERSION).ok()?;
+    let table = parse_toml_document(text, ListFile::VERSION).ok()?;
     let Some(items) = table.get(FONT_CATALOGS_FORMAT.array) else {
         return Some(Vec::new());
     };
@@ -713,7 +714,7 @@ impl Disk {
     }
 
     fn parse(&self, text: &str) -> Result<toml::Table, ParseFailure> {
-        let table = parse_toml_file(text, ListFile::VERSION)?;
+        let table = parse_toml_document(text, ListFile::VERSION)?;
         if let Some(node) = table.get(self.format.array) {
             let Some(items) = node.as_array() else {
                 return Err(ParseFailure {
@@ -1204,11 +1205,7 @@ fn convert_locked(disk: &Disk, state: &mut FileMetaState, events: &mut Vec<Event
             events.push(Event::Problem(FileProblem {
                 file: legacy.clone(),
                 kept_as: None,
-                failure: ParseFailure {
-                    line: 0,
-                    column: 0,
-                    message: String::from("It could not be read."),
-                },
+                failure: ParseFailure::whole_file("It could not be read."),
             }));
         }
     } else if conversion == Conversion::Failed {

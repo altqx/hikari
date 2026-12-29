@@ -1,6 +1,7 @@
 use hikari_cmath_sys::ExactMaths;
 use std::f64::consts::PI;
 
+use hikari_override_tags::format_fixed;
 use hikari_seams::TextMeasurePort;
 use hikari_subtitle::{Line, LineId};
 
@@ -10,6 +11,7 @@ use crate::gradient::{
 };
 use crate::gradient_geometry::{MaskFrame, Point, Rect, linear_frame};
 use crate::script::start_ms;
+use crate::style::text_measure_style;
 use crate::tag_lerp::{self as lerp, Blend, Kind, Value};
 use crate::tools::{
     Family, Key, NamedHandle, Overlay, OverlayLine, OverlayPolygon, OverlayText, Pointer,
@@ -247,19 +249,6 @@ fn dot(a: Point, b: Point) -> f64 {
     a.x * b.x + a.y * b.y
 }
 
-fn format_number(value: f64, decimals: usize) -> String {
-    let mut s = format!("{value:.decimals$}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    if s == "-0" { "0".to_owned() } else { s }
-}
-
 fn channel_count(kind: Kind) -> usize {
     match kind {
         Kind::Colour => 3,
@@ -281,7 +270,7 @@ fn channel_label(kind: Kind, channel: usize) -> String {
     match kind {
         Kind::Colour => ["R", "G", "B"][channel].to_owned(),
         Kind::Point => ["X", "Y"][channel].to_owned(),
-        _ => format_number((channel + 1) as f64, 2),
+        _ => format_fixed((channel + 1) as f64, 2),
     }
 }
 
@@ -365,7 +354,7 @@ pub fn gradient_change(
         Mode::Wedge => mask_text(spec, input),
         Mode::ByLine => by_line_text(spec, input, index, count),
         _ => {
-            let style = input.style.to_text_measure_style();
+            let style = text_measure_style(&input.style);
             let width = |text: &str| measure?.measure(&style, text).map(|size| size.width);
             by_char_text(spec, input, Some(&width))
         }
@@ -1048,7 +1037,7 @@ impl VisualTool for GradientTool {
             if self.spec.mode != Mode::Wedge {
                 continue;
             }
-            let label = format!("P{}", format_number((i + 1) as f64, 2));
+            let label = format!("P{}", format_fixed((i + 1) as f64, 2));
             let (w, h) = host.measure_label(&label);
             let x = (at.x + 8.0 * out.unit).round() as i32;
             let y = (at.y - h as f32 - 4.0 * out.unit).round() as i32;
@@ -1089,7 +1078,7 @@ impl VisualTool for GradientTool {
             out.push(ToolValue {
                 name,
                 label,
-                text: format_number(value, 2),
+                text: format_fixed(value, 2),
                 editable: true,
                 step,
                 unit: unit.to_owned(),

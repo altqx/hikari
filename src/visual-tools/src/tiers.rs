@@ -1,23 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Tier {
-    Project,
-    #[default]
-    Mine,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ClashAction {
-    Replace,
-    Rename,
-    #[default]
-    Skip,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClashChoice {
-    pub action: ClashAction,
-    pub new_name: String,
-}
+pub use hikari_settings::{ClashAction, ClashChoice, Tier, landing_name_by, other_tier};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TierMark {
@@ -45,50 +26,6 @@ pub fn same_name_ignoring_case(a: &str, b: &str) -> bool {
                 }
             }
             _ => return false,
-        }
-    }
-}
-
-pub const fn other_tier(tier: Tier) -> Tier {
-    match tier {
-        Tier::Project => Tier::Mine,
-        Tier::Mine => Tier::Project,
-    }
-}
-
-pub fn numbered_name(base: &str, n: i32) -> String {
-    format!("{base} ({n})")
-}
-
-pub fn landing_name_by<F>(
-    taken: &[String],
-    name: &str,
-    choice: &ClashChoice,
-    new_name: &str,
-    mut same: F,
-) -> Option<String>
-where
-    F: FnMut(&str, &str) -> bool,
-{
-    let mut is_taken = |n: &str| taken.iter().any(|t| same(t, n));
-    if !is_taken(name) {
-        return Some(name.to_owned());
-    }
-    match choice.action {
-        ClashAction::Replace => Some(name.to_owned()),
-        ClashAction::Skip => None,
-        ClashAction::Rename => {
-            let base = if new_name.is_empty() { name } else { new_name };
-            if !is_taken(base) {
-                return Some(base.to_owned());
-            }
-            for n in 2.. {
-                let next = numbered_name(base, n);
-                if !is_taken(&next) {
-                    return Some(next);
-                }
-            }
-            None
         }
     }
 }
@@ -169,7 +106,6 @@ pub fn send_to_other_tier<T: TieredItem + Clone, F>(
     all: &mut Vec<T>,
     mut index: usize,
     choice: &ClashChoice,
-    new_name: &str,
     move_item: bool,
     mut same: F,
 ) -> Option<usize>
@@ -185,7 +121,7 @@ where
         .filter(|item| item.tier_mark().tier == to)
         .map(|item| item.item_name().to_owned())
         .collect();
-    let landed = landing_name_by(&taken, all[index].item_name(), choice, new_name, &mut same)?;
+    let landed = landing_name_by(&taken, all[index].item_name(), choice, &mut same)?;
     let mut copy = all[index].clone();
     *copy.tier_mark_mut() = TierMark {
         tier: to,
@@ -394,5 +330,289 @@ impl<T: Clone + PartialEq> EditHistory<T> {
                 to: r.from.clone(),
             });
         }
+    }
+}
+
+pub struct EditionSteps {
+    pub duplicate: i32,
+    pub delete: i32,
+    pub restore_defaults: i32,
+    pub undo_all: i32,
+    pub copy_to_tier: i32,
+    pub move_to_tier: i32,
+}
+
+pub trait EditableItem: TieredItem + Clone + Default + PartialEq {
+    const STEPS: EditionSteps;
+
+    fn may_remove(&self, _all: &[Self]) -> bool {
+        true
+    }
+
+    fn copy_stem(name: &str, _suffix: &str) -> String {
+        name.to_owned()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TieredEdition<T> {
+    history: EditHistory<T>,
+    empty: T,
+}
+
+impl<T: EditableItem> TieredEdition<T> {
+    pub fn new(items: Vec<T>, selection: i32) -> Self {
+        let selection = if selection < 0 || selection >= items.len() as i32 {
+            0
+        } else {
+            selection
+        };
+        Self {
+            history: EditHistory::new(items, selection),
+            empty: T::default(),
+        }
+    }
+
+    pub fn items(&self) -> &[T] {
+        self.history.items()
+    }
+
+    pub const fn selection(&self) -> i32 {
+        self.history.selection()
+    }
+
+    fn selected(&self) -> Option<usize> {
+        usize::try_from(self.selection())
+            .ok()
+            .filter(|&at| at < self.items().len())
+    }
+
+    pub fn current(&self) -> &T {
+        self.selected().map_or(&self.empty, |at| &self.items()[at])
+    }
+
+    pub fn select(&mut self, index: i32) {
+        if index >= 0 && (index as usize) < self.items().len() {
+            self.history.select(index);
+        }
+    }
+
+    pub fn end_typing(&mut self) {
+        self.history.end_merge();
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.current().tier_mark().hidden
+    }
+
+    fn change(
+        &mut self,
+        mut items: Vec<T>,
+        selection: usize,
+        step: i32,
+        merge_key: String,
+        renamed: Renames,
+    ) {
+        mark_hidden(&mut items, same_name_ignoring_case);
+        self.history
+            .change(items, selection as i32, step, merge_key, renamed);
+    }
+
+    pub(crate) fn edit(&mut self, item: T, step: i32, merge_key: &str, renamed: Renames) {
+        let Some(at) = self.selected() else {
+            return;
+        };
+        if self.items()[at] == item || self.read_only() {
+            return;
+        }
+        let mut items = self.items().to_vec();
+        items[at] = item;
+        let key = if merge_key.is_empty() {
+            String::new()
+        } else {
+            format!("{merge_key}:{at}")
+        };
+        self.change(items, at, step, key, renamed);
+    }
+
+    pub(crate) fn rename(&mut self, name: &str, step: i32) {
+        let mut item = self.current().clone();
+        let renamed = vec![Renamed {
+            from: item.item_name().to_owned(),
+            to: name.to_owned(),
+        }];
+        item.set_item_name(name.to_owned());
+        self.edit(item, step, "name", renamed);
+    }
+
+    pub(crate) fn other_named(&self, name: &str) -> Option<usize> {
+        let tier = self.current().tier_mark().tier;
+        self.items().iter().enumerate().position(|(i, item)| {
+            i as i32 != self.selection()
+                && item.tier_mark().tier == tier
+                && same_name_ignoring_case(item.item_name(), name)
+        })
+    }
+
+    pub(crate) fn replace_other_named(&mut self, name: &str, step: i32) {
+        let Some(mut at) = self.selected() else {
+            return;
+        };
+        if name.is_empty() || self.read_only() {
+            return;
+        }
+        let mut items = self.items().to_vec();
+        if let Some(other) = self.other_named(name) {
+            items.remove(other);
+            if other < at {
+                at -= 1;
+            }
+        }
+        let renamed = vec![Renamed {
+            from: items[at].item_name().to_owned(),
+            to: name.to_owned(),
+        }];
+        items[at].set_item_name(name.to_owned());
+        self.change(items, at, step, String::new(), renamed);
+    }
+
+    pub(crate) fn free_name(&self, base: &str, copy: bool, tier: Tier) -> String {
+        for n in 1.. {
+            let mut suffix = String::from(if copy { " copy" } else { "" });
+            if n > 1 {
+                suffix.push_str(&format!(" {n}"));
+            }
+            let stem = if copy {
+                T::copy_stem(base, &suffix)
+            } else {
+                base.to_owned()
+            };
+            let name = format!("{stem}{suffix}");
+            let taken = self.items().iter().any(|item| {
+                item.tier_mark().tier == tier && same_name_ignoring_case(item.item_name(), &name)
+            });
+            if !taken {
+                return name;
+            }
+        }
+        unreachable!()
+    }
+
+    fn insert(&mut self, at: usize, item: T, step: i32) {
+        let mut items = self.items().to_vec();
+        items.insert(at, item);
+        self.change(items, at, step, String::new(), Vec::new());
+    }
+
+    pub(crate) fn add(&mut self, item: T, step: i32) {
+        let at = tier_end(self.items(), item.tier_mark().tier);
+        self.insert(at, item, step);
+    }
+
+    pub fn duplicate(&mut self) {
+        if self.items().is_empty() {
+            return;
+        }
+        let mut item = self.current().clone();
+        let mark = item.tier_mark();
+        item.set_item_name(self.free_name(item.item_name(), true, mark.tier));
+        item.tier_mark_mut().hidden = false;
+        let at = (self.selection() + 1) as usize;
+        self.insert(at, item, T::STEPS.duplicate);
+    }
+
+    pub fn can_remove(&self) -> bool {
+        self.items().len() > 1 && self.current().may_remove(self.items())
+    }
+
+    pub fn remove(&mut self) -> bool {
+        if !self.can_remove() {
+            return false;
+        }
+        let mut items = self.items().to_vec();
+        let at = self.selection() as usize;
+        items.remove(at);
+        let next = at.min(items.len() - 1);
+        self.change(items, next, T::STEPS.delete, String::new(), Vec::new());
+        true
+    }
+
+    pub fn send_to_other_tier(&mut self, move_item: bool, clash: &ClashChoice) -> bool {
+        let Some(from) = self.selected() else {
+            return false;
+        };
+        let mut items = self.items().to_vec();
+        let Some(at) =
+            send_to_other_tier(&mut items, from, clash, move_item, same_name_ignoring_case)
+        else {
+            return false;
+        };
+        let step = if move_item {
+            T::STEPS.move_to_tier
+        } else {
+            T::STEPS.copy_to_tier
+        };
+        self.change(items, at, step, String::new(), Vec::new());
+        true
+    }
+
+    pub(crate) fn restore(&mut self, mut mine: Vec<T>) {
+        let mut defaults = items_in(self.items(), Tier::Project);
+        for item in &mut mine {
+            *item.tier_mark_mut() = TierMark::default();
+        }
+        defaults.extend(mine);
+        mark_hidden(&mut defaults, same_name_ignoring_case);
+        if defaults == self.items() {
+            return;
+        }
+        let name = self.current().item_name();
+        let choice = self
+            .selected()
+            .filter(|&at| {
+                defaults
+                    .get(at)
+                    .is_some_and(|item| item.item_name() == name)
+            })
+            .or_else(|| defaults.iter().position(|item| item.item_name() == name))
+            .unwrap_or(0);
+        let step = T::STEPS.restore_defaults;
+        self.change(defaults, choice, step, String::new(), Vec::new());
+    }
+
+    pub fn undo_all(&mut self) -> bool {
+        self.history.undo_all(T::STEPS.undo_all)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    pub fn undo_step(&self) -> i32 {
+        self.history.undo_step()
+    }
+
+    pub fn redo_step(&self) -> i32 {
+        self.history.redo_step()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.history.undo()
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.history.redo()
+    }
+
+    pub fn renamed(&self) -> &[Renamed] {
+        self.history.renamed()
+    }
+
+    pub const fn revision(&self) -> u64 {
+        self.history.revision()
     }
 }

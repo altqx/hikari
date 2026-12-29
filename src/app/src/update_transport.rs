@@ -184,7 +184,7 @@ pub(crate) fn origin_of(url: &str) -> Option<&str> {
     (end > scheme_end).then(|| &url[..end])
 }
 
-fn host_of(url: &str) -> Option<&str> {
+pub(crate) fn host_of(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("https://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     if authority.is_empty() || authority.contains(['@', ':']) {
@@ -248,5 +248,37 @@ mod tests {
         assert!(host_of("https://github.com:444/x").is_none());
         assert!(allowed_host("API.GITHUB.COM"));
         assert!(!allowed_host("github.com.evil.test"));
+    }
+
+    #[test]
+    fn only_release_hosts_over_https_are_allowed() {
+        for (url, allowed) in [
+            (
+                "https://github.com/altqx/hikari/releases/download/v0.1.0/SHA256SUMS",
+                true,
+            ),
+            (
+                "https://objects.githubusercontent.com/release/SHA256SUMS",
+                true,
+            ),
+            (
+                "https://release-assets.githubusercontent.com/release/SHA256SUMS",
+                true,
+            ),
+            (
+                "https://evil.example/releases/download/v0.1.0/SHA256SUMS",
+                false,
+            ),
+            (
+                "http://github.com/altqx/hikari/releases/download/v0.1.0/SHA256SUMS",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                host_of(url).is_some_and(hikari_updates::is_allowed_download_host),
+                allowed,
+                "{url}"
+            );
+        }
     }
 }

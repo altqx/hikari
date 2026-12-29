@@ -50,9 +50,9 @@ pub struct RandomPlace<'a> {
     pub line_seed: Option<u64>,
 }
 
-fn hash_text(s: &str) -> u64 {
+pub(crate) fn hash_text(text: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in s.as_bytes() {
+    for &b in text {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -80,7 +80,7 @@ pub fn seed(
     graph_id: &str,
 ) -> u64 {
     let mut h = mix(graph_seed, i64::from(node_seed) as u64);
-    h = mix(h, hash_text(graph_id));
+    h = mix(h, hash_text(graph_id.as_bytes()));
     if scope == RandomScope::Graph {
         return h;
     }
@@ -88,7 +88,7 @@ pub fn seed(
         h = mix(h, line_seed);
     }
     h = mix(h, place.line_start_ms as u64);
-    h = mix(h, hash_text(place.line_text));
+    h = mix(h, hash_text(place.line_text.as_bytes()));
     if scope == RandomScope::Line {
         return h;
     }

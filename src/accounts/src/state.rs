@@ -2,6 +2,7 @@ use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 
+use hikari_settings::write_file_atomically;
 use serde::{Deserialize, Serialize};
 
 const ACCOUNT_CACHE_SUBDIR: &str = "account";
@@ -132,15 +133,10 @@ impl AvatarCache {
     }
 
     pub fn save_cached(&self, bytes: &[u8]) -> std::io::Result<()> {
-        let Some(dir) = self.account_cache_dir() else {
-            return Ok(());
-        };
-        fs::create_dir_all(&dir)?;
-        let target = dir.join(AVATAR_CACHE_FILE);
-        let tmp = dir.join("avatar.img.tmp");
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, &target)?;
-        Ok(())
+        match self.avatar_path() {
+            Some(target) => write_file_atomically(&target, bytes, None),
+            None => Ok(()),
+        }
     }
 
     pub fn clear(&self) {

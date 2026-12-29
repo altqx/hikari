@@ -47,7 +47,7 @@ fn noted(
 ) -> WindowPlace {
     let normal = !maximized && !full_screen;
     let geometry = if normal && bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
-        Some(screen_rect(bounds))
+        Some(ScreenRect::from_gpui(bounds))
     } else {
         previous.geometry
     };
@@ -55,22 +55,6 @@ fn noted(
         geometry,
         maximized,
     }
-}
-
-fn screen_rect(bounds: Bounds<Pixels>) -> ScreenRect {
-    ScreenRect::new(
-        f32::from(bounds.origin.x).round() as i32,
-        f32::from(bounds.origin.y).round() as i32,
-        f32::from(bounds.size.width).round() as i32,
-        f32::from(bounds.size.height).round() as i32,
-    )
-}
-
-fn pixel_bounds(rect: ScreenRect) -> Bounds<Pixels> {
-    Bounds::new(
-        point(px(rect.x as f32), px(rect.y as f32)),
-        size(px(rect.width as f32), px(rect.height as f32)),
-    )
 }
 
 /// On Wayland only the size comes back, because the compositor places windows.
@@ -152,7 +136,7 @@ fn expected_margins(frame: FrameMode) -> Margins {
 
 fn first_rect(screen: ScreenRect, wanted: Size<Pixels>, margins: Margins) -> ScreenRect {
     let room = shrunk(screen, margins);
-    let wanted = screen_rect(Bounds::new(point(px(0.0), px(0.0)), wanted));
+    let wanted = ScreenRect::from_gpui(Bounds::new(point(px(0.0), px(0.0)), wanted));
     let (width, height) = (wanted.width.min(room.width), wanted.height.min(room.height));
     let centred = width < screen.width * 8 / 9 && height < screen.height * 8 / 9;
     if centred {
@@ -170,7 +154,7 @@ fn first_rect(screen: ScreenRect, wanted: Size<Pixels>, margins: Margins) -> Scr
 fn least_size(rect: ScreenRect, screens: &[ScreenRect], margins: Margins) -> Size<Pixels> {
     let screens = screens.iter().rev();
     match screens.max_by_key(|screen| screen.intersected(rect).area()) {
-        Some(&screen) => MIN_SIZE.min(&pixel_bounds(shrunk(screen, margins)).size),
+        Some(&screen) => MIN_SIZE.min(&shrunk(screen, margins).to_gpui().size),
         None => MIN_SIZE,
     }
 }
@@ -207,7 +191,7 @@ fn monitors(cx: &App) -> Vec<Rc<dyn PlatformDisplay>> {
 fn screens(cx: &App) -> Vec<ScreenRect> {
     monitors(cx)
         .iter()
-        .map(|display| screen_rect(display.visible_bounds()))
+        .map(|display| ScreenRect::from_gpui(display.visible_bounds()))
         .collect()
 }
 
@@ -216,19 +200,17 @@ fn window_bounds_for(place: &WindowPlace, unplaced: Size<Pixels>, cx: &App) -> W
     let screens = screens(cx);
     let under_mouse = cx
         .display_under_mouse()
-        .map(|display| screen_rect(display.visible_bounds()));
+        .map(|display| ScreenRect::from_gpui(display.visible_bounds()));
     let first = under_mouse.or_else(|| screens.first().copied());
     let placed = placed_rect(place, &screens, Margins::default(), wayland);
     let normal = match (placed, first) {
         (Some(rect), _) if wayland => {
-            Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx)
+            Bounds::centered(None, rect.to_gpui().size.max(&MIN_SIZE), cx)
         }
-        (Some(rect), _) => pixel_bounds(rect),
-        (None, Some(screen)) if !wayland => pixel_bounds(first_rect(
-            screen,
-            unplaced,
-            expected_margins(frame_mode(cx)),
-        )),
+        (Some(rect), _) => rect.to_gpui(),
+        (None, Some(screen)) if !wayland => {
+            first_rect(screen, unplaced, expected_margins(frame_mode(cx))).to_gpui()
+        }
         (None, _) => Bounds::centered(None, unplaced, cx),
     };
     if place.maximized {
@@ -246,12 +228,12 @@ fn display_holding(rect: ScreenRect, cx: &App) -> Option<DisplayId> {
     let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
     monitors(cx)
         .iter()
-        .find(|display| screen_rect(display.bounds()).contains_point(x, y))
+        .find(|display| ScreenRect::from_gpui(display.bounds()).contains_point(x, y))
         .map(|display| display.id())
 }
 
 fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
-    let normal = screen_rect(bounds.get_bounds());
+    let normal = ScreenRect::from_gpui(bounds.get_bounds());
     WindowOptions {
         window_bounds: Some(bounds),
         display_id: display_holding(normal, cx),
@@ -349,7 +331,7 @@ fn place_normal(window: &mut Window, place: WindowPlace, cx: &App) {
     let screens = screens(cx);
     let margins = frame_margins(window, cx);
     if let Some(rect) = placed_rect(&place, &screens, margins, wayland) {
-        let target = pixel_bounds(rect);
+        let target = rect.to_gpui();
         if !wayland {
             window.set_position(target.origin);
         }
@@ -462,12 +444,12 @@ fn keep_windows_whole(cx: &mut App) {
     for handle in open.unwrap_or_default() {
         let _ = handle.update(cx, |_, window, cx| {
             let margins = frame_margins(window, cx);
-            let frame = grown(screen_rect(window.bounds()), margins);
+            let frame = grown(ScreenRect::from_gpui(window.bounds()), margins);
             let whole = whole_on_screens(frame, &screens, primary);
             if whole != frame && !window.is_maximized() && !window.is_fullscreen() {
                 let client = shrunk(whole, margins);
                 let least = least_size(client, &screens, margins);
-                let client = pixel_bounds(client);
+                let client = client.to_gpui();
                 window.resize(client.size.max(&least));
                 window.set_position(client.origin);
             }
@@ -488,7 +470,7 @@ fn count_frame(window: &mut Window, cx: &mut App) {
     if counted.flatten() != Some(false) || is_wayland(cx) {
         return;
     }
-    let geometry = Some(screen_rect(window.bounds()));
+    let geometry = Some(ScreenRect::from_gpui(window.bounds()));
     let now = WindowPlace {
         geometry,
         maximized: false,
@@ -727,7 +709,7 @@ fn place_of(bounds: WindowBounds) -> WindowPlace {
         WindowBounds::Maximized(normal) => (normal, true),
     };
     WindowPlace {
-        geometry: Some(screen_rect(normal)),
+        geometry: Some(ScreenRect::from_gpui(normal)),
         maximized,
     }
 }
@@ -769,10 +751,10 @@ pub(crate) fn open_sized(
     let geometry = pointer.filter(|_| !is_wayland(cx)).map(|pointer| {
         let margins = expected_margins(frame_mode(cx));
         let frame = grown(
-            screen_rect(Bounds::new(pointer - TAB_HELD_AT, size)),
+            ScreenRect::from_gpui(Bounds::new(pointer - TAB_HELD_AT, size)),
             margins,
         );
-        let at = screen_rect(Bounds::new(pointer, Size::default()));
+        let at = ScreenRect::from_gpui(Bounds::new(pointer, Size::default()));
         let screens = screens(cx);
         let fallback = screens.first().copied().unwrap_or(frame);
         shrunk(
@@ -996,10 +978,7 @@ pub(crate) mod tests {
             );
             assert!(screen.contains_rect(opens));
             let least = least_size(opens, &[screen], expected_margins(frame));
-            assert_eq!(
-                pixel_bounds(opens).size.max(&least),
-                pixel_bounds(opens).size
-            );
+            assert_eq!(opens.to_gpui().size.max(&least), opens.to_gpui().size);
         }
         let screens = [rect(0, 0, 1024, 592), rect(1024, 0, 1920, 1040)];
         let on_second = rect(1200, 100, 1280, 800);

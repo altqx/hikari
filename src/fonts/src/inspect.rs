@@ -317,13 +317,13 @@ pub fn infer_traits_from_name(family: &str) -> (bool, FontCategory) {
     (false, FontCategory::Unknown)
 }
 
-struct ParsedGlyphLookup<'a> {
+pub(crate) struct ParsedGlyphLookup<'a> {
     charmap: Charmap<'a>,
     symbol_cmap: Option<Cmap<'a>>,
 }
 
 impl<'a> ParsedGlyphLookup<'a> {
-    fn new(face: &FontRef<'a>) -> Self {
+    pub(crate) fn new(face: &FontRef<'a>) -> Self {
         let symbol_cmap = face.cmap().ok().filter(|cmap| {
             cmap.encoding_records()
                 .iter()
@@ -335,7 +335,7 @@ impl<'a> ParsedGlyphLookup<'a> {
         }
     }
 
-    fn contains(&self, ch: char) -> bool {
+    pub(crate) fn contains(&self, ch: char) -> bool {
         if ch == '\0' {
             return false;
         }

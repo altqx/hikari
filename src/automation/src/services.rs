@@ -1,9 +1,8 @@
 use crate::decode_path::{AutomationPathContext, decode_automation_path};
-use crate::extents_cache::TextMeasurePort;
-use crate::frame_times::AegisubFrameTimes;
 use crate::frequency_peaks::{AudioPcmSource, FrequencyPeaks, legacy_frequency_peaks};
 use crate::script_resolution::Resolution;
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
+use hikari_tools::AegisubFrameTimes;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -188,7 +187,6 @@ type TranslateFn<'a> = Box<dyn Fn(&str) -> String + 'a>;
 pub struct AutomationServiceRouter<'a> {
     media: Option<&'a mut dyn MacroMediaPort>,
     clipboard: Option<&'a mut dyn ClipboardPort>,
-    measure: Option<&'a mut dyn TextMeasurePort>,
     picker: Option<&'a mut dyn FilePickerPort>,
     editor: Option<&'a mut dyn EditorPort>,
     resolution: Option<&'a mut dyn ScriptResolutionPort>,
@@ -234,7 +232,6 @@ impl<'a> AutomationServiceRouter<'a> {
         Self {
             media: None,
             clipboard: None,
-            measure: None,
             picker: None,
             editor: None,
             resolution: None,
@@ -250,10 +247,6 @@ impl<'a> AutomationServiceRouter<'a> {
 
     pub fn set_clipboard(&mut self, port: Option<&'a mut dyn ClipboardPort>) {
         self.clipboard = port;
-    }
-
-    pub fn set_text_measure(&mut self, port: Option<&'a mut dyn TextMeasurePort>) {
-        self.measure = port;
     }
 
     pub fn set_file_picker(&mut self, port: Option<&'a mut dyn FilePickerPort>) {
@@ -399,34 +392,9 @@ impl<'a> AutomationServiceRouter<'a> {
                     None => reply(HostServiceReply::unavailable()),
                 }
             }
-            HostService::TextExtents => {
-                let extents = self
-                    .measure
-                    .as_deref_mut()
-                    .and_then(|m| m.measure(&request.style, string(request, 0)));
-                let Some(v) = extents else {
-                    reply(HostServiceReply::unavailable());
-                    return;
-                };
-                let mut out = HostServiceReply::ok();
-                out.numbers = vec![v.width, v.height, v.descent, v.ext_lead];
-                reply(out);
+            HostService::TextExtents | HostService::TextExtentsMany | HostService::TextOutline => {
+                reply(HostServiceReply::unavailable());
             }
-            HostService::TextExtentsMany => {
-                let Some(measure) = self.measure.as_deref_mut() else {
-                    reply(HostServiceReply::unavailable());
-                    return;
-                };
-                let mut out = HostServiceReply::ok();
-                for entry in measure.measure_many(&request.style, &request.strings) {
-                    out.integers.push(i64::from(entry.is_some()));
-                    let e = entry.unwrap_or_default();
-                    out.numbers
-                        .extend([e.width, e.height, e.descent, e.ext_lead]);
-                }
-                reply(out);
-            }
-            HostService::TextOutline => reply(HostServiceReply::unavailable()),
             HostService::ClipboardGet => match self.clipboard.as_deref() {
                 Some(clip) => reply(strings_reply(vec![clip.text()])),
                 None => reply(HostServiceReply::unavailable()),

@@ -9,7 +9,9 @@ use hikari_subtitle::{
 
 use crate::legacy::atoi;
 use crate::reader::{Loaded, try_reserve_vec};
-use crate::text::{find, find_byte, trim, trim_right, valid_utf8, wx_sub_string};
+use crate::text::{
+    find, find_byte, physical_line_span, trim, trim_right, valid_utf8, wx_sub_string,
+};
 use crate::writer::{ends_with_blank_line, source_newline};
 
 struct PhysicalLine<'a> {
@@ -202,16 +204,8 @@ pub fn load_srt(bytes: &[u8]) -> Loaded {
     };
 
     while pos < bytes.len() {
-        let end = find_byte(&bytes[pos..], b'\n').map_or(bytes.len(), |n| pos + n);
-        let mut span = SourceSpan {
-            offset: pos,
-            length: end - pos,
-            terminator_length: u8::from(end < bytes.len()),
-        };
-        if span.terminator_length == 1 && span.length > 0 && bytes[end - 1] == b'\r' {
-            span.length -= 1;
-            span.terminator_length = 2;
-        }
+        let span = physical_line_span(bytes, pos);
+        pos = span.full_end();
         let slice = &bytes[span.offset..span.offset + span.length];
         let valid = valid_utf8(slice);
         if !valid {
@@ -227,7 +221,6 @@ pub fn load_srt(bytes: &[u8]) -> Loaded {
             valid,
             text: if valid { slice } else { &[] },
         });
-        pos = if end < bytes.len() { end + 1 } else { end };
     }
 
     struct Cue {
@@ -390,7 +383,7 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
 
     for section in parts.sections.iter() {
         for record in section.records.iter() {
-            let span = record_span(record);
+            let span = record.span();
             if let Record::Line(line) = record
                 && line.inserted
             {
@@ -458,14 +451,4 @@ pub fn encode_srt(parts: &DocumentParts<SharedLine>) -> Vec<u8> {
         }
     }
     out
-}
-
-fn record_span(record: &Record<SharedLine>) -> SourceSpan {
-    match record {
-        Record::Line(l) => l.span,
-        Record::Style(r) => r.span,
-        Record::Property(r) => r.span,
-        Record::Format(r) => r.span,
-        Record::Opaque(r) => r.span,
-    }
 }

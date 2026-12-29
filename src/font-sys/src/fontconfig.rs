@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::{CStr, CString, c_char, c_double, c_int};
 use std::path::PathBuf;
 use std::ptr;
+use std::slice;
 
 use hikari_fonts::{FaceListProgress, SystemFace};
 
@@ -117,11 +118,10 @@ fn pattern_get_string(p: *const FcPattern, object: &CStr, n: c_int) -> Option<St
     }
 }
 
-pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<SystemFace> {
-    let mut out = Vec::new();
+fn with_font_list(properties: &[&'static CStr], read: impl FnOnce(&[*mut FcPattern])) {
     // SAFETY: FcInit is safe to call repeatedly to ensure fontconfig is initialized.
     if unsafe { FcInit() } == 0 {
-        return out;
+        return;
     }
     // SAFETY: FcPatternCreate and FcObjectSetCreate return newly allocated fontconfig handles.
     let pattern = unsafe { FcPatternCreate() };
@@ -136,9 +136,35 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
             // SAFETY: `pattern` was created by FcPatternCreate.
             unsafe { FcPatternDestroy(pattern) };
         }
-        return out;
+        return;
     }
-    for obj in [
+    for property in properties {
+        // SAFETY: `objects` is non-null and `property` is a static NUL-terminated string.
+        unsafe { FcObjectSetAdd(objects, property.as_ptr()) };
+    }
+
+    // SAFETY: `pattern` and `objects` are valid handles; null config uses the current config.
+    let set = unsafe { FcFontList(ptr::null_mut(), pattern, objects) };
+    if !set.is_null() {
+        // SAFETY: `set` is non-null and valid until FcFontSetDestroy.
+        let (fonts, nfont) = unsafe { ((*set).fonts, (*set).nfont.max(0) as usize) };
+        if nfont > 0 {
+            // SAFETY: `fonts` holds `nfont` patterns that live until FcFontSetDestroy.
+            read(unsafe { slice::from_raw_parts(fonts, nfont) });
+        }
+        // SAFETY: `set` was returned by FcFontList.
+        unsafe { FcFontSetDestroy(set) };
+    }
+    // SAFETY: `objects` and `pattern` were created above.
+    unsafe {
+        FcObjectSetDestroy(objects);
+        FcPatternDestroy(pattern);
+    }
+}
+
+pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<SystemFace> {
+    let mut out = Vec::new();
+    let properties = [
         c"family",
         c"style",
         c"file",
@@ -147,21 +173,11 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
         c"width",
         c"slant",
         c"postscriptname",
-    ] {
-        // SAFETY: `objects` is non-null and `obj` is a static NUL-terminated string.
-        unsafe { FcObjectSetAdd(objects, obj.as_ptr()) };
-    }
-
-    // SAFETY: `pattern` and `objects` are valid handles; null config uses the current config.
-    let set = unsafe { FcFontList(ptr::null_mut(), pattern, objects) };
-    if !set.is_null() {
-        // SAFETY: `set` is non-null and valid until FcFontSetDestroy.
-        let nfont = unsafe { (*set).nfont.max(0) as usize };
+    ];
+    with_font_list(&properties, |patterns| {
         let mut files: BTreeSet<String> = BTreeSet::new();
         let mut reported: i32 = -1;
-        for i in 0..nfont {
-            // SAFETY: `i < nfont` so `(*set).fonts.add(i)` points to a valid `FcPattern*`.
-            let p = unsafe { *(*set).fonts.add(i) };
+        for (i, &p) in patterns.iter().enumerate() {
             let mut face = SystemFace::default();
             let mut n = 0;
             while let Some(fam) = pattern_get_string(p, c"family", n) {
@@ -203,7 +219,7 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
             files.insert(face.path.clone());
             out.push(face);
 
-            let percent = ((i + 1) * 100).checked_div(nfont).unwrap_or(100) as i32;
+            let percent = ((i + 1) * 100 / patterns.len()) as i32;
             if percent != reported
                 && let Some(cb) = progress.as_deref_mut()
             {
@@ -213,50 +229,14 @@ pub fn list_system_faces(mut progress: Option<FaceListProgress<'_>>) -> Vec<Syst
                 }
             }
         }
-        // SAFETY: `set` was returned by FcFontList.
-        unsafe { FcFontSetDestroy(set) };
-    }
-    // SAFETY: `objects` and `pattern` were created above.
-    unsafe {
-        FcObjectSetDestroy(objects);
-        FcPatternDestroy(pattern);
-    }
+    });
     out
 }
 
 pub fn fill_system_coverage(faces: &[SystemFace], characters: &[char], out: &mut [bool]) {
-    // SAFETY: FcInit ensures fontconfig is initialized.
-    if unsafe { FcInit() } == 0 {
-        return;
-    }
-    // SAFETY: allocate pattern and object set.
-    let pattern = unsafe { FcPatternCreate() };
-    // SAFETY: allocate object set.
-    let objects = unsafe { FcObjectSetCreate() };
-    if pattern.is_null() || objects.is_null() {
-        if !objects.is_null() {
-            // SAFETY: free allocated object set.
-            unsafe { FcObjectSetDestroy(objects) };
-        }
-        if !pattern.is_null() {
-            // SAFETY: free allocated pattern.
-            unsafe { FcPatternDestroy(pattern) };
-        }
-        return;
-    }
-    for obj in [c"file", c"index", c"charset"] {
-        // SAFETY: `objects` is valid and `obj` is NUL-terminated.
-        unsafe { FcObjectSetAdd(objects, obj.as_ptr()) };
-    }
-    // SAFETY: valid handles passed to FcFontList.
-    let set = unsafe { FcFontList(ptr::null_mut(), pattern, objects) };
-    if !set.is_null() {
-        // SAFETY: `set` is non-null.
-        let nfont = unsafe { (*set).nfont.max(0) as usize };
+    with_font_list(&[c"file", c"index", c"charset"], |patterns| {
         let mut sets: HashMap<(String, i32), *const FcCharSet> = HashMap::new();
-        for n in 0..nfont {
-            // SAFETY: `n < nfont`.
-            let p = unsafe { *(*set).fonts.add(n) };
+        for &p in patterns {
             let Some(file) = pattern_get_string(p, c"file", 0) else {
                 continue;
             };
@@ -278,19 +258,12 @@ pub fn fill_system_coverage(faces: &[SystemFace], characters: &[char], out: &mut
             }
             if let Some(&cs) = sets.get(&(face.path.clone(), face.index)) {
                 out[i] = characters.iter().all(|&ch| {
-                    // SAFETY: `cs` is a valid FcCharSet owned by `set`, alive for this scope.
+                    // SAFETY: `cs` is a valid FcCharSet owned by one of `patterns`, alive for this scope.
                     ch != '\0' && unsafe { FcCharSetHasChar(cs, ch as FcChar32) } != 0
                 });
             }
         }
-        // SAFETY: `set` was returned by FcFontList.
-        unsafe { FcFontSetDestroy(set) };
-    }
-    // SAFETY: free handles created above.
-    unsafe {
-        FcObjectSetDestroy(objects);
-        FcPatternDestroy(pattern);
-    }
+    });
 }
 
 pub fn refresh() {

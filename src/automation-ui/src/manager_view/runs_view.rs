@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
-    FollowMode, FontWeight, KeyDownEvent, ListAlignment, ListState, Render, ScrollHandle,
-    SharedString, Subscription, Window, div, list, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, FollowMode,
+    FontWeight, KeyDownEvent, ListAlignment, ListState, Render, ScrollHandle, SharedString,
+    Subscription, Window, div, list, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_automation::{AutomationRun, AutomationRunLines, AutomationRuns, RunLineLevel};
@@ -17,13 +17,13 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     EmptyStateView, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nEntity,
-    LastDirMemory, LocaleChanged, LocaleDirectionExt as _, SaveFileRequest, SettingsChanged,
-    SettingsHandle, ToastHandle, ToastLevel, all_files_filter, panel_padding_px, program_direction,
+    LocaleDirectionExt as _, SaveFileRequest, SettingsChanged, SettingsHandle, ToastHandle,
+    ToastLevel, all_files_filter, panel_padding_px, program_direction,
 };
 
 use crate::run_log::run_log_line;
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent};
-use crate::widgets::{icon, small_px};
+use crate::widgets::{filter_input, icon, small_px};
 
 const LEVELS: [&str; 6] = [
     "automation-up-to-fatal",
@@ -60,12 +60,7 @@ impl RunsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hint = SharedString::from(i18n.read(cx).get("automation-filter").into_owned());
-        let filter = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(hint)
-                .clean_on_escape()
-        });
+        let (filter, filter_hint) = filter_input("automation-filter", &i18n, window, cx);
         let mut subs = vec![
             cx.subscribe(&runtime, |this, _, event: &AutomationRuntimeEvent, cx| {
                 if let AutomationRuntimeEvent::RunFinished(_) = event {
@@ -74,17 +69,7 @@ impl RunsView {
                 this.read_log(false, cx);
             }),
             cx.observe(&runtime, |this, _, cx| this.read_log(false, cx)),
-            cx.subscribe_in(
-                &i18n,
-                window,
-                |this, i18n, _: &LocaleChanged, window, cx| {
-                    let hint =
-                        SharedString::from(i18n.read(cx).get("automation-filter").into_owned());
-                    this.filter
-                        .update(cx, |filter, cx| filter.set_placeholder(hint, window, cx));
-                    cx.notify();
-                },
-            ),
+            filter_hint,
             cx.subscribe(&filter, |this, filter, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let text = filter.read(cx).value();
@@ -488,11 +473,6 @@ impl RunsView {
         else {
             return;
         };
-        let folder = cx
-            .try_global::<LastDirMemory>()
-            .and_then(|memory| memory.directory_for(LOG_ROLE))
-            .map(PathBuf::from)
-            .unwrap_or_default();
         let runs = self.runtime.read(cx).progress().runs();
         let request = SaveFileRequest {
             role: LOG_ROLE,
@@ -514,14 +494,10 @@ impl RunsView {
                 let _ = view.update(cx, |this, cx| this.save(&file, cx));
             }
         };
-        dialogs.save_file(request, folder, prompt, cx, Box::new(done));
+        dialogs.save_file(request, PathBuf::default(), prompt, cx, Box::new(done));
     }
 
     fn save(&mut self, file: &Path, cx: &mut Context<Self>) {
-        if cx.has_global::<LastDirMemory>() {
-            cx.global_mut::<LastDirMemory>()
-                .remember_chosen(LOG_ROLE, file, false);
-        }
         let runs = self.runtime.read(cx).progress().runs();
         let problem = if runs.run(self.shown).is_none() {
             self.tr("automation-the-run-is-no-longer", cx).to_string()

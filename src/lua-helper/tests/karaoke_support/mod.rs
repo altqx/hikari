@@ -4,33 +4,37 @@ use hikari_ass::{
     KARA_FROM_KEY, KARA_SOURCE_KEY, SaveOptions, ass_line_text, encode_ass, extradata_value,
     load_ass,
 };
-use hikari_document::SubtitleDocument;
+use hikari_automation::{RunOutcome, apply_macro_result, snapshot_for_macro};
+use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_lua_protocol::{HostService, HostServiceReply, HostServiceRequest};
 use hikari_subtitle::{Line, LineFields as _, SharedLine};
+use serde_json::Value as JsonValue;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
-pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("src")
-        .parent()
-        .expect("repo root")
-        .to_path_buf()
+use crate::common::{Harness, include_dir, repo_root};
+
+pub fn corpus_dir() -> PathBuf {
+    repo_root().join("tests/backends/karaoke-corpus")
 }
 
-pub fn helper_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_hikari-lua-helper"))
-}
-
-pub fn include_dir() -> String {
-    repo_root()
-        .join("Automation/automation/Include")
+pub fn pristine_script() -> String {
+    corpus_dir()
+        .join("kara-templater-aegisub-3.2.2.lua")
         .to_string_lossy()
         .into_owned()
 }
 
-pub fn corpus_dir() -> PathBuf {
-    repo_root().join("tests/backends/karaoke-corpus")
+pub fn karaok_dir() -> PathBuf {
+    corpus_dir().join("karaok")
+}
+
+pub fn upstream_karaok() -> String {
+    karaok_dir()
+        .join("kara-templater-karaok.lua")
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn presets_dir() -> PathBuf {
@@ -152,4 +156,56 @@ pub fn fake_measure_reply(r: &HostServiceRequest) -> HostServiceReply {
         _ => return HostServiceReply::unavailable(),
     }
     out
+}
+
+pub struct RunOutput {
+    pub log: String,
+    pub report: JsonValue,
+}
+
+pub fn apply_script(session: &mut DocumentSession, script: &str, macro_name: &str) -> RunOutput {
+    let shipped = include_dir();
+    let includes = if script == upstream_karaok() {
+        format!("{shipped}\n{}", karaok_dir().join("include").display())
+    } else {
+        shipped
+    };
+    let h = Harness::load_with(
+        script,
+        Some(Arc::new(|r, reply| reply(fake_measure_reply(&r)))),
+        includes,
+        String::new(),
+    );
+    h.assert_ready();
+    let snapshot = snapshot_for_macro(session).expect("snapshot");
+    assert!(h.run_snapshot_timeout(macro_name, &snapshot, false, Duration::from_secs(50)));
+    let log = h.logs().concat();
+    assert_eq!(
+        h.outcome(),
+        Some(RunOutcome::Ok),
+        "{script}: {}\n{log}",
+        h.message()
+    );
+    let res = h.host.last_result().expect("last result");
+    let report = if res.report.is_empty() {
+        JsonValue::Null
+    } else {
+        serde_json::from_str(&res.report).unwrap_or(JsonValue::Null)
+    };
+    apply_macro_result(session, &snapshot, &res, macro_name, "").expect("apply");
+    RunOutput { log, report }
+}
+
+pub fn saved(session: &DocumentSession) -> String {
+    encode_ass_text(&without_karaoke_marks(session.document()))
+}
+
+pub fn templated_with_log(ass_text: &str, script: &str, macro_name: &str) -> (String, String) {
+    let mut session = DocumentSession::new(load_ass_text(ass_text), false);
+    let log = apply_script(&mut session, script, macro_name).log;
+    (saved(&session), log)
+}
+
+pub fn templated(ass_text: &str, script: &str, macro_name: &str) -> String {
+    templated_with_log(ass_text, script, macro_name).0
 }

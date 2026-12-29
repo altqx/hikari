@@ -7,10 +7,11 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{ControlColours, FieldError, TextField, rgba};
-use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, dialog_host_for};
+use hikari_shell::{DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec};
 use hikari_vcs::{BranchNameProblem, LargeFile, LocalBranch, branch_name_problem};
 
 use super::app::UnsavedDocument;
+use super::sign_in::press_in_dialog;
 use super::text::{name_list, tr, tr_args, tr_name};
 
 pub(super) const CANCEL: &str = "cancel";
@@ -389,23 +390,32 @@ const NAME_DIALOG: &str = "sourceControlBranchName";
 
 pub(super) struct Accepted;
 
-pub(super) fn accept_on_enter<V: EventEmitter<Accepted> + 'static>(
+pub(super) fn form<V: EventEmitter<Accepted> + Render>(
+    spec: DialogSpec,
     body: &Entity<V>,
-    dialog: &'static str,
+    accept: &'static str,
+    can_accept: impl Fn(&V, &App) -> bool + 'static,
     window: &Window,
     cx: &mut App,
-) {
-    let window = window.window_handle().window_id();
+) -> DialogSpec {
+    let (dialog, window) = (spec.id.clone(), window.window_handle().window_id());
     cx.subscribe(body, move |_, _: &Accepted, cx| {
-        if let Some(host) = dialog_host_for(window, cx)
-            && host.read(cx).top_id() == Some(dialog)
-        {
-            host.update(cx, |host, cx| {
-                host.choose(Some(GO), cx);
-            });
-        }
+        press_in_dialog(&dialog, Some(GO), window, cx);
     })
     .detach();
+    let state = body.clone();
+    spec.body(body.clone())
+        .buttons(vec![
+            button(GO, accept, DialogButtonRole::Primary),
+            DialogButton::cancel(),
+        ])
+        .button_state(move |id, cx| {
+            (id == GO).then(|| DialogButtonLook {
+                label: None,
+                enabled: can_accept(state.read(cx), cx),
+            })
+        })
+        .default_button(GO)
 }
 
 pub(super) struct BranchName {
@@ -496,22 +506,8 @@ pub(super) fn branch_name(
     field.update(cx, |field, cx| {
         field.select_all(window, cx);
     });
-    accept_on_enter(&body, NAME_DIALOG, window, cx);
-    let state = body.clone();
-    let spec = DialogSpec::new(NAME_DIALOG, title)
-        .body(body.clone())
-        .buttons(vec![
-            button(GO, accept, DialogButtonRole::Primary),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: state.read(cx).can_accept(cx),
-            })
-        })
-        .default_button(GO)
-        .initial_focus(field.read(cx).focus_handle(cx));
+    let spec = DialogSpec::new(NAME_DIALOG, title).initial_focus(field.read(cx).focus_handle(cx));
+    let spec = form(spec, &body, accept, BranchName::can_accept, window, cx);
     (spec, body)
 }
 
@@ -641,25 +637,13 @@ fn sign_in_dialog(
             warning,
         }
     });
-    accept_on_enter(&body, SIGN_IN_DIALOG, window, cx);
     let fields = body.read(cx);
     let first = fields.user.as_ref().unwrap_or(&fields.secret);
     let first = first.read(cx).focus_handle(cx);
-    let state = body.clone();
-    let spec = DialogSpec::new(SIGN_IN_DIALOG, "source-control-sign-in")
+    let sign_in = "source-control-sign-in";
+    let spec = DialogSpec::new(SIGN_IN_DIALOG, sign_in)
         .message(about)
-        .body(body.clone())
-        .buttons(vec![
-            button(GO, "source-control-sign-in", DialogButtonRole::Primary),
-            DialogButton::cancel(),
-        ])
-        .button_state(move |id, cx| {
-            (id == GO).then(|| DialogButtonLook {
-                label: None,
-                enabled: state.read(cx).is_complete(cx),
-            })
-        })
-        .default_button(GO)
         .initial_focus(first);
+    let spec = form(spec, &body, sign_in, SignInFields::is_complete, window, cx);
     (spec, body)
 }

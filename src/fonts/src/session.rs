@@ -8,10 +8,7 @@ use crate::service::{FontAttachment, FontServiceEnvironment};
 use crate::sfnt::font_names;
 
 pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
-    let digest = Sha256::digest(bytes);
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&digest);
-    out
+    Sha256::digest(bytes).into()
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

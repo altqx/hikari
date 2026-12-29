@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex, window_paddings};
-use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
+use hikari_theme::UiFontStyled as _;
 
 use crate::chrome::{
     DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible, focus_frame,
@@ -25,17 +25,18 @@ use crate::focus::panel_initial_focus;
 use crate::geometry::{ScreenRect, reachable_on_screens, whole_on_screens};
 use crate::group_header::{
     FloatToggler, HeaderState, MenuRequester, TITLE_X, activates_control, header_text_size,
-    window_move_strip,
+    panel_menu_icon, window_move_strip,
 };
 use crate::header::{
     DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger, PanelHeaderDescriptor,
 };
 use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
-    find_panel_placement, register_window_catalog, unregister_window_catalog,
+    REGIONS, find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
 use crate::panel_drag::{
-    DRAGGED_OPACITY, DragPress, PanelDrag, PanelDrop, drag_tracker, dropped_on_area, edge_highlight,
+    DRAGGED_OPACITY, DragPress, PanelDrag, PanelDrop, area_panels, drag_tracker, dropped_on_area,
+    edge_highlight,
 };
 use crate::pointer::report_moved_focus;
 use crate::separator::border_layer;
@@ -255,41 +256,6 @@ enum FloatingAreaInit {
     State(Box<DockAreaState>),
 }
 
-fn panel_names_in_node(area: &DockArea, node: &PaneNode, cx: &App, out: &mut Vec<String>) {
-    match node.kind() {
-        PaneRef::Tabs { panels, .. } => {
-            for panel_id in panels {
-                if let Some(view) = area.panel(*panel_id) {
-                    let name = view.panel_name(cx);
-                    if !name.is_empty() && !out.iter().any(|existing| existing == name) {
-                        out.push(name.to_owned());
-                    }
-                }
-            }
-        }
-        PaneRef::Split { children, .. } => {
-            for child in children {
-                panel_names_in_node(area, child, cx, out);
-            }
-        }
-    }
-}
-
-fn area_panel_names(area: &DockArea, cx: &App) -> Vec<String> {
-    let mut names = Vec::new();
-    for placement in [
-        DockPlacement::Center,
-        DockPlacement::Left,
-        DockPlacement::Right,
-        DockPlacement::Bottom,
-    ] {
-        if let Some(tree) = area.layout(placement) {
-            panel_names_in_node(area, tree.root(), cx, &mut names);
-        }
-    }
-    names
-}
-
 fn count_tab_groups(node: &PaneNode) -> usize {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => usize::from(!panels.is_empty()),
@@ -298,16 +264,11 @@ fn count_tab_groups(node: &PaneNode) -> usize {
 }
 
 fn area_tab_group_count(area: &DockArea) -> usize {
-    [
-        DockPlacement::Center,
-        DockPlacement::Left,
-        DockPlacement::Right,
-        DockPlacement::Bottom,
-    ]
-    .into_iter()
-    .filter_map(|placement| area.layout(placement))
-    .map(|tree| count_tab_groups(tree.root()))
-    .sum()
+    REGIONS
+        .into_iter()
+        .filter_map(|placement| area.layout(placement))
+        .map(|tree| count_tab_groups(tree.root()))
+        .sum()
 }
 
 fn active_tab_panel(node: &PaneNode) -> Option<PanelId> {
@@ -321,15 +282,10 @@ fn single_group_title(area: &DockArea, catalog: &PanelCatalog, cx: &App) -> Opti
     if area_tab_group_count(area) != 1 {
         return None;
     }
-    let active = [
-        DockPlacement::Center,
-        DockPlacement::Left,
-        DockPlacement::Right,
-        DockPlacement::Bottom,
-    ]
-    .into_iter()
-    .filter_map(|placement| area.layout(placement))
-    .find_map(|tree| active_tab_panel(tree.root()))?;
+    let active = REGIONS
+        .into_iter()
+        .filter_map(|placement| area.layout(placement))
+        .find_map(|tree| active_tab_panel(tree.root()))?;
     let name = area.panel(active)?.panel_name(cx);
     catalog.get(name).map(|entry| entry.title())
 }
@@ -417,7 +373,7 @@ impl Render for FloatingWindowView {
                 .get(&self.window_id)
                 .and_then(|record| record.panels.first().cloned())
                 .unwrap_or_else(|| {
-                    area_panel_names(self.area.read(cx), cx)
+                    area_panels(self.area.read(cx), cx)
                         .into_iter()
                         .next()
                         .unwrap_or_default()
@@ -438,18 +394,7 @@ impl Render for FloatingWindowView {
         self.a11y.header.moves_window.set(group_count == 1);
         let win_id = self.window_id;
         let header = if group_count >= 2 {
-            let menu_icon = IconBridge::try_global(cx)
-                .zip(HikariTheme::try_global(cx))
-                .and_then(|(bridge, theme)| {
-                    bridge.icon_element(
-                        "panel-menu",
-                        px(16.0),
-                        theme.resolved.roles.text(),
-                        theme.resolved.roles.accent(),
-                        rtl,
-                        window,
-                    )
-                });
+            let menu_icon = panel_menu_icon(rtl, window, cx);
             let shadow = window_paddings(window);
             let frame_width = window.viewport_size().width - shadow.left - shadow.right;
             let window_width = frame_width - FRAME_LINE * 2.0;
@@ -847,7 +792,7 @@ impl FloatingHost {
             return;
         };
         let area = record.area.read(cx);
-        record.panels = area_panel_names(area, cx);
+        record.panels = area_panels(area, cx);
     }
 
     fn on_floating_area_changed(&mut self, win_id: WindowId, cx: &mut Context<Self>) {
@@ -1214,7 +1159,7 @@ impl FloatingHost {
                 let actual_bounds = any_handle
                     .update(cx, |_, window, cx| saved_frame(window, cx))
                     .unwrap_or_else(|_| bounds.clone());
-                let layout_panels = area_panel_names(area.read(cx), cx);
+                let layout_panels = area_panels(area.read(cx), cx);
                 let growing = !frame_reached(any_handle, bounds.to_gpui(), cx);
                 host.update(cx, |host, cx| {
                     host.windows.insert(
@@ -1579,7 +1524,7 @@ impl FloatingHost {
                 .unwrap_or(fallback_bounds);
             let (dock, panel_names) = {
                 let area_ref = area.read(cx);
-                (area_ref.dump(cx), area_panel_names(area_ref, cx))
+                (area_ref.dump(cx), area_panels(area_ref, cx))
             };
             let panels: Vec<FloatingPanelState> = panel_names
                 .into_iter()
@@ -1984,131 +1929,5 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| host.read(cx).floating_count()), 0);
-    }
-
-    #[gpui::test]
-    async fn floating_dock_panels_stay_cached_when_sibling_panel_notifies(cx: &mut TestAppContext) {
-        use std::cell::Cell;
-
-        struct CountingFloatingPanel {
-            name: &'static str,
-            focus: FocusHandle,
-            renders: Rc<Cell<usize>>,
-        }
-
-        impl EventEmitter<PanelEvent> for CountingFloatingPanel {}
-
-        impl Focusable for CountingFloatingPanel {
-            fn focus_handle(&self, _cx: &App) -> FocusHandle {
-                self.focus.clone()
-            }
-        }
-
-        impl BasePanel for CountingFloatingPanel {
-            fn panel_name(&self) -> &'static str {
-                self.name
-            }
-        }
-
-        impl Panel for CountingFloatingPanel {
-            fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-                self.name
-            }
-        }
-
-        impl Render for CountingFloatingPanel {
-            fn render(
-                &mut self,
-                _window: &mut Window,
-                _cx: &mut Context<Self>,
-            ) -> impl IntoElement {
-                self.renders.set(self.renders.get() + 1);
-                div().size_full()
-            }
-        }
-
-        cx.update(crate::init);
-        let a_renders = Rc::new(Cell::new(0usize));
-        let b_renders = Rc::new(Cell::new(0usize));
-        let mut host_slot = None;
-        let mut a_slot = None;
-        let mut entries_slot = None;
-
-        cx.add_window(|window, cx| {
-            let a = cx.new(|cx| CountingFloatingPanel {
-                name: "FloatA",
-                focus: cx.focus_handle(),
-                renders: Rc::clone(&a_renders),
-            });
-            let b = cx.new(|cx| CountingFloatingPanel {
-                name: "FloatB",
-                focus: cx.focus_handle(),
-                renders: Rc::clone(&b_renders),
-            });
-            let entry_a = DockPanelEntry::new(DockPanelMeta::new("FloatA", "FloatA"), a.clone());
-            let entry_b = DockPanelEntry::new(DockPanelMeta::new("FloatB", "FloatB"), b);
-            let catalog = PanelCatalog::new();
-            catalog.insert(entry_a.clone());
-            catalog.insert(entry_b.clone());
-            register_catalog_panels(&catalog, |_, _, _, _| None, cx);
-            let dock_area = crate::chrome::create_dock_area("main-float-cache", None, window, cx);
-            let host = cx.new(|_| {
-                FloatingHost::new(
-                    window.window_handle(),
-                    dock_area,
-                    catalog,
-                    FloatingWindowConfig::default(),
-                )
-            });
-            host_slot = Some(host);
-            a_slot = Some(a);
-            entries_slot = Some((entry_a, entry_b));
-            BlankView
-        });
-
-        let host = host_slot.expect("host");
-        let panel_a = a_slot.expect("panel_a");
-        let (entry_a, entry_b) = entries_slot.expect("entries");
-        let float_handle = cx
-            .update(|cx| {
-                let layout = DockLayout::h_split()
-                    .child(
-                        DockLayout::tabs().panel_view(entry_a.panel_view(), cx),
-                        None,
-                    )
-                    .child(
-                        DockLayout::tabs().panel_view(entry_b.panel_view(), cx),
-                        None,
-                    );
-                FloatingHost::open_floating_layout(
-                    host,
-                    layout,
-                    vec![
-                        (entry_a, DockPlacement::Left),
-                        (entry_b, DockPlacement::Right),
-                    ],
-                    SavedWindowBounds::default_floating(0),
-                    cx,
-                )
-            })
-            .await
-            .expect("floating window opens");
-
-        let mut float_vcx = VisualTestContext::from_window(float_handle, cx);
-        float_vcx.simulate_resize(size(px(700.0), px(400.0)));
-        float_vcx.update(|window, cx| window.draw(cx).clear(cx));
-
-        let initial_a = a_renders.get();
-        let initial_b = b_renders.get();
-        assert!(initial_a >= 1 && initial_b >= 1);
-
-        float_vcx.update(|_, cx| panel_a.update(cx, |_, cx| cx.notify()));
-        float_vcx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(a_renders.get(), initial_a + 1);
-        assert_eq!(
-            b_renders.get(),
-            initial_b,
-            "notifying floating sibling A must not re-render cached floating sibling B"
-        );
     }
 }

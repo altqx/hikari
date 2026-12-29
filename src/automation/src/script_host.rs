@@ -753,37 +753,26 @@ impl LuaScriptHost {
     }
 
     pub fn wait_loaded(&self, timeout: Duration) -> ScriptHostState {
-        let deadline = Instant::now() + timeout;
-        let mut st = self.shared.lock();
-        while matches!(st.state, ScriptHostState::Idle | ScriptHostState::Loading) {
-            let now = Instant::now();
-            if now >= deadline {
-                break;
-            }
-            let (g, _) = self
-                .shared
-                .changed
-                .wait_timeout(st, deadline - now)
-                .unwrap_or_else(PoisonError::into_inner);
-            st = g;
-        }
+        let (st, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(self.shared.lock(), timeout, |st| {
+                matches!(st.state, ScriptHostState::Idle | ScriptHostState::Loading)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
         st.state
     }
 
     pub fn wait_finished(&self, timeout: Duration) -> Option<(RunOutcome, String)> {
-        let deadline = Instant::now() + timeout;
-        let mut st = self.shared.lock();
-        while st.state == ScriptHostState::Running || !st.run_notified {
-            let now = Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            let (g, _) = self
-                .shared
-                .changed
-                .wait_timeout(st, deadline - now)
-                .unwrap_or_else(PoisonError::into_inner);
-            st = g;
+        let (st, waited) = self
+            .shared
+            .changed
+            .wait_timeout_while(self.shared.lock(), timeout, |st| {
+                st.state == ScriptHostState::Running || !st.run_notified
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            return None;
         }
         st.last_outcome.clone()
     }
@@ -944,42 +933,23 @@ impl LuaScriptHost {
                 let Some(shared) = weak.upgrade() else {
                     return;
                 };
-                match ev {
-                    Ok(event) if event.kind == kind::TERMINAL => {
-                        let done = {
-                            let mut st = shared.lock();
-                            if st.epoch != epoch || st.active_check_id != run_id {
-                                false
-                            } else {
-                                st.active_check_id = 0;
-                                st.check_request = 0;
-                                if event.outcome == Outcome::Ok {
-                                    st.last_checks = decode_macro_checks(&event.payload);
-                                }
-                                true
-                            }
-                        };
-                        if done {
-                            shared.emit(ScriptHostEvent::CheckFinished);
-                        }
+                let checks = match ev {
+                    Ok(event) if event.kind != kind::TERMINAL => return,
+                    Ok(event) if event.outcome == Outcome::Ok => {
+                        decode_macro_checks(&event.payload)
                     }
-                    Err(_) => {
-                        let done = {
-                            let mut st = shared.lock();
-                            if st.epoch == epoch && st.active_check_id == run_id {
-                                st.active_check_id = 0;
-                                st.check_request = 0;
-                                true
-                            } else {
-                                false
-                            }
-                        };
-                        if done {
-                            shared.emit(ScriptHostEvent::CheckFinished);
-                        }
+                    _ => None,
+                };
+                {
+                    let mut st = shared.lock();
+                    if st.epoch != epoch || st.active_check_id != run_id {
+                        return;
                     }
-                    Ok(_) => {}
+                    st.active_check_id = 0;
+                    st.check_request = 0;
+                    st.last_checks = checks;
                 }
+                shared.emit(ScriptHostEvent::CheckFinished);
             }),
         ) {
             Ok(req_id) => {

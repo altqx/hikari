@@ -6,13 +6,14 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_grid_core::{JumpTarget, jump_frame, parse_jump_target};
 use hikari_shell::controls::BODY_TEXT;
+use hikari_shell::widgets::icon;
 use hikari_shell::{
     LocaleDirectionExt as _, TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba,
     program_direction, with_text_menu,
 };
 
 use super::{TimeFieldProps, VideoPanelView};
-use crate::transport::{TransportPalette, icon};
+use crate::transport::TransportPalette;
 
 pub(super) const TIME_TEXT_SIZE: f32 = 20.0;
 
@@ -127,8 +128,7 @@ impl VideoPanelView {
         }
         self.jump_to = JumpToField::Closed;
         if self.fullscreen {
-            self.fullscreen_bar_awake = true;
-            self.restart_fullscreen_idle_timer(cx);
+            self.wake_fullscreen_bar(cx);
         }
         cx.notify();
     }

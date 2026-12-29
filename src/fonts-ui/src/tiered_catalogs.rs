@@ -63,7 +63,7 @@ pub struct NotSaved(pub PathBuf);
 
 /// Something to tell the user about a catalogue file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FileNews {
+pub enum FileNews {
     /// `FontCatalogs.txt` of HikariSub legacy became `fonts.toml`.
     Converted { legacy: PathBuf, file: PathBuf },
     /// The file could not be read, so its catalogues are missing for now.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -41,14 +42,6 @@ def candidate_urls(url: str, sha512: str) -> tuple[list[str], int]:
     return urls, first_timeout
 
 
-def sha512_file(path: Path) -> str:
-    h = hashlib.sha512()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest().lower()
-
-
 def download_verified(url: str, sha512: str, dst: Path) -> str:
     expected = sha512.lower()
     urls, first_timeout = candidate_urls(url, expected)
@@ -62,11 +55,7 @@ def download_verified(url: str, sha512: str, dst: Path) -> str:
         try:
             req = urllib.request.Request(candidate, headers={"User-Agent": "hikari-vcpkg-asset-source"})
             with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as out:
-                while True:
-                    chunk = resp.read(1 << 20)
-                    if not chunk:
-                        break
-                    out.write(chunk)
+                shutil.copyfileobj(resp, out, 1 << 20)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             errors.append(f"{candidate}: {exc}")
             if isinstance(exc, urllib.error.HTTPError):
@@ -74,7 +63,7 @@ def download_verified(url: str, sha512: str, dst: Path) -> str:
             timeout = 600
             continue
         timeout = 600
-        actual = sha512_file(part)
+        actual = hashlib.sha512(part.read_bytes()).hexdigest()
         if actual != expected:
             errors.append(f"{candidate}: SHA512 {actual} != {expected}")
             continue

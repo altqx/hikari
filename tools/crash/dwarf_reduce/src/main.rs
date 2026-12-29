@@ -767,23 +767,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     }) {
         return Err("decompress the debug sections first".into());
     }
-    let section = |id: SectionId| -> Result<Reader, gimli::Error> {
-        let data = elf
-            .section_by_name(id.name())
-            .and_then(|s| s.data().ok())
-            .unwrap_or(&[]);
-        Ok(EndianSlice::new(data, LittleEndian))
-    };
-    let dwarf = gimli::Dwarf::load(section)?;
-    let info = dwarf.debug_info.reader().slice();
-    let scan = scan(&dwarf)?;
-    let mut strings =
-        only_info_uses_strings(&dwarf)?.then(|| Compacted::new(dwarf.debug_str.reader().slice()));
     let data_of = |id: SectionId| {
         elf.section_by_name(id.name())
             .and_then(|section| section.data().ok())
             .unwrap_or(&[])
     };
+    let dwarf = gimli::Dwarf::load(|id| -> Result<Reader, gimli::Error> {
+        Ok(EndianSlice::new(data_of(id), LittleEndian))
+    })?;
+    let info = dwarf.debug_info.reader().slice();
+    let scan = scan(&dwarf)?;
+    let mut strings =
+        only_info_uses_strings(&dwarf)?.then(|| Compacted::new(dwarf.debug_str.reader().slice()));
     let old_ranges = data_of(SectionId::DebugRanges);
     let old_lists = data_of(SectionId::DebugRngLists);
     let mut ranges = RangeLists::after(old_lists);

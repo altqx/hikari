@@ -39,13 +39,13 @@ use hikari_api::{
 use hikari_automation::KaraokePreviewRunner;
 use hikari_automation_ui::AutomationRuntimeHandle;
 use hikari_document::{DocumentId, SessionGenerations};
-use hikari_i18n::I18n;
 use hikari_plugins_ui::command_facts;
 use hikari_settings::UserFolderEnv;
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, MediaSessionChanged,
-    MediaSessionHandle, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, current_generated_lines, lua_trust,
+    DocumentSessionChanged, DocumentSessionEntity, MediaSessionChanged, MediaSessionHandle,
+    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle, active_document_id, current_generated_lines, lua_trust,
+    with_i18n,
 };
 use hikari_spelling_ui::GrammarAnswer;
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
@@ -82,13 +82,6 @@ use ports::{
     ProjectPort, ReviewPort, SettingsPort, SpellingPort, TranslationPort, WorkspacePort,
 };
 use slow::{Done, SlowWork, Studio, Wanted};
-
-fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
-    match cx.try_global::<I18nHandle>() {
-        Some(handle) => f(handle.0.read(cx).runtime()),
-        None => f(&I18n::bundled()),
-    }
-}
 
 type AfterCallAction = Box<dyn FnOnce(&mut App)>;
 type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
@@ -317,7 +310,7 @@ fn with_plugin_reach<R>(
     let mut media_mux_port = MediaMuxPort {
         video: video.clone(),
         clips_dir,
-        font_service,
+        font_service: font_service.clone(),
         slow,
     };
     let mut render_port = RenderPort {
@@ -345,9 +338,6 @@ fn with_plugin_reach<R>(
         .try_global::<MediaSessionHandle>()
         .map(|media| media.0.read(cx).font_environment().clone())
         .unwrap_or_default();
-    let font_service = cx
-        .try_global::<hikari_fonts_ui::FontServiceGlobal>()
-        .map(|global| Arc::clone(&global.0));
     let effects_port = EffectsPort::new(services, audio, video_resolution, fonts);
     let has_settings = cx.has_global::<SettingsHandle>();
     let has_automation = cx.has_global::<AutomationRuntimeHandle>();
@@ -725,7 +715,7 @@ fn watch_app(cx: &mut App) {
     let store = shared_problems(cx);
     subs.push(
         cx.subscribe(&store, |_, change: &SharedProblemsChanged, cx| {
-            let target = active_document(cx);
+            let target = active_document_id(cx);
             if let Some(state) = &mut cx.global_mut::<AppApi>().state {
                 state
                     .api
@@ -738,13 +728,6 @@ fn watch_app(cx: &mut App) {
     watch_commands(cx);
     watch_panels(cx);
     watch_macros(cx);
-}
-
-fn active_document(cx: &App) -> Option<DocumentId> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_document()
 }
 
 fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {

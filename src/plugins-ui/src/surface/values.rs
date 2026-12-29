@@ -1,4 +1,4 @@
-use hikari_editor_core::TagColour;
+use hikari_editor_core::{TagColour, ass_colour_text};
 use serde_json::{Map, Value, json};
 
 const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
@@ -84,19 +84,13 @@ pub(crate) fn ass_colour(text: &str) -> TagColour {
     TagColour { r, g, b, a }
 }
 
-pub(crate) fn ass_text(colour: TagColour, alpha: bool) -> String {
-    let TagColour { r, g, b, a } = colour;
-    if alpha {
-        format!("&H{a:02X}{b:02X}{g:02X}{r:02X}")
-    } else {
-        format!("&H{b:02X}{g:02X}{r:02X}&")
-    }
-}
-
 pub(crate) fn given_colour(node: &Value) -> String {
     match node.get("value").and_then(Value::as_str) {
         Some(value) => value.to_owned(),
-        None => ass_text(TagColour::rgb(255, 255, 255), flag(node, "alpha")),
+        None => {
+            let alpha = flag(node, "alpha");
+            ass_colour_text(TagColour::rgb(255, 255, 255), alpha, alpha)
+        }
     }
 }
 
@@ -145,7 +139,7 @@ mod tests {
         assert_eq!(typed_number("x", &limits), None);
 
         for (text, alpha) in [("&H80010203", true), ("&H010203&", false)] {
-            assert_eq!(ass_text(ass_colour(text), alpha), text);
+            assert_eq!(ass_colour_text(ass_colour(text), alpha, alpha), text);
         }
         assert_eq!(ass_colour("&H010203&"), TagColour::rgb(3, 2, 1));
     }

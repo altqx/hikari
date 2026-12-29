@@ -46,13 +46,15 @@ use hikari_shell::{
     program_direction, run_line, show_line_in_grid, shown_lines, waiting_hss_lua,
 };
 
-use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
+use crate::dialog_window::{
+    DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view, workspace_and_settings,
+};
 use crate::hss_export::{
     AskAboutLua, HssExport, HssNotExported, HssVersion, remember_finished_ass, srv3_options_to_save,
 };
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_subtitle::SubtitleFormat;
-use hikari_text_encoding::{Encoded, encode_utf8};
+use hikari_text_encoding::{Encoded, encode_utf8, reopen_encodings};
 use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     ExportFilterError, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStepSettings,
@@ -63,7 +65,7 @@ use hikari_workspace::project_file::{ProjectFile, current_export_format};
 use serde_json::{Map, Value, json};
 
 pub use before_export::BeforeExportState;
-use before_export::StepsUi;
+use before_export::{StepsUi, text as t};
 use line_counts::LineCounts;
 use plugin_formats::plugin_formats;
 pub use plugin_formats::{
@@ -296,83 +298,6 @@ pub const EXPORT_FORMATS: [ExportFormatMeta; 11] = [
     },
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextEncodingEntry {
-    pub name: &'static str,
-    pub iana_name: &'static str,
-}
-
-pub const EXPORT_ENCODINGS: [TextEncodingEntry; 17] = [
-    TextEncodingEntry {
-        name: "UTF-8",
-        iana_name: "UTF-8",
-    },
-    TextEncodingEntry {
-        name: "UTF-16LE",
-        iana_name: "UTF-16 LE",
-    },
-    TextEncodingEntry {
-        name: "UTF-16BE",
-        iana_name: "UTF-16 BE",
-    },
-    TextEncodingEntry {
-        name: "Shift_JIS",
-        iana_name: "Shift-JIS",
-    },
-    TextEncodingEntry {
-        name: "GB18030",
-        iana_name: "GB18030",
-    },
-    TextEncodingEntry {
-        name: "Big5",
-        iana_name: "Big5",
-    },
-    TextEncodingEntry {
-        name: "EUC-KR",
-        iana_name: "EUC-KR",
-    },
-    TextEncodingEntry {
-        name: "windows-1250",
-        iana_name: "Windows-1250",
-    },
-    TextEncodingEntry {
-        name: "windows-1251",
-        iana_name: "Windows-1251",
-    },
-    TextEncodingEntry {
-        name: "windows-1252",
-        iana_name: "Windows-1252",
-    },
-    TextEncodingEntry {
-        name: "windows-1253",
-        iana_name: "Windows-1253",
-    },
-    TextEncodingEntry {
-        name: "windows-1254",
-        iana_name: "Windows-1254",
-    },
-    TextEncodingEntry {
-        name: "windows-1257",
-        iana_name: "Windows-1257",
-    },
-    TextEncodingEntry {
-        name: "ISO-8859-1",
-        iana_name: "ISO-8859-1",
-    },
-    TextEncodingEntry {
-        name: "ISO-8859-2",
-        iana_name: "ISO-8859-2",
-    },
-    TextEncodingEntry {
-        name: "ISO-8859-15",
-        iana_name: "ISO-8859-15",
-    },
-    TextEncodingEntry {
-        name: "KOI8-R",
-        iana_name: "KOI8-R",
-    },
-];
-
 pub fn format_meta_by_id(id: &str) -> Option<&'static ExportFormatMeta> {
     EXPORT_FORMATS.iter().find(|f| f.id == id)
 }
@@ -432,15 +357,9 @@ pub fn is_valid_language_tag(tag: &str) -> bool {
     true
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EncodedBytes {
-    pub bytes: Vec<u8>,
-    pub unencodable: Vec<char>,
-}
-
-/// Encodes UTF-8 `text` into one of [`EXPORT_ENCODINGS`], tracking any characters that cannot be represented.
-pub fn encode_text_for_export(utf8_bytes: &[u8], encoding_name: &str) -> EncodedBytes {
-    let unchanged = || EncodedBytes {
+/// Encodes UTF-8 `text` into one of [`reopen_encodings`], tracking any characters that cannot be represented.
+pub fn encode_text_for_export(utf8_bytes: &[u8], encoding_name: &str) -> Encoded {
+    let unchanged = || Encoded {
         bytes: utf8_bytes.to_vec(),
         unencodable: Vec::new(),
     };
@@ -448,15 +367,16 @@ pub fn encode_text_for_export(utf8_bytes: &[u8], encoding_name: &str) -> Encoded
         return unchanged();
     }
     let text = String::from_utf8_lossy(utf8_bytes);
-    let Some(Encoded { bytes, unencodable }) = encode_utf8(text.as_bytes(), encoding_name) else {
+    let Some(mut encoded) = encode_utf8(text.as_bytes(), encoding_name) else {
         return unchanged();
     };
-    if unencodable.is_empty() {
-        return EncodedBytes { bytes, unencodable };
+    if !encoded.unencodable.is_empty() {
+        let substituted = text.replace(encoded.unencodable.as_slice(), "?");
+        if let Some(it) = encode_utf8(substituted.as_bytes(), encoding_name) {
+            encoded.bytes = it.bytes;
+        }
     }
-    let substituted = text.replace(unencodable.as_slice(), "?");
-    let bytes = encode_utf8(substituted.as_bytes(), encoding_name).map_or(bytes, |it| it.bytes);
-    EncodedBytes { bytes, unencodable }
+    encoded
 }
 
 const ALL_LOSSES: [ExportLoss; 14] = [
@@ -837,7 +757,7 @@ impl ExportDialogView {
     }
 
     pub fn encoding_name(&self) -> &'static str {
-        EXPORT_ENCODINGS
+        reopen_encodings()
             .get(self.encoding_index)
             .map_or("UTF-8", |e| e.name)
     }
@@ -1023,7 +943,7 @@ impl ExportDialogView {
                 self.options.fps = fps;
             }
             if let Some(enc) = obj.get("encoding").and_then(Value::as_str)
-                && let Some(idx) = EXPORT_ENCODINGS.iter().position(|e| e.name == enc)
+                && let Some(idx) = reopen_encodings().iter().position(|e| e.name == enc)
             {
                 self.encoding_index = idx;
             }
@@ -1240,7 +1160,7 @@ impl ExportDialogView {
     }
 
     pub fn set_encoding_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < EXPORT_ENCODINGS.len() {
+        if index < reopen_encodings().len() {
             self.encoding_index = index;
             self.question = None;
             cx.notify();
@@ -2280,9 +2200,6 @@ impl ExportDialogView {
 
     fn options_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let dir = program_direction(cx);
-        let t = |key: &str, cx: &App| {
-            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
-        };
         let weak = cx.entity().downgrade();
         let reported = self.reported;
         let check =
@@ -2553,7 +2470,6 @@ impl ExportDialogView {
     fn running_row(&self, cx: &mut Context<Self>) -> gpui::Div {
         let dir = program_direction(cx);
         let roles = active_theme(cx).roles;
-        let t = |key: &str, cx: &App| crate::with_app_i18n(cx, |i| i.get(key).into_owned());
         let (doing, progress) = self.run_progress(cx);
         let closing = t("export-closing-the-window-keeps-it", cx);
         div()
@@ -2598,9 +2514,6 @@ impl Render for ExportDialogView {
         if !self.visible {
             window.defer(cx, |window, _| window.remove_window());
         }
-        let t = |key: &str, cx: &App| {
-            SharedString::from(crate::with_app_i18n(cx, |i| i.get(key).into_owned()))
-        };
         let tf = |key: &str, n: usize, cx: &App| {
             let mut args = FluentArgs::new();
             args.set("arg1", FluentValue::from(n as i64));
@@ -2643,7 +2556,7 @@ impl Render for ExportDialogView {
             .chain(plugins.iter().map(|plugin| plugin.name.clone().into()))
             .collect();
         let format_w = widest(&format_items, window, cx);
-        let encoding_items: Vec<SharedString> = EXPORT_ENCODINGS
+        let encoding_items: Vec<SharedString> = reopen_encodings()
             .iter()
             .map(|e| SharedString::from(e.name))
             .collect();
@@ -2935,17 +2848,9 @@ pub fn open_export_window(
     opener: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<(), hikari_shell::CommandError> {
-    use hikari_shell::{CommandError, EditorFocusHandle, SettingsHandle, WorkspaceHandle};
-    let workspace = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("workspace unavailable".into()))?;
-    let settings = cx
-        .try_global::<SettingsHandle>()
-        .map(|h| h.0.clone())
-        .ok_or_else(|| CommandError::Execution("settings unavailable".into()))?;
+    let (workspace, settings) = workspace_and_settings(cx)?;
     let editor_focus = cx
-        .try_global::<EditorFocusHandle>()
+        .try_global::<hikari_shell::EditorFocusHandle>()
         .map(|h| h.0.clone())
         .unwrap_or_else(|| cx.new(|_| EditorFocusEntity::new()));
     let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
