@@ -72,7 +72,7 @@ tasks:
     script: $env:QT_QPA_PLATFORM = 'windows'; $env:PATH = "$PWD/out/sdk/qt-6.12.1-windows/6.12.1/msvc2022_64/bin;$env:PATH"; $exe = Get-ChildItem -Recurse -Filter hikari_ui_video_workflow.exe out/build/windows-x64-release | Select-Object -First 1; Write-Output "running $($exe.FullName)"; $ErrorActionPreference = 'Continue'; & $exe.FullName 2>&1 | ForEach-Object { "$_" }; exit $LASTEXITCODE
     timeoutSeconds: 300
   video-fullscreen-window:
-    # Env: MONITORS (default 2); run display-layout first.
+    # Env: MONITORS (default 2).
     script: $env:QT_QPA_PLATFORM = 'windows'; $env:PATH = "$PWD/out/sdk/qt-6.12.1-windows/6.12.1/msvc2022_64/bin;$env:PATH"; $exe = Get-ChildItem -Recurse -Filter hikari_ui_video_fullscreen_workflow.exe out/build/windows-x64-release | Select-Object -First 1; $m = if ($env:MONITORS) { $env:MONITORS } else { '2' }; Write-Output "running $($exe.FullName) --monitors $m"; $ErrorActionPreference = 'Continue'; & $exe.FullName --monitors $m 2>&1 | ForEach-Object { "$_" }; exit $LASTEXITCODE
     visualStudio: false
     timeoutSeconds: 300
@@ -108,55 +108,6 @@ tasks:
     script: ./tools/winix/end-setups.ps1
     visualStudio: false
     timeoutSeconds: 120
-  # gate-win-*: tools/native-gate/windows/gate_windows.py passes their parameters through the environment.
-  gate-win-prepare:
-    script: ./tools/native-gate/windows/gate.ps1 -Action prepare
-    visualStudio: false
-    timeoutSeconds: 300
-  gate-win-fresh:
-    # Sets the profile aside (never deleted): winix `ui launch --fresh-profile` does not reach Qt's known folders.
-    script: ./tools/native-gate/windows/gate.ps1 -Action fresh
-    visualStudio: false
-    timeoutSeconds: 120
-  gate-win-restore:
-    # Env: GATE_PROFILE_FROM, an out/native-gate-win/old-profiles/<stamp> directory.
-    script: ./tools/native-gate/windows/gate.ps1 -Action restore
-    visualStudio: false
-    timeoutSeconds: 120
-  gate-win-status:
-    script: ./tools/native-gate/windows/gate.ps1 -Action status
-    visualStudio: false
-    timeoutSeconds: 120
-  gate-win-uia:
-    # What winix ui does not report: controls pressed through UIA patterns only, GetDpiForWindow.
-    script: ./tools/native-gate/windows/uia.ps1
-    visualStudio: false
-    timeoutSeconds: 300
-  gate-win-fullscreen:
-    script: ./tools/native-gate/windows/gate.ps1 -Action fullscreen
-    visualStudio: false
-    timeoutSeconds: 120
-    environment: {GATE_FULLSCREEN: 'off'}
-  gate-win-place:
-    script: ./tools/native-gate/windows/gate.ps1 -Action place
-    visualStudio: false
-    timeoutSeconds: 120
-  gate-win-dpi:
-    script: ./tools/native-gate/windows/gate.ps1 -Action dpi
-    visualStudio: false
-    timeoutSeconds: 120
-    environment: {GATE_DPI_PERCENT: '100'}
-  gate-win-theme:
-    script: ./tools/native-gate/windows/gate.ps1 -Action theme
-    visualStudio: false
-    timeoutSeconds: 120
-    environment: {GATE_THEME: dark, GATE_FOLLOW: 'false'}
-  gate-win-system-theme:
-    # GATE_APPS_LIGHT: 1|0|status.
-    script: ./tools/native-gate/windows/gate.ps1 -Action systemtheme
-    visualStudio: false
-    timeoutSeconds: 120
-    environment: {GATE_APPS_LIGHT: status}
   title-bar-window:
     script: $env:QT_QPA_PLATFORM = 'windows'; $env:PATH = "$PWD/out/sdk/qt-6.12.1-windows/6.12.1/msvc2022_64/bin;$env:PATH"; $exe = Get-ChildItem -Recurse -Filter hikari_ui_title_bar_tests.exe out/build/windows-x64-release | Select-Object -First 1; if (-not $exe) { Write-Output 'no hikari_ui_title_bar_tests.exe'; exit 2 }; $out = "$env:TEMP/title-bar-window.txt"; Remove-Item $out -ErrorAction SilentlyContinue; $p = Start-Process -FilePath $exe.FullName -ArgumentList "-o `"$out,txt`"" -WorkingDirectory $exe.DirectoryName -NoNewWindow -PassThru -RedirectStandardError "$env:TEMP/title-bar-err.txt"; $null = $p.Handle; if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output 'TIMED OUT'; exit 1 }; $code = $p.ExitCode; Write-Output "exit $code"; if (-not (Test-Path $out)) { Write-Output 'no QtTest output'; Get-Content "$env:TEMP/title-bar-err.txt" -ErrorAction SilentlyContinue; exit 1 }; Get-Content $out; if (Select-String -Quiet -Pattern '^SKIP.*windowsTitleBarFollowsTheTheme' $out) { Write-Output 'skipped, so not on an interactive desktop'; exit 1 }; exit $code
     visualStudio: false
@@ -166,30 +117,6 @@ tasks:
     visualStudio: false
     timeoutSeconds: 600
     artifacts: [out/build/windows-x64-release/k1-sheets-window]
-  gate-win-tests:
-    script: ./tools/native-gate/windows/tests.ps1
-    visualStudio: false
-    timeoutSeconds: 2400
-  nvda-setup:
-    script: ./tools/native-gate/windows/nvda.ps1 -Action setup
-    visualStudio: false
-    timeoutSeconds: 1200
-  nvda-output:
-    script: ./tools/native-gate/windows/nvda.ps1 -Action output
-    visualStudio: false
-    timeoutSeconds: 180
-    artifacts: [out/native-gate-win/nvda/nvda-last.log]
-  display-layout:
-    script: ./tools/native-gate/windows/display.ps1
-    visualStudio: false
-    timeoutSeconds: 180
-    environment: {GATE_DISPLAY: extend}
-  gate-win-display:
-    # GATE_DISPLAY: extend|detach|status; GATE_SCALE2: percent.
-    script: ./tools/native-gate/windows/display.ps1
-    visualStudio: false
-    timeoutSeconds: 180
-    environment: {GATE_DISPLAY: status}
   vsfiltermod-build:
     script: ./tools/winix/msvc.ps1 cmake --preset windows-x64-vsfiltermod; if ($LASTEXITCODE) { exit $LASTEXITCODE }; ./tools/winix/msvc.ps1 cmake --build --preset windows-x64-vsfiltermod --target hikarisub hikari_backends_csri_tests hikari_backends_vsfiltermod_tests hikari_ui_shell_tests hikari_application_options_dialog_tests
     timeoutSeconds: 7200
